@@ -15,6 +15,11 @@ const tpState = {
   activeTaskId: null,
   controls: null,
 };
+// Checklist saves are serialized per task so later full-list PATCHes cannot
+// overwrite an earlier change while its request is still in flight.
+const tpChecklistSaving = new Map();
+const tpChecklistRevision = new Map();
+const tpConfirmedChecklist = new Map();
 
 function tpResetDraft(opts = {}) {
   const pre = opts.prefill || {};
@@ -652,7 +657,13 @@ function tpReviewEvidence() {
 
 async function openTaskDetailDrawer(taskId) {
   try {
-    const t = await api(`/api/tasks/${Number(taskId)}`);
+    const requestedTaskId = Number(taskId);
+    const revisionAtRead = tpChecklistRevision.get(requestedTaskId) || 0;
+    const t = await api(`/api/tasks/${requestedTaskId}`);
+    const confirmedRevision = tpChecklistRevision.get(requestedTaskId) || 0;
+    if (confirmedRevision !== revisionAtRead && tpConfirmedChecklist.has(requestedTaskId)) {
+      t.checklist = tpConfirmedChecklist.get(requestedTaskId).map(item => item && typeof item === 'object' ? {...item} : item);
+    }
     tpState.detailTask = t;
     tpState.activeTaskId = t.id;
     const body = $('senseDrawerBody');
@@ -662,10 +673,11 @@ async function openTaskDetailDrawer(taskId) {
     const tfRows = Object.entries(t.type_fields || {}).map(([k, v]) => `<div class="tp-meta-card"><small>${esc(k.replaceAll('_', ' '))}</small><strong>${esc(v)}</strong></div>`).join('');
     const subRows = (t.subtasks || []).map(s => `<div class="tp-list-row"><span>${esc(s.title)} (${esc(s.assignee || 'Unassigned')})</span>${tpStatusPillHtml(s.status)}</div>`).join('');
     const checklistItems = Array.isArray(t.checklist) ? t.checklist : [];
+    const checklistSaving = tpChecklistSaving.has(Number(t.id));
     const checklistRows = checklistItems.map((c, idx) => {
       const txt = typeof c === 'string' ? c : (c?.text || c?.label || '');
       const done = Boolean(typeof c === 'object' && c?.done);
-      return `<label class="tp-check-item${done ? ' done' : ''}"><input type="checkbox" data-tp-check-idx="${idx}" data-task-id="${Number(t.id)}"${done ? ' checked' : ''}><span>${esc(txt)}</span></label>`;
+      return `<label class="tp-check-item${done ? ' done' : ''}"><input type="checkbox" data-tp-check-idx="${idx}" data-task-id="${Number(t.id)}"${done ? ' checked' : ''}${checklistSaving ? ' disabled' : ''}><span>${esc(txt)}</span></label>`;
     }).join('');
     const comments = Array.isArray(t.comments) ? t.comments : [];
     const commentRows = comments.map(c => `<div class="tp-comment">
@@ -735,7 +747,7 @@ async function openTaskDetailDrawer(taskId) {
       ${revRows ? `<div class="tp-section"><div class="tp-section-title">Review history</div>
         <div class="tp-list-items">${revRows}</div></div>` : ''}
       ${tfRows ? `<div class="tp-section"><div class="tp-section-title">${esc(t.task_type_label)} details</div><div class="tp-meta-grid">${tfRows}</div></div>` : ''}
-      ${checklistRows ? `<div class="tp-section"><div class="tp-section-title">Checklist (${checklistItems.filter(c => c && c.done).length}/${checklistItems.length})</div><div class="tp-list-items">${checklistRows}</div></div>` : ''}
+      ${checklistRows ? `<div class="tp-section"><div class="tp-section-title" data-tp-check-summary="${Number(t.id)}">Checklist (${checklistItems.filter(c => c && c.done).length}/${checklistItems.length})</div><div class="tp-list-items">${checklistRows}</div></div>` : ''}
       ${subRows ? `<div class="tp-section"><div class="tp-section-title">Subtasks (${t.subtasks.length})</div><div class="tp-list-items">${subRows}</div></div>` : ''}
       ${(!t.is_personal && canEdit && !taskIsClosed(t)) ? `<div class="tp-section tp-section-inline"><span class="tp-section-title">Quick time log</span>
         <div class="row-actions">
@@ -811,6 +823,37 @@ async function openTaskDetailDrawer(taskId) {
   } catch (err) {
     notify(err.message || 'Could not load task details.', true);
   }
+}
+
+function tpReconcileChecklist(taskId, checklist = null, directSaved = false) {
+  const id = Number(taskId);
+  if (directSaved) {
+    const confirmedCopy = checklist.map(item => item && typeof item === 'object' ? {...item} : item);
+    tpConfirmedChecklist.set(id, confirmedCopy);
+    tpChecklistRevision.set(id, (tpChecklistRevision.get(id) || 0) + 1);
+  }
+  if (!tpState.detailTask || Number(tpState.detailTask.id) !== id) return false;
+  if (directSaved) tpState.detailTask.checklist = tpConfirmedChecklist.get(id);
+  const confirmed = Array.isArray(tpState.detailTask.checklist) ? tpState.detailTask.checklist : [];
+  confirmed.forEach((item, idx) => {
+    const input = document.querySelector(`[data-tp-check-idx="${idx}"][data-task-id="${Number(taskId)}"]`);
+    if (!input) return;
+    const done = Boolean(item && typeof item === 'object' && item.done);
+    input.checked = done;
+    input.closest('.tp-check-item')?.classList.toggle('done', done);
+  });
+  const summary = document.querySelector(`[data-tp-check-summary="${Number(taskId)}"]`);
+  if (summary) {
+    const done = confirmed.filter(item => item && typeof item === 'object' && item.done).length;
+    summary.textContent = `Checklist (${done}/${confirmed.length})`;
+  }
+  return true;
+}
+
+function tpSetChecklistSaveLock(taskId, activeCheckbox, restoreFocus = false) {
+  const inputs = [...document.querySelectorAll(`[data-tp-check-idx][data-task-id="${Number(taskId)}"]`)];
+  inputs.forEach(input => { input.disabled = input !== activeCheckbox; });
+  if (restoreFocus && activeCheckbox?.isConnected) activeCheckbox.focus({preventScroll: true});
 }
 
 document.addEventListener('input', e => {
@@ -1811,22 +1854,35 @@ document.addEventListener('change', async e => {
   if (!chk || !tpState.detailTask) return;
   const idx = Number(chk.dataset.tpCheckIdx);
   const id = Number(chk.dataset.taskId);
+  if (Number(tpState.detailTask.id) !== id) return;
+  const pending = tpChecklistSaving.get(id);
+  if (pending) {
+    // A second same-task change cannot be sent as a competing full-list PATCH.
+    const done = chk === pending.checkbox ? pending.checked : Boolean(tpState.detailTask.checklist?.[idx]?.done);
+    chk.checked = done;
+    chk.closest('.tp-check-item')?.classList.toggle('done', done);
+    return;
+  }
+  const restoreFocus = document.activeElement === chk;
   const nextList = (tpState.detailTask.checklist || []).map((item, i) => {
     const obj = typeof item === 'string' ? {text: item, done: false} : {...item};
     if (i === idx) obj.done = chk.checked;
     return obj;
   });
-  chk.disabled = true;
+  tpChecklistSaving.set(id, {checkbox: chk, checked: chk.checked});
+  tpSetChecklistSaveLock(id, chk, restoreFocus);
   try {
     const res = await api(`/api/tasks/${id}`, {method: 'PATCH', body: JSON.stringify({checklist: nextList, direct_save: true})});
-    tpState.detailTask.checklist = nextList;
-    chk.closest('.tp-check-item')?.classList.toggle('done', chk.checked);
+    tpReconcileChecklist(id, res.direct_saved === true ? nextList : null, res.direct_saved === true);
     notify(res.direct_saved ? 'Checklist updated.' : `Change request #${res.ticket_id} opened for the checklist. Approve it in Change requests to apply.`);
   } catch (err) {
-    chk.checked = !chk.checked;
+    tpReconcileChecklist(id);
     notify(err.message || 'Could not update checklist.', true);
   } finally {
-    chk.disabled = false;
+    tpChecklistSaving.delete(id);
+    if (Number(tpState.detailTask?.id) === id) {
+      document.querySelectorAll(`[data-tp-check-idx][data-task-id="${id}"]`).forEach(input => { input.disabled = false; });
+    }
   }
 });
 

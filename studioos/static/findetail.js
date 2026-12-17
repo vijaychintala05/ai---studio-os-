@@ -7,6 +7,30 @@ const FD_PATHS = [['bills', 'Purchase orders and supplier bills'], ['text', 'Typ
 const FD_EVIDENCE = 'Entered on the Bills and stock screen; check the delivery or invoice papers before approving.';
 
 const fdPropose = (kind, data) => gkDraft('/api/finance-ledger/proposals', {kind, data, evidence: FD_EVIDENCE});
+const fdInvoiceScope = ui => `${Number(ui.fdEntity) || 0}:${Number(ui.fdVendor) || 0}:${Number(ui.fdOrder) || 0}`;
+
+function fdInvoiceForm(fields, busy) {
+  const controls = busy ? fields.replace(/<input\b/g, '<input disabled') : fields;
+  return `<form class="g-form" data-gk-submit="invbill" aria-busy="${busy}">${controls}<div><button type="submit" class="btn btn-primary btn-sm"${busy ? ' disabled' : ''}>${busy ? 'Drafting…' : 'Draft stock invoice'}</button></div></form>`;
+}
+
+async function fdInvoicePropose(scope, data) {
+  const result = await api('/api/finance-ledger/proposals', {
+    method: 'POST', body: JSON.stringify({kind: 'finance_inventory_bill', data, evidence: FD_EVIDENCE}),
+  });
+  if (result.direct_saved) {
+    notify('Saved.');
+    refresh();
+    return result;
+  }
+  const ticket = result.ticket_id || result.ticket?.id;
+  if (fdInvoiceScope(state.gk.ui) === scope) gkDrafted(ticket, 'Drafted');
+  else {
+    refresh();
+    notify('Stock invoice draft sent to your Inbox for approval.');
+  }
+  return result;
+}
 
 function fdWhole(raw, what) {
   if (!/^\d{1,9}$/.test(String(raw).trim()) || Number(raw) <= 0) throw new Error(`Give ${what} as a whole number above zero.`);
@@ -17,6 +41,22 @@ function fdMoney(raw, what) {
   const paise = gkPaise(raw);
   if (!paise) throw new Error(`Give ${what} in rupees, for example 350.50.`);
   return paise;
+}
+
+function fdInvoiceTerms(rawTerms, billDate, dueDate) {
+  const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+  const bill = datePattern.test(String(billDate || '')) ? new Date(`${billDate}T00:00:00Z`) : null;
+  const due = datePattern.test(String(dueDate || '')) ? new Date(`${dueDate}T00:00:00Z`) : null;
+  if (!bill || !due || Number.isNaN(bill.getTime()) || Number.isNaN(due.getTime()) ||
+      bill.toISOString().slice(0, 10) !== billDate || due.toISOString().slice(0, 10) !== dueDate) {
+    throw new Error('Enter both dates: invoice date and due date.');
+  }
+  const termsText = String(rawTerms ?? '').trim();
+  if (!/^\d+$/.test(termsText) || !Number.isSafeInteger(Number(termsText))) throw new Error('Enter payment terms as a whole number of days. Use 0 when due on the invoice date.');
+  const days = (due - bill) / 86400000;
+  if (days < 0) throw new Error('Due date cannot be before the invoice date.');
+  if (Number(termsText) !== days) throw new Error('Payment terms must equal the number of days from invoice date to due date.');
+  return Number(termsText);
 }
 
 function fdView() {
@@ -77,8 +117,18 @@ function fdStock() {
         gkForm('grn', gkInput('Quantity received', 'quantity', 'required inputmode="numeric"') + gkInput('Cost of one (₹)', 'unit', 'required inputmode="decimal"') +
         gkInput('Delivery note number', 'reference', 'required maxlength="120"'), 'Draft goods receipt') + '</div>';
       body += `<div class="money-subcard"><h3 class="money-subcard-title">2. Record supplier stock invoice</h3>` +
-        gkForm('invbill', gkInput('Supplier invoice number', 'invoice', 'required maxlength="120"') + gkInput('Invoice amount (₹)', 'amount', 'required inputmode="decimal"') +
-        gkInput('Invoice date', 'bill_date', '', 'date') + gkInput('Due date', 'due_date', '', 'date') + gkInput('Payment terms (days)', 'terms', 'inputmode="numeric"'), 'Draft stock invoice') + '</div>';
+        (ui.fdInvoiceErrors?.[fdInvoiceScope(ui)] ? `<p class="muted" id="fdInvoiceError" role="alert">${esc(ui.fdInvoiceErrors[fdInvoiceScope(ui)])}</p>` : '') +
+        `<p class="muted">All three fields are required. Payment terms are whole days from invoice date to due date; use 0 when due on the invoice date.</p>` +
+        (() => {
+          const scope = fdInvoiceScope(ui);
+          const draft = ui.fdInvoiceDrafts?.[scope] || {};
+          const busy = Boolean(ui.fdInvoiceSubmitting?.[scope]);
+          return fdInvoiceForm(gkInput('Supplier invoice number', 'invoice', 'required maxlength="120"', 'text', draft.invoice || '') +
+            gkInput('Invoice amount (₹)', 'amount', 'required inputmode="decimal"', 'text', draft.amount || '') +
+            gkInput('Invoice date', 'bill_date', 'required', 'date', draft.bill_date || '') +
+            gkInput('Due date', 'due_date', 'required', 'date', draft.due_date || '') +
+            gkInput('Payment terms (days)', 'terms', 'required inputmode="numeric"', 'text', draft.terms || ''), busy);
+        })() + '</div>';
       body += `<div class="money-subcard"><h3 class="money-subcard-title">3. Issue material to site</h3>` +
         gkForm('issue', gkInput('Quantity issued to site', 'quantity', 'required inputmode="numeric"') + gkInput('Issue slip number', 'reference', 'required maxlength="120"'), 'Draft material issue') + '</div>';
     }
@@ -127,8 +177,33 @@ gkScreen('findetail', {
       unit_cost_paise: fdMoney(v.unit, 'the cost of one'), receipt_reference: v.reference, idempotency_key: gkKey()}); },
     invbill: async form => {
       const v = gkValues(form);
-      await fdPropose('finance_inventory_bill', {po_id: state.gk.ui.fdOrder, invoice_number: v.invoice, amount_paise: fdMoney(v.amount, 'the invoice amount'),
-        ...(v.bill_date ? {bill_date: v.bill_date} : {}), ...(v.due_date ? {due_date: v.due_date} : {}), ...(v.terms ? {payment_terms_days: Number(v.terms)} : {})});
+      const ui = state.gk.ui;
+      const scope = fdInvoiceScope(ui);
+      ui.fdInvoiceDrafts ||= {};
+      ui.fdInvoiceErrors ||= {};
+      ui.fdInvoiceSubmitting ||= {};
+      if (ui.fdInvoiceSubmitting[scope]) return;
+      ui.fdInvoiceDrafts[scope] = v;
+      delete ui.fdInvoiceErrors[scope];
+      ui.fdInvoiceSubmitting[scope] = true;
+      render();
+      try {
+        const paymentTerms = fdInvoiceTerms(v.terms, v.bill_date, v.due_date);
+        const amountPaise = fdMoney(v.amount, 'the invoice amount');
+        await fdInvoicePropose(scope, {po_id: ui.fdOrder, invoice_number: v.invoice, amount_paise: amountPaise,
+          bill_date: v.bill_date, due_date: v.due_date, payment_terms_days: paymentTerms});
+        delete ui.fdInvoiceDrafts[scope];
+        delete ui.fdInvoiceErrors[scope];
+      } catch (error) {
+        ui.fdInvoiceErrors[scope] = error.message;
+        const field = /payment terms/i.test(error.message) ? 'terms' : /invoice amount/i.test(error.message) ? 'amount' :
+          /due date/i.test(error.message) ? 'due_date' : /bill date|invoice date|both dates/i.test(error.message) ? 'bill_date' : null;
+        if (field) setTimeout(() => {
+          if (fdInvoiceScope(state.gk.ui) === scope) document.querySelector(`[data-gk-submit="invbill"] [name="${field}"]`)?.focus();
+        }, 0);
+      } finally {
+        delete ui.fdInvoiceSubmitting[scope];
+      }
     },
     issue: async form => { const v = gkValues(form); await fdPropose('finance_material_issue', {po_id: state.gk.ui.fdOrder, quantity: fdWhole(v.quantity, 'the quantity'),
       issue_reference: v.reference, idempotency_key: gkKey()}); },
@@ -141,6 +216,19 @@ gkScreen('findetail', {
       notify('Purchase path saved.');
     },
   },
+});
+
+document.addEventListener('input', event => {
+  const ui = state.gk.ui;
+  const scope = fdInvoiceScope(ui);
+  const form = event.target.closest('form[data-gk-submit="invbill"]');
+  if (!form) return;
+  ui.fdInvoiceDrafts ||= {};
+  ui.fdInvoiceDrafts[scope] = gkValues(form);
+  if (ui.fdInvoiceErrors?.[scope]) {
+    delete ui.fdInvoiceErrors[scope];
+    document.getElementById('fdInvoiceError')?.remove();
+  }
 });
 
 function claimsView() {
