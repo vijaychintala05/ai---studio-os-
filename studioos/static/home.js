@@ -7,9 +7,9 @@ Object.assign(state, {home: {data: null, request: null, failed: false}});
 const HOME_TONE = {good: 'good', warn: 'warn', critical: 'critical'};
 const homeRs = paiseText;
 
-function homeDate(iso) {   // 2026-11-25 -> Wednesday, 25 November 2026
+function homeDate(iso, options = {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'}) {   // 2026-11-25 -> Wednesday, 25 November 2026
   const d = new Date(String(iso || '') + 'T00:00:00');
-  return Number.isNaN(d.getTime()) ? String(iso || '') : d.toLocaleDateString('en-IN', {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'});
+  return Number.isNaN(d.getTime()) ? String(iso || '') : d.toLocaleDateString('en-IN', options);
 }
 
 function homeLoad() {
@@ -65,19 +65,19 @@ function homeSegs(parts, label) {   // a thin stacked bar drawn from real counts
 }
 
 function homeMetric({title, value, detail = '', glyph = '', tone = '', open = '', visual = ''}) {
-  const badge = HOME_BADGE[tone] ? `<span class="kpi-badge kpi-badge-${esc(tone)}">${HOME_BADGE[tone]}</span>` : '';
+  const badge = HOME_BADGE[tone] ? `<span class="sr-only">${HOME_BADGE[tone]}</span>` : '';   // the coloured edge and squares show it; this is for screen readers
   return `<section class="panel hub-metric kpi-tile${tone ? ` hub-tone-${esc(tone)}` : ''}">
     <div class="kpi-top"><div class="kpi-label">${glyph ? icon(glyph, 14) : ''}<h3>${esc(title)}</h3></div>${badge}</div>
     <div class="kpi-main"><div class="kpi-val"><strong class="hub-number">${esc(value)}</strong>
     ${detail ? `<p class="kpi-sub">${esc(detail)}</p>` : ''}</div>${visual}</div>${open}</section>`;
 }
 
-function homeStudioMetrics(includeMoney = false, projects = {}) {
+function homeStudioMetrics(includeMoney = false, projects = {}, tasks = {}) {
   const summary = state.summary;
   if (!summary) return [];
   const figures = [
     {title: 'Active projects', value: summary.projects, glyph: 'projects', view: 'projects', link: 'View projects', ...projects},
-    {title: 'Open tasks', value: summary.open_tasks, glyph: 'task', view: 'tasks', link: 'View tasks'},
+    {title: 'Open tasks', value: summary.open_tasks, glyph: 'task', view: 'tasks', link: 'View tasks', ...tasks},
   ];
   if (includeMoney && hasFinance()) {
     figures.push(
@@ -107,6 +107,7 @@ const HOME_WIDGET_LINKS = {
   tasks_week: 'View tasks', site_today: 'View site reports', site_report_today: 'View site reports',
   vendor_balances: 'Open Books', unmatched_payments: 'Open Books',
 };
+const HOME_COUNTED = ['approvals', 'snags_urgent', 'money_waiting', 'unmatched_payments', 'site_today'];   // figures that count items
 const HOME_WIDGET_ICONS = {
   approvals: 'inbox', cash_bank: 'books', money_waiting: 'bill', snags_urgent: 'attention', site_today: 'report',
   site_report_today: 'report', unmatched_payments: 'reconcile', owed: 'payment',
@@ -116,8 +117,9 @@ function homeWidget(w) {
   const open = w.screen && navCanOpen(w.screen) ? homeOpen(HOME_WIDGET_LINKS[w.key] || 'See details', `data-view="${esc(w.screen)}"`) : '';
   if (w.kind === 'metric') {
     const value = w.key === 'cash_bank' ? homeRs(w.value) : w.value;
-    return homeMetric({title: w.title, value, detail: w.detail,
-      glyph: HOME_WIDGET_ICONS[w.key], tone: HOME_TONE[w.tone], open});
+    const counted = HOME_COUNTED.includes(w.key) && Number.isFinite(Number(w.value));
+    return homeMetric({title: w.title, value, detail: counted ? '' : w.detail,
+      glyph: HOME_WIDGET_ICONS[w.key], tone: HOME_TONE[w.tone], open, visual: counted ? homePips(w.value, w.title) : ''});
   }
   const rows = w.rows.map(r => {
     const status = r.status || ({critical: 'Needs attention', warn: 'Waiting', good: 'On track'})[r.tone];
@@ -242,18 +244,90 @@ function homeActionRail() {
   </aside>`;
 }
 
+const HOME_REASON_ICONS = {overdue: 'overdue', due_today: 'task', ready: 'done', snag: 'attention'};
 function studioDay(day) {
   if (!navCanOpen('today')) return '';
   const items = day?.items || [];
   const rows = items.slice(0, 3).map(item => {
     const [reason, tone] = NW_REASON[item.reason] || [item.reason, ''];
     const title = item.task_id ? homeOpen(item.title, `data-action="open-task-detail" data-id="${Number(item.task_id)}"`) : esc(item.title);
-    return `<li class="hm-row hm-rail-${tone || 'none'}"><div>${title}<p class="hub-empty">${esc(item.project || 'Personal')}</p></div>${pill(reason, tone)}</li>`;
+    return `<li class="hm-row hm-rail-${tone || 'none'}"><span class="hm-ico hm-ico-${tone || 'none'}">${icon(HOME_REASON_ICONS[item.reason] || 'task', 16)}</span>
+      <div class="hm-grow">${title}<p class="hub-empty">${esc(item.project || 'Personal')}</p></div>${pill(reason, tone)}</li>`;
   }).join('');
   return `<section class="panel hub-list studio-day"><div class="panel-head"><h2 class="panel-title">Your day</h2>
     ${homeOpen('Full agenda', 'data-view="today"')}</div><div class="panel-body">
     ${rows ? `<ul>${rows}</ul>` : `<p class="hub-empty">${day ? 'No tasks on your agenda today.' : 'Open Today to check your agenda.'}</p>`}
     </div></section>`;
+}
+
+
+// One small square per item, so a count reads at a glance. Zero shows a tick instead of an empty row.
+function homePips(count, label) {
+  const n = Math.max(0, Number(count) || 0);
+  if (!n) return `<span class="hm-clear-mark" role="img" aria-label="${esc(label)}: none">${icon('done', 20)}</span>`;
+  const shown = Math.min(n, 8);
+  return `<span class="hm-pips" role="img" aria-label="${n} ${esc(label)}">${'<i></i>'.repeat(shown)}${n > shown ? `<b>+${n - shown}</b>` : ''}</span>`;
+}
+
+function homeAddDays(iso, n) {
+  const d = new Date(iso + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+// Open tasks sorted into overdue, one slot per day for the next seven days, and later. Uses the task list the Tasks screen already holds.
+function homeTaskWeek() {
+  const today = state.home.data?.date;
+  if (!today || !navCanOpen('tasks') || !Array.isArray(state.tasks)) return null;
+  const closed = closedTaskStatuses();
+  const open = state.tasks.filter(t => !closed.includes(t.status));
+  const days = Array.from({length: 7}, (_, i) => homeAddDays(today, i));
+  const week = days.map(day => open.filter(t => t.due_date === day).length);
+  const overdue = open.filter(t => t.due_date && t.due_date < today).length;
+  const soon = week.reduce((a, b) => a + b, 0);
+  return {today, days, week, overdue, soon, later: Math.max(0, open.length - overdue - soon), total: open.length};
+}
+
+function homeRulerColumn(label, sub, count, cls, aria) {
+  const shown = Math.min(count, 6);
+  const squares = shown ? `${'<i></i>'.repeat(shown)}${count > shown ? `<b>+${count - shown}</b>` : ''}` : '';
+  return `<button type="button" class="hm-day ${cls}" data-view="tasks" aria-label="${esc(aria)}">
+    <span class="hm-day-stack">${squares}</span><span class="hm-day-label">${esc(label)}</span>${sub ? `<span class="hm-day-sub">${esc(sub)}</span>` : ''}</button>`;
+}
+
+// The week ruler: the page's one memorable picture. A scale bar of days with a square for every task due.
+function homeWeekRuler(w) {
+  if (!w || !w.total) return '';
+  const cols = [homeRulerColumn('Overdue', '', w.overdue, 'hm-day-over', `${w.overdue} overdue tasks`)].concat(w.days.map((day, i) => {
+    const name = i === 0 ? 'Today' : homeDate(day, {weekday: 'short'});
+    const num = String(Number(day.slice(8)));
+    return homeRulerColumn(name, num, w.week[i], i === 0 ? 'hm-day-today' : '', `${name} ${num}: ${w.week[i]} tasks due`);
+  }));
+  return `<section class="panel hm-week" aria-label="Tasks due in the next 7 days"><div class="panel-head"><h2 class="panel-title">Next 7 days</h2>
+    <span class="hm-legend"><span class="hm-key hm-key-over">Overdue</span><span class="hm-key hm-key-due">Due</span><span class="hm-key hm-key-none">One square is one task</span></span>
+    ${homeOpen('Tasks', 'data-view="tasks"')}</div><div class="hm-ruler">${cols.join('')}</div></section>`;
+}
+
+function homeStage(stage) {
+  const stages = state.facts?.project_stages || [];
+  const at = stages.indexOf(stage);
+  if (!stage) return '';
+  const line = at < 0 ? '' : `<span class="hm-stage" role="img" aria-label="Stage ${at + 1} of ${stages.length}: ${esc(stage)}">${
+    stages.map((s, i) => `<i class="${i < at ? 'done' : i === at ? 'here' : ''}"></i>`).join('')}</span>`;
+  return `${line}<span class="hm-stage-name">${esc(stage)}</span>`;
+}
+
+function homeAgo(iso) {
+  const minutes = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (Number.isNaN(minutes)) return '';
+  return minutes < 60 ? `${Math.max(1, minutes)}m` : minutes < 1440 ? `${Math.round(minutes / 60)}h` : `${Math.round(minutes / 1440)}d`;
+}
+
+const HOME_FEED_ICONS = {cost: 'bill', task: 'task', project: 'projects'};
+function homeFeed(limit = 3) {
+  const list = (state.activity || []).filter(a => !ACTIVITY_BOOKKEEPING.has(a.action)).slice(0, limit);
+  return `<ul class="hm-feed">${list.map(a => `<li><span class="hm-ico">${icon(HOME_FEED_ICONS[a.entity_type] || 'overdue', 16)}</span>
+    <span class="hm-feed-text">${esc(a.plain || plainChangeCopy(a.description))}<small>${esc(a.actor)}</small></span><time datetime="${esc(a.created_at)}">${esc(homeAgo(a.created_at))}</time></li>`).join('')}</ul>`;
 }
 
 // Project health with stage and spend beside each name. Spend only shows when the person may see money.
@@ -264,11 +338,10 @@ function homeHealthPanel(health) {
     const budget = budgets.get(Number(r.project_id));
     const pct = budget && !budget.budget_undecided && Number(budget.budget) > 0
       ? Math.round(Number(budget.known_costs) / Number(budget.budget) * 100) : null;
-    const spend = pct === null ? '' : `<div class="hm-spend"><span>Spent <strong class="${pct >= 100 ? 'hm-over' : pct >= 85 ? 'hm-near' : ''}">${pct}%</strong></span>
+    const spend = pct === null ? '' : `<div class="hm-spend"><strong class="${pct >= 100 ? 'hm-over' : pct >= 85 ? 'hm-near' : ''}">${pct}%</strong>
       <progress class="hm-bar${pct >= 100 ? ' hm-over' : pct >= 85 ? ' hm-near' : ''}" max="100" value="${Math.min(pct, 100)}" aria-label="Budget used"></progress></div>`;
-    const sub = [stages.get(Number(r.project_id)), r.detail].filter(Boolean).join(' · ');
     return `<li class="hm-row hm-matrix hm-rail-${esc(r.tone || 'none')}"><div>${homeOpen(r.title || r.label, `data-home-project="${Number(r.project_id)}"`)}
-      ${sub ? `<p class="hub-empty">${esc(sub)}</p>` : ''}</div>${pill(r.status, r.tone)}${spend}</li>`;
+      ${r.detail ? `<p class="hub-empty">${esc(r.detail)}</p>` : ''}</div><div class="hm-stage-cell">${homeStage(stages.get(Number(r.project_id)))}</div>${pill(r.status, r.tone)}${spend}</li>`;
   }).join('');
   const all = navCanOpen('projects') ? homeOpen('All projects', 'data-view="projects"') : '';
   return `<section class="panel hub-list"><div class="panel-head"><h2 class="panel-title">Project health</h2>${all}</div>
@@ -317,17 +390,24 @@ function homeView() {
     visual: homeSegs([[counts.ok, 'hm-ok'], [counts.risk, 'hm-risk'], [counts.late, 'hm-late']],
       `${counts.ok} on track, ${counts.risk} at risk, ${counts.late} delayed`),
   } : {};
+  const week = homeTaskWeek();
+  const taskFigure = week ? {
+    detail: week.overdue ? `${week.overdue} overdue` : 'None overdue', tone: week.overdue ? 'warn' : '',
+    visual: homeSegs([[week.overdue, 'hm-late'], [week.soon, 'hm-soon'], [week.later, 'hm-later']],
+      `${week.overdue} overdue, ${week.soon} due in the next 7 days, ${week.later} later`),
+  } : {};
   const featuredKeys = ['approvals', 'site_today', 'site_report_today', 'unmatched_payments'];
   if (!figures.some(w => w.key === 'approvals')) featuredKeys.push('money_waiting');
   const featured = figures.filter(w => featuredKeys.includes(w.key));
   const budget = state.summary && hasFinance() && navCanOpen('budget') && featured.length < 2
     ? [{tone: state.summary.budget_alerts ? 'warn' : '', html: homeMetric({title: 'Budget alerts', value: state.summary.budget_alerts, glyph: 'attention',
-        tone: state.summary.budget_alerts ? 'warn' : '', open: homeOpen('Review budgets', 'data-view="budget"')})}] : [];
+        tone: state.summary.budget_alerts ? 'warn' : '', open: homeOpen('Review budgets', 'data-view="budget"'),
+        visual: homePips(state.summary.budget_alerts, 'budget alerts')})}] : [];
   const claims = d?.owed_to_you_paise ? [{tone: '', html: homeMetric({title: 'Owed to you', value: homeRs(d.owed_to_you_paise),
     glyph: 'payment', open: navCanOpen('myclaims') ? homeOpen('View claims', 'data-view="myclaims"') : ''})}] : [];
   // One strip. What needs a look comes first, then the rest in their usual order.
   const rank = {critical: 0, warn: 1};
-  const tiles = [...homeStudioMetrics(false, projectFigure), ...figures.map(w => ({tone: w.tone, html: homeWidget(w)})), ...claims, ...budget]
+  const tiles = [...homeStudioMetrics(false, projectFigure, taskFigure), ...figures.map(w => ({tone: w.tone, html: homeWidget(w)})), ...claims, ...budget]
     .map((tile, i) => ({...tile, i})).sort((a, z) => (rank[a.tone] ?? 2) - (rank[z.tone] ?? 2) || a.i - z.i);
   const metrics = tiles.map(tile => tile.html).join('');
   const updates = lists.filter(w => w.rows.length && w !== health && !(w.key === 'my_tasks' && state.home.day))
@@ -336,7 +416,7 @@ function homeView() {
   const budgetPanel = homeBudgetPanel();
   const recent = navCanOpen('activity') && state.activity?.some(a => !ACTIVITY_BOOKKEEPING.has(a.action))
     ? `<section class="panel hub-list"><div class="panel-head"><h2 class="panel-title">Recent activity</h2>
-        ${homeOpen('View all', 'data-view="activity"')}</div><div class="panel-body">${activityList(3, true)}</div></section>` : '';
+        ${homeOpen('View all', 'data-view="activity"')}</div><div class="panel-body">${homeFeed(3)}</div></section>` : '';
   const quiet = lists.filter(w => !w.rows.length);
   const clear = quiet.length ? `<div class="hm-clear" aria-label="Nothing waiting">
     <span class="hm-clear-label">Nothing waiting:</span>${quiet.map(w => w.screen && navCanOpen(w.screen)
@@ -358,12 +438,12 @@ function homeView() {
   const day = d && studioDay(state.home.day);
   const focus = widgets.filter(w => w.kind === 'metric' && ['critical', 'warn'].includes(w.tone) && w.screen && navCanOpen(w.screen));
   const attentionWidgets = focus.filter(w => w !== priority);
-  const attention = attentionWidgets.map(w => `<li class="hm-row hm-rail-${esc(w.tone)}"><div><strong>${esc(w.title)} · ${esc(w.value)}</strong>
+  const attention = attentionWidgets.map(w => `<li class="hm-row hm-rail-${esc(w.tone)}"><span class="hm-ico hm-ico-${esc(w.tone)}">${icon(HOME_WIDGET_ICONS[w.key] || 'attention', 16)}</span><div class="hm-grow"><strong>${esc(w.title)} · ${esc(w.value)}</strong>
     ${w.detail ? `<p class="hub-empty">${esc(w.detail)}</p>` : ''}</div>
     ${homeOpen(HOME_WIDGET_LINKS[w.key] || 'Review', `data-view="${esc(w.screen)}"`)}</li>`).join('');
   const riskRows = (health?.rows || []).filter(row => row.tone !== 'good').slice(0, 3);
   const risks = riskRows.map(row =>
-    `<li class="hm-row hm-rail-${esc(row.tone || 'none')}"><div><strong>${esc(row.title || row.label)}</strong><p class="hub-empty">${esc(row.status)}</p></div>
+    `<li class="hm-row hm-rail-${esc(row.tone || 'none')}"><span class="hm-ico hm-ico-${esc(row.tone || 'none')}">${icon('projects', 16)}</span><div class="hm-grow"><strong>${esc(row.title || row.label)}</strong><p class="hub-empty">${esc(row.status)}</p></div>
       ${homeOpen('View project', `data-home-project="${Number(row.project_id)}"`)}</li>`).join('');
   const severity = (() => {   // the same items the lists below show, counted by how urgent they are
     const tones = [priority && (priority.tone || 'warn'), ...attentionWidgets.map(w => w.tone), ...riskRows.map(r => r.tone)].filter(Boolean);
@@ -380,6 +460,7 @@ function homeView() {
     <div class="studio-top">${heading}${homeActionRail()}</div>
     ${studioContinue()}
     ${metrics ? `<section class="hub-home-snapshot" aria-label="Studio snapshot"><div class="hub-metrics kpi-n${Math.min(tiles.length, 9)}">${metrics}</div></section>` : ''}
+    ${d ? homeWeekRuler(week) : ''}
     ${d ? `<div class="studio-pair">
       <section class="panel hub-list studio-focus">
         <div class="panel-head"><h2 class="panel-title">${priority || focus.length || overdue || risks ? 'Needs attention' : 'Your next step'}</h2>
