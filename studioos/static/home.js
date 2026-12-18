@@ -12,6 +12,9 @@ function homeDate(iso, options = {weekday: 'long', day: 'numeric', month: 'long'
   return Number.isNaN(d.getTime()) ? String(iso || '') : d.toLocaleDateString('en-IN', options);
 }
 
+const HOME_TABS = ['home', 'overview'];   // screens that read /api/home
+const HOME_SECTION_VIEWS = ['today', 'overview', 'insights', 'mytime', 'myclaims'];   // the other Home tabs, drawn in the same style
+
 function homeLoad() {
   const session = state.session;
   if (state.home.request && state.home.request.session === session) return;
@@ -30,7 +33,7 @@ function homeLoad() {
     if (state.session === session) state.home.failed = true;
   }).finally(() => {
     if (state.home.request === request) state.home.request = null;
-    if (state.session === session && state.view === 'home') render();
+    if (state.session === session && HOME_TABS.includes(state.view)) render();
   });
 }
 
@@ -276,8 +279,10 @@ function homeAddDays(iso, n) {
 }
 
 // Open tasks sorted into overdue, one slot per day for the next seven days, and later. Uses the task list the Tasks screen already holds.
+function homeToday() { return state.home.data?.date || state.home.day?.date || state.nw?.today?.date || ''; }
+
 function homeTaskWeek() {
-  const today = state.home.data?.date;
+  const today = homeToday();
   if (!today || !navCanOpen('tasks') || !Array.isArray(state.tasks)) return null;
   const closed = closedTaskStatuses();
   const open = state.tasks.filter(t => !closed.includes(t.status));
@@ -341,7 +346,7 @@ function homeHealthPanel(health) {
     const spend = pct === null ? '' : `<div class="hm-spend"><strong class="${pct >= 100 ? 'hm-over' : pct >= 85 ? 'hm-near' : ''}">${pct}%</strong>
       <progress class="hm-bar${pct >= 100 ? ' hm-over' : pct >= 85 ? ' hm-near' : ''}" max="100" value="${Math.min(pct, 100)}" aria-label="Budget used"></progress></div>`;
     return `<li class="hm-row hm-matrix hm-rail-${esc(r.tone || 'none')}"><div>${homeOpen(r.title || r.label, `data-home-project="${Number(r.project_id)}"`)}
-      ${r.detail ? `<p class="hub-empty">${esc(r.detail)}</p>` : ''}</div><div class="hm-stage-cell">${homeStage(stages.get(Number(r.project_id)))}</div>${pill(r.status, r.tone)}${spend}</li>`;
+      ${r.detail ? `<p class="hub-empty">${esc(r.detail)}</p>` : ''}</div><div class="hm-stage-cell">${homeStage(stages.get(Number(r.project_id)))}</div>${r.status ? pill(r.status, r.tone) : ''}${spend}</li>`;
   }).join('');
   const all = navCanOpen('projects') ? homeOpen('All projects', 'data-view="projects"') : '';
   return `<section class="panel hub-list"><div class="panel-head"><h2 class="panel-title">Project health</h2>${all}</div>
@@ -479,8 +484,60 @@ function homeView() {
   </div>`;
 }
 
+// Projects counted by stage, from the same project list and stage order the server sends.
+function homeStageBars() {
+  const stages = state.facts?.project_stages || [];
+  const projects = state.projects || [];
+  if (!stages.length || !projects.length) return '';
+  const rows = stages.map(s => [s, projects.filter(p => p.stage === s).length]).filter(([, n]) => n);
+  return `<section class="panel hub-list"><div class="panel-head"><h2 class="panel-title">Projects by stage</h2>
+    ${navCanOpen('projects') ? homeOpen('All projects', 'data-view="projects"') : ''}</div>
+    <div class="panel-body"><ul>${rows.map(([s, n]) => `<li class="hm-bullet"><div class="hm-bullet-top"><span>${esc(s)}</span><strong>${n}</strong></div>
+      <progress class="hm-bar" max="${projects.length}" value="${n}" aria-label="${esc(s)}: ${n} of ${projects.length} projects"></progress></li>`).join('')}</ul></div></section>`;
+}
+
+// The Overview tab: the same picture language as Home, from the figures this screen already had.
+function homeOverview() {
+  const actions = (roleIn('APPROVER_ROLES') ? `<button type="button" class="btn btn-primary" data-action="project">${icon('plus', 16)} New project</button>` : '') +
+    '<button type="button" class="btn btn-secondary" data-view="assistant">Open the chat</button>';
+  if (!state.home.data && !state.home.failed && !state.home.request) homeLoad();
+  const week = homeTaskWeek();
+  const tasks = state.tasks || [];
+  const closed = closedTaskStatuses();
+  const today = homeToday();
+  const open = tasks.filter(t => !closed.includes(t.status));
+  const overdue = today ? open.filter(t => t.due_date && t.due_date < today).length : 0;
+  const projects = state.projects || [];
+  const figures = homeStudioMetrics(true,
+    {visual: homeSegs(Object.entries(projects.reduce((m, p) => (m[p.stage] = (m[p.stage] || 0) + 1, m), {})).map(([, n], i) => [n, i % 2 ? 'hm-soon' : 'hm-ok']), 'Projects by stage')},
+    {tone: overdue ? 'warn' : '', detail: overdue ? `${overdue} overdue` : ''});
+  const portfolio = hasFinance() && state.budgets?.length
+    ? homeHealthPanel({rows: state.budgets.slice(0, 5).map(b => ({project_id: b.id, title: b.name, label: b.name, status: '', tone: ''})), more: 0})
+    : `<section class="panel hub-list"><div class="panel-head"><h2 class="panel-title">Project portfolio</h2>${homeOpen('View projects', 'data-view="projects"')}</div>
+        <div class="panel-body"><ul>${projects.slice(0, 5).map(p => `<li class="hm-row hm-rail-none"><div class="hm-grow">${homeOpen(p.name, `data-home-project="${Number(p.id)}"`)}</div><div class="hm-stage-cell">${homeStage(p.stage)}</div></li>`).join('') || '<li><p class="hub-empty">No projects to show.</p></li>'}</ul></div></section>`;
+  const recent = navCanOpen('activity') ? `<section class="panel hub-list"><div class="panel-head"><h2 class="panel-title">Recent activity</h2>${homeOpen('View all activity', 'data-view="activity"')}</div>
+    <div class="panel-body">${homeFeed(6)}</div></section>` : '';
+  return safetyBanner() + `<div class="studio-home">${homeHeading('Overview', '', actions)}
+    <section class="hub-home-snapshot" aria-labelledby="overview-totals"><h2 id="overview-totals" class="hm-small-title">Studio totals</h2>
+      ${figures.length ? `<div class="hub-metrics kpi-n${Math.min(figures.length, 9)}">${figures.map(f => f.html).join('')}</div>` : '<p class="hub-empty">Studio totals are currently unavailable.</p>'}</section>
+    ${homeWeekRuler(week)}
+    <div class="studio-pair">${portfolio}${homeStageBars()}</div>
+    ${recent}</div>`;
+}
+
 const _homeRender = render;
 render = function () {
+  if (HOME_SECTION_VIEWS.includes(state.view)) {   // the other Home tabs share Home's colours and spacing
+    _homeRender();
+    const main = $('mainContent');
+    if (main && !main.querySelector(':scope > .studio-home')) {
+      const wrap = document.createElement('div');
+      wrap.className = 'studio-home';
+      while (main.firstChild) wrap.appendChild(main.firstChild);
+      main.appendChild(wrap);
+    }
+    return;
+  }
   if (state.view !== 'home') { _homeRender(); return; }
   document.body.classList.remove('chat-mode');
   updateIdentity();

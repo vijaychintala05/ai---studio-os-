@@ -59,11 +59,13 @@ function nwTodayView() {
     const title = i.task_id ? homeOpen(i.title, `data-action="open-task-detail" data-id="${Number(i.task_id)}"`) : esc(i.title);
     const due = [i.project, i.due ? dayText(i.due) : ''].filter(Boolean).join(' · ');
     const waiting = i.blocked_by.length ? nwTaskNames(i.blocked_by) : '';
-    return `<li><div>${title}${due ? `<p class="hub-empty">${esc(due)}</p>` : ''}
+    const rail = tone === 'critical' ? 'critical' : tone === 'warn' ? 'warn' : tone === 'good' ? 'good' : 'none';
+    return `<li class="hm-row hm-rail-${rail}"><span class="hm-ico hm-ico-${rail}">${icon(HOME_REASON_ICONS[i.reason] || 'task', 16)}</span><div class="hm-grow">${title}${due ? `<p class="hub-empty">${esc(due)}</p>` : ''}
       ${waiting ? `<p class="hub-empty">Waiting on ${esc(waiting)}</p>` : ''}</div>${pill(label, tone)}</li>`;
   }).join('');
   return homeHeading('Today', t.items.length ? `${t.items.length} ${t.items.length === 1 ? 'item' : 'items'} on your agenda` : '', actions, t.date) +
     `<div class="hub-panels"><section class="panel hub-list"><div class="panel-head"><h2 class="panel-title hub-panel-heading">Your agenda</h2></div>
+      ${t.items.length ? `<div class="hm-severity">${homeSegs([[t.items.filter(i => i.reason === 'overdue').length, 'hm-late'], [t.items.filter(i => i.reason === 'due_today' || i.reason === 'snag').length, 'hm-risk'], [t.items.filter(i => i.reason === 'ready').length, 'hm-ok']], 'Agenda by urgency')}</div>` : ''}
       <div class="panel-body"><div class="hub-actions hub-agenda-filters" role="group" aria-label="Filter agenda">${filters.map(([key, label, count]) =>
         `<button type="button" class="btn btn-secondary" data-today-filter="${key}" aria-pressed="${key === active}">${esc(label)} <span>${count}</span></button>`).join('')}</div>
       ${rows ? `<ul aria-label="Agenda items">${rows}</ul>` : `<p class="hub-empty hub-notice">${active === 'all' ? 'You’re caught up for today.' : 'No items in this group.'}</p>`}
