@@ -173,3 +173,22 @@ def test_work_detail_does_not_take_over_after_dismissal_or_another_selection(com
     else:
         assert not result["open"]
     assert result["notices"] == []
+
+
+def test_a_row_is_one_line_with_a_status_picture_and_priority_bars():
+    html = run_node(f'return mwRow({json.dumps({**TASK, "status": "in_progress", "priority": "high"})});')
+    assert 'class="mw-st mw-st-prog"' in html and 'aria-label="In progress"' in html
+    assert 'mw-prio' in html and 'High priority' in html
+    assert 'Next:' not in html                          # the next step is in the details panel, not on every row
+
+
+def test_all_open_work_is_one_grouped_list_by_default():
+    plan = [{'key': 'do_first', 'title': 'Do first', 'subtitle': 'Overdue or due today.', 'items': [TASK]},
+            {'key': 'later', 'title': 'Later', 'subtitle': 'Ready when you are.', 'items': []}]
+    html = run_node(f"""
+        state.mywork.data = {{date: '2026-12-07', items: [], plan: {json.dumps(plan)}, counts: {{}}, needs_attention: [], next_item: null, timer: null}};
+        return [state.mywork.view, myworkView()];
+    """)
+    assert html[0] == 'plan'
+    assert 'mw-group-head' in html[1] and 'Do first' in html[1] and html[1].count('mw-group-head') == 1   # the empty group is not drawn
+    assert 'data-mw-view="plan"' in html[1] and 'Draw the stair detail' in html[1]
