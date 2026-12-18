@@ -2587,3 +2587,54 @@ def test_books_dashboard_widgets(admin, browser, width):
         expect(page.locator('[data-sales-filter="unpaid"]')).to_have_attribute("aria-pressed", "true")
         expect(page.locator("[data-sales-table]")).to_contain_text("INV-202")
         assert not screen.errors
+
+
+@pytest.mark.parametrize('width', [390, 1440])
+def test_books_register_shortcuts_and_pdf_download(admin, browser, width):
+    post_example_invoice(admin)
+    with browser.new_context(viewport={'width': width, 'height': 844}, service_workers='block') as ctx:
+        sc = Screen(ctx, admin)
+        p = sc.page
+        sc.open_view('books')
+        menu = p.locator('#sectionTabs')
+        if width == 390:
+            menu.locator('[data-directory=money]').click()
+            menu = p.locator('dialog.workspace-directory')
+        menu.locator('summary').filter(has_text='Sales').click()
+        menu.get_by_role('button', name='Invoices', exact=True).click()
+        expect(p.locator('[data-sales-action=invoices]')).to_have_attribute('aria-selected', 'true')
+        p.locator('[data-dp-kind=invoice]').first.click()
+        pdf = p.get_by_role('link', name='Download PDF', exact=True)
+        expect(pdf).to_be_visible()
+        p.locator('[data-dp-toggle]').click()
+        expect(pdf).to_have_attribute('href', re.compile('payments=true'))
+        with p.expect_download() as result:
+            pdf.click()
+        assert result.value.path().read_bytes().startswith(b'%PDF')
+        assert p.locator('.dp-sheet').evaluate('el => el.scrollWidth <= el.clientWidth')
+        assert not sc.errors
+
+
+@pytest.mark.parametrize('width', [390, 1440])
+def test_preview_template_before_saving(admin, browser, width):
+    with browser.new_context(viewport={'width': width, 'height': 844}, service_workers='block') as ctx:
+        sc = Screen(ctx, admin)
+        p = sc.page
+        sc.open_view('pdflook')
+        p.locator('.pl-editor [name=display_name]').fill('Fictional Draft Studio')
+        p.get_by_role('button', name='Templates', exact=True).click()
+        expect(p.locator('#sectionTabs [data-pdf-section=templates]')).to_have_attribute('aria-current', 'page')
+        p.locator('[name=design_sales_invoice]').select_option('b')
+        p.locator('[name=style_sales_invoice]').select_option('compact')
+        p.locator('[data-pl-preview=sales_invoice]').click()
+        with p.expect_download() as result:
+            p.get_by_role('link', name='Download sample').click()
+        assert result.value.path().read_bytes().startswith(b'%PDF')
+        assert admin.get('/api/settings/pdf-branding').json()['display_name'] != 'Fictional Draft Studio'
+        p.get_by_role('button', name='Save look').click()
+        expect(p.locator('[name=design_sales_invoice]')).to_have_value('b')
+        assert p.evaluate('document.documentElement.scrollWidth') <= width
+        saved = admin.get('/api/settings/pdf-branding').json()
+        assert saved['display_name'] == 'Fictional Draft Studio'
+        assert saved['styles']['sales_invoice'] == 'compact'
+        assert not sc.errors

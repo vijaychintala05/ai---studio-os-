@@ -486,3 +486,5 @@ body.chat-mode .section-tabs,body.chat-mode .section-subtabs{display:none}
   .bk-ring {width:165px}
   .bk-bars button {font-size:10px}
 }
+
+.workspace-directory button[aria-current="page"] {background:var(--desk-tint);color:var(--desk-blue);font-weight:600}

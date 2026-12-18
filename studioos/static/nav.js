@@ -263,10 +263,11 @@ const directoryIcons = {Books:'books', People:'gang', AI:'capture', Documents:'s
 
 function sidebarGroups(groups, strip, tabButton) {
   const previous = new Map([...strip.querySelectorAll('details[data-group]')].map(el => [el.dataset.group, el.open]));
-  const samePage = strip.dataset.lastView === state.view;
-  strip.dataset.lastView = state.view;
+  const key = state.view === 'allsettings' ? state.view + ':' + state.gk.ui.asGroup : state.view;
+  const samePage = strip.dataset.lastView === key;
+  strip.dataset.lastView = key;
   return groups.map(group => {
-    const active = group.tabs.some(tab => tab.view === state.view);
+    const active = group.tabs.some(destinationCurrent);
     const open = samePage ? previous.get(group.name) ?? active : active;
     return `<details class="section-group" data-group="${esc(group.name)}"${open ? ' open' : ''}>
       <summary>${icon(directoryIcons[group.name],18)}${esc(group.name)}</summary>
@@ -274,20 +275,36 @@ function sidebarGroups(groups, strip, tabButton) {
   }).join('');
 }
 
-function openDirectory(id) {
-  const section = NAV_SECTIONS.find(s => s.id === id);
-  const groups = directoryGroups(section, navRole(), navMenu());
-  if (!groups.length) return;
+function workspaceGroups(id, section, role, menu) {
+  const groups = directoryGroups(section, role, menu);
+  if (id === 'money') {
+    const sales = groups.find(g => g.name === 'Sales');
+    if (sales?.tabs.some(t => t.view === 'sales')) {
+      sales.tabs = sales.tabs.flatMap(t => t.view !== 'sales' ? [t] : [
+        {...t, label:'Quotes', register:'quotes', words:'estimates proposals'},
+        {register:'invoices', label:'Invoices', words:'tax invoices overdue unpaid'},
+        {register:'credits', label:'Credit notes', words:'client credit'}
+      ]);
+    }
+  }
   if (id === 'money' && navCanOpen('books')) {
-    groups.find(g => g.name === 'Overview').tabs.push(
-      {action:'contacts', label:'Contacts', words:'suppliers clients'},
-      {action:'expenses', label:'Expenses', words:'project costs'}
+    groups.find(g => g.name === 'Overview')?.tabs.push(
+      {action:'contacts', label:'Contacts', words:'suppliers clients'}
     );
     groups.find(g => g.name === 'Purchases')?.tabs.unshift(
+      {action:'expenses', label:'Expenses', words:'project costs'},
       {action:'bills', label:'All bills', words:'supplier invoice'},
       {action:'due', label:'Bills due & Pay', words:'outstanding payments credits'},
       {action:'paid', label:'Payments made', words:'supplier'}
     );
+  }
+  if (id === 'settings') {
+    const docs = groups.find(g => g.name === 'Documents');
+    if (docs) docs.tabs = docs.tabs.flatMap(t => t.view !== 'pdflook' ? [t] : [
+      {...t, pdfSection:'brand', words:'logo brand colour letterhead'},
+      {view:t.view, pdfSection:'templates', label:'PDF templates', words:'document look layouts designs invoice bill'},
+      {view:t.view, pdfSection:'payment', label:'PDF payment details', words:'bank history receipts'}
+    ]);
   }
   if (id === 'settings' && navCanOpen('allsettings')) {
     groups.splice(1, 0, {name:'Books', tabs:[
@@ -297,6 +314,31 @@ function openDirectory(id) {
         ['chart','taxrules','periodclose'].includes(t.view) && navAllowsFor(navRole(), t, navMenu()))
     ]});
   }
+  return groups;
+}
+
+function destinationAttrs(t) {
+  if (t.pdfSection) return `data-view="pdflook" data-pdf-section="${esc(t.pdfSection)}"`;
+  if (t.shortcut) return `data-shortcut="${esc(t.shortcut)}"`;
+  if (t.action) return `data-sense-new="${esc(t.action)}"`;
+  if (t.register && !t.view) return `data-register="${esc(t.register)}"`;
+  return `data-view="${esc(t.view)}"${t.register ? ' data-register="quotes"' : ''}${t.tab ? ` data-tab="${esc(t.tab)}"` : ''}`;
+}
+
+function destinationCurrent(t) {
+  if (t.pdfSection) return state.view === t.view && (state.gk.ui.plSection || 'brand') === t.pdfSection;
+  if (t.register) return state.view === 'sales' && (state.sales?.tab || 'quotes') === t.register;
+  if (t.view === 'allsettings' && state.view === t.view) {
+    const group = state.gk.ui.asQuery ? '' : state.gk.ui.asGroup;
+    return t.shortcut ? t.shortcut === group : !['money','history'].includes(group);
+  }
+  return t.view === state.view;
+}
+
+function openDirectory(id) {
+  const section = NAV_SECTIONS.find(s => s.id === id);
+  const groups = workspaceGroups(id, section, navRole(), navMenu());
+  if (!groups.length) return;
   const dialog = document.createElement('dialog');
   dialog.className = 'workspace-directory';
   dialog.dataset.owner = String(state.session);
@@ -304,8 +346,8 @@ function openDirectory(id) {
   dialog.innerHTML = `<header><h2 id="directoryTitle">${id === 'settings' ? 'Settings' : 'Books menu'}</h2>
     <button type="button" aria-label="Close menu">${icon('close',20)}</button></header>
     <label>${icon('search',19)}<input type="search" autofocus aria-label="Search destinations" placeholder="Search ${id === 'settings' ? 'settings' : 'Books'}"></label>
-    <div class="directory-grid">${groups.map(g => `<details${window.matchMedia('(min-width: 1024px)').matches || g.tabs.some(t => !t.shortcut && t.view === state.view) ? ' open' : ''}><summary>${icon(directoryIcons[g.name],20)}${esc(g.name)}</summary>
-      ${g.tabs.map(t => `<button type="button" ${t.action ? `data-sense-new="${t.action}"` : `data-view="${esc(t.view)}"`} data-shortcut="${esc(t.shortcut || '')}"${t.tab ? ` data-tab="${esc(t.tab)}"` : ''} data-keywords="${esc([g.name,t.label,t.words].join(' ').toLowerCase())}">${esc(t.label)}${icon('arrowRight',16)}</button>`).join('')}</details>`).join('')}</div>
+    <div class="directory-grid">${groups.map(g => `<details${window.matchMedia('(min-width: 1024px)').matches || g.tabs.some(destinationCurrent) ? ' open' : ''}><summary>${icon(directoryIcons[g.name],20)}${esc(g.name)}</summary>
+      ${g.tabs.map(t => `<button type="button" ${destinationAttrs(t)}${destinationCurrent(t) ? ' aria-current="page"' : ''} data-keywords="${esc([g.name,t.label,t.words].join(' ').toLowerCase())}">${esc(t.label)}${icon('arrowRight',16)}</button>`).join('')}</details>`).join('')}</div>
     <p hidden role="status">No matching screens. Try another word.</p>`;
   const input = dialog.querySelector('input');
   input.oninput = () => {
@@ -328,11 +370,6 @@ function openDirectory(id) {
     const button = event.target.closest('button');
     if (!button) return;
     dialog.close();
-    // Let the standard delegated data-view handlers run, including per-screen loaders.
-    if (button.dataset.shortcut && button.dataset.view === 'allsettings') {
-      state.gk.ui.asQuery = '';
-      state.gk.ui.asGroup = button.dataset.shortcut;
-    }
   };
   dialog.onclose = () => dialog.remove();
   document.body.appendChild(dialog);
@@ -340,6 +377,26 @@ function openDirectory(id) {
 }
 
 document.addEventListener('click', event => {
+  const target = event.target.closest('#sectionTabs button, .workspace-directory button');
+  if (target?.dataset.pdfSection) state.gk.ui.plSection = target.dataset.pdfSection;
+  if (target?.dataset.register) {
+    const book = salesBook();
+    Object.assign(book, {tab:target.dataset.register, statusFilter:'all', q:'', form:null, fromBooks:target.dataset.register !== 'quotes'});
+    if (!target.dataset.view) {
+      target.closest('dialog')?.close();
+      switchView('sales');
+      return;
+    }
+  }
+  if (target?.dataset.shortcut || target?.dataset.view === 'allsettings') {
+    state.gk.ui.asQuery = '';
+    state.gk.ui.asGroup = target.dataset.shortcut || '';
+    if (target.dataset.shortcut) {
+      target.closest('dialog')?.close();
+      switchView('allsettings');
+      return;
+    }
+  }
   const trigger = event.target.closest('[data-directory],#mainNav [data-section="settings"]');
   if (!trigger || !state.user) return;
   event.stopImmediatePropagation();
@@ -450,11 +507,14 @@ function navRefresh() {
   strip.setAttribute('aria-label', sec.label + ' screens');
   const focusedView = sec.id === 'home' && strip.contains(document.activeElement) ? document.activeElement.dataset.view : '';
   const tabButton = t => {
-    const current = indexed ? t.view === state.view : navTabIsCurrent(t, state.view, state.ntTab, sec);
-    return `<button type="button" class="section-tab" data-view="${esc(t.view)}"${t.tab ? ` data-tab="${esc(t.tab)}"` : ''}${current ? ' aria-current="page"' : ''}>${esc(t.label)}${tabCount(t)}</button>`;
+    const current = indexed ? destinationCurrent(t) : navTabIsCurrent(t, state.view, state.ntTab, sec);
+    return `<button type="button" class="section-tab" ${destinationAttrs(t)}${current ? ' aria-current="page"' : ''}>${esc(t.label)}${tabCount(t)}</button>`;
   };
   if (indexed) {
-    const groups = directoryGroups(sec, role, menu);
+    const groups = workspaceGroups(sec.id, sec, role, menu);
+    const currentTab = groups.flatMap(group => group.tabs).find(destinationCurrent);
+    if (leaf && currentTab?.register) leaf.textContent = 'Sales › ' + currentTab.label;
+    if (leaf && currentTab?.pdfSection) leaf.textContent = currentTab.label;
     const collapsed = strip.parentElement.classList.contains('index-closed');
     const title = sec.id === 'money' ? 'Books menu' : 'Settings';
     strip.innerHTML = `<button type="button" class="directory-trigger" data-directory="${sec.id}" aria-label="${title}">${icon('menu',18)}<span>${title}</span></button>` +
