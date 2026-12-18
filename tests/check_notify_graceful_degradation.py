@@ -85,6 +85,42 @@ MOCK_NOTICE_LOAD_FAILURE = r"""
 """
 
 
+MOCK_STALE_NOTICE_BADGE = r"""
+(() => {
+  const originalFetch = window.fetch.bind(window);
+  const state = {read: false, holdNextMine: false, held: [], calls: []};
+  window.__notifyBadgeRace = state;
+  window.__releaseStaleNoticeCounts = () => { for (const release of state.held.splice(0)) release(); };
+  const response = body => Promise.resolve(new Response(JSON.stringify(body), {
+    status: 200, headers: {'Content-Type': 'application/json'},
+  }));
+  window.fetch = (input, init = {}) => {
+    const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+    const method = init.method || 'GET';
+    if (url.pathname.startsWith('/api/notifications/')) state.calls.push([url.pathname, method]);
+    if (url.pathname === '/api/notifications/mine') {
+      const body = state.read
+        ? {unread: 0, items: [{id: 'fictional-urgent', title: 'Urgent access review', urgency: 'urgent', read: true}]}
+        : {unread: 1, items: [{id: 'fictional-urgent', title: 'Urgent access review', urgency: 'urgent', read: false}]};
+      if (state.holdNextMine) {
+        state.holdNextMine = false;
+        return new Promise(resolve => state.held.push(() => resolve(response(body))));
+      }
+      return response(body);
+    }
+    if (url.pathname === '/api/notifications/fictional-urgent/read' && method === 'POST') {
+      state.read = true; return response({});
+    }
+    if (url.pathname === '/api/notifications/push/status') return response({configured: false, subscribed: false});
+    if (url.pathname === '/api/notifications/email') return response({configured: false});
+    if (url.pathname === '/api/notifications/calendar') return response({on: false});
+    if (url.pathname === '/api/notifications/quiet-hours') return response({quiet_start: 22, quiet_end: 7});
+    return originalFetch(input, init);
+  };
+})();
+"""
+
+
 @pytest.mark.parametrize('width', [360, 390])
 def test_notice_rows_and_read_actions_do_not_wait_for_optional_settings(admin, browser, width):
     with browser.new_context(
@@ -163,4 +199,37 @@ def test_failed_notice_fetch_is_distinct_from_empty_and_recovers(admin, browser,
         expect(page.locator('.notify-item.is-unread.is-urgent')).to_contain_text('Urgent access review')
         expect(page.locator('.notify-badge')).to_have_text('1')
         assert all(method == 'GET' for _, method in page.evaluate('window.__noticeLoadState.calls'))
+        assert not screen.errors, sorted(screen.errors)
+
+
+@pytest.mark.parametrize('width', [360, 390])
+def test_stale_background_notice_count_cannot_restore_read_badge(admin, browser, width):
+    with browser.new_context(
+        viewport={'width': width, 'height': 844}, is_mobile=True, has_touch=True, service_workers='block',
+    ) as context:
+        context.add_init_script(MOCK_STALE_NOTICE_BADGE)
+        screen = Screen(context, admin)
+        page = screen.page
+        bell = page.locator('.notify-btn')
+        bell.click()
+        row = page.locator('.notify-item')
+        expect(row).to_have_count(1)
+        expect(page.locator('.notify-badge')).to_have_text('1')
+
+        # Hold a background refresh with the unread snapshot, then read the only row.
+        page.evaluate("""() => {
+          window.__notifyBadgeRace.holdNextMine = true;
+          navigator.serviceWorker.dispatchEvent(new Event('message'));
+        }""")
+        page.wait_for_function('window.__notifyBadgeRace.held.length === 1')
+        row.click()
+        expect(page.locator('.notify-item.is-unread')).to_have_count(0)
+        expect(page.locator('.notify-badge')).to_be_hidden()
+
+        page.evaluate('window.__releaseStaleNoticeCounts()')
+        expect(page.locator('.notify-badge')).to_be_hidden()
+        expect(page.locator('.notify-item.is-unread')).to_have_count(0)
+        assert page.evaluate('window.__notifyBadgeRace.read')
+        calls = page.evaluate('window.__notifyBadgeRace.calls')
+        assert [call for call in calls if call[1] != 'GET'] == [['/api/notifications/fictional-urgent/read', 'POST']]
         assert not screen.errors, sorted(screen.errors)

@@ -173,8 +173,14 @@
 
   function setBadge(n) { badge.textContent = n > 99 ? '99+' : String(n); badge.hidden = !n; btn.setAttribute('aria-label', n ? `Notices, ${n} unread` : 'Notices'); }
 
+  let countRefreshVersion = 0;
   async function refreshCount() {
-    try { const data = await api('/api/notifications/mine'); setBadge(data.unread || 0); return data; } catch (e) { return null; }
+    const version = ++countRefreshVersion;
+    try {
+      const data = await api('/api/notifications/mine');
+      if (version === countRefreshVersion) setBadge(data.unread || 0);
+      return data;
+    } catch (e) { return null; }
   }
 
   let renderVersion = 0;
