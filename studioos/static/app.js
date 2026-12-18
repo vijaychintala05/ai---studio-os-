@@ -158,7 +158,7 @@ function activityList(limit=7,everyday=false) {
   }).join('');
 }
 function safetyBanner(){const s=state.safety;if(!isAdmin()||!s||s.overall!=='fail')return '';const bad=s.checks.filter(c=>c.level==='fail').map(c=>esc(c.title)).join(' · ');return `<div class="notice fail"><span><strong>Data safety needs attention:</strong> ${bad}</span><button class="btn btn-secondary btn-sm" data-view="safety">Open Data safety</button></div>`;}
-function overview() { return homeOverview(); }
+function overview() { return homeView(); }   // Overview now lives on Home
 function roleDisplayLabel(role){const map={admin:'Owner',manager:'Manager',architect:'Architect',accounts:'Accounts',site_engineer:'Site engineer',viewer:'Viewer'};return map[role]||(role?String(role).replaceAll('_',' '):'Team member');}
 function draftSentMessage(approverHint){return `Sent for approval${approverHint?' to '+approverHint:''}. It is not saved yet. Find it in Inbox → Waiting.`;}
 function plainStructuredValue(val){if(val===null||val===undefined||val==='')return '—';if(typeof val==='boolean')return val?'Yes':'No';if(Array.isArray(val))return val.length?val.map(plainStructuredValue).join('; '):'None';if(typeof val==='object'){const parts=Object.entries(val).filter(([,v])=>v!==null&&v!==undefined&&v!=='').map(([k,v])=>`${changeFieldLabel(k)}: ${plainStructuredValue(v)}`);return parts.length?parts.join(' · '):'—';}return String(val);}

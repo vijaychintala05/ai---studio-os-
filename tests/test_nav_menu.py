@@ -19,7 +19,8 @@ OVERLAYS = (STATIC / 'overlays.js').read_text(encoding='utf-8')
 
 ROLES = ['admin', 'manager', 'architect', 'site_engineer', 'accounts', 'viewer']
 # every screen the old side menu offered (33 entries; "newtypes" had two tabs), so none may be lost
-OLD_SCREENS = ['home', 'assistant', 'overview', 'projects', 'inbox', 'insights', 'work', 'today', 'mytime', 'planbudget', 'recycle', 'savedviews',
+# 'overview' is no longer a screen of its own: it was folded into Home (see test_overview_is_part_of_home)
+OLD_SCREENS = ['home', 'assistant', 'projects', 'inbox', 'insights', 'work', 'today', 'mytime', 'planbudget', 'recycle', 'savedviews',
                'tickets', 'newtypes', 'universal', 'chart', 'ledger', 'books', 'tasks', 'budget', 'site', 'documents', 'approvals', 'activity',
                'agents', 'team', 'settings', 'aireader', 'restructure', 'selfcheck', 'safety', 'account']
 
@@ -71,6 +72,13 @@ def test_every_old_screen_is_still_reachable_by_the_owner():
     assert set(OLD_SCREENS) <= got, set(OLD_SCREENS) - got
     tabs = run_node("navEntriesFor('admin', undefined).filter(e => e.view === 'newtypes').map(e => e.tab)")
     assert sorted(tabs) == ['types', 'waiting']                      # both of the old "newtypes" entries
+
+
+def test_overview_is_part_of_home():
+    assert "view: 'overview'" not in NAV                      # no tab of its own
+    home = (STATIC / 'home.js').read_text(encoding='utf-8')
+    assert "state.view === 'overview') state.view = 'home'" in home   # old links and saved places land on Home
+    assert 'Projects by stage' in home
 
 
 @needs_node

@@ -105,8 +105,9 @@ def test_home_hub_opens_project_and_covers_home_tabs(admin, browser, width):
         page.get_by_role('tablist', name='Related screens').get_by_role('tab', name='My claims', exact=True).click()
         expect(page.get_by_role('heading', name='My claims', exact=True)).to_be_visible()
 
-        tabs.get_by_role('button', name='Overview', exact=True).click()
-        expect(page.get_by_role('heading', name='Studio totals')).to_be_visible()
+        expect(tabs.get_by_role('button', name='Overview', exact=True)).to_have_count(0)   # Overview was folded into Home
+        tabs.get_by_role('button', name='Home', exact=True).click()
+        expect(page.get_by_role('region', name='Studio snapshot')).to_be_visible()
         tabs.get_by_role('button', name='Dashboards', exact=True).click()
         expect(page.get_by_role('heading', name='Ask about your records')).to_be_visible()
         with page.expect_response(lambda response: urlsplit(response.url).path == '/api/views/ask') as response:
