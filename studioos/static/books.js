@@ -100,11 +100,11 @@ function bkHomeView() {
     const closedPills = c.closed_months.length
       ? `<span class="money-pill-list">${c.closed_months.map(m => pill(m, 'good')).join('')}</span>`
       : '<span class="muted">none yet</span>';
-    return `<section class="panel section-gap bk-company"><div class="panel-head"><div><div class="panel-title">${esc(c.name)}</div><div class="panel-sub">${Number(c.open_bills)} unpaid bill${c.open_bills === 1 ? '' : 's'} · ${esc(bkRs(c.payable_paise, {fixed:true}))} in open supplier bills</div></div></div><div class="panel-body">` +
+    return `<section class="panel section-gap bk-company"><div class="panel-head"><div><div class="panel-title">${esc(c.name)}</div><div class="panel-sub">${Number(c.open_bills)} unpaid bill${c.open_bills === 1 ? '' : 's'} · ${esc(bkRs(c.payable_paise))} in open supplier bills</div></div></div><div class="panel-body">` +
       `<div class="sense-kpi-grid">` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Bank &amp; cash</div><div class="sense-kpi-val">${esc(bkRs(totalBankPaise, {fixed:true}))}</div><div class="sense-kpi-sub">${accountCount} account${accountCount === 1 ? '' : 's'}</div></div>` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Clients owe you</div><div class="sense-kpi-val">${esc(bkRs(c.receivable_paise, {fixed:true}))}</div><div class="sense-kpi-sub">${Number(c.open_invoices || 0)} unpaid invoice${c.open_invoices === 1 ? '' : 's'}</div></div>` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Open supplier bills</div><div class="sense-kpi-val">${esc(bkRs(c.payable_paise, {fixed:true}))}</div><div class="sense-kpi-sub">${bkCreditBalanceHtml(c.payable_paise, c.available_supplier_credit_paise)}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Bank &amp; cash</div><div class="sense-kpi-val">${esc(bkRs(totalBankPaise))}</div><div class="sense-kpi-sub">${accountCount} account${accountCount === 1 ? '' : 's'}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Clients owe you</div><div class="sense-kpi-val">${esc(bkRs(c.receivable_paise))}</div><div class="sense-kpi-sub">${Number(c.open_invoices || 0)} unpaid invoice${c.open_invoices === 1 ? '' : 's'}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Open supplier bills</div><div class="sense-kpi-val">${esc(bkRs(c.payable_paise))}</div><div class="sense-kpi-sub">${bkCreditBalanceHtml(c.payable_paise, c.available_supplier_credit_paise)}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Net posted expense costs</div><div class="sense-kpi-val">${esc(bkRs(c.posted_expense_paise))}</div><div class="sense-kpi-sub">Includes supplier bill costs. GST in tax accounts is separate.</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Unmatched payments</div><div class="sense-kpi-val">${esc(bkRs(unmatchedPaise))}</div><div class="sense-kpi-sub">${unmatchedCount} payment${unmatchedCount === 1 ? '' : 's'} to match</div></div>` +
       `</div>` +

@@ -2462,13 +2462,21 @@ def test_books_directory_and_settings_search(admin, browser, width):
         screen = Screen(ctx, admin)
         page = screen.page
         screen.open_view('books')
+        expect(page.locator('#sectionTabs [data-directory="settings"]')).to_have_count(0)
         page.locator('#sectionTabs [data-directory="money"]').click()
         dialog = page.get_by_role('dialog', name='Books menu')
         dialog.get_by_role('searchbox').fill('reconcile')
         dialog.get_by_role('button', name='Banking and controls').click()
         expect(page.locator('#mainContent h1').first).to_be_visible()
         assert page.evaluate('state.view') == 'bankfeed'
-        page.locator('#sectionTabs [data-directory="settings"]').click()
+        def open_settings():
+            if width == 390:
+                screen.open_view('me')
+                page.locator('#mainContent [data-directory="settings"]').click()
+            else:
+                page.locator('#mainNav [data-section="settings"]').click()
+
+        open_settings()
         dialog = page.get_by_role('dialog', name='Settings')
         dialog.get_by_role('searchbox').fill('numbering')
         dialog.get_by_role('button', name='All settings').click()
@@ -2480,18 +2488,25 @@ def test_books_directory_and_settings_search(admin, browser, width):
         expect(search).to_have_value('')
         assert page.evaluate('document.documentElement.scrollWidth') <= width
         assert not screen.errors
-        page.locator('#sectionTabs [data-directory="settings"]').click()
+        open_settings()
+        if width == 390:
+            dialog.locator('summary').filter(has_text='Books').click()
         dialog.get_by_role('button', name='Books preferences').click()
         prefix = page.get_by_role('textbox', name='Invoice number prefix', exact=True)
         prefix.fill('TEST')
         page.get_by_role('button', name='Save Invoice number prefix', exact=True).click()
         expect(page.locator('.as-row').filter(has=prefix).locator('.as-value')).to_have_text('TEST')
-        page.reload()
+        page.reload(wait_until="networkidle")
         screen.open_view('books')
-        page.locator('#sectionTabs [data-directory="settings"]').click()
+        expect(page.locator('#sectionTabs [data-directory="settings"]')).to_have_count(0)
+        open_settings()
+        if width == 390:
+            dialog.locator('summary').filter(has_text='Books').click()
         dialog.get_by_role('button', name='Books preferences').click()
         expect(prefix).to_have_value('TEST')
-        page.locator('#sectionTabs [data-directory="settings"]').click()
+        open_settings()
+        if width == 390:
+            dialog.locator('summary').filter(has_text='AI').click()
         dialog.get_by_role('button', name='AI reader', exact=True).click()
         expect(page.locator('#mainContent .loading')).to_have_count(0)
         assert page.evaluate('state.view') == 'aireader'
@@ -2518,4 +2533,31 @@ def test_phone_books_more_and_invoice_search(admin, browser):
         expect(page.locator('#rpFrom')).to_have_count(0)
         expect(page.locator('#rpTo')).to_be_visible()
         expect(page.get_by_role('link', name='Export CSV')).to_have_attribute('href', re.compile('balance-sheet'))
+        assert not screen.errors
+
+
+def test_workspace_sidebar_dropdowns(admin, browser):
+    finance_setup(admin)
+    with browser.new_context(viewport={'width': 1440, 'height': 900}, service_workers='block') as ctx:
+        screen = Screen(ctx, admin)
+        page = screen.page
+        screen.open_view('books')
+        sidebar = page.locator('#sectionTabs')
+        sales = sidebar.locator('[data-view=sales]')
+        expect(sidebar.locator('[data-view=books]')).to_be_visible()
+        expect(sales).to_be_hidden(timeout=1000)
+        sidebar.locator('summary').filter(has_text='Sales').click()
+        expect(sales).to_be_visible()
+        sales.click()
+        expect(sales).to_have_attribute('aria-current', 'page')
+        sidebar.locator('summary').filter(has_text='Sales').press('Enter')
+        expect(sales).to_be_hidden()
+        page.evaluate('navRefresh()')
+        expect(sales).to_be_hidden()
+        sidebar.get_by_role('button', name='Collapse sidebar').click()
+        expect(sidebar.locator('summary').first).to_be_hidden()
+        sidebar.get_by_role('button', name='Expand sidebar').click()
+        screen.open_view('allsettings')
+        expect(sidebar.locator('[data-view=allsettings]')).to_be_visible()
+        expect(sidebar.locator('[data-view=team]')).to_be_hidden()
         assert not screen.errors

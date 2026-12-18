@@ -258,6 +258,22 @@ function directoryGroups(section, role, menu) {
   return order.filter(name => groups.has(name)).map(name => ({name, tabs:groups.get(name)}));
 }
 
+const directoryIcons = {Books:'books', People:'gang', AI:'capture', Documents:'sheet', Records:'boq', System:'settings',
+    Overview:'books', Sales:'payment', Purchases:'bill', Banking:'reconcile', Accountant:'periodlock', 'Reports & tax':'report'};
+
+function sidebarGroups(groups, strip, tabButton) {
+  const previous = new Map([...strip.querySelectorAll('details[data-group]')].map(el => [el.dataset.group, el.open]));
+  const samePage = strip.dataset.lastView === state.view;
+  strip.dataset.lastView = state.view;
+  return groups.map(group => {
+    const active = group.tabs.some(tab => tab.view === state.view);
+    const open = samePage ? previous.get(group.name) ?? active : active;
+    return `<details class="section-group" data-group="${esc(group.name)}"${open ? ' open' : ''}>
+      <summary>${icon(directoryIcons[group.name],18)}${esc(group.name)}</summary>
+      ${group.tabs.map(tabButton).join('')}</details>`;
+  }).join('');
+}
+
 function openDirectory(id) {
   const section = NAV_SECTIONS.find(s => s.id === id);
   const groups = directoryGroups(section, navRole(), navMenu());
@@ -281,8 +297,6 @@ function openDirectory(id) {
         ['chart','taxrules','periodclose'].includes(t.view) && navAllowsFor(navRole(), t, navMenu()))
     ]});
   }
-  const symbols = {Books:'books', People:'gang', AI:'capture', Documents:'sheet', Records:'boq', System:'settings',
-    Overview:'books', Sales:'payment', Purchases:'bill', Banking:'reconcile', Accountant:'periodlock', 'Reports & tax':'report'};
   const dialog = document.createElement('dialog');
   dialog.className = 'workspace-directory';
   dialog.dataset.owner = String(state.session);
@@ -290,16 +304,25 @@ function openDirectory(id) {
   dialog.innerHTML = `<header><h2 id="directoryTitle">${id === 'settings' ? 'Settings' : 'Books menu'}</h2>
     <button type="button" aria-label="Close menu">${icon('close',20)}</button></header>
     <label>${icon('search',19)}<input type="search" autofocus aria-label="Search destinations" placeholder="Search ${id === 'settings' ? 'settings' : 'Books'}"></label>
-    <div class="directory-grid">${groups.map(g => `<section><h3>${icon(symbols[g.name],20)}${esc(g.name)}</h3>
-      ${g.tabs.map(t => `<button type="button" ${t.action ? `data-sense-new="${t.action}"` : `data-view="${esc(t.view)}"`} data-shortcut="${esc(t.shortcut || '')}"${t.tab ? ` data-tab="${esc(t.tab)}"` : ''} data-keywords="${esc([g.name,t.label,t.words].join(' ').toLowerCase())}">${esc(t.label)}${icon('arrowRight',16)}</button>`).join('')}</section>`).join('')}</div>
+    <div class="directory-grid">${groups.map(g => `<details${window.matchMedia('(min-width: 1024px)').matches || g.tabs.some(t => !t.shortcut && t.view === state.view) ? ' open' : ''}><summary>${icon(directoryIcons[g.name],20)}${esc(g.name)}</summary>
+      ${g.tabs.map(t => `<button type="button" ${t.action ? `data-sense-new="${t.action}"` : `data-view="${esc(t.view)}"`} data-shortcut="${esc(t.shortcut || '')}"${t.tab ? ` data-tab="${esc(t.tab)}"` : ''} data-keywords="${esc([g.name,t.label,t.words].join(' ').toLowerCase())}">${esc(t.label)}${icon('arrowRight',16)}</button>`).join('')}</details>`).join('')}</div>
     <p hidden role="status">No matching screens. Try another word.</p>`;
   const input = dialog.querySelector('input');
   input.oninput = () => {
     const terms = input.value.toLowerCase().trim().split(/\s+/);
     for (const item of dialog.querySelectorAll('[data-keywords]'))
       item.hidden = !terms.every(term => item.dataset.keywords.includes(term));
-    for (const group of dialog.querySelectorAll('section')) group.hidden = !group.querySelector('button:not([hidden])');
-    dialog.querySelector('p').hidden = !!dialog.querySelector('section:not([hidden])');
+    for (const group of dialog.querySelectorAll('details')) {
+      group.hidden = !group.querySelector('button:not([hidden])');
+      if (input.value.trim()) {
+        group.dataset.wasOpen ??= String(group.open);
+        group.open = !group.hidden;
+      } else if (group.dataset.wasOpen !== undefined) {
+        group.open = group.dataset.wasOpen === 'true';
+        delete group.dataset.wasOpen;
+      }
+    }
+    dialog.querySelector('p').hidden = !!dialog.querySelector('details:not([hidden])');
   };
   dialog.onclick = event => {
     const button = event.target.closest('button');
@@ -432,10 +455,16 @@ function navRefresh() {
   };
   if (indexed) {
     const groups = directoryGroups(sec, role, menu);
+    const collapsed = strip.parentElement.classList.contains('index-closed');
     const title = sec.id === 'money' ? 'Books menu' : 'Settings';
-    strip.innerHTML = `<button type="button" class="directory-trigger" data-directory="${sec.id}">${icon('menu',18)}${title}</button>` +
-      (sec.id === 'money' && navCanOpen('allsettings') ? `<button type="button" class="directory-trigger" data-directory="settings">${icon('settings',18)}Settings</button>` : '') +
-      groups.map(g => `<div class="section-group" role="group" aria-label="${esc(g.name)}"><div class="section-group-name" aria-hidden="true">${esc(g.name)}</div>${g.tabs.map(t => tabButton(t)).join('')}</div>`).join('');
+    strip.innerHTML = `<button type="button" class="directory-trigger" data-directory="${sec.id}" aria-label="${title}">${icon('menu',18)}<span>${title}</span></button>` +
+      `<button type="button" class="index-toggle" aria-expanded="${!collapsed}" aria-label="${collapsed ? 'Expand' : 'Collapse'} sidebar">${icon('chevron',18)}<span>Collapse sidebar</span></button>` +
+      sidebarGroups(groups, strip, tabButton);
+    strip.querySelector('.index-toggle').addEventListener('click', event => {
+      const closed = strip.parentElement.classList.toggle('index-closed');
+      event.currentTarget.setAttribute('aria-expanded', String(!closed));
+      event.currentTarget.setAttribute('aria-label', closed ? 'Expand sidebar' : 'Collapse sidebar');
+    });
   } else strip.innerHTML = tabs.map(tabButton).join('');
   if (!indexed && tabs.length > 3 && sec.id !== 'home') {
     strip.insertAdjacentHTML('beforeend', `<select class="shell-more" aria-label="More ${esc(sec.label)} screens">
@@ -497,7 +526,7 @@ function navPaintPins() {
 function navMeView() {
   const u = state.user || {};
   const name = u.display_name || u.username || 'StudioOS', role = String(u.role || '').replace('_', ' ');
-  const sections = navMeSections(navRole(), navMenu()).map(sec => `<section class="panel me-panel"><div class="panel-head"><div class="panel-title">${esc(sec.label)}</div></div>` +
+  const sections = navMeSections(navRole(), navMenu()).map(sec => `<section class="panel me-panel"><div class="panel-head"><div class="panel-title">${esc(sec.label)}</div>${sec.id === 'settings' ? '<button class="btn btn-secondary" type="button" data-directory="settings">Settings</button>' : ''}</div>` +
     `<div class="panel-body me-list">${sec.items.map(i => `<button type="button" class="me-link" data-view="${esc(i.view)}"${i.tab ? ` data-tab="${esc(i.tab)}"` : ''}>${esc(i.label)}</button>`).join('')}</div></section>`).join('');
   return head('Me', 'Your account, the colour theme and every screen you can open.') +
     `<section class="panel me-panel"><div class="panel-body me-who"><span class="avatar" aria-hidden="true">${esc(name.slice(0, 1).toUpperCase())}</span>` +

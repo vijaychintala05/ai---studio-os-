@@ -282,20 +282,20 @@ body.chat-mode .section-tabs,body.chat-mode .section-subtabs{display:none}
 }
 .workspace-directory {width:min(980px,95vw);max-height:90dvh;background:var(--card);color:var(--ink);border:0;border-radius:16px;padding:26px;box-shadow:0 20px 90px var(--workspace-shadow)}
 .workspace-directory::backdrop {background:var(--workspace-scrim);backdrop-filter:blur(3px)}
-.workspace-directory header,.workspace-directory button,.workspace-directory h3,.workspace-directory label,.directory-trigger {
+.workspace-directory header,.workspace-directory button,.workspace-directory summary,.workspace-directory label,.directory-trigger {
   display:flex;align-items:center;gap:10px
 }
 .workspace-directory header,.workspace-directory button {justify-content:space-between}
 .workspace-directory h2 {font-size:24px;margin:0}
-.workspace-directory h3 {font-size:15px;margin:0 0 8px;padding:0 8px}
-.workspace-directory h3 svg {color:var(--desk-blue)}
+.workspace-directory summary {font-size:15px;margin:0 0 8px;padding:0 8px}
+.workspace-directory summary svg {color:var(--desk-blue)}
 .workspace-directory button,.directory-trigger {font:inherit;cursor:pointer;text-align:left;border:0;border-radius:7px;color:var(--ink);background:transparent;min-height:42px;padding:6px 9px}
 .workspace-directory button:hover,.directory-trigger:hover {background:var(--desk-tint);color:var(--desk-blue)}
 .workspace-directory label {margin:16px 0 24px;border:1px solid var(--edge);padding:0 14px;border-radius:8px}
 .workspace-directory input {background:transparent;color:inherit;width:100%;border:0;min-height:46px;font-size:16px;outline:none}
 .workspace-directory label:focus-within {border-color:var(--desk-blue);box-shadow:0 0 0 2px var(--desk-tint)}
 .directory-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px}
-.directory-grid section {border-top:1px solid var(--line);padding-top:18px}
+.directory-grid details {border-top:1px solid var(--line);padding-top:18px}
 .directory-grid button {width:100%;font-size:14px}
 .directory-grid button svg {color:var(--muted)}
 .workspace-directory [hidden] {display:none}
@@ -403,4 +403,37 @@ body.chat-mode .section-tabs,body.chat-mode .section-subtabs{display:none}
   .page.has-settings-index .report-picker + section .g-field:has(select) {grid-column:1/-1}
   .page.has-settings-index .report-picker + section .g-field {min-width:0}
   .page.has-settings-index .report-picker + section input {width:100%;min-width:0;padding:5px}
+}
+
+/* Collapsible Books and Settings navigation. */
+.index-toggle {display:none}
+.directory-grid summary, .page.has-settings-index #sectionTabs summary {
+  display:flex;align-items:center;gap:9px;min-height:42px;list-style:none;
+  font-weight:600;color:var(--ink);cursor:pointer;border-radius:7px;padding:6px 9px;
+}
+.directory-grid summary::-webkit-details-marker, #sectionTabs summary::-webkit-details-marker {display:none}
+.directory-grid summary::after, .page.has-settings-index #sectionTabs summary::after {
+  content:"";width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;
+  transform:rotate(-45deg);margin-left:auto;margin-right:4px;color:var(--muted)
+}
+.directory-grid details[open] summary::after,.page.has-settings-index #sectionTabs details[open] summary::after {transform:rotate(45deg)}
+.directory-grid summary:hover,.page.has-settings-index #sectionTabs summary:hover {background:var(--desk-tint)}
+@media(min-width:1024px) {
+  .page.has-settings-index #sectionTabs details.section-group {display:block}
+  .page.has-settings-index #sectionTabs details .section-tab {width:100%;padding-left:36px}
+  .page.has-settings-index #sectionTabs details:has([aria-current]) summary {color:var(--desk-blue)}
+  .page.has-settings-index #sectionTabs .index-toggle {
+    display:flex;align-items:center;gap:8px;background:none;border:0;color:var(--muted);
+    cursor:pointer;font:inherit;padding:8px;min-height:38px;order:1;border-top:1px solid var(--line)
+  }
+  .shell .page.has-settings-index.index-closed {grid-template-columns:64px minmax(0,1fr)}
+  .page.has-settings-index.index-closed #sectionTabs :is(details,.directory-trigger span,.index-toggle span) {display:none}
+  .page.has-settings-index.index-closed #sectionTabs .index-toggle svg {transform:rotate(180deg)}
+}
+@media(max-width:1023px) {
+  .directory-grid {gap:0}
+  .directory-grid details {padding:0}
+  .directory-grid summary {margin:0;min-height:50px}
+  .directory-grid details button {padding-left:38px}
+  .shell .page.has-settings-index #sectionTabs .directory-trigger {width:100%}
 }
