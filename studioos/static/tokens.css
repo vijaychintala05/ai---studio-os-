@@ -92,3 +92,8 @@
 :root:not([data-theme="dark"]):not([data-theme="sunlight"]) :is(.workspace-directory,.page[data-workspace="money"],.page[data-workspace="settings"]) {
   --desk-blue:#185ab7; --link:#185ab7; --sel:#edf4ff; --page:#f5f7fa; --line:#dfe5ee;
 }
+
+:root {
+  --books-navy:#19365d; --books-white:#fff; --books-green:#199984;
+  --books-blue:#4282df; --books-gold:#edb442; --books-orange:#e78242; --books-red:#db5868;
+}

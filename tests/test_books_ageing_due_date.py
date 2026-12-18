@@ -184,3 +184,14 @@ console.log(JSON.stringify(out));
     assert 'Available supplier credit: 0.75' in ap_html
     assert 'Net after supplier credits: 2.75' in ap_html
     assert 'Available supplier credit' not in ar_html
+
+
+def test_books_monthly_costs_include_empty_months_and_exclude_tax(admin):
+    entity, pid, vendor = _setup_with_chart(admin)
+    _bill(admin, entity, vendor, pid, _acc_by_code(entity, 'CEMENT'), 'WIDGET-01', 0, 30)
+    company = admin.get('/api/books/home').json()['companies'][0]
+    months = company['monthly_costs']
+    assert len(months) == 12
+    assert months[-1] == {'month': _day(0)[:7], 'paise': 1_000_000}
+    assert sum(row['paise'] for row in months) == company['posted_expense_paise']
+    assert all(row['paise'] == 0 for row in months[:-1])

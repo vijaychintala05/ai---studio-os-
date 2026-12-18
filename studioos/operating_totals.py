@@ -51,6 +51,22 @@ def _posted_expenses(*columns):
             .where(GLJournal.status == 'posted', GLAccount.kind == 'expense'))
 
 
+def monthly_expense_totals(db, today):
+    """One grouped query for the last twelve calendar months through today."""
+    months = []
+    for offset in range(11, -1, -1):
+        year, month = divmod(today.year * 12 + today.month - 1 - offset, 12)
+        months.append(f'{year:04d}-{month + 1:02d}')
+    day = func.coalesce(GLJournal.entry_date, cast(func.date(GLJournal.posted_at), String))
+    period = func.substr(day, 1, 7)
+    # Group by the labelled expression so PostgreSQL reuses the SELECT parameters.
+    query = (_posted_expenses(GLJournal.entity_id, period.label('expense_month'), func.sum(_NET_DEBIT))
+             .where(day >= months[0] + '-01', day <= today.isoformat())
+             .group_by(GLJournal.entity_id, 'expense_month'))
+    totals = {(entity, month): int(value) for entity, month, value in db.execute(query)}
+    return months, totals
+
+
 def company_expense_totals(db):
     """Net posted expense debits by company, including reversing credits."""
     query = _posted_expenses(GLJournal.entity_id, func.sum(_NET_DEBIT)).group_by(GLJournal.entity_id)

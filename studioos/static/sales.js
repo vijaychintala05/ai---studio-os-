@@ -77,7 +77,9 @@ async function salesLoad(book, view) {
   try {
     if (!book.options || !book.options.companies?.length) book.options = await api('/api/sales/options');
     if (!current()) return;
-    const savedQuote = view === 'sales' && !book.form ? salesReadQuoteDraft() : null;
+    // A Books shortcut opens invoices without discarding a saved quote.
+    const savedQuote = view === 'sales' && !book.form && !book.fromBooks ? salesReadQuoteDraft() : null;
+    book.fromBooks = false;
     if (savedQuote && book.options.companies.some(c => c.id === savedQuote.company)) {
       book.companyId = savedQuote.company;
       book.form = {type:'quote', id:null, key:savedQuote.key, kept:savedQuote.kept};

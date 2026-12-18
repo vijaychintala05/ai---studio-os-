@@ -2561,3 +2561,29 @@ def test_workspace_sidebar_dropdowns(admin, browser):
         expect(sidebar.locator('[data-view=allsettings]')).to_be_visible()
         expect(sidebar.locator('[data-view=team]')).to_be_hidden()
         assert not screen.errors
+
+
+@pytest.mark.parametrize('width', [390, 1440])
+def test_books_dashboard_widgets(admin, browser, width):
+    from .test_books_ageing_due_date import _bill, _setup_with_chart, _acc_by_code, _client, _invoice
+    entity, project, supplier = _setup_with_chart(admin)
+    _bill(admin, entity, supplier, project, _acc_by_code(entity, 'CEMENT'), 'WIDGET', 40, 30)
+    _invoice(admin, entity, _client(admin, "Test house"), project, "INV-202", 15, 15)
+    with browser.new_context(viewport={'width': width, 'height': 920}, service_workers='block') as ctx:
+        screen = Screen(ctx, admin)
+        screen.open_view('books')
+        page = screen.page
+        expect(page.locator('.bk-ring')).to_contain_text('11,800')
+        expect(page.locator('.bk-bars button')).to_have_count(6)
+        page.get_by_label('Expense period').select_option('12')
+        expect(page.locator('.bk-bars button')).to_have_count(12)
+        page.locator('.bk-bars button').first.click()
+        expect(page.locator('.bk-readout')).to_contain_text('₹0')
+        assert page.evaluate('document.documentElement.scrollWidth') <= width
+        page.locator('.bk-summary [data-sense-new="bills"]').click()
+        expect(page.locator('#senseDrawer')).to_contain_text('WIDGET')
+        page.locator("#senseDrawerClose").click()
+        page.get_by_role("button", name="Clients owe you").click()
+        expect(page.locator('[data-sales-filter="unpaid"]')).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("[data-sales-table]")).to_contain_text("INV-202")
+        assert not screen.errors
