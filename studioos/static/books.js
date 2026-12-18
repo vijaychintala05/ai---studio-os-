@@ -64,20 +64,86 @@ async function bkLoad(view, partyId = null) {
 }
 
 function bkAgeing(a) {
-  return `<div class="v-tiles">${Object.keys(BK_AGE).map(k => {
+  const peak = Math.max(1, ...Object.keys(BK_AGE).map(k => Number(a?.[k] || 0)));
+  return `<div class="v-tiles bk-age">${Object.keys(BK_AGE).map(k => {
     const val = Number(a?.[k] || 0);
     const tone = k === 'over_90' && val > 0 ? ' is-alert' : k === 'days_61_90' && val > 0 ? ' is-warn' : '';
-    return `<div class="v-tile${tone}"><div class="v-tile-value">${esc(bkRs(val))}</div><div class="v-tile-label">${esc(BK_AGE[k])}</div></div>`;
+    return `<div class="v-tile${tone}"><div class="v-tile-value">${esc(bkRs(val))}</div><progress aria-label="${esc(BK_AGE[k])}" max="${peak}" value="${Math.max(0,val)}"></progress><div class="v-tile-label">${esc(BK_AGE[k])}</div></div>`;
   }).join('')}</div>`;
 }
 
 function bkCompanyProjects(projects, label = 'Projects') {
   if (!projects?.length) return '';
   const rows = projects.map(p => '<tr><td><button type="button" class="cx-link" data-project-open="'+Number(p.id)+'">'+esc(p.name)+
-    '</button></td><td class="num">'+esc(p.budget_undecided||p.budget_paise==null?'Not decided':bkRs(p.budget_paise))+'</td><td class="num">'+esc(bkRs(p.cost_to_date_paise))+'</td></tr>').join('');
+    '</button></td><td class="num">'+esc(p.budget_undecided||p.budget_paise==null?'Not decided':bkRs(p.budget_paise))+'</td><td class="num">'+esc(bkRs(p.cost_to_date_paise))+
+    (p.budget_paise > 0 && !p.budget_undecided ? `<progress aria-label="Budget used for ${esc(p.name)}" max="${Number(p.budget_paise)}" value="${Math.max(0,Number(p.cost_to_date_paise))}"></progress>${Math.round(p.cost_to_date_paise*100/p.budget_paise)}%` : '')+'</td></tr>').join('');
   return '<h3 class="w-sub">'+esc(label)+'</h3><div class="w-table-wrap"><table class="w-table">'+
     '<thead><tr><th scope="col">Project</th><th scope="col" class="num">Budget</th><th scope="col" class="num">Cost to date</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
+function bkCostBars(months, count) {
+  const rows = months.slice(-count);
+  const high = Math.max(0, ...rows.map(r => r.paise));
+  const low = Math.min(0, ...rows.map(r => r.paise));
+  const scale = 96 / (high - low || 1);
+  const zero = high * scale + 2;
+  const total = rows.reduce((sum, r) => sum + r.paise, 0);
+  const bars = rows.map(r => {
+    const label = new Date(r.month + '-01T00:00:00Z').toLocaleDateString('en-GB', {month:'short', year:'numeric', timeZone:'UTC'});
+    const value = esc(label + ' · ' + bkRs(r.paise));
+    const height = Math.abs(r.paise) * scale;
+    return `<button type="button" aria-label="${value}" aria-pressed="false" title="${value}">
+      <svg aria-hidden="true" viewBox="0 0 40 100" preserveAspectRatio="none">
+        <rect x="0" y="${zero}" width="40" height="1" class="bk-zero"/>
+        <rect x="6" width="28" rx="3" y="${r.paise > 0 ? zero-height : zero}" height="${height}" class="${r.paise < 0 ? 'bk-negative' : 'bk-positive'}"/>
+      </svg><span>${esc(label.split(' ')[0])}</span></button>`;
+  }).join('');
+  const summary = rows.length ? `Period total · ${esc(bkRs(total))}` : 'No expense history';
+  return `<output class="bk-readout" data-total="${summary}">${summary}</output>
+    <div class="bk-bars">${bars}</div>
+    <small>Includes supplier bill costs. GST in tax accounts is separate.</small>`;
+}
+
+function bkDueRing(ageing) {
+  const buckets = Object.entries(BK_AGE).map(([key, label]) => ({key,label,value:Number(ageing?.[key] || 0)}));
+  const total = buckets.reduce((sum,b) => sum + b.value, 0);
+  const overdue = total - buckets[0].value;
+  let offset = 0;
+  const arcs = buckets.map(b => {
+    const length = total ? 100 * b.value / total : 0;
+    const arc = `<circle class="bk-${b.key}" cx="60" cy="60" r="51" pathLength="100"
+      stroke-dasharray="${length} 100" stroke-dashoffset="${-offset}"/>`;
+    offset += length;
+    return length ? arc : '';
+  }).join('');
+  return `<div class="bk-age-chart"><div class="bk-ring">
+    <svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="51"/>${arcs}</svg>
+    <span>Overdue<strong>${esc(bkRs(overdue))}</strong></span></div>
+    <ul>${buckets.map(b=>`<li><i class="bk-${b.key}"></i>${esc(b.label)}<b>${esc(bkRs(b.value))}</b></li>`).join('')}</ul></div>`;
+}
+
+function bkMetric(symbol, label, value, detail, target) {
+  const glyph = typeof icon === 'function' ? icon(symbol,20) : '';
+  return `<button type="button" ${target} class="bk-metric"><span><i>${glyph}</i>${label}</span>
+    <strong>${esc(bkRs(value))}</strong><small>${detail}</small></button>`;
+}
+
+document.addEventListener('click', event => {
+  const bar = event.target.closest('.bk-bars button');
+  if (!bar) return;
+  const chart = bar.closest('.bk-history');
+  const readout = chart.querySelector('output');
+  const selected = bar.getAttribute('aria-pressed') !== 'true';
+  chart.querySelectorAll('.bk-bars button').forEach(b => b.setAttribute('aria-pressed', String(selected && b === bar)));
+  readout.textContent = selected ? bar.getAttribute('aria-label') : readout.dataset.total;
+});
+
+document.addEventListener('change', event => {
+  if (!event.target.matches('[data-cost-period]')) return;
+  const panel = event.target.closest('.bk-history');
+  const company = state.bk.home?.companies.find(c => Number(c.entity_id) === Number(panel.dataset.company));
+  if (company) panel.querySelector('.bk-plot').innerHTML = bkCostBars(company.monthly_costs, Number(event.target.value));
+});
+
 function bkHomeView() {
   if (!roleIn('BOOKS_ROLES')) return head('Books', 'Books are for the owner and accounts.');
   if (!state.bk.home) {
@@ -99,15 +165,27 @@ function bkHomeView() {
     const closedPills = c.closed_months.length
       ? `<span class="money-pill-list">${c.closed_months.map(m => pill(m, 'good')).join('')}</span>`
       : '<span class="muted">none yet</span>';
-    return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">${esc(c.name)}</div><div class="panel-sub">${Number(c.open_bills)} unpaid bill${c.open_bills === 1 ? '' : 's'} · ${esc(bkRs(c.payable_paise))} in open supplier bills</div></div></div><div class="panel-body">` +
-      `<div class="sense-kpi-grid">` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Bank &amp; cash</div><div class="sense-kpi-val">${esc(bkRs(totalBankPaise))}</div><div class="sense-kpi-sub">${accountCount} account${accountCount === 1 ? '' : 's'}</div></div>` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Clients owe you</div><div class="sense-kpi-val">${esc(bkRs(c.receivable_paise))}</div><div class="sense-kpi-sub">${Number(c.open_invoices || 0)} unpaid invoice${c.open_invoices === 1 ? '' : 's'}</div></div>` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Open supplier bills</div><div class="sense-kpi-val">${esc(bkRs(c.payable_paise))}</div><div class="sense-kpi-sub">${bkCreditBalanceHtml(c.payable_paise, c.available_supplier_credit_paise)}</div></div>` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Net posted expense costs</div><div class="sense-kpi-val">${esc(bkRs(c.posted_expense_paise))}</div><div class="sense-kpi-sub">Includes supplier bill costs. GST in tax accounts is separate.</div></div>` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Unmatched payments</div><div class="sense-kpi-val">${esc(bkRs(unmatchedPaise))}</div><div class="sense-kpi-sub">${unmatchedCount} payment${unmatchedCount === 1 ? '' : 's'} to match</div></div>` +
-      `</div>` +
-      `<div class="w-sub">What you owe suppliers, by due date</div>${bkAgeing(c.ageing)}` +
+    const invoices = Number(c.open_invoices || 0);
+    const bills = Number(c.open_bills || 0);
+    return `<section class="bk-company"><header><h2>${esc(c.name)}</h2><span>${esc(bkDay(h.date))}</span></header>
+      <div class="bk-summary">
+        ${bkMetric('books','Bank &amp; cash',totalBankPaise,accountCount + (accountCount === 1 ? ' account' : ' accounts'),'data-view="bankfeed"')}
+        ${bkMetric('payment','Clients owe you',c.receivable_paise,invoices + (invoices === 1 ? ' unpaid invoice' : ' unpaid invoices'),`data-bk-invoices="${Number(c.entity_id)}"`)}
+        ${bkMetric('bill','Open supplier bills',c.payable_paise,bills + (bills === 1 ? ' unpaid bill' : ' unpaid bills'),'data-sense-new="bills"')}
+        ${bkMetric('reconcile','Unmatched payments',unmatchedPaise,unmatchedCount + (unmatchedCount === 1 ? ' payment' : ' payments') + ' to match','data-view="bankfeed"')}
+      </div>
+      <div class="bk-widgets">
+        <section class="bk-history" data-company="${Number(c.entity_id)}">
+          <header><h3>Monthly expenses</h3><select data-cost-period aria-label="Expense period">
+          <option value="6">6 months</option><option value="12">12 months</option></select></header>
+          <div class="bk-plot">${bkCostBars(c.monthly_costs || [], 6)}</div>
+          <footer>Net posted expense costs · All time <b>${esc(bkRs(c.posted_expense_paise))}</b></footer>
+        </section>
+        <section><header><h3>Supplier bill ageing</h3></header>
+          ${bkDueRing(c.ageing)}
+          <footer>${bkCreditBalanceHtml(c.payable_paise, c.available_supplier_credit_paise)}</footer>
+        </section>
+      </div>` +
       `<div class="money-split-grid">` +
       `<div class="money-split-col"><div class="w-sub">Bank and cash accounts</div>${banks || cashRows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Account</th><th scope="col" class="num">Balance</th></tr></thead><tbody>${banks}${cashRows}</tbody></table></div>` : ''}${banks ? '' : '<p class="muted">No bank account yet. Add one so payments and receipts have somewhere to go.</p><button type="button" class="btn btn-secondary btn-sm" data-sense-new="account">+ Add a bank account</button>'}</div>` +
       `<div class="money-split-col"><div class="w-sub">Owed, by supplier</div>${owed ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Supplier</th><th scope="col" class="num">Owed</th></tr></thead><tbody>${owed}</tbody></table></div>` : '<p class="muted">Nothing owed.</p>'}</div>` +
@@ -115,26 +193,18 @@ function bkHomeView() {
       bkCompanyProjects(scoped(c.projects),projectId?'Selected project':'Projects') +
       `<div class="money-foot-row"><div class="muted">Closed months: ${closedPills}</div>` +
       (unmatchedCount > 0 ? `<button type="button" class="btn btn-secondary btn-sm" data-view="bankfeed">Match ${unmatchedCount} in Bank feed →</button>` : `<span class="muted">All supplier payments matched to bank.</span>`) +
-      `</div></div></section>`;
+      `</div></section>`;
   }).join('');
-  // Kept short on purpose: the side menu already reaches every Money screen, so this bar only holds the
-  // places people jump to from Books most, and the rarer actions sit under "More".
-  const quickSwitch = `<div class="sense-books-bar" role="navigation" aria-label="Accounts quick switch">` +
-    `<button type="button" class="sense-filter-pill active" data-view="books">Overview</button>` +
-    `<button type="button" class="sense-filter-pill" data-sense-new="contacts">Contacts</button>` +
-    `<button type="button" class="sense-filter-pill" data-view="sales">Sales &amp; invoices</button>` +
-    `<button type="button" class="sense-filter-pill" data-view="reports">Reports &amp; tax</button>` +
-    `<button type="button" class="sense-filter-pill" data-view="bankfeed">Bank feed</button>` +
-    `<button type="button" class="sense-filter-pill" data-view="ledger">Accounting &amp; setup</button>` +
-    `</div>`;
+  const quickSwitch = `<button type="button" class="btn btn-secondary" data-sense-new="contacts">Contacts</button>`;
   const off = cards ? '' : ' disabled aria-disabled="true"';   // nothing to act on until a company is set up
   const ap = state.bk.activePanel;
   const moreOpen = ['vendor', 'transfer', 'journal'].includes(ap) ? ' open' : '';
-  const addBillBtn = quickSwitch + `<div class="money-action-bar" role="toolbar" aria-label="Books quick actions">` +
+  const addBillBtn = `<div class="money-action-bar" role="toolbar" aria-label="Books quick actions">` +
     `<button type="button" class="btn btn-accent" data-sense-new="bill" aria-pressed="${ap === 'bill'}"${off}>+ Supplier bill</button>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="due" aria-pressed="${ap === 'due'}"${off}>Bills due &amp; Pay</button>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="bills"${off}>All bills</button>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="expenses"${off}>Expenses</button>` +
+    quickSwitch +
     `<details class="money-more"${moreOpen}><summary class="btn btn-secondary">More</summary><div class="money-more-menu">` +
     `<button type="button" class="btn btn-secondary btn-sm" data-sense-new="paid"${off}>Payments made</button>` +
     `<button type="button" class="btn btn-secondary btn-sm" data-bk="open-vendor-credit"${off}>+ Supplier credit</button>` +
@@ -146,7 +216,7 @@ function bkHomeView() {
     `<button type="button" class="btn btn-secondary btn-sm" data-sense-new="entries"${off}>Past journals &amp; moves</button>` +
     `</div></details></div>` +
     (ap === 'vendor' ? bkVendorFormHtml() : ap === 'bill' ? bkBillFormHtml() : ap === 'due' ? bkBillsDueHtml() : ap === 'transfer' ? bkTransferFormHtml() : ap === 'journal' ? bkManualJournalFormHtml() : '');
-  return head('Books', projectId ? 'The project table shows the selected project. The company summary covers all projects.' : 'What is owed, what is in the bank, and which months are closed.') + addBillBtn + (cards || empty('₹', 'Set up your company first', 'Set up a company and chart of accounts in Accounting & setup.') + '<div class="section-gap"><button type="button" class="btn btn-primary" data-view="ledger">Open Accounting &amp; setup</button></div>') + bkCompanyProjects(scoped(h.projects_without_company), 'Projects waiting for a company') + `<p class="muted">${esc(h.note)}</p>`;
+  return head('Books', projectId ? 'The project table shows the selected project. The company summary covers all projects.' : 'Balances, outstanding bills and project costs') + addBillBtn + (cards || empty('₹', 'Set up your company first', 'Set up a company and chart of accounts in Accounting & setup.') + '<div class="section-gap"><button type="button" class="btn btn-primary" data-view="ledger">Open Accounting &amp; setup</button></div>') + bkCompanyProjects(scoped(h.projects_without_company), 'Projects waiting for a company') + `<p class="muted">${esc(h.note)}</p>`;
 }
 
 function bkCreditBalanceHtml(owed, credit) {
@@ -1757,6 +1827,15 @@ document.addEventListener('click', e => {
   }
   if (e.target.closest('[data-bk="back-books"]')) {
     switchView('books');
+    return;
+  }
+  const invoices = e.target.closest('[data-bk-invoices]');
+  if (invoices) {
+    Object.assign(salesBook(), {
+      companyId: Number(invoices.dataset.bkInvoices), tab: 'invoices', statusFilter: 'unpaid',
+      q: '', form: null, loaded: false, clientId: null, statement: null, fromBooks: true,
+    });
+    switchView('sales');
     return;
   }
   const vcBtn = e.target.closest('[data-bk="open-vendor-credit"]');

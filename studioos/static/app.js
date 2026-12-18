@@ -40,9 +40,10 @@ async function api(path,opts={}){
   if(!(error instanceof TypeError))throw error;
   throw new TypeError('Check your connection and try again.',{cause:error});
  }finally{if(timer)clearTimeout(timer);}
- const data=await r.json().catch(()=>({}));
+ const data=r.ok && opts.responseType==='pdf' ? await r.blob() : await r.json().catch(()=>({}));
  if(session!==state.session)throw new DOMException('', 'AbortError');
  if(r.status===401&&state.user){showLogin('Your session ended. Sign in again.');throw new DOMException('', 'AbortError');}
+ if(r.ok && opts.responseType==='pdf' && data.type.split(';')[0]!=='application/pdf')throw new Error('No PDF was returned. Please try again.');
  if(!r.ok){const err=new Error(plainRequestError(r.status,data.detail));err.status=r.status;err.data=data;throw err;}
  return data;
 }

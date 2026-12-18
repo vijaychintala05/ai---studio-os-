@@ -2455,3 +2455,189 @@ def test_walkthrough_sales(admin, browser):
         assert 'two decimal' in precision and '125.55' in precision
         assert 'not saved yet' not in notices
         assert 'Rounding adjustment' in review and '0.43' in review
+
+
+@pytest.mark.parametrize('width', [390, 1440])
+def test_books_directory_and_settings_search(admin, browser, width):
+    from .test_zoho_bookkeeping import _setup_with_chart
+    _setup_with_chart(admin)
+    with browser.new_context(viewport={'width': width, 'height': 900}, service_workers='block') as ctx:
+        screen = Screen(ctx, admin)
+        page = screen.page
+        screen.open_view('books')
+        expect(page.locator('#sectionTabs [data-directory="settings"]')).to_have_count(0)
+        page.locator('#sectionTabs [data-directory="money"]').click()
+        dialog = page.get_by_role('dialog', name='Books menu')
+        dialog.get_by_role('searchbox').fill('reconcile')
+        dialog.get_by_role('button', name='Banking and controls').click()
+        expect(page.locator('#mainContent h1').first).to_be_visible()
+        assert page.evaluate('state.view') == 'bankfeed'
+        def open_settings():
+            if width == 390:
+                screen.open_view('me')
+                page.locator('#mainContent [data-directory="settings"]').click()
+            else:
+                page.locator('#mainNav [data-section="settings"]').click()
+
+        open_settings()
+        dialog = page.get_by_role('dialog', name='Settings')
+        dialog.get_by_role('searchbox').fill('numbering')
+        dialog.get_by_role('button', name='All settings').click()
+        search = page.locator('.as-find input')
+        search.fill('zzzznotfound')
+        page.locator('.as-find button[type=submit]').click()
+        expect(page.get_by_text('No setting matches', exact=False)).to_be_visible()
+        page.get_by_role('button', name='Show all', exact=True).click()
+        expect(search).to_have_value('')
+        assert page.evaluate('document.documentElement.scrollWidth') <= width
+        assert not screen.errors
+        open_settings()
+        if width == 390:
+            dialog.locator('summary').filter(has_text='Books').click()
+        dialog.get_by_role('button', name='Books preferences').click()
+        prefix = page.get_by_role('textbox', name='Invoice number prefix', exact=True)
+        prefix.fill('TEST')
+        page.get_by_role('button', name='Save Invoice number prefix', exact=True).click()
+        expect(page.locator('.as-row').filter(has=prefix).locator('.as-value')).to_have_text('TEST')
+        page.reload(wait_until="networkidle")
+        screen.open_view('books')
+        expect(page.locator('#sectionTabs [data-directory="settings"]')).to_have_count(0)
+        open_settings()
+        if width == 390:
+            dialog.locator('summary').filter(has_text='Books').click()
+        dialog.get_by_role('button', name='Books preferences').click()
+        expect(prefix).to_have_value('TEST')
+        open_settings()
+        if width == 390:
+            dialog.locator('summary').filter(has_text='AI').click()
+        dialog.get_by_role('button', name='AI reader', exact=True).click()
+        expect(page.locator('#mainContent .loading')).to_have_count(0)
+        assert page.evaluate('state.view') == 'aireader'
+        assert not screen.errors
+
+
+def test_phone_books_more_and_invoice_search(admin, browser):
+    post_example_invoice(admin)
+    with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as ctx:
+        screen = Screen(ctx, admin)
+        page = screen.page
+        screen.open_view('books')
+        page.locator('#mainContent .money-more summary').click()
+        assert page.evaluate('document.documentElement.scrollWidth') <= 390
+        screen.open_view('sales')
+        page.get_by_role('tab', name=re.compile('^Invoices')).click()
+        page.locator('[name=sales_search]').fill('FICT-EXPORT')
+        expect(page.locator('table.sales-register tbody [data-label="Still owed"]')).to_contain_text('118')
+        assert page.evaluate('document.documentElement.scrollWidth') <= 390
+        assert not screen.errors
+        screen.open_view('reports')
+        page.get_by_label('Choose report').select_option('bs')
+        screen.ready()
+        expect(page.locator('#rpFrom')).to_have_count(0)
+        expect(page.locator('#rpTo')).to_be_visible()
+        expect(page.get_by_role('link', name='Export CSV')).to_have_attribute('href', re.compile('balance-sheet'))
+        assert not screen.errors
+
+
+def test_workspace_sidebar_dropdowns(admin, browser):
+    finance_setup(admin)
+    with browser.new_context(viewport={'width': 1440, 'height': 900}, service_workers='block') as ctx:
+        screen = Screen(ctx, admin)
+        page = screen.page
+        screen.open_view('books')
+        sidebar = page.locator('#sectionTabs')
+        sales = sidebar.locator('[data-view=sales]')
+        expect(sidebar.locator('[data-view=books]')).to_be_visible()
+        expect(sales).to_be_hidden(timeout=1000)
+        sidebar.locator('summary').filter(has_text='Sales').click()
+        expect(sales).to_be_visible()
+        sales.click()
+        expect(sales).to_have_attribute('aria-current', 'page')
+        sidebar.locator('summary').filter(has_text='Sales').press('Enter')
+        expect(sales).to_be_hidden()
+        page.evaluate('navRefresh()')
+        expect(sales).to_be_hidden()
+        sidebar.get_by_role('button', name='Collapse sidebar').click()
+        expect(sidebar.locator('summary').first).to_be_hidden()
+        sidebar.get_by_role('button', name='Expand sidebar').click()
+        screen.open_view('allsettings')
+        expect(sidebar.locator('[data-view=allsettings]')).to_be_visible()
+        expect(sidebar.locator('[data-view=team]')).to_be_hidden()
+        assert not screen.errors
+
+
+@pytest.mark.parametrize('width', [390, 1440])
+def test_books_dashboard_widgets(admin, browser, width):
+    from .test_books_ageing_due_date import _bill, _setup_with_chart, _acc_by_code, _client, _invoice
+    entity, project, supplier = _setup_with_chart(admin)
+    _bill(admin, entity, supplier, project, _acc_by_code(entity, 'CEMENT'), 'WIDGET', 40, 30)
+    _invoice(admin, entity, _client(admin, "Test house"), project, "INV-202", 15, 15)
+    with browser.new_context(viewport={'width': width, 'height': 920}, service_workers='block') as ctx:
+        screen = Screen(ctx, admin)
+        screen.open_view('books')
+        page = screen.page
+        expect(page.locator('.bk-ring')).to_contain_text('11,800')
+        expect(page.locator('.bk-bars button')).to_have_count(6)
+        page.get_by_label('Expense period').select_option('12')
+        expect(page.locator('.bk-bars button')).to_have_count(12)
+        page.locator('.bk-bars button').first.click()
+        expect(page.locator('.bk-readout')).to_contain_text('₹0')
+        assert page.evaluate('document.documentElement.scrollWidth') <= width
+        page.locator('.bk-summary [data-sense-new="bills"]').click()
+        expect(page.locator('#senseDrawer')).to_contain_text('WIDGET')
+        page.locator("#senseDrawerClose").click()
+        page.get_by_role("button", name="Clients owe you").click()
+        expect(page.locator('[data-sales-filter="unpaid"]')).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("[data-sales-table]")).to_contain_text("INV-202")
+        assert not screen.errors
+
+
+@pytest.mark.parametrize('width', [390, 1440])
+def test_books_register_shortcuts_and_pdf_download(admin, browser, width):
+    post_example_invoice(admin)
+    with browser.new_context(viewport={'width': width, 'height': 844}, service_workers='block') as ctx:
+        sc = Screen(ctx, admin)
+        p = sc.page
+        sc.open_view('books')
+        menu = p.locator('#sectionTabs')
+        if width == 390:
+            menu.locator('[data-directory=money]').click()
+            menu = p.locator('dialog.workspace-directory')
+        menu.locator('summary').filter(has_text='Sales').click()
+        menu.get_by_role('button', name='Invoices', exact=True).click()
+        expect(p.locator('[data-sales-action=invoices]')).to_have_attribute('aria-selected', 'true')
+        p.locator('[data-dp-kind=invoice]').first.click()
+        pdf = p.get_by_role('link', name='Download PDF', exact=True)
+        expect(pdf).to_be_visible()
+        p.locator('[data-dp-toggle]').click()
+        expect(pdf).to_have_attribute('href', re.compile('payments=true'))
+        with p.expect_download() as result:
+            pdf.click()
+        assert result.value.path().read_bytes().startswith(b'%PDF')
+        assert p.locator('.dp-sheet').evaluate('el => el.scrollWidth <= el.clientWidth')
+        assert not sc.errors
+
+
+@pytest.mark.parametrize('width', [390, 1440])
+def test_preview_template_before_saving(admin, browser, width):
+    with browser.new_context(viewport={'width': width, 'height': 844}, service_workers='block') as ctx:
+        sc = Screen(ctx, admin)
+        p = sc.page
+        sc.open_view('pdflook')
+        p.locator('.pl-editor [name=display_name]').fill('Fictional Draft Studio')
+        p.get_by_role('button', name='Templates', exact=True).click()
+        expect(p.locator('#sectionTabs [data-pdf-section=templates]')).to_have_attribute('aria-current', 'page')
+        p.locator('[name=design_sales_invoice]').select_option('b')
+        p.locator('[name=style_sales_invoice]').select_option('compact')
+        p.locator('[data-pl-preview=sales_invoice]').click()
+        with p.expect_download() as result:
+            p.get_by_role('link', name='Download sample').click()
+        assert result.value.path().read_bytes().startswith(b'%PDF')
+        assert admin.get('/api/settings/pdf-branding').json()['display_name'] != 'Fictional Draft Studio'
+        p.get_by_role('button', name='Save look').click()
+        expect(p.locator('[name=design_sales_invoice]')).to_have_value('b')
+        assert p.evaluate('document.documentElement.scrollWidth') <= width
+        saved = admin.get('/api/settings/pdf-branding').json()
+        assert saved['display_name'] == 'Fictional Draft Studio'
+        assert saved['styles']['sales_invoice'] == 'compact'
+        assert not sc.errors

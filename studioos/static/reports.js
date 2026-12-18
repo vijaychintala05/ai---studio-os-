@@ -432,8 +432,10 @@ function rpReportsView() {
   const compOpts = opts.companies.map(c => `<option value="${Number(c.id)}"${c.id === state.rp.entityId ? ' selected' : ''}>${esc(c.name)}</option>`).join('');
   const companyProjects = opts.projects.filter(p => !state.rp.entityId || Number(p.company_id) === Number(state.rp.entityId));
   const projOpts = '<option value="">All projects</option>' + companyProjects.map(p => `<option value="${Number(p.id)}"${String(p.id) === state.rp.projectId ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
-  const tabs = [['pnl', 'Profit & Loss'], ['bs', 'Balance Sheet'], ['tb', 'Trial Balance'], ['proj', 'Project Profit'], ['cf', 'Cash Flow'], ['ar', 'Clients owe (ageing)'], ['ap', 'You owe (ageing)'], ['sbc', 'Sales by client'], ['pbs', 'Purchases by supplier'], ['gstr1', 'GSTR-1'], ['gstr3b', 'GSTR-3B'], ['tds', 'TDS Register'], ['bva', 'Budget vs. Actual']]
-    .map(([k, lbl]) => `<button type="button" role="tab" aria-selected="${tab === k}" class="sense-filter-pill${tab === k ? ' active' : ''}" data-rp="tab" data-tab="${k}">${esc(lbl)}</button>`).join('');
+  const reports = [['pnl', 'Profit & Loss'], ['bs', 'Balance Sheet'], ['tb', 'Trial Balance'], ['proj', 'Project Profit'], ['cf', 'Cash Flow'], ['ar', 'Clients owe (ageing)'], ['ap', 'You owe (ageing)'], ['sbc', 'Sales by client'], ['pbs', 'Purchases by supplier'], ['gstr1', 'GSTR-1'], ['gstr3b', 'GSTR-3B'], ['tds', 'TDS Register'], ['bva', 'Budget vs. Actual']];
+  const picker = `<select class="form-input report-picker" aria-label="Choose report" id="reportPicker">${reports.map(([k,label]) =>
+    `<option value="${k}"${tab === k ? ' selected' : ''}>${esc(label)}</option>`).join('')}</select>`;
+  const tabs = reports.map(([k, lbl]) => `<button type="button" role="tab" aria-selected="${tab === k}" class="sense-filter-pill${tab === k ? ' active' : ''}" data-rp="tab" data-tab="${k}">${esc(lbl)}</button>`).join('');
   const csvAction = rpExportLink(tab);
   const projectFilter = ['pnl', 'cf'].includes(tab);
   const scope = state.scope?.project_id && (!projectFilter || !state.rp.projectId)
@@ -451,7 +453,7 @@ function rpReportsView() {
     (needsTo ? `<label class="g-field"><span>${['bs', 'ar', 'ap'].includes(tab) ? 'As of date' : 'To date'}</span><input type="date" id="rpTo" class="form-input"${needsFrom && state.rp.dateFrom ? ` min="${esc(state.rp.dateFrom)}"` : ''} max="9999-12-31" value="${esc(state.rp.dateTo)}"></label>` : '') +
     (tab === 'bva' ? `<label class="g-field"><span>Budget month</span><input type="month" id="rpMonth" class="form-input" value="${esc(state.rp.month)}"></label>` : '');
 
-  return head('Financial Reports', 'Live Profit & Loss (with COGS), Balance Sheet, Trial Balance, Project Profitability, what clients owe and what you owe, and Tax Registers.') +
+  return head('Financial Reports', 'Choose a report and period to review or export.') + picker +
     `<section class="panel section-gap"><div class="panel-body"><div class="g-form">${filters}</div>${scope}${presets}` +
     `<div class="money-toolbar section-gap"><div class="sense-filter-bar" role="tablist" aria-label="Report type">${tabs}</div>` +
     `<div class="money-utility-actions"><button type="button" class="btn btn-secondary btn-sm" data-rp="refresh">Refresh</button><span id="rpCsvAction">${csvAction}</span>` +
@@ -710,6 +712,12 @@ document.addEventListener('keydown', e => {
 });
 
 document.addEventListener('change', async e => {
+  if (state.view === 'reports' && e.target.id === 'reportPicker') {
+    state.rp.tab = e.target.value;
+    render();
+    await rpFetchReport();
+    return;
+  }
   if (state.view === 'reports' && Object.hasOwn(RP_DATE_INPUTS, e.target.id)) {
     await rpApplyDates();
     return;
