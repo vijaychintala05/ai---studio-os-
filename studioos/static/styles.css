@@ -747,3 +747,8 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
   #mainContent :is(.headline, .grid-2 .panel-head, .budget-banner) { flex-wrap: wrap; }
   #mainContent .headline h1 { overflow-wrap: anywhere; }
 }
+
+.field.field-invalid label{color:var(--bad)}
+.field.field-invalid .form-input,.form-input[aria-invalid="true"]{border-color:var(--bad)}
+#entryMissing{margin:12px 0 0}
+.toasts[popover]{top:auto;left:auto;margin:0;border:0;padding:0;width:auto;height:auto;overflow:visible;background:transparent;color:inherit}

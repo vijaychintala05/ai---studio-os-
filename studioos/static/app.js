@@ -73,7 +73,9 @@ async function refresh(){
 function notify(message,error=false,pendingTicket=null){if(!message||!state.user)return;const node=document.createElement('div');node.className='toast'+(error?' error':'');node.setAttribute('role',error?'alert':'status');const text=document.createElement('span');text.textContent=plainChangeCopy(message);node.appendChild(text);
  if(error){const close=document.createElement('button');close.type='button';close.className='toast-close';close.setAttribute('aria-label','Close this message');close.textContent='×';close.addEventListener('click',()=>node.remove());node.appendChild(close);}   // an error stays until the person closes it
  if(pendingTicket)node.dataset.pendingTicket=String(pendingTicket);
- $('toasts').appendChild(node);if(!error)setTimeout(()=>node.remove(),4200);}
+ const host=$('toasts');host.appendChild(node);
+ try{if(host.showPopover){if(host.matches(':popover-open'))host.hidePopover();host.showPopover();}}catch{}   // re-shown each time so it sits above an open dialog (a modal dialog hides ordinary page content, errors included)
+ if(!error)setTimeout(()=>node.remove(),4200);}
 const TYPING_KEY='studioos-kept-typing';
 function typingToKeep(username,chatText,dialogType,dialogValues,requestKey,chatContext){const hasValues=dialogValues&&Object.values(dialogValues).some(v=>String(v||'').trim());const chat=String(chatText||'').trim()?String(chatText):'';const filePending=chatContext?.attachmentPending===true;if(!chat&&!hasValues&&!filePending)return null;return {user:username,chat,chatContext:chat||filePending?chatContext:null,dialogType:hasValues?dialogType:'',dialogValues:hasValues?dialogValues:{},requestKey:hasValues?requestKey:''};}
 function keepTyping(){try{if(!state.user)return;const form=$('entryForm'),d=$('entryDialog');const open=d&&d.open&&form&&['project','task','cost','payment','site','siteexpense'].includes(d.dataset.type);const chatContext=typeof cxComposerContext==='function'?cxComposerContext():null;if(chatContext)chatContext.attachmentPending=!!(state.attachments?.length||state.cxPendingFileReminder);const kept=typingToKeep(state.user.username,$('chatInput')?.value,open?d.dataset.type:'',open?Object.fromEntries(new FormData(form).entries()):{},open?d.dataset.requestKey:'',chatContext);if(kept){if((kept.chat||kept.chatContext?.attachmentPending)&&typeof cxStoreComposer==='function')cxStoreComposer();sessionStorage.setItem(TYPING_KEY,JSON.stringify(kept));}}catch(e){}}   // so sign-out recovery is limited to this person, tab, conversation and project
@@ -1111,6 +1113,7 @@ async function modal(type, opts={}){
  }
 }
 async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d.dataset.type,form=$('entryForm');
+ if(typeof checkEntryForm==='function'&&type!=='task'&&!checkEntryForm(form))return;   // say what is missing instead of doing nothing
  if(type==='task'&&typeof tpBuildPayload==='function'){
   let payload;
   try{payload=tpBuildPayload();}catch(err){notify(err.message,true);return;}

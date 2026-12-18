@@ -202,3 +202,34 @@ new MutationObserver(() => {
     markRequiredLabels(document);
   });
 }).observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ['required']});
+
+// The browser's own "required" bubble is easy to miss on a phone (it can sit behind the sticky buttons or not show at all), so the
+// button looked dead. The form is novalidate; this says what is missing, marks it and moves to the first one.
+function entryControlLabel(form, control) {
+  const label = control.id && form.querySelector('label[for="' + CSS.escape(control.id) + '"]');
+  const text = (label ? label.textContent : control.getAttribute('aria-label') || control.name || '');
+  return text.replace(/\*/g, '').replace(/\(.*?\)/g, '').trim();
+}
+
+function checkEntryForm(form) {
+  form.querySelectorAll('.field-invalid').forEach(node => node.classList.remove('field-invalid'));
+  form.querySelectorAll('[aria-invalid]').forEach(node => node.removeAttribute('aria-invalid'));
+  form.querySelector('#entryMissing')?.remove();
+  if (form.checkValidity()) return true;
+  const bad = [...form.elements].filter(control => control.willValidate && !control.checkValidity());
+  for (const control of bad) {
+    control.setAttribute('aria-invalid', 'true');
+    control.closest('.field')?.classList.add('field-invalid');
+  }
+  const names = [...new Set(bad.map(control => entryControlLabel(form, control)).filter(Boolean))];
+  const bar = document.createElement('div');
+  bar.id = 'entryMissing';
+  bar.className = 'notice fail';
+  bar.setAttribute('role', 'alert');
+  bar.textContent = names.length ? 'Not saved yet. Please fill in: ' + names.join(', ') + '.' : 'Not saved yet. Please check the highlighted fields.';
+  form.querySelector('.modal-actions')?.before(bar);
+  const first = bad.find(control => control.type !== 'hidden') || bad[0];
+  first.scrollIntoView?.({block: 'center', behavior: 'smooth'});
+  first.focus?.({preventScroll: true});
+  return false;
+}
