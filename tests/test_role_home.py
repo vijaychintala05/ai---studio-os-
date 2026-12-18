@@ -118,3 +118,20 @@ def test_accounts_home_counts_only_money_requests_it_may_decide(admin):
         assert widget(admin, 'money_waiting')['value'] >= 1                    # the owner still sees it
     finally:
         acc.close()
+
+
+def test_home_styles_keep_colours_in_tokens():
+    """Home's own colours are defined once per theme (custom properties); every other rule uses var(--...), so Light, Dark and Sunlight all follow."""
+    css = (STATIC / 'home.css').read_text(encoding='utf-8')
+    own = css[css.index('/* Home only.'):]
+    for theme in ('', ':root[data-theme="dark"] ', ':root[data-theme="sunlight"] '):
+        assert f'{theme}.studio-home {{' in own, f'missing token block for {theme or "light"}'
+    loose = [line.strip() for line in own.splitlines() if re.search(r'#[0-9a-fA-F]{3,8}\b', line) and not line.strip().startswith('--')]
+    assert not loose, f'hard-coded colours outside the token blocks: {loose[:3]}'
+
+
+def test_home_page_hooks_the_browser_walk_relies_on():
+    js = (STATIC / 'home.js').read_text(encoding='utf-8')
+    for hook in ('kpi-tile', 'hub-home-snapshot', 'studio-focus', 'studio-tools', 'hm-clear', 'aria-label="Studio snapshot"'):
+        assert hook in js, hook
+    assert 'hub-quiet-summary' not in js
