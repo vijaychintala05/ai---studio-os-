@@ -42,15 +42,22 @@ Also list demo choices that conflict with rules: low contrast, targets under 44p
 - Every role must still render a balanced page: `admin`, `manager`, `architect`, `site_engineer`, `accounts`, `viewer` (widget lists live in `WIDGETS` in `home_routes.py`).
 
 ### 5. Verify (run, don't assume)
+First-time setup in a fresh container (Python packages and the page-script tool are not preinstalled):
+```
+pip install -r requirements.txt -c constraints.txt
+npm ci --prefix tests/page-script-tools --ignore-scripts
+```
+Then:
 ```
 node --check studioos/static/<changed>.js
 python -m pytest -q tests/test_role_home.py tests/test_v024_role_homes.py tests/test_static_inventory.py
-python -m pytest -q          # full suite before finishing
-node tests/check_page_scripts_defined.mjs   # needs: npm ci --prefix tests/page-script-tools --ignore-scripts
+python -m pytest -q                          # full suite before finishing
+node tests/check_page_scripts_defined.mjs    # prints nothing when it passes
 ```
 - Add or update tests with fictional data for anything structural (new element hooks, role visibility, no inline styles). Never weaken, skip or delete a test to get green. If a test is wrong because the design changed, change it visibly and explain why.
-- Start the app on fictional seed data (`seed` command or the test fixtures, never real data). Log in as each role and screenshot at desktop and phone, in Light, Dark and Sunlight.
-- Check `#mainContent [style]` is empty (no inline styles) and check contrast of text and status colours in all three themes.
+- **Seeing the page as each role.** `python -m studioos.seed` only creates two fictional projects and **no users**, so it cannot give you six role logins. Instead, run the app against a throwaway database (never a real one, never a path from `.env*`) with `uvicorn studioos.main:app`, and create one fictional user per role with the same helpers the tests use (`admin` fixture in `tests/conftest.py`, `staff()` in `tests/test_v018_time_app.py`, `books()` in `tests/test_books_party.py`). Look at how `tests/check_v0150_selfcheck_mobile.py` and the `sim/` checks drive a browser before writing your own script. If you cannot get a role logged in, say so in the report instead of guessing how that role's page looks.
+- Use Playwright (already installed) to screenshot each role at desktop and phone width, in Light, Dark and Sunlight (set `data-theme` on `<html>`).
+- Check `#mainContent [style]:not([style=""])` is empty (no inline styles) and check contrast of text and status colours in all three themes.
 - Compare the screenshots with the demo references side by side and list differences.
 
 ### 6. Report
