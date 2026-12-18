@@ -11,7 +11,6 @@ const NAV_SECTIONS = [
     {view: 'today', label: 'Today', words: 'my day to do morning list'},
     {view: 'myclaims', label: 'My claims', words: 'reimbursement expense claim owed to me', inside: 'mytime'},
     {view: 'mytime', label: 'My time', words: 'timesheet hours log time leave holiday', short: 'Time'},
-    {view: 'overview', label: 'Overview', words: 'summary figures totals'},
     {view: 'insights', label: 'Dashboards', words: 'ask questions charts reports dashboards'},
   ]},
   {id: 'inbox', label: 'Inbox', icon: 'inbox', tabs: [

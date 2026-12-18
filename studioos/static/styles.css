@@ -518,7 +518,8 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 }
 @media print{:root,:root[data-theme="dark"],:root[data-theme="sunlight"]{--page:#fff;--card:#fff;--subtle:#f5f3f1;--line:#ccc;--edge:#888;--ink:#1c1a19;--muted:#4a4743;--action:#1c1a19;--action-ink:#fff;--link:#1c1a19;--sel:#f5f3f1;color-scheme:light}body,.page,.content{background:#fff!important;color:#1c1a19!important}.sidebar,.topbar,.footer,.v-forms,.v-save,.v-askbox,.headline .btn,.tab-bar,.toasts{display:none!important}.panel{border:1px solid #ccc;box-shadow:none;break-inside:avoid}}
 @media print {
-  #mainContent:has(.v-print) > :not(.v-answer),
+  #mainContent:has(.v-print) > :not(.v-answer):not(.studio-home),
+  #mainContent:has(.v-print) > .studio-home > :not(.v-answer),
   .v-answer:has(.v-print) > .panel-head,
   .v-answer:has(.v-print) > .v-pad > :not(.v-view) {
     display: none !important;

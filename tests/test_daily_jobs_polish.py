@@ -110,7 +110,7 @@ def test_home_activity_shows_what_happened_not_bookkeeping_lines(admin):
     assert plain[commit] == 'Saved: New project'
     app = js('app.js')
     assert "'ticket_content_fingerprint'" in app and "'commit_ticket'" in app
-    assert 'activityList(6,true)' in app
+    assert 'ACTIVITY_BOOKKEEPING.has(a.action)' in js('home.js')   # Home's activity list (homeFeed) leaves the bookkeeping lines out
 
 
 def test_picking_a_cash_account_fills_the_reference_with_cash():

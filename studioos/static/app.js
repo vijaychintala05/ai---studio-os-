@@ -158,22 +158,7 @@ function activityList(limit=7,everyday=false) {
   }).join('');
 }
 function safetyBanner(){const s=state.safety;if(!isAdmin()||!s||s.overall!=='fail')return '';const bad=s.checks.filter(c=>c.level==='fail').map(c=>esc(c.title)).join(' · ');return `<div class="notice fail"><span><strong>Data safety needs attention:</strong> ${bad}</span><button class="btn btn-secondary btn-sm" data-view="safety">Open Data safety</button></div>`;}
-function overview() {
-  const actions = (roleIn('APPROVER_ROLES') ? `<button type="button" class="btn btn-primary" data-action="project">${icon('plus', 16)} New project</button>` : '') +
-    '<button type="button" class="btn btn-secondary" data-view="assistant">Open the chat</button>';
-  const figures = homeStudioMetrics(true);
-  const portfolio = hasFinance() ? projectRows(5) : `<div class="panel-body">${(state.projects || []).slice(0, 5).map(project =>
-    `<div>${homeOpen(project.name, `data-home-project="${Number(project.id)}"`)}</div>`).join('') || '<p class="hub-empty">No projects to show.</p>'}</div>`;
-  return safetyBanner() + homeHeading('Overview', '', actions) +
-    `<section class="hub-section" aria-labelledby="overview-totals"><h2 id="overview-totals">Studio totals</h2>
-      ${figures ? `<div class="hub-metrics">${figures}</div>` : '<p class="hub-empty">Studio totals are currently unavailable.</p>'}</section>
-    <div class="hub-panels">
-      <section class="panel"><div class="panel-head"><h2 class="panel-title hub-panel-heading">Project portfolio</h2>
-        ${homeOpen('View projects', 'data-view="projects"')}</div>${portfolio}</section>
-      ${navCanOpen('activity') ? `<section class="panel"><div class="panel-head"><h2 class="panel-title hub-panel-heading">Recent activity</h2>
-        ${homeOpen('View all activity', 'data-view="activity"')}</div><div class="panel-body">${activityList(6,true)}</div></section>` : ''}
-    </div>`;
-}
+function overview() { return homeView(); }   // Overview now lives on Home
 function roleDisplayLabel(role){const map={admin:'Owner',manager:'Manager',architect:'Architect',accounts:'Accounts',site_engineer:'Site engineer',viewer:'Viewer'};return map[role]||(role?String(role).replaceAll('_',' '):'Team member');}
 function draftSentMessage(approverHint){return `Sent for approval${approverHint?' to '+approverHint:''}. It is not saved yet. Find it in Inbox → Waiting.`;}
 function plainStructuredValue(val){if(val===null||val===undefined||val==='')return '—';if(typeof val==='boolean')return val?'Yes':'No';if(Array.isArray(val))return val.length?val.map(plainStructuredValue).join('; '):'None';if(typeof val==='object'){const parts=Object.entries(val).filter(([,v])=>v!==null&&v!==undefined&&v!=='').map(([k,v])=>`${changeFieldLabel(k)}: ${plainStructuredValue(v)}`);return parts.length?parts.join(' · '):'—';}return String(val);}
