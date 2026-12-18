@@ -505,7 +505,7 @@ render = function () {
   if (HOME_SECTION_VIEWS.includes(state.view)) {   // the other Home tabs share Home's colours and spacing
     _homeRender();
     const main = $('mainContent');
-    if (main && !main.querySelector(':scope > .studio-home')) {
+    if (main && typeof main.querySelector === 'function' && !main.querySelector(':scope > .studio-home')) {   // (the test stand-ins for the page have no real elements)
       const wrap = document.createElement('div');
       wrap.className = 'studio-home';
       while (main.firstChild) wrap.appendChild(main.firstChild);
