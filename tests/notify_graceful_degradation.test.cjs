@@ -35,12 +35,13 @@ function setup({ready, holdSettings = false, unavailable = false, singleNotice =
   const mount = new Element('div');
   const calls = [];
   const held = {email: deferred(), calendar: deferred(), quiet: deferred()};
-  const state = {read: new Set(), failMine: false, emptyMine: false};
+  const state = {read: new Set(), failMine: false, emptyMine: false, holdNextMine: false, heldMine: null};
   const notices = [
     {id: 'fictional-1', title: 'Site access needs review', body: 'Check the west entrance.', urgency: 'urgent'},
     {id: 'fictional-2', title: 'Delivery window changed', body: 'The acoustic panels arrive at 14:00.', urgency: 'normal'},
   ].slice(0, singleNotice ? 1 : 2);
   const documentListeners = {};
+  const serviceWorkerListeners = {};
   const document = {
     cookie: '', hidden: false, activeElement: null, getElementById: () => mount,
     createElement: tag => new Element(tag, null, document),
@@ -49,7 +50,7 @@ function setup({ready, holdSettings = false, unavailable = false, singleNotice =
   };
   const navigator = {
     userAgent: 'Chromium', platform: 'Linux', maxTouchPoints: 0,
-    serviceWorker: {register: async () => ({}), ready: ready.promise, addEventListener() {}},
+    serviceWorker: {register: async () => ({}), ready: ready.promise, addEventListener: (name, fn) => { serviceWorkerListeners[name] = fn; }},
   };
   const jsonResponse = body => ({ok: true, json: async () => body});
   const fetch = async (path, options = {}) => {
@@ -57,7 +58,9 @@ function setup({ready, holdSettings = false, unavailable = false, singleNotice =
     if (path === '/api/notifications/mine') {
       if (state.failMine) return {ok: false, json: async () => ({detail: 'Fictional notice service unavailable'})};
       const items = state.emptyMine ? [] : notices.map(item => ({...item, read: state.read.has(item.id)}));
-      return jsonResponse({unread: items.filter(item => !item.read).length, items});
+      const response = jsonResponse({unread: items.filter(item => !item.read).length, items});
+      if (state.holdNextMine) { state.holdNextMine = false; state.heldMine = deferred(); return state.heldMine.promise; }
+      return response;
     }
     if (path.endsWith('/read')) { state.read.add(path.split('/').at(-2)); return jsonResponse({}); }
     if (path === '/api/notifications/push/status') {
@@ -86,7 +89,7 @@ function setup({ready, holdSettings = false, unavailable = false, singleNotice =
   const context = {document, navigator, fetch, location: {assign() {}}, window: {matchMedia: () => ({matches: false})},
     setInterval() {}, atob: text => Buffer.from(text, 'base64').toString('binary'), Uint8Array, Promise, String, Error};
   vm.runInNewContext(readFileSync(require.resolve('../studioos/static/notify.js'), 'utf8'), context);
-  return {mount, calls, held, state, document, documentListeners, ready};
+  return {mount, calls, held, state, document, documentListeners, serviceWorkerListeners, ready};
 }
 
 Element.prototype.replaceWith = function (node) { this.replacement = node; node.parent = this; };
@@ -132,6 +135,26 @@ async function main() {
   assert.equal(failurePanel.children.find(node => node.className.includes('notify-item')).className, 'notify-item is-unread is-urgent');
   assert.equal(failedLoad.mount.replacement.children[0].children[1].textContent, '1', 'unread badge should return on retry');
   assert.ok(failedLoad.calls.every(([, method]) => method === 'GET'), 'opening and retrying notices should not write records');
+
+  const raceReady = deferred();
+  raceReady.resolve({pushManager: {getSubscription: async () => null}});
+  const badgeRace = setup({ready: raceReady, singleNotice: true});
+  const race = await open(badgeRace);
+  assert.equal(race.button.children[1].textContent, '1');
+  badgeRace.state.holdNextMine = true;
+  badgeRace.serviceWorkerListeners.message();
+  await settle();
+  assert.ok(badgeRace.state.heldMine, 'background count refresh should be held');
+  await find(race.panel, node => node.className.includes('notify-item')).click();
+  await settle();
+  assert.equal(badgeRace.state.read.has('fictional-1'), true, 'the fixture notice should be marked read');
+  assert.equal(race.panel.children.filter(node => node.className.includes('notify-item is-unread')).length, 0, 'fresh list should show the notice as read');
+  assert.equal(race.button.children[1].hidden, true, 'fresh list should clear the unread badge');
+  badgeRace.state.heldMine.resolve({ok: true, json: async () => ({unread: 1, items: [{id: 'fictional-1', title: 'Site access needs review', body: 'Check the west entrance.', urgency: 'urgent', read: false}]})});
+  await settle();
+  assert.equal(race.button.children[1].hidden, true, 'an older background response must not restore a stale unread badge');
+  assert.equal(race.panel.children.filter(node => node.className.includes('notify-item is-unread')).length, 0, 'the stale response must not change the read row');
+  assert.deepEqual(badgeRace.calls.filter(([, method]) => method !== 'GET').map(([path, method]) => [path, method]), [['/api/notifications/fictional-1/read', 'POST']]);
 
   const blockedReady = deferred();
   const blockedPush = setup({ready: blockedReady, holdSettings: true});
