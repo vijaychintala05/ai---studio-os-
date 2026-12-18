@@ -55,6 +55,36 @@ MOCK_NOTIFICATIONS = r"""
 """
 
 
+MOCK_NOTICE_LOAD_FAILURE = r"""
+(() => {
+  const originalFetch = window.fetch.bind(window);
+  const fixture = [{id: 'fictional-urgent', title: 'Urgent access review', body: 'Review the west entrance.', urgency: 'urgent', read: false}];
+  const state = {failNextMine: false, empty: false, calls: []};
+  window.__noticeLoadState = state;
+  const response = (body, status = 200) => Promise.resolve(new Response(JSON.stringify(body), {
+    status, headers: {'Content-Type': 'application/json'},
+  }));
+  window.fetch = (input, init = {}) => {
+    const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+    const method = init.method || 'GET';
+    if (url.pathname.startsWith('/api/notifications/')) state.calls.push([url.pathname, method]);
+    if (url.pathname === '/api/notifications/mine') {
+      if (state.failNextMine) {
+        state.failNextMine = false;
+        return response({detail: 'Fictional notice service unavailable'}, 503);
+      }
+      return response(state.empty ? {unread: 0, items: []} : {unread: 1, items: fixture});
+    }
+    if (url.pathname === '/api/notifications/push/status') return response({configured: false, subscribed: false});
+    if (url.pathname === '/api/notifications/email') return response({configured: false});
+    if (url.pathname === '/api/notifications/calendar') return response({on: false});
+    if (url.pathname === '/api/notifications/quiet-hours') return response({quiet_start: 22, quiet_end: 7});
+    return originalFetch(input, init);
+  };
+})();
+"""
+
+
 @pytest.mark.parametrize('width', [360, 390])
 def test_notice_rows_and_read_actions_do_not_wait_for_optional_settings(admin, browser, width):
     with browser.new_context(
@@ -97,4 +127,40 @@ def test_notice_rows_and_read_actions_do_not_wait_for_optional_settings(admin, b
         email_mode.select_option('all')
         page.wait_for_function('window.__notifyWrites.length === 1 && window.__notifyWrites[0].mode === \"all\"')
         assert page.evaluate('window.__notifyWrites') == [{'mode': 'all'}]
+        assert not screen.errors, sorted(screen.errors)
+
+
+@pytest.mark.parametrize('width', [360, 390])
+def test_failed_notice_fetch_is_distinct_from_empty_and_recovers(admin, browser, width):
+    with browser.new_context(
+        viewport={'width': width, 'height': 844}, is_mobile=True, has_touch=True, service_workers='block',
+    ) as context:
+        context.add_init_script(MOCK_NOTICE_LOAD_FAILURE)
+        screen = Screen(context, admin)
+        page = screen.page
+        page.wait_for_function('window.__noticeLoadState.calls.filter(([path]) => path === "/api/notifications/mine").length >= 1')
+        bell = page.locator('.notify-btn')
+
+        page.evaluate('window.__noticeLoadState.failNextMine = true')
+        bell.click()
+        expect(page.locator('.notify-empty')).to_have_text('Could not load notices. Close and reopen the bell to try again.')
+        expect(page.locator('.notify-item')).to_have_count(0)
+        expect(page.locator('.notify-badge')).to_have_text('1')
+
+        # A successful empty response still gets the usual empty-inbox message.
+        page.evaluate('window.__noticeLoadState.empty = true')
+        bell.click()
+        bell.click()
+        expect(page.locator('.notify-empty')).to_have_text('Nothing new. Notices that need you will show here.')
+        expect(page.locator('.notify-item')).to_have_count(0)
+        expect(page.locator('.notify-badge')).to_be_hidden()
+
+        # Reopening after a failed/empty response refreshes the single unread fixture.
+        page.evaluate('window.__noticeLoadState.empty = false')
+        bell.click()
+        bell.click()
+        expect(page.locator('.notify-item')).to_have_count(1)
+        expect(page.locator('.notify-item.is-unread.is-urgent')).to_contain_text('Urgent access review')
+        expect(page.locator('.notify-badge')).to_have_text('1')
+        assert all(method == 'GET' for _, method in page.evaluate('window.__noticeLoadState.calls'))
         assert not screen.errors, sorted(screen.errors)

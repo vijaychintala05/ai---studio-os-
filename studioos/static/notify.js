@@ -187,7 +187,11 @@
     const pushSlot = el('div', 'notify-push-slot');
     const more = el('details', 'notify-more'); more.appendChild(el('summary', '', 'Email, calendar and quiet hours'));
     panel.append(head, pushSlot, more);
-    if (!data || !data.items.length) { panel.appendChild(el('div', 'notify-empty', 'Nothing new. Notices that need you will show here.')); }
+    if (!data) {
+      panel.appendChild(el('div', 'notify-empty', 'Could not load notices. Close and reopen the bell to try again.'));
+    } else if (!data.items.length) {
+      panel.appendChild(el('div', 'notify-empty', 'Nothing new. Notices that need you will show here.'));
+    }
     for (const item of (data && data.items) || []) {
       const row = el('button', 'notify-item' + (item.read ? '' : ' is-unread') + (item.urgency === 'urgent' ? ' is-urgent' : ''));
       row.type = 'button';
