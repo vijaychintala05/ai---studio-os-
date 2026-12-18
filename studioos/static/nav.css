@@ -274,3 +274,133 @@ body.chat-mode .section-tabs,body.chat-mode .section-subtabs{display:none}
     color: var(--ink); background: var(--page); font: inherit;
   }
 }
+
+/* Books and Settings share a compact index and a searchable directory. */
+.workspace-directory, .page:is([data-workspace="money"],[data-workspace="settings"]) {
+  --desk-blue: var(--link);
+  --desk-tint: color-mix(in srgb,var(--desk-blue) 9%,var(--card));
+}
+.workspace-directory {width:min(980px,95vw);max-height:90dvh;background:var(--card);color:var(--ink);border:0;border-radius:16px;padding:26px;box-shadow:0 20px 90px var(--workspace-shadow)}
+.workspace-directory::backdrop {background:var(--workspace-scrim);backdrop-filter:blur(3px)}
+.workspace-directory header,.workspace-directory button,.workspace-directory h3,.workspace-directory label,.directory-trigger {
+  display:flex;align-items:center;gap:10px
+}
+.workspace-directory header,.workspace-directory button {justify-content:space-between}
+.workspace-directory h2 {font-size:24px;margin:0}
+.workspace-directory h3 {font-size:15px;margin:0 0 8px;padding:0 8px}
+.workspace-directory h3 svg {color:var(--desk-blue)}
+.workspace-directory button,.directory-trigger {font:inherit;cursor:pointer;text-align:left;border:0;border-radius:7px;color:var(--ink);background:transparent;min-height:42px;padding:6px 9px}
+.workspace-directory button:hover,.directory-trigger:hover {background:var(--desk-tint);color:var(--desk-blue)}
+.workspace-directory label {margin:16px 0 24px;border:1px solid var(--edge);padding:0 14px;border-radius:8px}
+.workspace-directory input {background:transparent;color:inherit;width:100%;border:0;min-height:46px;font-size:16px;outline:none}
+.workspace-directory label:focus-within {border-color:var(--desk-blue);box-shadow:0 0 0 2px var(--desk-tint)}
+.directory-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px}
+.directory-grid section {border-top:1px solid var(--line);padding-top:18px}
+.directory-grid button {width:100%;font-size:14px}
+.directory-grid button svg {color:var(--muted)}
+.workspace-directory [hidden] {display:none}
+.page.has-settings-index .directory-trigger {font-weight:600;color:var(--desk-blue);background:var(--desk-tint);flex-shrink:0}
+.page.has-settings-index #sectionTabs {background:var(--card);gap:10px}
+.page.has-settings-index #sectionTabs .section-group-name {font-size:11px;letter-spacing:1.1px;text-transform:uppercase;margin-top:6px}
+.page.has-settings-index #sectionTabs .section-tab {font-size:14px;white-space:normal;line-height:1.3;min-height:34px;padding:7px 10px}
+.page.has-settings-index #sectionTabs .section-tab[aria-current="page"] {color:var(--desk-blue);background:var(--desk-tint);box-shadow:none;border-radius:6px}
+.page.has-settings-index #mainContent {max-width:1500px;min-width:0;padding:24px;overflow-wrap:anywhere}
+.page.has-settings-index #mainContent .headline {margin:0 0 16px;flex-wrap:wrap}
+.page.has-settings-index #mainContent .headline h1 {font-size:25px;letter-spacing:-.6px}
+.page.has-settings-index #mainContent :is(.panel,.w-card) {box-shadow:0 2px 4px transparent;border:1px solid var(--line);border-radius:12px;min-width:0}
+.page.has-settings-index #mainContent :is(.btn,.sense-filter-pill,.sense-tab) {border-radius:7px;font-size:14px}
+.page.has-settings-index #mainContent :is(.btn-accent,.btn-primary) {background:var(--desk-blue);color:var(--card);border-color:var(--desk-blue)}
+.page.has-settings-index #mainContent .sense-filter-pill.active {background:var(--desk-tint);color:var(--desk-blue);box-shadow:inset 0 0 0 1px var(--desk-blue)}
+.page.has-settings-index #mainContent .money-action-bar {padding:0;background:transparent;border:0;box-shadow:none;gap:8px}
+.page.has-settings-index #mainContent :is(.panel-head,.row-actions,.as-find) {flex-wrap:wrap}
+.page.has-settings-index #mainContent .bk-company .panel-head {border-bottom:1px solid var(--line);padding:18px 20px}
+.bk-company .panel-title {font-size:18px}
+.page.has-settings-index .bk-company .sense-kpi-grid {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
+.page.has-settings-index .bk-company .sense-kpi {grid-column:span 2;padding:16px;border-radius:9px;background:var(--desk-tint);border:0;min-width:0}
+.page.has-settings-index .bk-company .sense-kpi:nth-child(2) {background:var(--ok-bg)}
+.page.has-settings-index .bk-company .sense-kpi:nth-child(3) {background:var(--warn-bg)}
+.page.has-settings-index .bk-company .sense-kpi:nth-child(n+4) {grid-column:span 3;background:var(--subtle)}
+.page.has-settings-index .bk-company .sense-kpi-label {font-size:13px;text-transform:none;letter-spacing:0}
+.page.has-settings-index .bk-company .sense-kpi-val {font-size:clamp(18px,1.65vw,28px);font-variant-numeric:tabular-nums;color:var(--ink);margin:6px 0}
+.page.has-settings-index .bk-company .w-sub {font-size:15px;letter-spacing:0;text-transform:none;color:var(--ink);margin:22px 0 10px}
+.page.has-settings-index .bk-company .bk-age {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px}
+.page.has-settings-index .bk-age .v-tile {border:0;padding:0;background:none;min-width:0}
+.bk-age progress {width:100%;height:8px;accent-color:var(--desk-blue)}
+.bk-age .is-alert progress {accent-color:var(--bad)}
+.bk-age .is-warn progress {accent-color:var(--warn)}
+.page.has-settings-index .bk-company .v-tile-value {font-size:16px}
+.page.has-settings-index #mainContent th {font-size:12px;letter-spacing:.25px;text-transform:none}
+.page.has-settings-index #mainContent tbody tr:hover {background:var(--desk-tint)}
+.page.has-settings-index .as-list .as-row {padding:18px 0}
+.page.has-settings-index .as-find {display:flex;gap:8px}
+.page.has-settings-index .as-find input {flex:1;min-width:160px}
+@media(min-width:1024px) {
+  .shell .page.has-settings-index {grid-template-columns:212px minmax(0,1fr)}
+  .page.has-settings-index #sectionTabs {position:sticky;top:64px;align-self:start;max-height:calc(100dvh - 64px);overflow-y:auto;padding:14px 12px}
+}
+@media(max-width:1023px) {
+  .shell .page.has-settings-index #sectionTabs {display:flex;padding:7px 14px;justify-content:space-between}
+  .shell .page.has-settings-index #sectionTabs .section-group {display:none}
+  .directory-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:680px) {
+  .directory-grid {grid-template-columns:1fr;gap:14px}
+  .workspace-directory {width:100vw;max-width:100vw;margin:auto 0 0;padding:15px;border-radius:18px 18px 0 0}
+  .workspace-directory button,.directory-trigger {min-height:44px}
+  .page.has-settings-index #mainContent {padding:14px 12px 100px}
+  .page.has-settings-index #mainContent .headline h1 {font-size:21px}
+  .page.has-settings-index .bk-company .panel-body {padding:12px}
+  .page.has-settings-index .bk-company .sense-kpi-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .page.has-settings-index .bk-company .sense-kpi:nth-child(n) {grid-column:span 1;padding:11px}
+  .page.has-settings-index .bk-company .sense-kpi:first-child {grid-column:1/-1}
+  .page.has-settings-index .bk-company .bk-age {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .page.has-settings-index #mainContent .money-action-bar {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  .page.has-settings-index #mainContent .money-action-bar>.btn,.page.has-settings-index #mainContent .money-more summary {font-size:13px;white-space:normal;min-height:46px;padding:6px;width:100%}
+  #senseDrawer table:has([data-bk-bill-row]) {min-width:0;display:block}
+  #senseDrawer table:has([data-bk-bill-row]) thead {position:absolute;clip-path:inset(100%)}
+  #senseDrawer table:has([data-bk-bill-row]) tbody {display:block}
+  #senseDrawer tr[data-bk-bill-row]:not([hidden]) {display:grid;grid-template-columns:minmax(0,1fr) auto;border-bottom:1px solid var(--line);padding:14px 0}
+  #senseDrawer tr[data-bk-bill-row] td {border:0;padding:4px;white-space:normal;overflow-wrap:anywhere}
+  #senseDrawer tr[data-bk-bill-row] td:nth-child(2) {grid-row:1;grid-column:1}
+  #senseDrawer tr[data-bk-bill-row] td:nth-child(3) {grid-row:1;grid-column:2}
+  #senseDrawer tr[data-bk-bill-row] td:nth-child(5)::before {content:'Still owed ';color:var(--muted)}
+}
+.settings-search {background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin:0 0 14px}
+.settings-search .as-find {margin:0;max-width:760px}
+.settings-search .as-counts {margin:10px 0 0}
+.page.has-settings-index #mainContent .settings-search + .sense-filter-bar {background:transparent;border:0;gap:6px;padding:0}
+.page.has-settings-index #mainContent .settings-search + .sense-filter-bar button {border:1px solid var(--line);background:var(--card);min-height:38px}
+.page.has-settings-index .as-row .as-now-line {display:flex;flex-wrap:wrap;gap:6px}
+.page.has-settings-index .as-row .as-what strong {font-size:15px}
+.page.has-settings-index .as-row .as-what p {margin:3px 0}
+.page.has-settings-index #mainContent .as-list .as-form {gap:8px}
+.page.has-settings-index #mainContent .as-list .as-form input {flex:1 1 110px}
+.page.has-settings-index .bk-company .sense-kpi-label {font-family:var(--font)}
+@media(max-width:720px) {
+  .page.has-settings-index #mainContent table.sales-register,
+  .page.has-settings-index #mainContent table.sales-register tbody {display:block;min-width:0;width:100%}
+  .page.has-settings-index #mainContent table.sales-register thead {position:absolute;clip-path:inset(100%)}
+  .page.has-settings-index #mainContent table.sales-register tbody tr:not([hidden]) {display:block;padding:12px 0;border-bottom:1px solid var(--line)}
+  .page.has-settings-index #mainContent table.sales-register tbody :is(td,th) {display:flex;justify-content:space-between;align-items:baseline;gap:8px;white-space:normal;overflow-wrap:anywhere;padding:5px 0;border:0;text-align:right}
+  .page.has-settings-index #mainContent table.sales-register tbody :is(td,th)::before {content:attr(data-label);color:var(--muted);font:normal 13px var(--font);flex-shrink:0}
+  .page.has-settings-index #mainContent table.sales-register [data-label="Actions"]::before {display:none}
+  .page.has-settings-index #mainContent .settings-search + .sense-filter-bar {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .page.has-settings-index #mainContent .settings-search + .sense-filter-bar button {white-space:normal;min-height:44px}
+}
+.page.has-settings-index .money-filter-row .sense-filter-bar {min-width:0;max-width:100%;flex-wrap:wrap}
+@media(max-width:720px) {
+  .page.has-settings-index #mainContent .money-more[open] {grid-column:1/-1}
+  .page.has-settings-index #mainContent .money-more-menu {min-width:0;width:100%}
+  .page.has-settings-index #mainContent table.sales-register thead,
+  #senseDrawer table:has([data-bk-bill-row]) thead {width:1px;height:1px;overflow:hidden}
+  .page.has-settings-index #mainContent table.sales-register .money-row-actions {min-width:0;flex-wrap:wrap}
+}
+.report-picker {display:none}
+@media(max-width:720px) {
+  .page.has-settings-index #mainContent .report-picker {display:block;width:100%;font-weight:600;color:var(--desk-blue);font-size:16px}
+  .page.has-settings-index #mainContent [aria-label="Report type"] {display:none}
+  .page.has-settings-index .report-picker + section .g-form {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .page.has-settings-index .report-picker + section .g-field:has(select) {grid-column:1/-1}
+  .page.has-settings-index .report-picker + section .g-field {min-width:0}
+  .page.has-settings-index .report-picker + section input {width:100%;min-width:0;padding:5px}
+}

@@ -138,9 +138,19 @@ function salesAccountHtml(book, account) {
     + salesTable(['Date', 'Item', 'Details', 'Invoiced', 'Paid or credited', 'Balance'], rows, '');
 }
 
+// Mobile cards reuse table headings, including after a live search replaces the rows.
+function salesLabelRows(root) {
+  for (const table of root.querySelectorAll('table.sales-register')) {
+    const columns = Array.from(table.tHead.rows[0].cells, th => th.textContent);
+    for (const row of table.tBodies[0].rows) {
+      Array.from(row.cells).forEach((cell, i) => { cell.dataset.label = columns[i]; });
+    }
+  }
+}
+
 function salesTable(headings, rows, emptyText) {
   if (!rows.length) return `<p class="muted">${esc(emptyText)}</p>`;
-  return `<div class="w-table-wrap"><table class="w-table">
+  return `<div class="w-table-wrap"><table class="w-table sales-register">
     <thead><tr>${headings.map(label => `<th scope="col"${SALES_NUM_COLS.has(label) ? ' class="num"' : ''}>${esc(label)}</th>`).join('')}</tr></thead>
     <tbody>${rows.join('')}</tbody></table></div>`;
 }
@@ -1341,7 +1351,10 @@ document.addEventListener('input', event => {
     const book = salesBook();
     book.q = event.target.value;
     const tbl = document.querySelector('[data-sales-table]');
-    if (tbl) tbl.innerHTML = salesRegisterTableHtml(book);
+    if (tbl) {
+      tbl.innerHTML = salesRegisterTableHtml(book);
+      salesLabelRows(tbl);
+    }
     return;
   }
   if (event.target.name === 'sales_received_search') {

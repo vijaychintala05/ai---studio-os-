@@ -2452,3 +2452,70 @@ def test_walkthrough_sales(admin, browser):
         assert 'two decimal' in precision and '125.55' in precision
         assert 'not saved yet' not in notices
         assert 'Rounding adjustment' in review and '0.43' in review
+
+
+@pytest.mark.parametrize('width', [390, 1440])
+def test_books_directory_and_settings_search(admin, browser, width):
+    from .test_zoho_bookkeeping import _setup_with_chart
+    _setup_with_chart(admin)
+    with browser.new_context(viewport={'width': width, 'height': 900}, service_workers='block') as ctx:
+        screen = Screen(ctx, admin)
+        page = screen.page
+        screen.open_view('books')
+        page.locator('#sectionTabs [data-directory="money"]').click()
+        dialog = page.get_by_role('dialog', name='Books menu')
+        dialog.get_by_role('searchbox').fill('reconcile')
+        dialog.get_by_role('button', name='Banking and controls').click()
+        expect(page.locator('#mainContent h1').first).to_be_visible()
+        assert page.evaluate('state.view') == 'bankfeed'
+        page.locator('#sectionTabs [data-directory="settings"]').click()
+        dialog = page.get_by_role('dialog', name='Settings')
+        dialog.get_by_role('searchbox').fill('numbering')
+        dialog.get_by_role('button', name='All settings').click()
+        search = page.locator('.as-find input')
+        search.fill('zzzznotfound')
+        page.locator('.as-find button[type=submit]').click()
+        expect(page.get_by_text('No setting matches', exact=False)).to_be_visible()
+        page.get_by_role('button', name='Show all', exact=True).click()
+        expect(search).to_have_value('')
+        assert page.evaluate('document.documentElement.scrollWidth') <= width
+        assert not screen.errors
+        page.locator('#sectionTabs [data-directory="settings"]').click()
+        dialog.get_by_role('button', name='Books preferences').click()
+        prefix = page.get_by_role('textbox', name='Invoice number prefix', exact=True)
+        prefix.fill('TEST')
+        page.get_by_role('button', name='Save Invoice number prefix', exact=True).click()
+        expect(page.locator('.as-row').filter(has=prefix).locator('.as-value')).to_have_text('TEST')
+        page.reload()
+        screen.open_view('books')
+        page.locator('#sectionTabs [data-directory="settings"]').click()
+        dialog.get_by_role('button', name='Books preferences').click()
+        expect(prefix).to_have_value('TEST')
+        page.locator('#sectionTabs [data-directory="settings"]').click()
+        dialog.get_by_role('button', name='AI reader', exact=True).click()
+        expect(page.locator('#mainContent .loading')).to_have_count(0)
+        assert page.evaluate('state.view') == 'aireader'
+        assert not screen.errors
+
+
+def test_phone_books_more_and_invoice_search(admin, browser):
+    post_example_invoice(admin)
+    with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as ctx:
+        screen = Screen(ctx, admin)
+        page = screen.page
+        screen.open_view('books')
+        page.locator('#mainContent .money-more summary').click()
+        assert page.evaluate('document.documentElement.scrollWidth') <= 390
+        screen.open_view('sales')
+        page.get_by_role('tab', name=re.compile('^Invoices')).click()
+        page.locator('[name=sales_search]').fill('FICT-EXPORT')
+        expect(page.locator('table.sales-register tbody [data-label="Still owed"]')).to_contain_text('118')
+        assert page.evaluate('document.documentElement.scrollWidth') <= 390
+        assert not screen.errors
+        screen.open_view('reports')
+        page.get_by_label('Choose report').select_option('bs')
+        screen.ready()
+        expect(page.locator('#rpFrom')).to_have_count(0)
+        expect(page.locator('#rpTo')).to_be_visible()
+        expect(page.get_by_role('link', name='Export CSV')).to_have_attribute('href', re.compile('balance-sheet'))
+        assert not screen.errors

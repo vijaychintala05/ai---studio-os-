@@ -64,10 +64,11 @@ async function bkLoad(view, partyId = null) {
 }
 
 function bkAgeing(a) {
-  return `<div class="v-tiles">${Object.keys(BK_AGE).map(k => {
+  const peak = Math.max(1, ...Object.keys(BK_AGE).map(k => Number(a?.[k] || 0)));
+  return `<div class="v-tiles bk-age">${Object.keys(BK_AGE).map(k => {
     const val = Number(a?.[k] || 0);
     const tone = k === 'over_90' && val > 0 ? ' is-alert' : k === 'days_61_90' && val > 0 ? ' is-warn' : '';
-    return `<div class="v-tile${tone}"><div class="v-tile-value">${esc(bkRs(val))}</div><div class="v-tile-label">${esc(BK_AGE[k])}</div></div>`;
+    return `<div class="v-tile${tone}"><div class="v-tile-value">${esc(bkRs(val))}</div><progress aria-label="${esc(BK_AGE[k])}" max="${peak}" value="${Math.max(0,val)}"></progress><div class="v-tile-label">${esc(BK_AGE[k])}</div></div>`;
   }).join('')}</div>`;
 }
 
@@ -99,11 +100,11 @@ function bkHomeView() {
     const closedPills = c.closed_months.length
       ? `<span class="money-pill-list">${c.closed_months.map(m => pill(m, 'good')).join('')}</span>`
       : '<span class="muted">none yet</span>';
-    return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">${esc(c.name)}</div><div class="panel-sub">${Number(c.open_bills)} unpaid bill${c.open_bills === 1 ? '' : 's'} · ${esc(bkRs(c.payable_paise))} in open supplier bills</div></div></div><div class="panel-body">` +
+    return `<section class="panel section-gap bk-company"><div class="panel-head"><div><div class="panel-title">${esc(c.name)}</div><div class="panel-sub">${Number(c.open_bills)} unpaid bill${c.open_bills === 1 ? '' : 's'} · ${esc(bkRs(c.payable_paise, {fixed:true}))} in open supplier bills</div></div></div><div class="panel-body">` +
       `<div class="sense-kpi-grid">` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Bank &amp; cash</div><div class="sense-kpi-val">${esc(bkRs(totalBankPaise))}</div><div class="sense-kpi-sub">${accountCount} account${accountCount === 1 ? '' : 's'}</div></div>` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Clients owe you</div><div class="sense-kpi-val">${esc(bkRs(c.receivable_paise))}</div><div class="sense-kpi-sub">${Number(c.open_invoices || 0)} unpaid invoice${c.open_invoices === 1 ? '' : 's'}</div></div>` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Open supplier bills</div><div class="sense-kpi-val">${esc(bkRs(c.payable_paise))}</div><div class="sense-kpi-sub">${bkCreditBalanceHtml(c.payable_paise, c.available_supplier_credit_paise)}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Bank &amp; cash</div><div class="sense-kpi-val">${esc(bkRs(totalBankPaise, {fixed:true}))}</div><div class="sense-kpi-sub">${accountCount} account${accountCount === 1 ? '' : 's'}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Clients owe you</div><div class="sense-kpi-val">${esc(bkRs(c.receivable_paise, {fixed:true}))}</div><div class="sense-kpi-sub">${Number(c.open_invoices || 0)} unpaid invoice${c.open_invoices === 1 ? '' : 's'}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Open supplier bills</div><div class="sense-kpi-val">${esc(bkRs(c.payable_paise, {fixed:true}))}</div><div class="sense-kpi-sub">${bkCreditBalanceHtml(c.payable_paise, c.available_supplier_credit_paise)}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Net posted expense costs</div><div class="sense-kpi-val">${esc(bkRs(c.posted_expense_paise))}</div><div class="sense-kpi-sub">Includes supplier bill costs. GST in tax accounts is separate.</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Unmatched payments</div><div class="sense-kpi-val">${esc(bkRs(unmatchedPaise))}</div><div class="sense-kpi-sub">${unmatchedCount} payment${unmatchedCount === 1 ? '' : 's'} to match</div></div>` +
       `</div>` +
@@ -117,24 +118,16 @@ function bkHomeView() {
       (unmatchedCount > 0 ? `<button type="button" class="btn btn-secondary btn-sm" data-view="bankfeed">Match ${unmatchedCount} in Bank feed →</button>` : `<span class="muted">All supplier payments matched to bank.</span>`) +
       `</div></div></section>`;
   }).join('');
-  // Kept short on purpose: the side menu already reaches every Money screen, so this bar only holds the
-  // places people jump to from Books most, and the rarer actions sit under "More".
-  const quickSwitch = `<div class="sense-books-bar" role="navigation" aria-label="Accounts quick switch">` +
-    `<button type="button" class="sense-filter-pill active" data-view="books">Overview</button>` +
-    `<button type="button" class="sense-filter-pill" data-sense-new="contacts">Contacts</button>` +
-    `<button type="button" class="sense-filter-pill" data-view="sales">Sales &amp; invoices</button>` +
-    `<button type="button" class="sense-filter-pill" data-view="reports">Reports &amp; tax</button>` +
-    `<button type="button" class="sense-filter-pill" data-view="bankfeed">Bank feed</button>` +
-    `<button type="button" class="sense-filter-pill" data-view="ledger">Accounting &amp; setup</button>` +
-    `</div>`;
+  const quickSwitch = `<button type="button" class="btn btn-secondary" data-sense-new="contacts">Contacts</button>`;
   const off = cards ? '' : ' disabled aria-disabled="true"';   // nothing to act on until a company is set up
   const ap = state.bk.activePanel;
   const moreOpen = ['vendor', 'transfer', 'journal'].includes(ap) ? ' open' : '';
-  const addBillBtn = quickSwitch + `<div class="money-action-bar" role="toolbar" aria-label="Books quick actions">` +
+  const addBillBtn = `<div class="money-action-bar" role="toolbar" aria-label="Books quick actions">` +
     `<button type="button" class="btn btn-accent" data-sense-new="bill" aria-pressed="${ap === 'bill'}"${off}>+ Supplier bill</button>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="due" aria-pressed="${ap === 'due'}"${off}>Bills due &amp; Pay</button>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="bills"${off}>All bills</button>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="expenses"${off}>Expenses</button>` +
+    quickSwitch +
     `<details class="money-more"${moreOpen}><summary class="btn btn-secondary">More</summary><div class="money-more-menu">` +
     `<button type="button" class="btn btn-secondary btn-sm" data-sense-new="paid"${off}>Payments made</button>` +
     `<button type="button" class="btn btn-secondary btn-sm" data-bk="open-vendor-credit"${off}>+ Supplier credit</button>` +
@@ -146,7 +139,7 @@ function bkHomeView() {
     `<button type="button" class="btn btn-secondary btn-sm" data-sense-new="entries"${off}>Past journals &amp; moves</button>` +
     `</div></details></div>` +
     (ap === 'vendor' ? bkVendorFormHtml() : ap === 'bill' ? bkBillFormHtml() : ap === 'due' ? bkBillsDueHtml() : ap === 'transfer' ? bkTransferFormHtml() : ap === 'journal' ? bkManualJournalFormHtml() : '');
-  return head('Books', projectId ? 'The project table shows the selected project. The company summary covers all projects.' : 'What is owed, what is in the bank, and which months are closed.') + addBillBtn + (cards || empty('₹', 'Set up your company first', 'Set up a company and chart of accounts in Accounting & setup.') + '<div class="section-gap"><button type="button" class="btn btn-primary" data-view="ledger">Open Accounting &amp; setup</button></div>') + bkCompanyProjects(scoped(h.projects_without_company), 'Projects waiting for a company') + `<p class="muted">${esc(h.note)}</p>`;
+  return head('Books', projectId ? 'The project table shows the selected project. The company summary covers all projects.' : 'Balances, outstanding bills and project costs') + addBillBtn + (cards || empty('₹', 'Set up your company first', 'Set up a company and chart of accounts in Accounting & setup.') + '<div class="section-gap"><button type="button" class="btn btn-primary" data-view="ledger">Open Accounting &amp; setup</button></div>') + bkCompanyProjects(scoped(h.projects_without_company), 'Projects waiting for a company') + `<p class="muted">${esc(h.note)}</p>`;
 }
 
 function bkCreditBalanceHtml(owed, credit) {

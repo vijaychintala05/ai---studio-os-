@@ -86,3 +86,9 @@
   --sense-gradient:linear-gradient(90deg,#D7923C 0%,#8A8178 25%,#E6B14C 50%,#84A19C 75%,#606B40 100%);
 }
 @media (max-width:599px){:root{--gutter:16px}}
+
+/* Financial workspace and settings directory */
+:root { --workspace-shadow:#11284433; --workspace-scrim:#0b203a77; }
+:root:not([data-theme="dark"]):not([data-theme="sunlight"]) :is(.workspace-directory,.page[data-workspace="money"],.page[data-workspace="settings"]) {
+  --desk-blue:#185ab7; --link:#185ab7; --sel:#edf4ff; --page:#f5f7fa; --line:#dfe5ee;
+}

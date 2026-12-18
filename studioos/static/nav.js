@@ -240,12 +240,97 @@ function navFillIcons() {
   document.querySelectorAll('#userMenuPanel [data-theme-set]').forEach(b => { if (!b.firstChild) b.innerHTML = icon(themeIcons[b.dataset.themeSet], 20); });
 }
 
+// Both navigation surfaces use the same role-filtered destinations as Me.
+function directoryGroups(section, role, menu) {
+  const groups = new Map();
+  for (const tab of navTabsFor(section, role, menu)) {
+    const parent = section.tabs.find(t => t.view === tab.inside);
+    const group = tab.group || parent?.group || ({
+      books:'Overview', sales:'Sales', receipts:'Sales', budget:'Purchases', findetail:'Purchases',
+      bankfeed:'Banking', monthend:'Banking', moneyfiles:'Banking', periodclose:'Banking',
+      reports:'Reports & tax', taxrules:'Reports & tax', taxtools:'Reports & tax'
+    })[tab.view] || 'Accountant';
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push(tab);
+  }
+  const order = section.id === 'settings' ? NAV_SETTINGS_GROUPS :
+    ['Overview','Sales','Purchases','Banking','Reports & tax','Accountant'];
+  return order.filter(name => groups.has(name)).map(name => ({name, tabs:groups.get(name)}));
+}
+
+function openDirectory(id) {
+  const section = NAV_SECTIONS.find(s => s.id === id);
+  const groups = directoryGroups(section, navRole(), navMenu());
+  if (!groups.length) return;
+  if (id === 'money' && navCanOpen('books')) {
+    groups.find(g => g.name === 'Overview').tabs.push(
+      {action:'contacts', label:'Contacts', words:'suppliers clients'},
+      {action:'expenses', label:'Expenses', words:'project costs'}
+    );
+    groups.find(g => g.name === 'Purchases')?.tabs.unshift(
+      {action:'bills', label:'All bills', words:'supplier invoice'},
+      {action:'due', label:'Bills due & Pay', words:'outstanding payments credits'},
+      {action:'paid', label:'Payments made', words:'supplier'}
+    );
+  }
+  if (id === 'settings' && navCanOpen('allsettings')) {
+    groups.splice(1, 0, {name:'Books', tabs:[
+      {view:'allsettings', shortcut:'money', label:'Books preferences', words:'invoice prefix supplier limits budgets money'},
+      {view:'allsettings', shortcut:'history', label:'Settings history', words:'changes audit'},
+      ...NAV_SECTIONS.find(s => s.id === 'money').tabs.filter(t =>
+        ['chart','taxrules','periodclose'].includes(t.view) && navAllowsFor(navRole(), t, navMenu()))
+    ]});
+  }
+  const symbols = {Books:'books', People:'gang', AI:'capture', Documents:'sheet', Records:'boq', System:'settings',
+    Overview:'books', Sales:'payment', Purchases:'bill', Banking:'reconcile', Accountant:'periodlock', 'Reports & tax':'report'};
+  const dialog = document.createElement('dialog');
+  dialog.className = 'workspace-directory';
+  dialog.dataset.owner = String(state.session);
+  dialog.setAttribute('aria-labelledby','directoryTitle');
+  dialog.innerHTML = `<header><h2 id="directoryTitle">${id === 'settings' ? 'Settings' : 'Books menu'}</h2>
+    <button type="button" aria-label="Close menu">${icon('close',20)}</button></header>
+    <label>${icon('search',19)}<input type="search" autofocus aria-label="Search destinations" placeholder="Search ${id === 'settings' ? 'settings' : 'Books'}"></label>
+    <div class="directory-grid">${groups.map(g => `<section><h3>${icon(symbols[g.name],20)}${esc(g.name)}</h3>
+      ${g.tabs.map(t => `<button type="button" ${t.action ? `data-sense-new="${t.action}"` : `data-view="${esc(t.view)}"`} data-shortcut="${esc(t.shortcut || '')}"${t.tab ? ` data-tab="${esc(t.tab)}"` : ''} data-keywords="${esc([g.name,t.label,t.words].join(' ').toLowerCase())}">${esc(t.label)}${icon('arrowRight',16)}</button>`).join('')}</section>`).join('')}</div>
+    <p hidden role="status">No matching screens. Try another word.</p>`;
+  const input = dialog.querySelector('input');
+  input.oninput = () => {
+    const terms = input.value.toLowerCase().trim().split(/\s+/);
+    for (const item of dialog.querySelectorAll('[data-keywords]'))
+      item.hidden = !terms.every(term => item.dataset.keywords.includes(term));
+    for (const group of dialog.querySelectorAll('section')) group.hidden = !group.querySelector('button:not([hidden])');
+    dialog.querySelector('p').hidden = !!dialog.querySelector('section:not([hidden])');
+  };
+  dialog.onclick = event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    dialog.close();
+    // Let the standard delegated data-view handlers run, including per-screen loaders.
+    if (button.dataset.shortcut && button.dataset.view === 'allsettings') {
+      state.gk.ui.asQuery = '';
+      state.gk.ui.asGroup = button.dataset.shortcut;
+    }
+  };
+  dialog.onclose = () => dialog.remove();
+  document.body.appendChild(dialog);
+  dialog.showModal();
+}
+
+document.addEventListener('click', event => {
+  const trigger = event.target.closest('[data-directory],#mainNav [data-section="settings"]');
+  if (!trigger || !state.user) return;
+  event.stopImmediatePropagation();
+  openDirectory(trigger.dataset.directory || 'settings');
+}, true);
+
 function navRefresh() {
   const nav = document.getElementById('mainNav');
   if (!nav) return;
   navFillIcons();
   navUserMenuFill();
   const role = navRole(), menu = navMenu();
+  const directory = document.querySelector('.workspace-directory[open]');
+  if (directory && directory.dataset.owner !== String(state.session)) directory.close();
   const active = navSectionOf(state.view, state.ntTab);
   if (state.navOwner !== state.session) {
     state.navOwner = state.session;
@@ -329,7 +414,8 @@ function navRefresh() {
   }
   strip.classList.toggle('hub-tabs', sec?.id === 'home');
   const tabs = sec ? navPrimaryTabsFor(sec, role, menu) : [];
-  const indexed = Boolean(sec && sec.id === 'settings' && tabs.length > 1 && state.view !== 'assistant');
+  strip.parentElement.dataset.workspace = ['money','settings'].includes(sec?.id) ? sec.id : '';
+  const indexed = Boolean(sec && ['settings','money'].includes(sec.id) && tabs.length > 1 && state.view !== 'assistant');
   if (strip.parentElement) strip.parentElement.classList.toggle('has-settings-index', indexed);   // Settings lists its screens down the side
   let subStrip = document.getElementById('sectionSubTabs');
   if (!sec || tabs.length < 2 || state.view === 'assistant' || state.view === 'project') {
@@ -341,12 +427,16 @@ function navRefresh() {
   strip.setAttribute('aria-label', sec.label + ' screens');
   const focusedView = sec.id === 'home' && strip.contains(document.activeElement) ? document.activeElement.dataset.view : '';
   const tabButton = t => {
-    const current = navTabIsCurrent(t, state.view, state.ntTab, sec);
+    const current = indexed ? t.view === state.view : navTabIsCurrent(t, state.view, state.ntTab, sec);
     return `<button type="button" class="section-tab" data-view="${esc(t.view)}"${t.tab ? ` data-tab="${esc(t.tab)}"` : ''}${current ? ' aria-current="page"' : ''}>${esc(t.label)}${tabCount(t)}</button>`;
   };
-  strip.innerHTML = indexed
-    ? navGroupTabs(tabs).map(g => `<div class="section-group" role="group" aria-label="${esc(g.name)}"><div class="section-group-name" aria-hidden="true">${esc(g.name)}</div>${g.tabs.map(tabButton).join('')}</div>`).join('')
-    : tabs.map(tabButton).join('');
+  if (indexed) {
+    const groups = directoryGroups(sec, role, menu);
+    const title = sec.id === 'money' ? 'Books menu' : 'Settings';
+    strip.innerHTML = `<button type="button" class="directory-trigger" data-directory="${sec.id}">${icon('menu',18)}${title}</button>` +
+      (sec.id === 'money' && navCanOpen('allsettings') ? `<button type="button" class="directory-trigger" data-directory="settings">${icon('settings',18)}Settings</button>` : '') +
+      groups.map(g => `<div class="section-group" role="group" aria-label="${esc(g.name)}"><div class="section-group-name" aria-hidden="true">${esc(g.name)}</div>${g.tabs.map(t => tabButton(t)).join('')}</div>`).join('');
+  } else strip.innerHTML = tabs.map(tabButton).join('');
   if (!indexed && tabs.length > 3 && sec.id !== 'home') {
     strip.insertAdjacentHTML('beforeend', `<select class="shell-more" aria-label="More ${esc(sec.label)} screens">
       <option value="">More</option>${tabs.map((tab, index) => `<option value="${index}">${esc(tab.label)}</option>`).join('')}
@@ -364,10 +454,10 @@ function navRefresh() {
   }
   const activeTab = strip.querySelector('[aria-current="page"]');
   if (focusedView) [...strip.querySelectorAll('button')].find(tab => tab.dataset.view === focusedView)?.focus({preventScroll: true});
-  if (activeTab && typeof activeTab.scrollIntoView === 'function') activeTab.scrollIntoView({inline: 'nearest', block: 'nearest'});
+  if (!indexed && activeTab && typeof activeTab.scrollIntoView === 'function') activeTab.scrollIntoView({inline: 'nearest', block: 'nearest'});
   navUpdateTabFade(strip);
   const subs = navSubTabsFor(sec, state.view, role, menu);
-  if (subs.length > 1) {
+  if (!indexed && subs.length > 1) {
     if (!subStrip) {
       subStrip = document.createElement('nav');
       subStrip.id = 'sectionSubTabs';
@@ -546,6 +636,7 @@ const navRenderPage = render;
 render = function () {
   if (state.mustSetup2fa) state.view = 'account';
   if (state.view === 'me' && state.user) navPaintMe(); else navRenderPage();
+  if (['sales','receipts'].includes(state.view)) salesLabelRows($('mainContent'));
   addTableSearch();
   if (state.user && !$('refreshBanner') && state.refreshFailed?.length && state.view !== 'assistant') {
     $('mainContent').insertAdjacentHTML('afterbegin', refreshBanner());
