@@ -298,7 +298,8 @@ function mwRow(item) {
   return `<article class="mw-row ${edge}">
     <button type="button" class="mw-row-main" data-mw-open="${esc(item.id)}">
       ${mwStatusIcon(item)}${mwPrioBars(item.priority)}
-      <span class="mw-row-title">${esc(item.title)}</span>
+      <span class="mw-row-labels"><span class="mw-row-title">${esc(item.title)}</span>
+        <span class="mw-row-context">${esc(item.project_name || 'Personal')}</span></span>
       <span class="mw-row-tags">${blocking}${waiting}${item.work_type && item.work_type !== 'task' ? `<span class="mw-row-type">${esc(typeLabel)}</span>` : ''}
         <span class="mw-row-proj">${esc(item.project_name || 'Personal')}</span></span>
       <span class="mw-row-due${item.overdue ? ' mw-row-overdue' : ''}">${due}</span>

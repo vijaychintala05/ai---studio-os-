@@ -77,6 +77,8 @@
 .mw-row-main{flex:1;min-width:0;display:grid;grid-template-columns:16px 14px minmax(0,1fr) minmax(0,260px) 96px;align-items:center;gap:10px;padding:6px 14px;border:0;background:transparent;text-align:left;font:inherit;color:inherit;cursor:pointer;min-height:44px}
 .mw-row-main:focus-visible{outline:none}
 .mw-row-title{font-weight:500;font-size:var(--fs-body);color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mw-row-labels{display:contents}
+.mw-row-context{display:none}
 .mw-row-tags{display:flex;gap:8px;align-items:center;justify-content:flex-end;overflow:hidden;font-size:12px;color:var(--muted);white-space:nowrap}
 .mw-row-proj,.mw-row-type{border:var(--line-width) solid var(--line);border-radius:5px;padding:1px 7px}
 .mw-row-impact{color:var(--warn);font-weight:700}
@@ -107,6 +109,9 @@
 @media (max-width:700px){
   .mw-row{flex-wrap:wrap}
   .mw-row-main{grid-template-columns:16px 14px minmax(0,1fr) auto}
+  .mw-row-labels{display:grid;grid-column:3;grid-row:1;gap:2px;min-width:0;align-self:center}
+  .mw-row-title{min-width:0}
+  .mw-row-context{display:block;min-width:0;color:var(--muted);font-size:12px;line-height:1.25;white-space:normal;overflow-wrap:anywhere}
   .mw-row-tags{display:none}
   .mw-row-actions{display:none}   /* tap the row: the details panel has every button */
   .mw-group-sub{display:none}
