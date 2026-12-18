@@ -31,15 +31,15 @@ function find(node, predicate) {
   return null;
 }
 
-function setup({ready, holdSettings = false, unavailable = false} = {}) {
+function setup({ready, holdSettings = false, unavailable = false, singleNotice = false} = {}) {
   const mount = new Element('div');
   const calls = [];
   const held = {email: deferred(), calendar: deferred(), quiet: deferred()};
-  const state = {read: new Set()};
+  const state = {read: new Set(), failMine: false, emptyMine: false};
   const notices = [
     {id: 'fictional-1', title: 'Site access needs review', body: 'Check the west entrance.', urgency: 'urgent'},
     {id: 'fictional-2', title: 'Delivery window changed', body: 'The acoustic panels arrive at 14:00.', urgency: 'normal'},
-  ];
+  ].slice(0, singleNotice ? 1 : 2);
   const documentListeners = {};
   const document = {
     cookie: '', hidden: false, activeElement: null, getElementById: () => mount,
@@ -55,7 +55,9 @@ function setup({ready, holdSettings = false, unavailable = false} = {}) {
   const fetch = async (path, options = {}) => {
     calls.push([path, options.method || 'GET', options.body]);
     if (path === '/api/notifications/mine') {
-      return jsonResponse({unread: 2 - state.read.size, items: notices.map(item => ({...item, read: state.read.has(item.id)}))});
+      if (state.failMine) return {ok: false, json: async () => ({detail: 'Fictional notice service unavailable'})};
+      const items = state.emptyMine ? [] : notices.map(item => ({...item, read: state.read.has(item.id)}));
+      return jsonResponse({unread: items.filter(item => !item.read).length, items});
     }
     if (path.endsWith('/read')) { state.read.add(path.split('/').at(-2)); return jsonResponse({}); }
     if (path === '/api/notifications/push/status') {
@@ -100,6 +102,37 @@ async function open(app) {
 }
 
 async function main() {
+  const failureReady = deferred();
+  failureReady.resolve({pushManager: {getSubscription: async () => null}});
+  const failedLoad = setup({ready: failureReady, singleNotice: true});
+  await settle();
+  const failureWrap = failedLoad.mount.replacement;
+  const failureButton = failureWrap.children[0];
+  const failurePanel = failureWrap.children[1];
+  failedLoad.state.failMine = true;
+  await failureButton.click();
+  await settle();
+  const failureMessage = find(failurePanel, node => node.className === 'notify-empty');
+  assert.equal(failureMessage.textContent, 'Could not load notices. Close and reopen the bell to try again.', 'failed notices fetch must not appear as a successful empty inbox');
+  assert.equal(failurePanel.children.filter(node => node.className.includes('notify-item')).length, 0);
+
+  failedLoad.state.failMine = false;
+  failedLoad.state.emptyMine = true;
+  await failureButton.click();
+  await failureButton.click();
+  await settle();
+  assert.equal(find(failurePanel, node => node.className === 'notify-empty').textContent, 'Nothing new. Notices that need you will show here.');
+  assert.equal(failurePanel.children.filter(node => node.className.includes('notify-item')).length, 0);
+
+  failedLoad.state.emptyMine = false;
+  await failureButton.click();
+  await failureButton.click();
+  await settle();
+  assert.equal(failurePanel.children.filter(node => node.className.includes('notify-item')).length, 1, 'a successful retry should restore one row without duplicates');
+  assert.equal(failurePanel.children.find(node => node.className.includes('notify-item')).className, 'notify-item is-unread is-urgent');
+  assert.equal(failedLoad.mount.replacement.children[0].children[1].textContent, '1', 'unread badge should return on retry');
+  assert.ok(failedLoad.calls.every(([, method]) => method === 'GET'), 'opening and retrying notices should not write records');
+
   const blockedReady = deferred();
   const blockedPush = setup({ready: blockedReady, holdSettings: true});
   const blocked = await open(blockedPush);
