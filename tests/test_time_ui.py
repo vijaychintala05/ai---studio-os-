@@ -69,18 +69,24 @@ def test_managers_decide_other_peoples_time_only():
   const page = await settle(twSheetsView);
   state.user.role = 'manager';
   const managerPage = await settle(twSheetsView);
+  GK_SCREENS._any.click.dcNext({dataset: {key: 'tw:sheets'}});    // the next card is the manager's own time
+  const managerOwn = await settle(twSheetsView);
+  GK_SCREENS._any.click.dcPrev({dataset: {key: 'tw:sheets'}});
   state.user.role = 'admin';
   const s = GK_SCREENS.timesheets.click;
   await s.approve({dataset: {id: '31'}});
   replies.reason = 'Wrong day';
   await s.back({dataset: {id: '31'}});
   await s.reject({dataset: {id: '31'}});
-  console.log(JSON.stringify({page, managerPage, sent: sent()}));
+  console.log(JSON.stringify({page, managerPage, managerOwn, sent: sent()}));
 })();
 """)
-    # The owner may decide on their own time (as the server allows); a manager needs someone else to decide on theirs.
-    assert 'Fictional Architect' in got['page'] and 'Your own time' not in got['page'] and got['page'].count('data-gk-click="approve"') == 2
-    assert 'Your own time' in got['managerPage'] and got['managerPage'].count('data-gk-click="approve"') == 1
+    # Design change: one card at a time instead of a table. The first card is someone else's time, so it has the
+    # buttons; the owner may decide on their own time (as the server allows); a manager needs someone else for theirs.
+    assert '2 need your decision' in got['page'] and 'Fictional Architect' in got['page'] or 'Site visit' in got['page']
+    assert got['page'].count('data-gk-click="approve"') == 1 and 'Your own time' not in got['page']
+    assert got['managerPage'].count('data-gk-click="approve"') == 1
+    assert 'Your own time' in got['managerOwn'] and got['managerOwn'].count('data-gk-click="approve"') == 0
     assert [d['kind'] for d in got['sent']] == ['time_approve', 'time_send_back', 'time_reject']
     check_fields(got['sent'])
 
