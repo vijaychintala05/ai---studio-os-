@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 103
+LATEST_VERSION = 105
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -24,6 +24,10 @@ def _task_panel_columns(dialect: str) -> dict[str, str]:
     json_t = 'JSONB' if dialect == 'postgresql' else 'JSON'
     ts_t = 'TIMESTAMP WITH TIME ZONE' if dialect == 'postgresql' else 'DATETIME'
     return {
+        'workflow_id': 'INTEGER REFERENCES work_workflows(id)',
+        'workflow_step': 'VARCHAR(100)',
+        'room': 'VARCHAR(80)',
+        'trade': 'VARCHAR(80)',
         'task_type': "VARCHAR(40) NOT NULL DEFAULT 'general'",
         'visibility': "VARCHAR(20) NOT NULL DEFAULT 'project'",
         'created_by_id': 'INTEGER REFERENCES users(id)',
@@ -654,6 +658,13 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 95, 'Bank lines can be excluded and restored; bank rules version 2', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=95)"))
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 104, 'Task workflow versions, rooms and trades', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=104)"))
+        # Directory and delivery tables and their constraints are installed by metadata.create_all above.
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 105, 'Project directory, source links and delivery snapshots', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=105)"))
         # v103: AI chat V2 working state (five new tables from create_all: ai_turns, ai_turn_events, ai_drafts, ai_draft_versions,
         # chat_message_sources). Additive only; no existing table or row is changed, and none of them holds business state.
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "

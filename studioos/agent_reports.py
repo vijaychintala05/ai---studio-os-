@@ -42,14 +42,26 @@ def tool_for(user) -> dict | None:
         'parameters': {'type': 'object', 'properties': {
             'action': {'type': 'string', 'enum': list(reports)},
             'report': {'type': 'string', 'enum': sorted({n for names in reports.values() for n in names})},
-            **parameters}, 'required': ['action', 'report']},
+            **parameters}, 'required': ['report']},
     }
+
+
+def _actions_for(user, report: str) -> list[str]:
+    """The actions that offer this report. The model may leave `action` out when only one does."""
+    from .chat_capabilities import action_fields
+    return [a for a in _allowed(user)
+            if any(f['name'] == 'report' and report in (f.get('enum') or []) for f in action_fields(a, user.role))]
 
 
 def run(db, user, args: dict, message_id: int) -> dict:
     """Run one report. Returns data for the model: the text and any question to ask the person."""
     from .chat_actions import run_ai_action
     action = str((args or {}).get('action') or '')
+    if not action:
+        found = _actions_for(user, str((args or {}).get('report') or ''))
+        if len(found) > 1:
+            return {'error': 'More than one action offers that report. Ask again and say which action: ' + ', '.join(found) + '.'}
+        action = found[0] if found else ''
     if action not in _allowed(user):
         return {'error': 'That report is not available to you.'}
     fields = {k: v for k, v in args.items() if k != 'action' and v not in (None, '')}

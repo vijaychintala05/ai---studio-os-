@@ -790,3 +790,8 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 .as-more{margin-top:var(--space-1)}
 .as-more > summary{cursor:pointer;color:var(--link);font-size:13px;min-height:24px}
 @media (pointer:coarse){.as-more > summary{min-height:44px;display:flex;align-items:center}}
+
+.field.field-invalid label{color:var(--bad)}
+.field.field-invalid .form-input,.form-input[aria-invalid="true"]{border-color:var(--bad)}
+#entryMissing{margin:12px 0 0}
+.toasts[popover]{top:auto;left:auto;margin:0;border:0;padding:0;width:auto;height:auto;overflow:visible;background:transparent;color:inherit}

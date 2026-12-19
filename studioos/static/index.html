@@ -29,6 +29,7 @@
   <link rel="stylesheet" href="/static/notify.css" />
   <link rel="stylesheet" href="/static/home.css" />
   <link rel="stylesheet" href="/static/uikit.css" />
+  <link rel="stylesheet" href="/static/project_ops.css" />
 </head>
 <body>
   <section id="loginLayer" class="auth-layer" aria-label="StudioOS sign in">
@@ -100,6 +101,7 @@
         <button class="nav-link" data-section="inbox" data-view="tickets"><span class="nav-icon" aria-hidden="true"></span><span class="nav-text">Inbox</span><span class="nav-beta" id="approvalBadge" hidden>0</span></button>
         <button class="nav-link" data-section="mywork" data-view="mywork" aria-label="My work"><span class="nav-icon" aria-hidden="true"></span><span class="nav-text">My work</span></button>
         <button class="nav-link" data-section="projects" data-view="projects" aria-label="Projects"><span class="nav-icon" aria-hidden="true"></span><span class="nav-text">Projects</span></button>
+        <button type="button" class="nav-link" data-ops-automations hidden aria-label="Automations"><span class="nav-icon" aria-hidden="true">⇄</span><span class="nav-text">Automations</span></button>
         <button class="nav-link" data-section="people" data-view="people" aria-label="People"><span class="nav-icon" aria-hidden="true"></span><span class="nav-text">People</span></button>
         <button class="nav-link" data-section="money" data-view="books" aria-label="Money"><span class="nav-icon" aria-hidden="true"></span><span class="nav-text">Money</span></button>
         <div class="nav-divider" role="separator"></div>
@@ -138,8 +140,8 @@
       <footer class="footer">StudioOS v__APP_VERSION__ · Financial summaries are not statutory accounts.</footer>
     </div>
   </div>
-  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
-  <dialog class="modal" id="entryDialog" aria-labelledby="modalTitle"><form method="dialog" id="entryForm"><div class="modal-head"><h3 id="modalTitle">New entry</h3><button type="button" class="icon-btn" id="closeModal" aria-label="Close" title="Close">✕</button></div><div id="modalFields"></div><div class="modal-actions"><button type="button" class="btn btn-secondary" id="cancelModal">Cancel</button><button type="submit" class="btn btn-primary" id="saveEntry">Save entry</button></div></form></dialog>
+  <div class="toasts" id="toasts" role="status" aria-live="polite" popover="manual"></div>
+  <dialog class="modal" id="entryDialog" aria-labelledby="modalTitle"><form method="dialog" id="entryForm" novalidate><div class="modal-head"><h3 id="modalTitle">New entry</h3><button type="button" class="icon-btn" id="closeModal" aria-label="Close" title="Close">✕</button></div><div id="modalFields"></div><div class="modal-actions"><button type="button" class="btn btn-secondary" id="cancelModal">Cancel</button><button type="submit" class="btn btn-primary" id="saveEntry">Save entry</button></div></form></dialog>
   <dialog class="modal" id="actionDialog" aria-labelledby="actionDialogTitle">
     <form method="dialog">
       <h3 id="actionDialogTitle"></h3>
@@ -218,6 +220,8 @@
   <script src="/static/outbox.js"></script>
   <script src="/static/projectlist.js"></script>
   <script src="/static/projectpage.js"></script>
+  <script src="/static/project_ops.js"></script>
+  <script src="/static/project_delivery.js"></script>
   <script src="/static/chatoffer.js"></script>
   <script src="/static/overlays.js"></script>
   <script src="/static/shell.js"></script>
