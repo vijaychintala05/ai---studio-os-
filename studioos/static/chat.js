@@ -1417,7 +1417,7 @@ function cxTurnEvent(rec, ev) {
 
 // The browser's own network error text ("Load failed" in Safari, "Failed to fetch" elsewhere) means nothing to a person.
 // Same plain wording as api() in app.js; it stays a TypeError with no status, so Retry still treats it as "may not have arrived".
-// It wraps the fetch() promise rather than calling fetch itself, so each call site keeps a plain fetch('/api/...')
+// It wraps the fetch() promise rather than calling fetch itself, so each call site keeps a plain fetch() of its own address
 // that tests/check_write_routes_have_ui.mjs can see.
 async function cxReachable(request) {
   try { return await request; }
