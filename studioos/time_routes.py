@@ -144,6 +144,43 @@ def propose(v: Proposal, user: User = Depends(permit('admin', 'manager', 'archit
     return result
 
 
+class SettingChange(BaseModel):
+    key: str
+    value: int | list[int]
+
+
+class SettingsProposal(BaseModel):
+    changes: list[SettingChange]
+
+
+@router.post('/propose-settings')
+def propose_settings(v: SettingsProposal, user: User = Depends(permit('admin')), db: Session = Depends(get_db)):
+    """Draft one change request for several working-time settings, so a whole form needs one approval, not one each.
+    Every change is checked by the same rule as a single one (time_setting); nothing is written until a person approves."""
+    import json
+    import uuid
+    from .db import ChatMessage, ChatSession
+    from .tickets import add_proposal, validate_item
+    changes = [c for c in v.changes]
+    if not 1 <= len(changes) <= 10 or len({c.key for c in changes}) != len(changes):
+        raise HTTPException(400, 'Give each setting to change once.')
+    session = ChatSession(id=str(uuid.uuid4()), user_id=user.id, pending=None)
+    db.add(session); db.flush()
+    source = ChatMessage(session_id=session.id, user_id=user.id, speaker='user',
+                         content='Working time settings form\n' + json.dumps([c.model_dump() for c in changes], sort_keys=True))
+    db.add(source); db.flush()
+    try:
+        ticket = None
+        for c in changes:
+            ticket, item = add_proposal(db, session, 'time_setting', {'key': c.key, 'value': c.value}, source.id, provider='form')
+            validate_item(db, item)
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(400, str(e))
+    db.commit()
+    return {'ticket_id': ticket.id, 'state': 'pending', 'changed': False, 'items': len(changes)}
+
+
 class TimerStart(BaseModel):
     task_id: int | None = None
     activity: str = ''

@@ -4,7 +4,7 @@
    suggestions for other names learnt from corrections. Keys are never typed here.
    Loaded after app.js and graph.js. */
 
-Object.assign(state, {ai: {view: null, calls: null, sugg: null, saving: false}});
+Object.assign(state, {ai: {view: null, calls: null, sugg: null, saving: false, loading: false, failed: ''}});
 
 const aiApi = (path, method, body) => api(path, body ? {method, body: JSON.stringify(body)} : undefined);
 
@@ -12,6 +12,15 @@ async function aiLoad() {
   const a = state.ai;
   [a.view, a.calls, a.sugg] = await Promise.all([aiApi('/api/ai/settings'), aiApi('/api/ai/calls?limit=30'),
     aiApi('/api/ai/alias-suggestions')]);
+}
+
+/* However the screen is opened (menu, search, Back, a reload), it loads itself once. */
+function aiEnsureLoaded() {
+  const a = state.ai;
+  if (a.view || a.loading || a.failed) return;
+  a.loading = true;
+  aiLoad().then(() => { a.loading = false; if (state.view === 'aireader') render(); })
+    .catch(err => { a.loading = false; a.failed = err.message || 'Could not load the AI settings.'; if (state.view === 'aireader') render(); });
 }
 
 const AI_OUTCOME = {
@@ -42,7 +51,9 @@ function aiStatusLine(st) {
 function aiView() {
   const a = state.ai;
   if (!isAdmin()) return head('AI reader', 'Only the Admin can change AI settings.');
-  if (!a.view) return head('AI reader', 'Loading…') + '<div class="loading">Loading…</div>';
+  if (!a.view && a.failed) return head('AI reader', 'Could not load the AI settings.') +
+    `<div class="empty"><strong>${esc(a.failed)}</strong><p>Check the connection, then try again.</p><button class="btn" type="button" data-ai-retry>Try again</button></div>`;
+  if (!a.view) { aiEnsureLoaded(); return head('AI reader', 'Loading…') + '<div class="loading">Loading…</div>'; }
   const s = a.view.settings, st = a.view.status;
   const opt = (v, l, cur) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`;
   const calls = (a.calls?.calls || []);
@@ -94,9 +105,10 @@ render = function () {
 };
 
 document.addEventListener('click', async e => {
-  if (e.target.closest('[data-view="aireader"]')) {
-    state.ai.view = null;
-    setTimeout(async () => { try { await aiLoad(); render(); } catch (err) { notify(err.message, true); } }, 0);
+  if (e.target.closest('[data-view="aireader"]') || e.target.closest('[data-ai-retry]')) {
+    if (state.ai.loading) return;
+    state.ai.view = null; state.ai.failed = '';    // fresh figures each visit; the screen loads itself when drawn
+    setTimeout(() => { if (state.view === 'aireader') render(); }, 0);
     return;
   }
   const b = e.target.closest('[data-ai]');

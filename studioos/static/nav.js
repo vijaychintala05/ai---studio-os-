@@ -42,12 +42,12 @@ const NAV_SECTIONS = [
   ]},
   {id: 'money', label: 'Money', icon: 'books', tabs: [
     {view: 'books', label: 'Books and cash', need: 'books', words: 'books accounts bank cash vendors'},
-    {view: 'sales', label: 'Sales and receipts', need: 'finance', words: 'quotes tax invoices credit notes'},
+    {view: 'sales', label: 'Sales and receipts', sub: 'Sales', need: 'finance', words: 'quotes tax invoices credit notes'},
     {view: 'receipts', label: 'Receipts and retainers', need: 'finance', parent: 'sales', words: 'client payments advances customer statement'},
     {view: 'budget', label: 'Budgets and costs', need: 'finance', words: 'expenses bills purchase orders'},
-    {view: 'reports', label: 'Reports and tax', need: 'books', words: 'profit loss balance sheet cash flow budget actual'},
+    {view: 'reports', label: 'Reports and tax', sub: 'Reports', need: 'books', words: 'profit loss balance sheet cash flow budget actual'},
     {view: 'taxtools', label: 'Tax and recurring', need: 'books', parent: 'reports', words: 'gst tds calculator recurring budgets'},
-    {view: 'ledger', label: 'Accounting and setup', need: 'finance', words: 'ledger journal entries'},
+    {view: 'ledger', label: 'Accounting and setup', sub: 'Accounting records', need: 'finance', words: 'ledger journal entries'},
     {view: 'chart', label: 'Chart of accounts', need: 'finance', parent: 'ledger', words: 'ledger heads'},
     {view: 'activity', label: 'Activity log', need: 'finance', parent: 'ledger', words: 'audit history'},
     {view: 'bankfeed', label: 'Banking and controls', need: 'books', parent: 'ledger', words: 'bank statement csv import match reconcile reconciliation rules', short: 'Bank feed'},
@@ -114,6 +114,7 @@ function navHubBar(view, role, menu) {
   const hub = navHubOf(view);
   const section = NAV_SECTIONS.find(s => s.tabs.some(t => t.view === hub && !t.inside));
   if (!section) return '';
+  if (section.tabs.some(t => t.view === hub && t.parent)) return '';   // a hub that is itself a sub-tab is opened out in the sub-tab row: one row, not two
   const members = navTabsFor(section, role, menu).filter(t => t.view === hub || t.inside === hub);
   if (members.length < 2) return '';
   return `<div class="sense-tabs" role="tablist" aria-label="Related screens">` + members.map(t =>
@@ -137,11 +138,15 @@ function navSubTabsFor(section, view, role, menu) {
   const current = navAnchorOf(allowed, view);
   if (!current) return [];
   const rootView = current.parent || current.view;
-  const children = allowed.filter(t => t.parent === rootView);
+  // A sub-tab that is a hub brings its member screens into this row, so a screen is never three rows of tabs deep.
+  const children = allowed.filter(t => t.parent === rootView).flatMap(t => [t, ...allowed.filter(m => m.inside === t.view)]);
   if (!children.length) return [];
   const root = allowed.find(t => t.view === rootView && !t.parent);
   return root ? [root, ...children] : children;
 }
+
+// The name a screen has in the sub-tab row: the screen's own name (as on its heading), not the tab's name again.
+const navSubLabel = t => t.sub || t.short || t.label;
 
 // The sections a role sees in the left menu: those with at least one screen it may open.
 function navSectionsFor(role, menu) {
@@ -405,11 +410,14 @@ function navRefresh() {
     }
     subStrip.hidden = false;
     subStrip.setAttribute('aria-label', 'In this tab');
+    const listed = subs.some(t => t.view === state.view);
     subStrip.innerHTML = subs.map(t => {
-      const here = navAnchorOf(navTabsFor(sec, role, menu), state.view);      // a hub screen lights its hub's pill
-      const current = t.view === state.view || (here && t.view === here.view);
-      return `<button type="button" class="section-subtab" data-view="${esc(t.view)}"${current ? ' aria-current="page"' : ''}>${esc(t.label)}</button>`;
+      const here = navAnchorOf(navTabsFor(sec, role, menu), state.view);      // a screen not in the row lights its hub's pill
+      const current = t.view === state.view || (!listed && here && t.view === here.view);
+      return `<button type="button" class="section-subtab" data-view="${esc(t.view)}"${current ? ' aria-current="page"' : ''}>${esc(navSubLabel(t))}</button>`;
     }).join('');
+    const here = subStrip.querySelector('[aria-current="page"]');      // on a phone the row scrolls: keep this screen's tab in view
+    if (here && typeof here.scrollIntoView === 'function') here.scrollIntoView({inline: 'nearest', block: 'nearest'});
   } else if (subStrip) {
     subStrip.hidden = true; subStrip.innerHTML = '';
   }

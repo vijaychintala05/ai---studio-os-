@@ -77,3 +77,12 @@ body.is-scrolled .topbar{box-shadow:0 1px 0 var(--line),0 8px 16px -12px var(--e
 .empty br{display:none}
 .empty strong{color:var(--ink);font-size:15px}
 .empty-big{display:grid;place-items:center;width:48px;height:48px;margin:0 0 8px;border-radius:50%;background:var(--subtle);border:1px solid var(--line);color:var(--ink);font-size:20px;line-height:1}
+
+/* ---- touch size everywhere (UI_RULES: 44px targets). A tick box is easy to miss with a finger, so on a touch screen
+   the label around it is the target; inline text links in lists and the menus' summaries get the same height. */
+input[type="checkbox"],input[type="radio"]{width:18px;height:18px;accent-color:var(--ok)}
+@media (pointer:coarse){
+  label:has(> input[type="checkbox"]),label:has(> input[type="radio"]){display:inline-flex;align-items:center;gap:8px;min-height:44px}
+  .cx-link,.project-name,.hub-open,.mw-focus-open{display:inline-flex;align-items:center;min-height:44px}
+  details > summary{min-height:44px;padding-block:11px;box-sizing:border-box}   /* keeps its open/closed marker */
+}

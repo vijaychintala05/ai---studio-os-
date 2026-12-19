@@ -4118,6 +4118,24 @@ def work_queue(user:User=Depends(current_user),db:Session=Depends(get_db)):
 def get_ticket_policy(user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
     return policy(db)
 
+def _owner_only_kind(typ):
+    """Kinds only the Admin (owner) may approve: schema changes, book entries and undoing saved changes."""
+    return typ in ('suggest_schema','propose_data_type','reverse_saved_ticket') or typ in form_fields.OWNER_ONLY_TYPES or typ.startswith(('metadata_','finance_'))
+
+POLICY_GROUPS=(('Projects and clients',('create_project','update_project','project_','add_project_party','remove_project_party','create_client','update_client','client_','create_vendor','update_vendor','party_')),
+               ('Tasks and plans',('create_task','update_task','task_','work_')),
+               ('Money and sales',('record_cost','update_cost','record_payment','sales_','budget_','legacy_money','tax_rule','period_area')),
+               ('People, time and leave',('person_','people_','leave_','holiday_','time_','rate_set')),
+               ('Files, notes and views',('document_','intake_','site_update','generic_record','view_','legal_hold')))
+
+@app.get('/api/tickets/policy/kinds')
+def get_ticket_policy_kinds(user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
+    """Read only: a plain name and a group for every kind of change, and whether only the Admin may approve it."""
+    from .chat_ux import ITEM_TITLES
+    def group(typ):
+        return next((g for g,prefixes in POLICY_GROUPS if typ.startswith(prefixes)),'Other changes')
+    return [{'type':t,'label':ITEM_TITLES.get(t,t.replace('_',' ').capitalize()),'group':group(t),'admin_only':_owner_only_kind(t)} for t in sorted(ITEM_TYPES)]
+
 @app.put('/api/tickets/policy')
 def set_ticket_policy(v:TicketPolicyIn,user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
     import json
@@ -4125,7 +4143,7 @@ def set_ticket_policy(v:TicketPolicyIn,user:User=Depends(permit('admin')),db:Ses
     if set(v.approvers)!=ITEM_TYPES:raise HTTPException(400,'Policy must specify every ticket item type')
     for typ,roles in v.approvers.items():
         if not roles or not set(roles).issubset(set(ROLES)):raise HTTPException(400,'Invalid approval roles')
-        if (typ in ('suggest_schema','propose_data_type','reverse_saved_ticket') or typ in form_fields.OWNER_ONLY_TYPES or typ.startswith(('metadata_','finance_'))) and set(roles)!={'admin'}:
+        if _owner_only_kind(typ) and set(roles)!={'admin'}:
             raise HTTPException(400,'Only admin (owner) may approve schema changes')
     data={t:sorted(set(roles)|{'admin'}) for t,roles in v.approvers.items()}
     entry=db.get(Config,'ticket_approvers')

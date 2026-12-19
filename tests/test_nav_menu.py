@@ -109,19 +109,26 @@ def test_money_has_five_primary_tabs_and_preserves_subtabs_and_role_gates():
     assert run_node("navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'receipts', 'manager', undefined).map(t => t.view)") == ['sales', 'receipts']
     # The screens added by PR 121 sit inside the five tabs: Tax rules under Reports and tax, Banking and controls under Accounting and setup.
     assert run_node("navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'taxtools', 'accounts', ROLE_MENU.accounts).map(t => t.view)") == ['reports', 'taxtools', 'taxrules']
-    assert run_node("navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'chart', 'admin', undefined).map(t => t.view)") == ['ledger', 'chart', 'activity', 'bankfeed']
+    # Banking and controls is a hub: its screens sit in the same row, so nothing is three rows of tabs deep.
+    assert run_node("navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'chart', 'admin', undefined).map(t => t.view)") == ['ledger', 'chart', 'activity', 'bankfeed', 'monthend', 'moneyfiles', 'periodclose', 'findetail']
     # Banking and controls needs the books permission: a manager, who has the ledger but not the books, does not get it.
     assert run_node("navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'chart', 'manager', undefined).map(t => t.view)") == ['ledger', 'chart', 'activity']
 
 
 @needs_node
-def test_hub_screens_inside_a_money_tab_keep_that_tab_lit_and_show_their_own_bar():
+def test_hub_screens_inside_a_money_tab_keep_that_tab_lit_and_sit_in_one_row():
     # Attachments, Period close and Stock and purchases share the Banking and controls hub, which sits under Accounting and setup.
     for view in ('bankfeed', 'moneyfiles', 'periodclose', 'findetail'):
         lit = run_node(f"navPrimaryTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'admin', undefined).filter(t => navTabIsCurrent(t, {json.dumps(view)}, '', NAV_SECTIONS.find(s => s.id === 'money'))).map(t => t.view)")
         assert lit == ['ledger'], (view, lit)
-        assert run_node(f"navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), {json.dumps(view)}, 'admin', undefined).map(t => t.view)") == ['ledger', 'chart', 'activity', 'bankfeed']
-    assert run_node("navHubBar('moneyfiles', 'admin', undefined).match(/data-view=\"([a-z]+)\"/g).map(x => x.slice(11, -1))") == ['bankfeed', 'monthend', 'moneyfiles', 'periodclose', 'findetail']
+        assert run_node(f"navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), {json.dumps(view)}, 'admin', undefined).map(t => t.view)") == ['ledger', 'chart', 'activity', 'bankfeed', 'monthend', 'moneyfiles', 'periodclose', 'findetail']
+    # Before, these screens also had a third row (the hub bar). Now the sub-tab row holds them and the extra bar is gone.
+    assert run_node("navHubBar('moneyfiles', 'admin', undefined)") == ''
+    # Hubs that are a main tab (Settings: Approval rules and Working time) still show their own bar, the only second row there.
+    assert run_node("navHubBar('worktime', 'admin', undefined).match(/data-view=\"([a-z]+)\"/g).map(x => x.slice(11, -1))") == ['approvalrules', 'worktime']
+    # The first sub-tab is named after its own screen (as on its heading), not the main tab's name again.
+    assert run_node("navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'chart', 'admin', undefined).map(navSubLabel)")[0] == 'Accounting records'
+    assert 'Accounting records' in (Path(__file__).resolve().parents[1] / 'studioos' / 'static' / 'universal.js').read_text(encoding='utf-8')
     # Tax rules is a sub-tab of Reports and tax and lights that tab.
     assert run_node("navPrimaryTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'accounts', undefined).filter(t => navTabIsCurrent(t, 'taxrules', '', NAV_SECTIONS.find(s => s.id === 'money'))).map(t => t.view)") == ['reports']
     # Hubs in the other sections still work as they did.

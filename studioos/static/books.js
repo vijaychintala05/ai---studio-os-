@@ -117,24 +117,16 @@ function bkHomeView() {
       (unmatchedCount > 0 ? `<button type="button" class="btn btn-secondary btn-sm" data-view="bankfeed">Match ${unmatchedCount} in Bank feed →</button>` : `<span class="muted">All supplier payments matched to bank.</span>`) +
       `</div></div></section>`;
   }).join('');
-  // Kept short on purpose: the side menu already reaches every Money screen, so this bar only holds the
-  // places people jump to from Books most, and the rarer actions sit under "More".
-  const quickSwitch = `<div class="sense-books-bar" role="navigation" aria-label="Accounts quick switch">` +
-    `<button type="button" class="sense-filter-pill active" data-view="books">Overview</button>` +
-    `<button type="button" class="sense-filter-pill" data-sense-new="contacts">Contacts</button>` +
-    `<button type="button" class="sense-filter-pill" data-view="sales">Sales &amp; invoices</button>` +
-    `<button type="button" class="sense-filter-pill" data-view="reports">Reports &amp; tax</button>` +
-    `<button type="button" class="sense-filter-pill" data-view="bankfeed">Bank feed</button>` +
-    `<button type="button" class="sense-filter-pill" data-view="ledger">Accounting &amp; setup</button>` +
-    `</div>`;
   const off = cards ? '' : ' disabled aria-disabled="true"';   // nothing to act on until a company is set up
   const ap = state.bk.activePanel;
   const moreOpen = ['vendor', 'transfer', 'journal'].includes(ap) ? ' open' : '';
-  const addBillBtn = quickSwitch + `<div class="money-action-bar" role="toolbar" aria-label="Books quick actions">` +
+  // The Money tabs above already reach Sales, Reports, Bank feed and Accounting, so Books does not repeat them as a second row.
+  const addBillBtn = `<div class="money-action-bar" role="toolbar" aria-label="Books quick actions">` +
     `<button type="button" class="btn btn-accent" data-sense-new="bill" aria-pressed="${ap === 'bill'}"${off}>+ Supplier bill</button>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="due" aria-pressed="${ap === 'due'}"${off}>Bills due &amp; Pay</button>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="bills"${off}>All bills</button>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="expenses"${off}>Expenses</button>` +
+    `<button type="button" class="btn btn-secondary" data-sense-new="contacts">Contacts</button>` +
     `<details class="money-more"${moreOpen}><summary class="btn btn-secondary">More</summary><div class="money-more-menu">` +
     `<button type="button" class="btn btn-secondary btn-sm" data-sense-new="paid"${off}>Payments made</button>` +
     `<button type="button" class="btn btn-secondary btn-sm" data-bk="open-vendor-credit"${off}>+ Supplier credit</button>` +

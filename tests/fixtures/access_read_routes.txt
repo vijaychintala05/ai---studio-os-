@@ -195,6 +195,7 @@
 /api/tax-rules/resolve
 /api/tickets
 /api/tickets/policy
+/api/tickets/policy/kinds
 /api/tickets/{ticket_id}
 /api/time/calendar
 /api/time/entries

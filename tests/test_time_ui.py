@@ -1,5 +1,6 @@
 """Time screens (timework.js): drafts for time, leave, decisions, holidays and rates, using the server's field names."""
 from studioos.time_rules import TIME_FIELDS
+from tests.conftest import write
 from tests.gk_harness import assert_wired, needs_node, run
 
 SETUP = r"""
@@ -9,7 +10,7 @@ replies['/api/time/entries'] = [{id: 30, user_id: 1, task_id: 5, work_date: '202
 replies['/api/time/entries?status=submitted'] = [{id: 31, user_id: 2, activity: 'Site visit', work_date: '2026-10-02', minutes: 60, status: 'submitted', note: ''},
                                                  {id: 32, user_id: 1, activity: 'Office', work_date: '2026-10-02', minutes: 30, status: 'submitted', note: ''}];
 replies['/api/time/calendar'] = {holidays: [{id: 4, date: '2026-12-25', name: 'Fictional holiday'}], leave: [{id: 8, user_id: 1, start_date: '2026-11-01', end_date: '2026-11-02', kind: 'sick'}]};
-replies['/api/time/settings'] = {time_daily_limit_minutes: 720, time_weekly_limit_minutes: 3600, work_daily_capacity_minutes: 480, work_week_off: [6]};
+replies['/api/time/settings'] = {time_daily_limit_minutes: 720, time_weekly_limit_minutes: 3600, work_daily_capacity_minutes: 480, work_monthly_hours: 200, work_week_off: [6]};
 replies['/api/time/rates'] = [{id: 1, user_id: 2, rate_paise_per_hour: 45000, effective_from: '2026-04-01'}];
 replies['/api/time/propose'] = {ticket_id: 70};
 const sent = () => calls.filter(c => c[0] === '/api/time/propose').map(c => c[2]);
@@ -86,22 +87,50 @@ def test_managers_decide_other_peoples_time_only():
 
 @needs_node
 def test_working_time_settings():
+    # The limits and days off are one form, asked in hours, and only what changed is sent as one change request.
     got = run(['timework.js'], SETUP + r"""
+replies['/api/time/propose-settings'] = {ticket_id: 77, state: 'pending'};
 (async () => {
   const page = await settle(twSettingsView);
   const s = GK_SCREENS.worktime.submit;
-  await s.setting({dataset: {key: 'time_daily_limit_minutes'}, values: {value: '600'}});
-  await s.weekoff({values: {day5: '5', day6: '6'}});
+  const form = {values: {work_daily_capacity_minutes: '8', time_daily_limit_minutes: '10', time_weekly_limit_minutes: '60',
+                         work_monthly_hours: '208', day5: '5', day6: '6'}};
+  await s.limits(form);
+  await settle(twSettingsView);                        // the screen reads the settings again after a request
+  await s.limits({values: {work_daily_capacity_minutes: '8', time_daily_limit_minutes: '12', time_weekly_limit_minutes: '60',
+                           work_monthly_hours: '200', day6: '6'}});   // exactly what is saved: nothing is sent
+  let refused = '';
+  try { await s.limits({values: {...form.values, time_daily_limit_minutes: 'ten'}}); } catch (e) { refused = e.message; }
   await s.holiday({values: {date: '2026-12-31', name: 'Fictional'}});
   await s.rate({values: {user_id: '2', rupees: '450.50', effective_from: '2026-12-01'}});
   await GK_SCREENS.worktime.click.unholiday({dataset: {id: '4'}});
-  console.log(JSON.stringify({page, sent: sent()}));
+  const settings = calls.filter(c => c[0] === '/api/time/propose-settings').map(c => c[2]);
+  console.log(JSON.stringify({page, sent: sent(), settings, refused}));
 })();
 """)
-    assert 'Sunday' in got['page'] and 'Fictional holiday' in got['page'] and 'Rs 450' in got['page']
-    assert got['sent'][1]['data'] == {'key': 'work_week_off', 'value': [5, 6]}
-    assert got['sent'][3]['data'] == {'user_id': 2, 'rate_paise_per_hour': 45050, 'effective_from': '2026-12-01'}
+    page = got['page']
+    assert 'Sunday' in page and 'Fictional holiday' in page and 'Rs 450' in page
+    assert 'Working hours in a day' in page and '(minutes)' not in page and 'Draft change' not in page
+    assert 'value="12"' in page and 'value="8"' in page                    # 720 and 480 minutes shown as hours
+    assert got['settings'] == [{'changes': [{'key': 'time_daily_limit_minutes', 'value': 600},
+                                            {'key': 'work_monthly_hours', 'value': 208},
+                                            {'key': 'work_week_off', 'value': [5, 6]}]}]   # one request, only the changes
+    assert 'give a number of hours' in got['refused']
+    assert got['sent'][0]['data'] == {'date': '2026-12-31', 'name': 'Fictional'}
+    assert got['sent'][1]['data'] == {'user_id': 2, 'rate_paise_per_hour': 45050, 'effective_from': '2026-12-01'}
     check_fields(got['sent'])
+
+
+def test_the_whole_settings_form_is_one_change_request_checked_by_the_same_rule(admin):
+    r = write(admin, 'post', '/api/time/propose-settings', {'changes': [
+        {'key': 'time_daily_limit_minutes', 'value': 600}, {'key': 'work_week_off', 'value': [5, 6]}]})
+    assert r.status_code == 200, r.text
+    ticket = admin.get(f"/api/tickets/{r.json()['ticket_id']}").json()
+    assert [i['item_type'] for i in ticket['items']] == ['time_setting', 'time_setting'] and ticket['status'] != 'committed'
+    bad = write(admin, 'post', '/api/time/propose-settings', {'changes': [{'key': 'time_daily_limit_minutes', 'value': 5}]})
+    assert bad.status_code == 400 and 'from 1 to 24 hours' in bad.json()['detail']
+    twice = write(admin, 'post', '/api/time/propose-settings', {'changes': [{'key': 'work_monthly_hours', 'value': 200}] * 2})
+    assert twice.status_code == 400
 
 
 def test_wired():

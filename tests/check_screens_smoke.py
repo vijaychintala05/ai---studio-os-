@@ -2777,3 +2777,61 @@ def test_delivery_variation_paise(admin, browser):
         assert (body['delta_paise'], body['cost_paise']) == (-101, 29)
         expect(form.locator('[role=status]')).to_contain_text('sent to Inbox')
         assert not screen.errors, sorted(screen.errors)
+
+
+def test_eight_screen_fixes_in_the_browser(admin, browser):
+    """The screen-survey fixes in the real page, fictional data: AI reader opened from search loads; Approval rules finds
+    kinds by name and counts unsaved changes; a Banking screen is two rows of tabs, not three; Working time sends one
+    request for the whole form; dropdowns are as tall as text boxes. No inline styles and no page errors."""
+    company = finance_setup(admin)
+    assert company
+    with browser.new_context(viewport={'width': 1280, 'height': 900}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        errors = []
+        page.on('pageerror', lambda e: errors.append(str(e)))
+
+        page.keyboard.press('Control+k')
+        page.keyboard.type('AI reader')
+        page.keyboard.press('Enter')
+        expect(page.locator('#aiStatus')).to_be_visible()                       # it used to stay on "Loading…" from search
+
+        screen.open_view('approvalrules')
+        expect(page.locator('.ar-row').first).to_be_visible()
+        assert page.locator('.ar-row').count() > 50 and page.locator('.ar-group').count() >= 4
+        page.locator('#arFilter').fill('leave')
+        visible = page.locator('.ar-row:visible .ar-name')
+        expect(visible.first).to_be_visible()
+        assert all('leave' in t.lower() for t in visible.all_inner_texts()), visible.all_inner_texts()
+        assert page.locator('#arFilter').evaluate('e => e === document.activeElement')   # typing never loses the box
+        visible.first.locator('xpath=..').locator('.ar-role').first.click()
+        expect(page.locator('.ar-save-count')).to_have_text('1 unsaved change')
+        expect(page.locator('#arFilter')).to_have_value('leave')                        # the filter survives the repaint
+        page.locator('[data-gk-click="discard"]').click()
+        expect(page.locator('.ar-save-count')).to_have_text('No unsaved changes')
+
+        screen.open_view('monthend')
+        expect(page.locator('#sectionSubTabs [data-view="monthend"][aria-current="page"]')).to_be_visible()
+        assert page.locator('#mainContent .sense-tabs[aria-label="Related screens"]').count() == 0   # no third row
+        expect(page.locator('#sectionSubTabs [data-view="ledger"]')).to_have_text('Accounting records')
+
+        screen.open_view('worktime')
+        form = page.locator('form[data-gk-submit="limits"]')
+        expect(form).to_be_visible()
+        form.locator('input[name="work_daily_capacity_minutes"]').fill('7.5')
+        form.locator('.tw-day', has_text='Saturday').click()
+        with page.expect_response(lambda r: r.url.endswith('/api/time/propose-settings')) as sent:
+            form.locator('button[type="submit"]').click()
+        assert sent.value.ok
+        body = json.loads(sent.value.request.post_data)
+        assert body == {'changes': [{'key': 'work_daily_capacity_minutes', 'value': 450},
+                                    {'key': 'work_week_off', 'value': [5, 6]}]}, body
+
+        screen.open_view('taxtools')
+        expect(page.locator('select[name="firm_state"]')).to_be_visible()
+        heights = page.evaluate("""() => [document.querySelector('input[name="taxable"]').getBoundingClientRect().height,
+                                          document.querySelector('select[name="firm_state"]').getBoundingClientRect().height]""")
+        assert abs(heights[0] - heights[1]) <= 2 and min(heights) >= 44, heights
+
+        assert page.locator('#mainContent [style]:not([style=""])').count() == 0
+        assert not errors, errors

@@ -189,7 +189,7 @@ body{background:var(--page);color:var(--ink);font-family:var(--font);-webkit-fon
 .tp-filter-toggle:hover{border-color:var(--edge);color:var(--ink);background:var(--subtle)}
 .tp-filter-toggle.active{background:var(--action);color:var(--action-ink);border-color:var(--action);font-weight:600}
 .tp-filter-select{height:34px;padding:0 10px;line-height:32px;border-radius:var(--radius-control);border:var(--line-width) solid var(--edge);background:var(--card);color:var(--ink)}
-select.form-input{padding-top:6px;padding-bottom:6px;line-height:1.35}
+select.form-input{min-height:44px;padding-top:6px;padding-bottom:6px;line-height:1.35}   /* as tall as a text box beside it */
 
 /* 8c. Split-Pane Approvals Inbox */
 .sense-split{display:grid;grid-template-columns:minmax(290px,380px) minmax(0,1fr);gap:var(--space-5);align-items:start}
