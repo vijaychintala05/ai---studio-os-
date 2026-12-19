@@ -18,6 +18,7 @@ LINK_KINDS = ('hard', 'soft', 'related', 'duplicate')
 PRECEDENCE_KINDS = ('hard', 'soft')            # these have a direction, so a loop through them is refused
 MAX_LINKS_PER_TASK = 25
 CLOSED_TASK_STATUSES = ('done', 'closed', 'cancelled')
+SUCCESSFUL_TASK_STATUSES = frozenset(CLOSED_TASK_STATUSES) - {'cancelled'}
 # The one task priority list. 'Urgent' is the word the old create form used; it means Critical and is still accepted.
 TASK_PRIORITIES = ('Low', 'Medium', 'High', 'Critical')
 ACCEPTED_PRIORITIES = TASK_PRIORITIES + ('Urgent',)
@@ -259,6 +260,30 @@ def dry_run(defn, roles, path):
     return visited
 
 
+def simulate_branches(definition, roles):
+    """Exercise every edge once from a shortest path, including loops back for rework."""
+    from collections import deque
+    start = validate_workflow_definition(definition, roles)
+    queue = deque([start])
+    paths = {start: []}
+    output = []
+    while queue:
+        current = queue.popleft()
+        for move in definition['transitions']:
+            if move['from'] != current:
+                continue
+            step = {'transition': move['name'], 'role': move['roles'][0], 'actor_id': len(paths[current]) + 1,
+                    'evidence': {'photo_document_id': 1, 'measurement': '1 m', 'comment': 'Sample inspection',
+                                 'signoff_by': 'Sample reviewer'}}
+            path = [*paths[current], step]
+            visited = dry_run(definition, roles, path)
+            output.append({'action': move['name'], 'visited': visited})
+            if visited[-1] not in paths:
+                paths[visited[-1]] = path
+                queue.append(visited[-1])
+    return output
+
+
 def status_class(defn, status):
     for s in defn['statuses']:
         if s['key'] == status:
@@ -290,7 +315,7 @@ def validate_template_definition(defn):
         stage_keys.append(s['key'])
     task_keys = []
     for t in tasks:
-        if not isinstance(t, dict) or set(t) - {'key', 'stage', 'title', 'parent', 'offset_days', 'duration_days', 'client_visible'} \
+        if not isinstance(t, dict) or set(t) - {'key', 'stage', 'title', 'parent', 'offset_days', 'duration_days', 'client_visible', 'workflow_key', 'workflow_version', 'followup'} \
                 or not {'key', 'stage', 'title'} <= set(t):
             raise ValueError('Each task needs a key, a stage and a title')
         _key(t['key'], 'Task key')
@@ -300,6 +325,18 @@ def validate_template_definition(defn):
             raise ValueError(f"Task {t['key']} names a stage that does not exist")
         if not isinstance(t['title'], str) or not 1 <= len(t['title'].strip()) <= 400:
             raise ValueError('Each task needs a short title')
+        if 'workflow_key' in t or 'workflow_version' in t:
+            _key(t.get('workflow_key'), 'Task automation')
+            if type(t.get('workflow_version')) is not int or t['workflow_version'] < 1:
+                raise ValueError('Choose a published task automation version.')
+        if 'followup' in t:
+            rule = t['followup']
+            if 'workflow_key' not in t or not isinstance(rule, dict) or set(rule) != {'title', 'days'}:
+                raise ValueError('Choose a task automation before adding a follow-up.')
+            if not isinstance(rule['title'], str) or not 1 <= len(rule['title'].strip()) <= 400:
+                raise ValueError('Give the follow-up a title of up to 400 characters.')
+            if type(rule['days']) is not int or not 0 <= rule['days'] <= 3650:
+                raise ValueError('Follow-up days must be a whole number from 0 to 3650.')
         for field in ('offset_days', 'duration_days'):
             v = t.get(field, 0)
             if type(v) is not int or not 0 <= v <= 3650:

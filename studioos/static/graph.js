@@ -16,7 +16,7 @@ const gTitle = key => gType(key)?.title || (state.g.catalog?.system_types || [])
 async function gLoad() {
   state.g.catalog = await gApi('/api/graph/catalog');
   if (!state.g.type && state.g.catalog.types.length) state.g.type = state.g.catalog.types[0].key;
-  if (!state.g.catalog.types.length && isAdmin()) state.g.tab = 'packs';
+  if (!state.g.catalog.types.length && isAdmin() && state.g.tab === 'records') state.g.tab = 'packs';
 }
 
 async function gPropose(kind, data, evidence) {
@@ -296,13 +296,13 @@ function workView() {
   const intro = 'Track studio records, run approval workflows, build custom views & dashboards, and manage business packs.';
   if (!state.g.catalog) { gLoad().then(() => gRefresh()).catch(err => notify(err.message, true)); return head('Work', intro) + '<div class="loading">Loading…</div>'; }
   const tab = state.g.tab;
-  const body = tab === 'workflows' && typeof wfTabView === 'function' ? wfTabView()
+  const body = tab === 'workflows' && typeof wfTabView === 'function' ? (typeof operationsHub === 'function' && wfCanManage() ? operationsHub() : wfTabView())
     : tab === 'viewsdash' && typeof cvdTabView === 'function' ? cvdTabView()
     : tab === 'reports' ? gReportsView()
     : tab === 'notices' ? gNoticesView()
     : tab === 'packs' && isAdmin() ? gPacksView()
     : gRecordsView();
-  return head('Work', intro) + gTabs() + body;
+  return (tab === 'workflows' ? head('Automations', 'Set up repeatable work and review running tasks.') : head('Work', intro)) + gTabs() + body;
 }
 
 // ------------------------------------------------------------------ data

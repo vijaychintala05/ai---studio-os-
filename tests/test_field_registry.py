@@ -29,7 +29,9 @@ def test_the_extra_columns_are_exactly_what_they_were():
 
 def test_approval_tickets_allow_the_same_keys_as_before():
     assert tickets.ALLOWED_FIELDS['create_project'] == OLD_PROJECT_TICKET
-    assert tickets.ALLOWED_FIELDS['create_task'] == OLD_TASK_TICKET_FORM | task_panel.EXTRA_TASK_TICKET_FIELDS
+    binding = {'workflow_key', 'workflow_version'}
+    assert tickets.ALLOWED_FIELDS['create_task'] == OLD_TASK_TICKET_FORM | task_panel.EXTRA_TASK_TICKET_FIELDS | binding
+    assert binding.isdisjoint(tickets.ALLOWED_FIELDS['update_task'])
 
 
 def test_form_specs_come_from_the_registry(admin):

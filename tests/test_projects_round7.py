@@ -69,9 +69,9 @@ def test_timeline_uses_readable_days_and_never_ticks_a_cancelled_task():
 def test_task_list_shows_readable_days_and_no_menu_for_cancelled_work():
     views = _fn(TP, 'function tpRenderTaskViews', '\n}\n')
     assert 'esc(dayText(start))' in views and 'pill(dayText(due), ' in views and 'esc(dayText(due))' in views
-    assert "canAct && !['cancelled', 'closed'].includes(String(t.status || '').toLowerCase())" in views
+    assert "canAct && !t.workflow_step && !['cancelled', 'closed'].includes(String(t.status || '').toLowerCase())" in views
     card = _fn(TP, 'function tpTaskCardHtml', '\n}\n')
-    assert 'const moveControl = canAct && !finishedOtherwise' in card
+    assert 'const moveControl = canAct && !t.workflow_step && !finishedOtherwise' in card
 
 
 def test_subtasks_are_listed_by_name_not_number():

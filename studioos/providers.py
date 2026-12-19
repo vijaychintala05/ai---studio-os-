@@ -179,7 +179,17 @@ def _post_json(url, headers, body):
         with request.urlopen(req, timeout=25) as resp:
             return json.loads(resp.read().decode())
     except error.HTTPError as e:
-        raise RuntimeError(f"AI provider returned HTTP {e.code}") from None
+        # Keep only the provider's short error code (for example tool_use_failed), never its message: the person and the loop
+        # can then tell "the model's tool call was malformed" from "the request itself was bad".
+        code = ''
+        try:
+            fields = json.loads(e.read().decode()).get('error')
+            value = fields.get('code') if isinstance(fields, dict) else None
+            if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,40}', value):
+                code = f' ({value})'
+        except Exception:
+            pass
+        raise RuntimeError(f"AI provider returned HTTP {e.code}{code}") from None
 
 
 def _decode(text):
