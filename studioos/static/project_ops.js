@@ -26,7 +26,6 @@ function projectWorkspace(d, tabs, active, panel) {
     <select class="form-input" aria-label="Switch project" data-ops-switch>${(state.projects || []).map(x =>
       `<option value="${Number(x.id)}"${Number(x.id) === p.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
     ${link('overview')}${groups.map(([name, html]) => html ? `<details open><summary>${name}</summary>${html}</details>` : '').join('')}
-    ${!d.as_role && roleIn('APPROVER_ROLES') && navCanOpen('work') ? '<button type="button" data-ops-automations>Automations ↗</button>' : ''}
   </nav>`;
   return `<div class="ops-shell"><div><details class="ops-menu" open><summary>Project menu · ${esc(tabs.find(t => t.key === active).label)}</summary>${menu}</details></div><div class="ops-body">${panel}</div></div>`;
 }
@@ -109,11 +108,11 @@ document.addEventListener('click', e => {
     state.wm.loaded = false;
     switchView('workmgmt');
   }
-  if (btn.matches('[data-ops-automations]') && wfCanManage()) {
-    state.g.tab = 'workflows';
+  if (data.opsAutomations && navCanOpen('automations')) {
+    state.opsMode = data.opsAutomations;
     state.wf.list = null;
-    state.opsMode = 'tasks';
-    switchView('work');
+    state.opsTemplates = null;
+    switchView('automations');
   }
   if (data.opsMode) {
     if (data.opsMode === 'projects') state.opsTemplates = null;
@@ -161,6 +160,12 @@ function taskFlowPanel(task, canEdit) {
     ${w.history.map(r => `<div>${esc(r.action)} · ${esc(r.actor)}</div>`).join('')}</section>`;
 }
 
+function automationShortcut(mode) {
+  if (!navCanOpen('automations')) return '';
+  const label = mode === 'runs' ? 'View automations' : 'Manage automations';
+  return `<button type="button" class="${mode === 'runs' ? 'pp-back' : 'btn btn-secondary'}" data-ops-automations="${mode}">${label}</button>`;
+}
+
 function operationsHub() {
   const mode = state.opsMode || 'tasks';
   const tabs = [['tasks','Task automation'],['projects','Project automation'],['rules','Project rules'],['runs','Monitor']];
@@ -188,7 +193,7 @@ function operationsHub() {
       load.rows = rows;
       load.flows = flows.filter(w => w.applies_to.target === 'task');
     }).catch(err => { load.error = err.message; })
-      .finally(() => { if (state.view === 'work' && load.session === state.session) render(); });
+      .finally(() => { if (state.view === 'automations' && load.session === state.session) render(); });
   }
   const {rows,error} = state.opsTemplates;
   if (!rows) return bar + (error ? `<p role="alert">${esc(error)}</p><button class="btn" data-ops-retry>Retry</button>` : '<p>Loading templates…</p>');

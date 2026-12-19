@@ -284,7 +284,8 @@ function ppView() {
     (d.sections.includes('site') && may(['admin', 'manager', 'site_engineer']) ? '<button type="button" class="btn btn-secondary" data-pp="add-report">Add site report</button>' +
       '<button type="button" class="btn btn-secondary" data-pp="add-expense">Add site expense (up to ₹5,000)</button>' : '');
   const fact = (label, value) => value ? `<div class="pp-fact">${label}<b>${value}</b></div>` : '';
-  const top = `<div class="pp-top"><button type="button" class="pp-back" data-pp="all">All projects</button>` +
+  const top = `<div class="pp-top"><button type="button" class="pp-back" data-pp="all">All projects</button>
+    ${!d.as_role && typeof automationShortcut === 'function' ? automationShortcut('runs') : ''}` +
     `<div class="pp-title-row"><div class="pp-title"><h1>${esc(p.name)}</h1>${d.data?.tasks && !(d.data.tasks.open + d.data.tasks.done) ? '' : pill(hl, tone)}</div><div class="pp-actions">${actions}</div></div>` +
     `<div class="pp-facts">${plStageLine(p.stage, d.stages)}${fact('Client', client)}${fact(fieldLabel('project', 'location'), esc(p.location || ''))}${fact(fieldLabel('project', 'manager'), esc(p.manager || ''))}` +
     `${fact(fieldLabel('project', 'end_date'), p.end_date ? esc(plDate(p.end_date)) : '')}${fact(fieldLabel('project', 'project_code'), esc(p.project_code || ''))}${fact('Company', esc(p.company_name || ''))}` +

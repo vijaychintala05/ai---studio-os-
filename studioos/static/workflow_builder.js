@@ -100,6 +100,7 @@ async function wfLoadList(force) {
   if (state.wf.list && !force) return;
   state.wf.loading = true;
   try {
+    if (state.view === 'automations' && !state.g.catalog) await gLoad();
     state.wf.list = await api('/api/work/workflows');
   } catch (err) {
     state.wf.list = [];

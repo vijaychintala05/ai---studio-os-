@@ -296,13 +296,12 @@ function workView() {
   const intro = 'Track studio records, run approval workflows, build custom views & dashboards, and manage business packs.';
   if (!state.g.catalog) { gLoad().then(() => gRefresh()).catch(err => notify(err.message, true)); return head('Work', intro) + '<div class="loading">Loading…</div>'; }
   const tab = state.g.tab;
-  const body = tab === 'workflows' && typeof wfTabView === 'function' ? (typeof operationsHub === 'function' && wfCanManage() ? operationsHub() : wfTabView())
-    : tab === 'viewsdash' && typeof cvdTabView === 'function' ? cvdTabView()
+  const body = tab === 'viewsdash' && typeof cvdTabView === 'function' ? cvdTabView()
     : tab === 'reports' ? gReportsView()
     : tab === 'notices' ? gNoticesView()
     : tab === 'packs' && isAdmin() ? gPacksView()
     : gRecordsView();
-  return (tab === 'workflows' ? head('Automations', 'Set up repeatable work and review running tasks.') : head('Work', intro)) + gTabs() + body;
+  return head('Work', intro) + gTabs() + body;
 }
 
 // ------------------------------------------------------------------ data
@@ -367,6 +366,12 @@ function gReadForm(form, t) {
 
 const _gRender = render;
 render = function () {
+  if (state.view === 'automations' && navCanOpen('automations') && wfCanManage()) {
+    updateIdentity();
+    $('mainContent').innerHTML = head('Automations', 'Set up repeatable work and review running tasks.') + operationsHub();
+    $('breadcrumb').textContent = 'Automations';
+    return;
+  }
   if (state.view === 'work') {
     document.body.classList.remove('chat-mode');   // v0.11.0: coming from the chat, the page must scroll again
     updateIdentity();
@@ -450,6 +455,11 @@ document.addEventListener('click', async e => {
   e.preventDefault();
   const g = state.g, a = b.dataset.g;
   try {
+    if (a === 'tab' && b.dataset.key === 'workflows' && navCanOpen('automations')) {
+      state.opsMode = 'tasks';
+      switchView('automations');
+      return;
+    }
     if (a === 'tab') { g.tab = b.dataset.key; g.record = null; g.form = null; await gRefresh(); return; }
     if (a === 'type') { g.type = b.dataset.key; g.record = null; g.form = null; g.q = ''; g.list = null; render(); await gRefresh(); return; }
     if (a === 'open-pack-records') { g.tab = 'records'; g.type = b.dataset.type; g.record = null; g.form = null; g.list = null; await gRefresh(); return; }

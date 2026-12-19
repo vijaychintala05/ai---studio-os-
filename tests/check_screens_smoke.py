@@ -2481,10 +2481,12 @@ def test_project_operations_walkthrough(admin, browser, width):
         page.get_by_role('button', name='Propose verify').click()
         expect(page.locator('[data-ops-propose] [role=status]')).to_contain_text('sent to Inbox')
         page.keyboard.press('Escape')
-        if width < 960:
-            page.locator('.ops-menu > summary').click()
-        page.locator('.ops-nav [data-ops-automations]').click()
-        page.get_by_role('button', name='Monitor', exact=True).click()
+        expect(page.locator('.ops-nav [data-ops-automations]')).to_have_count(0)
+        page.locator('.pp-top [data-ops-automations]').click()
+        expect(page.locator('.ov-chip[data-ops-mode=runs]')).to_have_attribute('aria-pressed', 'true')
+        expect(page.locator('#mainContent h3')).to_contain_text(p['name'])
+        page.locator('[data-ov=widen]').click()
+        expect(page.locator('#mainContent h3')).to_contain_text('All projects')
         expect(page.locator('#mainContent')).to_contain_text('Waiting for approval in Inbox')
         page.get_by_role('button', name='Project automation', exact=True).click()
         page.get_by_text('Create a project automation').click()
@@ -2575,7 +2577,8 @@ def test_operations_simulate_rework(admin, browser):
     with browser.new_context(viewport={'width': 1366, 'height': 900}, service_workers='block') as context:
         screen = Screen(context, admin, timeout=10000)
         page = screen.page
-        page.locator('#mainNav [data-ops-automations]').click()
+        page.locator('#mainNav [data-section=settings]').click()
+        page.locator('#sectionTabs [data-view=automations]').click()
         page.get_by_role('button', name='Use Site Issue Approval').click()
         page.get_by_role('button', name='Test this flow').click()
         page.get_by_text('Show simulated paths').click()
@@ -2681,7 +2684,8 @@ def test_delivery_apply_automation(admin, browser):
     with browser.new_context(viewport={'width': 1366, 'height': 900}, service_workers='block') as context:
         screen = Screen(context, admin, timeout=10000)
         page = screen.page
-        page.locator('#mainNav [data-ops-automations]').click()
+        page.locator('#mainNav [data-section=settings]').click()
+        page.locator('#sectionTabs [data-view=automations]').click()
         page.locator('[data-ops-mode=projects]').click()
         page.get_by_text('Layout review v1', exact=False).first.click()
         expect(page.get_by_text('Review finish', exact=False).first).to_be_visible()
@@ -2803,3 +2807,27 @@ def test_rules_offline_retention(admin,browser):
             await clearOfflinePhotos(user);
             return [visible.length,(await outboxAll()).map(i=>i.label)];
         }""")==[2,['Text']]
+
+
+@pytest.mark.parametrize('width', [390, 1366])
+def test_automation_location(admin, browser, width):
+    with browser.new_context(viewport={'width': width, 'height': 880}, service_workers='block') as context:
+        screen = Screen(context, admin, timeout=10000)
+        page = screen.page
+        expect(page.locator('#mainNav [data-ops-automations]')).to_have_count(0)
+        if width < 960:
+            page.locator('[data-shell-tab=me]').click()
+            page.locator('.me-link[data-view=automations]').click()
+            expect(page.locator('[data-shell-tab=me]')).to_have_attribute('aria-current', 'page')
+        else:
+            page.locator('#mainNav [data-section=settings]').click()
+            page.locator('#sectionTabs [data-view=automations]').click()
+        expect(page.locator('[data-ops-mode=tasks]')).to_have_attribute('aria-pressed', 'true')
+        for view, mode in [('projects', 'projects'), ('tasks', 'tasks')]:
+            screen.open_view(view)
+            page.locator('.headline [data-ops-automations]').click()
+            expect(page.locator('#sectionTabs [aria-current=page]')).to_have_text('Automations')
+            expect(page.locator(f'[data-ops-mode={mode}]')).to_have_attribute('aria-pressed', 'true')
+            screen.ready()
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        assert not screen.errors, sorted(screen.errors)
