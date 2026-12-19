@@ -287,6 +287,8 @@ function navRefresh() {
     // Opening Inbox lands where something is waiting: money approvals when no change request needs this person
     inboxBtn.dataset.view = !requests && money ? 'approvals' : 'tickets';
     inboxBtn.setAttribute('aria-label', waiting ? `Inbox, ${waiting} waiting` : 'Inbox');
+    // The number counts change requests and money approvals only, so say so (new files and timesheets are not in it).
+    inboxBtn.title = waiting ? `${requests} change ${requests === 1 ? 'request' : 'requests'} and ${money} money ${money === 1 ? 'approval' : 'approvals'} waiting` : '';
   }
   // Settings shows a "!" when the System check has failed (admins only). The button's name says so, since a badge span cannot be announced.
   const needsAttention = isAdmin() && state.safety?.overall === 'fail';

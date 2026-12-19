@@ -242,3 +242,7 @@ def test_screens_have_one_name_and_one_job():
     assert "short: 'Expense claims'" in labels and "short: 'Time and leave'" in labels
     assert 'tab-more' in labels                                                      # a tab with screens inside it says so
     assert "'Capture'" not in (STATIC / 'shell.js').read_text(encoding='utf-8')      # the phone tab is called Ask, like the top bar
+
+
+def test_the_inbox_number_says_what_it_counts():
+    assert 'money ${money === 1' in NAV and 'change ${requests === 1' in NAV   # the hover text names what the number holds
