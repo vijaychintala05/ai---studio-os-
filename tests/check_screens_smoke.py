@@ -2657,7 +2657,9 @@ def test_operations_owner_dashboard_settings(admin, browser):
     with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as context:
         screen = Screen(context, admin, timeout=10000)
         page = screen.page
-        screen.open_view('settings')
+        # Design change (nine screen fixes): project rules and the dashboard layouts moved from All settings to Working time.
+        screen.open_view('worktime')
+        page.get_by_role('tab', name='Project rules').click()
         editor = page.locator('#opsLayoutEditor')
         editor.get_by_label('Dashboard role').select_option('site_engineer')
         expect(editor.get_by_text('Spent so far')).to_have_count(0)
