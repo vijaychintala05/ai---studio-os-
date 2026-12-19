@@ -40,7 +40,7 @@ async function ppLoad(id, opening = false) {
       state.pp.accounting = accounting;
     }
     let chat = null;
-    if (role !== 'viewer') {
+    if (roleIn('WORK_ROLES', role)) {
       try { chat = await api(`/api/projects/${Number(id)}/chat`); } catch (e) { /* not every role has the chat */ }
       if (!current()) return false;
     }
@@ -244,6 +244,13 @@ function ppView() {
   if (d.sections.includes('files') || portalPanel) tabs.push({key: 'files', label: 'Files & Portal'});
   if (state.pp.chat) tabs.push({key: 'chat', label: 'Team chat'});
 
+  if (typeof projectWorkspace === 'function') {
+    if (d.data.tasks) {
+      tabs.push({key: 'progress', label: 'Rooms & trades'});
+      for (const [key, label] of Object.entries(operationNames)) tabs.push({key, label});
+    }
+    if (d.data.people) tabs.push({key: 'team', label: 'Project team'});
+  }
   const activeTab = tabs.some(t => t.key === state.pp.tab) ? state.pp.tab : 'overview';
   const counts = {tasks: d.data?.tasks?.open, site: d.data?.snags?.open};
   const tabBar = `<div class="sense-tabs" role="tablist" aria-label="Project workspace">` +
@@ -279,7 +286,11 @@ function ppView() {
     `<div class="pp-facts">${plStageLine(p.stage, d.stages)}${fact('Client', client)}${fact(fieldLabel('project', 'location'), esc(p.location || ''))}${fact(fieldLabel('project', 'manager'), esc(p.manager || ''))}` +
     `${fact(fieldLabel('project', 'end_date'), p.end_date ? esc(plDate(p.end_date)) : '')}${fact(fieldLabel('project', 'project_code'), esc(p.project_code || ''))}${fact('Company', esc(p.company_name || ''))}` +
     `<div class="pp-edit">${canEditDetails ? '<button type="button" class="pp-back" data-pp="edit-details">Edit project details</button>' : ''}</div></div></div>`;
-  return top + tabBar + bodyPanel;
+  if (typeof projectWorkspace !== 'function') return top + tabBar + bodyPanel;
+  if (activeTab === 'overview') bodyPanel = projectWidgets(d) + bodyPanel;
+  if (activeTab === 'team') bodyPanel = '<section class="panel panel-body">' + ppSection('people', d.data.people) + '</section>';
+  if (activeTab === 'progress' || operationNames[activeTab]) bodyPanel = projectRegister(d, activeTab);
+  return top + projectWorkspace(d, tabs, activeTab, bodyPanel);
 }
 
 const _ppRender = render;
@@ -310,7 +321,7 @@ document.addEventListener('click', e => {
   }
   const b = e.target.closest('[data-pp]');
   if (!b) return;
-  if (b.dataset.pp === 'all') { ppSelect(null); switchView('projects'); }
+  if (b.dataset.pp === 'all') { if (typeof ovSetScope === 'function') ovSetScope(null); ppSelect(null); switchView('projects'); }
   if (b.dataset.pp === 'edit-details' && state.pp.data?.project && typeof openProjectPanel === 'function') {
     // The New project panel, filled with what is saved: Edit shows every field New project asks for.
     openProjectPanel({edit: state.pp.data.project});
@@ -322,7 +333,18 @@ document.addEventListener('click', e => {
     const focus = state.pp.contactEdit ? '#ppContactForm select, #ppContactForm input' : '[data-pp="contact-add"]';
     document.querySelector(focus)?.focus();
   }
-  if (b.dataset.pp === 'tab') { state.pp.tab = b.dataset.tab || 'overview'; render(); return; }
+  if (b.dataset.pp === 'tab') { state.pp.tab = b.dataset.tab || 'overview';
+    if (typeof flowSave === 'function') {
+      flowSave();
+      if (history.state?.pid === state.pp.id) history.replaceState({...history.state, projectTab: state.pp.tab}, '');
+    }
+    render();
+    const menu = document.querySelector('.ops-menu');
+    if (menu && window.matchMedia('(max-width:960px)').matches) {
+      menu.open = false;
+      menu.querySelector('summary').focus();
+    } else document.querySelector('.ops-nav [aria-selected=true]')?.focus();
+    return; }
   if (b.dataset.pp === 'add-task') { openTaskPanel({projectId: state.pp.id}); return; }
   if (b.dataset.pp === 'all-files') { state.docPick = String(state.pp.id); switchView('documents'); return; }
   if (b.dataset.pp === 'add-report') { modal('site', {projectId: state.pp.id}); return; }
@@ -332,7 +354,9 @@ document.addEventListener('click', e => {
     const msgs = state.pp.chat?.messages || [];
     const after = msgs.length ? Number(msgs[msgs.length - 1].id || 0) : 0;
     const url = `/api/projects/${Number(state.pp.id)}/chat` + (after ? `?after=${after}` : '');
+    const project = state.pp.data;
     api(url).then(res => {
+      if (project !== state.pp.data) return;
       if (!state.pp.chat) state.pp.chat = res;
       else if (after && res.messages?.length) state.pp.chat.messages = [...state.pp.chat.messages, ...res.messages];
       else if (!after) state.pp.chat = res;
@@ -381,8 +405,13 @@ document.addEventListener('submit', async e => {
   const prevText = btn ? btn.textContent : '';
   if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); btn.textContent = 'Sending…'; }
   try {
-    await api(`/api/projects/${Number(state.pp.id)}/chat`, {method: 'POST', body: JSON.stringify({body})});
-    state.pp.chat = await api(`/api/projects/${Number(state.pp.id)}/chat`);
+    const project = state.pp.data;
+    const url = `/api/projects/${Number(state.pp.id)}/chat`;
+    await api(url, {method: 'POST', body: JSON.stringify({body})});
+    if (project !== state.pp.data) return;
+    const chat = await api(url);
+    if (project !== state.pp.data) return;
+    state.pp.chat = chat;
     render();
   } catch (err) {
     notify(err.message, true);

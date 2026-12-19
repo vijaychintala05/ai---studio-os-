@@ -686,10 +686,12 @@ def update_boq(item_id: int, v: BoqPatch, user: User = Depends(permit(*WORK_WRIT
 # ---- 6. Tasks Due-Date Filter & CSV Export -------------------------------------------------------------------
 
 @router.get('/tasks')
-def list_filtered_tasks(due_within_days: int | None = Query(default=None, ge=0, le=365),
+def list_filtered_tasks(due_within_days: int | None = Query(default=None, ge=0, le=365), project_id: int | None = None,
                         user: User = Depends(current_user), db: Session = Depends(get_db)):
     allowed = visible_project_ids(db, user)
     q = select(Task).where(Task.deleted_at.is_(None))
+    if project_id is not None:
+        q = q.where(Task.project_id == project_id)
     if allowed is not None:
         q = q.where(Task.project_id.in_(allowed or {-1}))
     gone = _gone_project_ids(db)
@@ -715,9 +717,9 @@ from .csv_safe import spreadsheet_cell   # noqa: E402  (one guard for every spre
 
 
 @router.get('/tasks/export.csv')
-def export_tasks_csv(due_within_days: int | None = Query(default=None, ge=0, le=365),
+def export_tasks_csv(due_within_days: int | None = Query(default=None, ge=0, le=365), project_id: int | None = None,
                      user: User = Depends(current_user), db: Session = Depends(get_db)):
-    data = list_filtered_tasks(due_within_days=due_within_days, user=user, db=db)['tasks']
+    data = list_filtered_tasks(project_id=project_id, due_within_days=due_within_days, user=user, db=db)['tasks']
     buf = StringIO()
     w = csv.writer(buf)
     w.writerow(['ID', 'Project', 'Title', 'Assignee', 'Due Date', 'Status'])

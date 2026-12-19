@@ -446,6 +446,7 @@ function projectControlsPanelHtml() {
       </div>
       <div><button type="submit" class="btn btn-primary btn-sm">Save controls (via approval)</button></div>
     </form>
+    ${typeof projectLayoutEditor === 'function' && state.widgetOptions ? projectLayoutEditor() : ''}
   </section>`;
 }
 
@@ -560,6 +561,7 @@ if (typeof onAfterRender === 'function') {
       ppFormState.controlsLoading = true;
       api('/api/projects/controls').then(res => {
         state.projectControls = res.controls;
+        state.widgetOptions = res.widget_options;
         ppFormState.controlsLoading = false;
         if (state.view === 'worktime') render();
       }).catch(() => { ppFormState.controlsLoading = false; });

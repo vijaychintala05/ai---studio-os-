@@ -69,6 +69,7 @@ PROJECT_BUDGET_FIELDS = {
         'default_margin_bps',
         'default_project_stage',
         'project_code_prefix',
+        'dashboard_layouts',
     },
 }
 
@@ -81,6 +82,20 @@ DEFAULT_CONTROLS = {
     'default_project_stage': 'Enquiry',
     'project_code_prefix': 'PRJ',
 }
+
+
+def widget_keys(role):
+    from .project_page import sections_for
+    sections = sections_for(role)
+    mapping = {'progress': 'tasks', 'tasks': 'tasks', 'milestones': 'tasks', 'site': 'snags', 'money': 'money'}
+    return [key for key, section in mapping.items() if section in sections]
+
+
+def dashboard_layout(db, role):
+    keys = widget_keys(role)
+    configured = get_controls(db).get('dashboard_layouts', {}).get(role, [])
+    allowed = [row for row in configured if row['key'] in keys]
+    return allowed or [{'key': key, 'wide': False} for key in keys]
 
 
 def get_controls(db: Session) -> dict:
@@ -105,6 +120,22 @@ def validate_controls(data: dict) -> dict:
             if type(data[k]) is not bool:
                 raise ValueError(f'{k} must be true or false.')
             out[k] = data[k]
+    if 'dashboard_layouts' in data:
+        from .roles import ALL_ROLES
+        layouts = data['dashboard_layouts']
+        if not isinstance(layouts, dict) or len(layouts) != 1:
+            raise ValueError('Choose one role to update.')
+        role, rows = next(iter(layouts.items()))
+        if role not in ALL_ROLES or not isinstance(rows, list) or not rows:
+            raise ValueError('Choose a role and at least one widget.')
+        seen = set()
+        for row in rows:
+            if not isinstance(row, dict) or set(row) != {'key', 'wide'} or type(row['wide']) is not bool:
+                raise ValueError('Choose a widget and its size.')
+            if row['key'] not in widget_keys(role) or row['key'] in seen:
+                raise ValueError('Each widget must be available for the selected role and used once.')
+            seen.add(row['key'])
+        out['dashboard_layouts'] = layouts
     if 'default_margin_bps' in data:
         v = data['default_margin_bps']
         if type(v) is not int or not (0 <= v <= 9000):
@@ -127,7 +158,10 @@ def validate_controls(data: dict) -> dict:
 
 def apply_controls(db: Session, item, actor: str) -> dict:
     clean = validate_controls(item.after_data or {})
-    merged = {**get_controls(db), **clean}
+    existing = get_controls(db)
+    merged = {**existing, **clean}
+    if 'dashboard_layouts' in clean:
+        merged['dashboard_layouts'] = {**existing.get('dashboard_layouts', {}), **clean['dashboard_layouts']}
     row = db.get(Config, _CONTROLS_KEY)
     if row is None:
         db.add(Config(key=_CONTROLS_KEY, value='json', value_text=json.dumps(merged)))

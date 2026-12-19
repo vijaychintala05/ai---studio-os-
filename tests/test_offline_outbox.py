@@ -77,3 +77,10 @@ def test_files_are_wired_and_clean():
     for src in (OUTBOX, SW):
         assert not re.search(r'\sstyle\s*=', src) and 'eval(' not in src and 'importScripts' not in src
     assert "register('/sw.js')" in OUTBOX and 'indexedDB' in OUTBOX
+
+
+@pytest.mark.skipif(not NODE, reason='node is not installed')
+def test_variation_prices_never_enter_offline_storage():
+    for kind in ('work_variation', 'work_area'):
+        body = json.dumps(json.dumps({'kind': kind, 'data': {}}))
+        assert node(f'outboxQueueable("POST", "/api/work/propose", {body})') == (kind == 'work_area')

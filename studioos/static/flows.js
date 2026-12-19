@@ -46,7 +46,7 @@ function flowInboxSplit(rows) {
 
 function flowSave() {
   if (!state.user || state.mustSetup2fa) return;
-  try { localStorage.setItem(FLOW_LAST + ':' + state.user.username, JSON.stringify({view: state.view, ts: Date.now(), pid: state.view === 'project' ? state.pp.id : null, ticket: state.view === 'tickets' ? state.ticketDetail?.id || state.flow.restoringTicket : null})); } catch (e) { /* not kept */ }
+  try { localStorage.setItem(FLOW_LAST + ':' + state.user.username, JSON.stringify({view: state.view, projectTab: state.view === 'project' ? state.pp.tab : null, ts: Date.now(), pid: state.view === 'project' ? state.pp.id : null, ticket: state.view === 'tickets' ? state.ticketDetail?.id || state.flow.restoringTicket : null})); } catch (e) { /* not kept */ }
 }
 function flowLoad() {
   try { return JSON.parse(localStorage.getItem(FLOW_LAST + ':' + state.user.username) || 'null'); } catch (e) { return null; }
@@ -59,8 +59,8 @@ const flowViews = saved => navEntriesFor(navRole(), navMenu()).map(entry => entr
 const _flowSwitch = switchView;
 switchView = function (v) {
   const fromOverlay = !state.ov && Boolean(history.state?.ov);
-  if (state.user && !state.flow.pop && (state.view !== v || fromOverlay)) {
-    const entry = {v, owner: state.user.username, pid: v === 'project' ? state.pp.id : null};
+  if (state.user && !state.flow.pop && (state.view !== v || fromOverlay || (v === 'project' && history.state?.pid !== state.pp.id))) {
+    const entry = {v, projectTab: v === 'project' ? state.pp.tab : null, owner: state.user.username, pid: v === 'project' ? state.pp.id : null};
     try {
       if (fromOverlay) history.replaceState(entry, '');
       else history.pushState(entry, '');
@@ -73,7 +73,7 @@ window.addEventListener('popstate', e => {
   if (state.ov || state.flow.ovPop) { state.flow.ovPop = false; return; }       // that Back closed an overlay
   if (state.user && e.state?.owner === state.user.username && flowViews(e.state).includes(e.state.v)) {
     state.flow.pop = true;
-    if (e.state.v === 'project') ppSelect(e.state.pid);
+    if (e.state.v === 'project') { ppSelect(e.state.pid); state.pp.tab = e.state.projectTab || 'overview'; }
     try { _flowSwitch(e.state.v); flowSave(); } finally { state.flow.pop = false; }
   }
 });
@@ -86,7 +86,7 @@ render = function () {
     ovLoadScope();
     const saved = flowLoad();
     const start = flowChooseStart(saved, Date.now(), flowViews(saved), homeViewFor(state.user.role));
-    if (start === 'project' && saved && Number.isInteger(saved.pid)) ppSelect(saved.pid);
+    if (start === 'project' && saved && Number.isInteger(saved.pid)) { ppSelect(saved.pid); state.pp.tab = saved.projectTab || 'overview'; }
     if (start !== state.view) state.view = start;
     if (start === 'tickets' && Number.isSafeInteger(saved?.ticket)) {
       const id = saved.ticket, session = state.session;

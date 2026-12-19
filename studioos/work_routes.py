@@ -3,7 +3,7 @@ person to approve (nothing here writes a business table), and the dry run writes
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -20,6 +20,7 @@ router = APIRouter(prefix='/api/work', tags=['Work rules'])
 
 
 class Proposal(BaseModel):
+    request_key: str | None = Field(default=None, min_length=12, max_length=100)
     kind: str
     data: dict
 
@@ -96,6 +97,7 @@ def transitions(workflow_key: str, target_id: int, user: User = Depends(permit('
 
 
 class DryRun(BaseModel):
+    simulate_branches: bool = False
     definition: dict
     path: list[dict] = []
 
@@ -104,7 +106,10 @@ class DryRun(BaseModel):
 def dry_run(v: DryRun, user: User = Depends(permit('admin', 'manager')), db: Session = Depends(get_db)):
     """Walk sample steps through a workflow definition. Nothing is written."""
     try:
-        return {'ok': True, 'visited': core.dry_run(v.definition, ROLES, v.path)}
+        result = {'ok': True, 'visited': core.dry_run(v.definition, ROLES, v.path)}
+        if v.simulate_branches:
+            result['branches'] = core.simulate_branches(v.definition, ROLES)
+        return result
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -118,6 +123,6 @@ def propose(v: Proposal, user: User = Depends(permit('admin', 'manager', 'archit
         raise HTTPException(403, 'You do not have permission for this action')
     from .main import _manual_draft
     try:
-        return _manual_draft(db, user, v.kind, v.data)
+        return _manual_draft(db, user, v.kind, v.data, request_key=v.request_key)
     except ValueError as e:
         raise HTTPException(400, str(e))
