@@ -17,7 +17,7 @@ from .db import FinanceTaxSetting, GLAccount
 TAX_MODES = ('none', 'exclusive', 'inclusive')
 from .tax_engine import GST_RATES_BPS as GST_BPS   # the one GST rate list
 MAX_LINES = 10
-STATE_NOT_SET = ('Set this company\'s GST state first (Books > Tax & Recurring > Company tax settings), '
+STATE_NOT_SET = ('Set this company\'s GST state first (Books > Tax and recurring > Company tax settings), '
                  'so StudioOS knows whether to charge CGST and SGST or IGST. It no longer guesses Karnataka.')
 
 

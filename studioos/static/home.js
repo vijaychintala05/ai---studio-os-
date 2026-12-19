@@ -13,7 +13,7 @@ function homeDate(iso, options = {weekday: 'long', day: 'numeric', month: 'long'
 }
 
 const HOME_TABS = ['home'];   // screens that read /api/home
-const HOME_SECTION_VIEWS = ['today', 'insights', 'mytime', 'myclaims'];   // the other Home tabs, drawn in the same style
+const HOME_SECTION_VIEWS = ['today', 'insights', 'mytime', 'myclaims', 'budget', 'tickets', 'approvals', 'inbox'];   // the other Home tabs, drawn in the same style
 
 function homeLoad() {
   const session = state.session;
@@ -464,6 +464,7 @@ function homeView() {
   const grid = (budgetPanel || '') + updates;
   return `<div class="studio-home">
     <div class="studio-top">${heading}${homeActionRail()}</div>
+    ${state.user?.role === 'viewer' ? '<p class="hm-note">You can look at projects but not change anything. Ask the owner if you need more access.</p>' : ''}
     ${studioContinue()}
     ${metrics ? `<section class="hub-home-snapshot" aria-label="Studio snapshot"><div class="hub-metrics kpi-n${Math.min(tiles.length, 9)}">${metrics}</div></section>` : ''}
     ${d ? homeWeekRuler(week) : ''}

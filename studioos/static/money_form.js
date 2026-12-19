@@ -6,7 +6,7 @@ function moneyOptions(options,value) {return options.map(o=>`<option value="${Nu
    mandatory ones in red), one narrow column of fields, a receipt box on the right and a bar of buttons at the bottom.
    Zoho's help describes the fields and the Billable / mark-up behaviour; the exact look here follows its familiar layout. */
 function ZX_NO_RATES() { return gstRatesBps(); }
-// The company's saved GST state, '' until it is set in Tax & Recurring (StudioOS no longer assumes Karnataka).
+// The company's saved GST state, '' until it is set in Tax and recurring (StudioOS no longer assumes Karnataka).
 function zxCompanyState() { return String(state.moneyEntry?.options?.company_state || ''); }   // the server's one GST list (app.js), read when the form is drawn
 function zxSplit(amount, bps, mode) {            // [cost before GST, GST] for one typed amount, as the server works it out
   if (mode === 'none' || !bps) return [amount, 0];
@@ -360,7 +360,7 @@ function zxRefreshTotals(form) {
   if (box) box.innerHTML = zxTotalsHtml(f);
   const posHint = form.querySelector('[data-zx-pos-hint]');
   if (posHint && f) {
-    posHint.textContent = !gst.company_state ? 'Set the company\u2019s GST state in Tax & Recurring first, so StudioOS knows CGST + SGST or IGST.'
+    posHint.textContent = !gst.company_state ? 'Set the company\u2019s GST state in Tax and recurring first, so StudioOS knows CGST + SGST or IGST.'
       : !f.intra
       ? (gst.inter_ready ? 'Another state: IGST is claimed.' : 'Ask Accounts to set up the Input IGST account first.')
       : (gst.intra_ready ? 'Your own state: CGST and SGST are claimed.' : 'Ask Accounts to set up the Input CGST and Input SGST accounts first.');
