@@ -1,8 +1,9 @@
 /* StudioOS UI kit styles (see uikit.js). Tokens only, works in Light, Dark and Sunlight, no inline styles. */
 
 /* ---- rolling numbers: the real digit stays (invisible) for copy, tests and screen readers; a 0-9 column slides behind it */
-.ui-num{display:inline-flex;align-items:baseline;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ui-num{display:inline-block;font-variant-numeric:tabular-nums;white-space:nowrap}   /* inline, not flex: copy and screen readers get "0 h 00 min", not one line per character */
 .ui-d{position:relative;display:inline-block;height:1.2em;line-height:1.2em;overflow:hidden;vertical-align:bottom}
+.ui-d-sym{white-space:pre}   /* keeps the space in "0 h 00 min" */
 .ui-d-real{opacity:0}
 .ui-d::before{content:"0\A 1\A 2\A 3\A 4\A 5\A 6\A 7\A 8\A 9";content:"0\A 1\A 2\A 3\A 4\A 5\A 6\A 7\A 8\A 9"/"";white-space:pre;position:absolute;left:0;right:0;top:0;text-align:center;line-height:1.2em;transform:translateY(calc(var(--ui-n,0) * -1.2em))}
 .ui-d.is-rolling::before{transition:transform var(--dur-micro) var(--ease-snappy)}
