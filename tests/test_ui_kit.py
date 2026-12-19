@@ -62,6 +62,8 @@ def test_rolling_numbers_keep_the_real_text():
     assert html.count('class="ui-d d') == 5 and 'data-num-key="kpi:Cash"' in html
     assert re.sub(r'<[^>]+>', '', run_node(setup, "uiDigits('<b>', '')")) == '&lt;b&gt;'       # symbols are escaped
     assert 'role="status"' in run_node(setup, "uiSkeleton(2, 'Loading requests…')")
+    # "0 h 00 min" once showed as "0h00min" and read one character per line: the row must be inline and keep its spaces.
+    assert '.ui-d-sym{white-space:pre}' in UIKIT_CSS and '.ui-num{display:inline-block;' in UIKIT_CSS
 
 
 def inbox_setup():
