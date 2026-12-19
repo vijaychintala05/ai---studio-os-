@@ -175,10 +175,28 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
             'contract_value_paise': p.contract_value_paise,
             'contract_status': p.contract_status or 'not_decided',
         })
-    out = {'project': proj_payload, 'today': today.isoformat(), 'stages': _stages(),
+    out = {'widgets': project_budget.dashboard_layout(db, role), 'project': proj_payload, 'today': today.isoformat(), 'stages': _stages(),
            'health': {'status': health['status'], 'blocking': health.get('blocking')}, 'sections': allowed, 'data': {}, 'as_role': as_role}
     if 'tasks' in allowed:
-        from .task_panel import TASK_TYPES
+        from .task_panel import TASK_TYPES, PROJECT_OPERATIONS
+        from .work_mgmt_models import BoqItem, ProjectMilestone
+        quantities = db.execute(select(BoqItem.unit, func.sum(BoqItem.planned_qty), func.sum(BoqItem.completed_qty))
+                                .where(BoqItem.project_id == p.id).group_by(BoqItem.unit).order_by(BoqItem.unit))
+        milestone = db.scalar(select(ProjectMilestone).where(ProjectMilestone.project_id == p.id,
+            ProjectMilestone.status != 'done', ProjectMilestone.target_date.is_not(None))
+            .order_by(ProjectMilestone.target_date, ProjectMilestone.id).limit(1))
+        from .project_delivery import directory
+        areas, sources = directory(db, p.id, tasks)
+        names = {a['id']: ' / '.join(filter(None, (a['zone'], a['name']))) for a in areas}
+        assigned = {s['id']: s for s in sources if s['source'] == 'task' and s['revision']}
+
+        def dimensions(t):
+            link = assigned.get(t.id)
+            if not link:
+                return t.room, t.trade
+            room = names.get(link['rooms'][0]) if link['rooms'] else ('Whole project' if link['whole_project'] else '')
+            return room, names.get(link['trade_id'])
+
         by_id = {t.id: t for t in tasks}
         overdue_ids = {r['id'] for r in overdue}
         def _pp_task(r):
@@ -192,6 +210,7 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
                 'start_date': t.start_date or '',
                 'due_date': t.due_date or '',
                 'priority': t.priority or 'Medium',
+                'room': dimensions(t)[0], 'trade': dimensions(t)[1], 'workflow_step': t.workflow_step,
                 'task_type': ttype,
                 'task_type_label': TASK_TYPES.get(ttype, TASK_TYPES['general'])['label'],
                 'tags': list(t.tags or []),
@@ -205,7 +224,23 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
             }
         ordered_open = overdue + [x for x in open_tasks if x not in overdue]
         closed_tasks = [r for r in rows if r['status'] in core.CLOSED]
+        completion = {'rooms': {}, 'trades': {}, 'overall': {}}
+        for t in tasks:
+            if t.status == 'cancelled':
+                continue
+            for group, name in [('rooms', dimensions(t)[0]), ('trades', dimensions(t)[1]), ('overall', 'All')]:
+                counts = completion[group].setdefault(name or 'Unclassified', {'done': 0, 'total': 0})
+                counts['total'] += 1
+                counts['done'] += int(t.status in core.CLOSED)
+        pdfs = {str(i) for i in db.scalars(select(Document.id).where(
+            Document.project_id == p.id, func.lower(Document.name).like('%.pdf')))}
         out['data']['tasks'] = {
+            'completion': completion, 'areas': areas, 'sources': sources,
+            'quantities': [{'unit': unit, 'planned': planned, 'completed': completed}
+                           for unit, planned, completed in quantities],
+            'milestone': {'title': milestone.title, 'date': milestone.target_date} if milestone else None,
+            'register': [{**_pp_task(r), 'pdf': (by_id[r['id']].type_fields or {}).get('document_id') in pdfs, 'fields': by_id[r['id']].type_fields or {}}
+                         for r in rows if by_id[r['id']].task_type in PROJECT_OPERATIONS],
             'open': len(open_tasks),
             'overdue': len(overdue),
             'done': len(rows) - len(open_tasks),
@@ -281,4 +316,6 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
             out['data']['people'].update(books_people(db, p, {party.id for _, party in active_contacts(db, [p.id])}))
         if not as_role and role in ('admin', 'manager'):
             out['data']['people']['contact_options'] = contact_options(db)
+    from .project_delivery import enrich_delivery
+    enrich_delivery(db, p.id, role, out)
     return out

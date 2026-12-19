@@ -200,6 +200,7 @@ class ProjectBudgetFromInvoiceIn(BaseModel):
 
 
 class ProjectControlsIn(BaseModel):
+    dashboard_layouts: dict[str, list[dict]] | None = None
     budget_from_invoice_only: bool | None = None
     payments_require_invoice: bool | None = None
     remind_no_project_budget: bool | None = None
@@ -208,6 +209,10 @@ class ProjectControlsIn(BaseModel):
     project_code_prefix: str | None = None
 
 class TaskIn(BaseModel):
+    room: str = Field(default='', max_length=80)
+    trade: str = Field(default='', max_length=80)
+    workflow_key: str | None = None
+    workflow_version: int | None = None
     project_id: int | None = None
     title: str = Field(min_length=2,max_length=400)
     assignee: str = ""
@@ -240,6 +245,8 @@ class TaskIn(BaseModel):
 
 
 class TaskUpdateIn(BaseModel):
+    room: str = Field(default='', max_length=80)
+    trade: str = Field(default='', max_length=80)
     title: str | None = Field(default=None, min_length=2, max_length=400)
     assignee: str | None = None
     due_date: str | None = None
@@ -604,15 +611,24 @@ def _manual_draft(db, user, kind, data, evidence='Typed form reviewed as a draft
     import json
     if kind=='work_transition':check_proposal_access(db,user,kind,data)
     session_id=_form_session_id(user,kind,request_key) if request_key else str(uuid.uuid4())
+    def replay():
+        result = _first_ticket_for(db, session_id)
+        if result and kind.startswith('work_'):
+            source_text = db.scalar(select(ChatMessage.content).where(
+                ChatMessage.session_id == session_id, ChatMessage.speaker == 'user').order_by(ChatMessage.id))
+            if source_text != evidence + '\n' + json.dumps(data, ensure_ascii=False, sort_keys=True):
+                raise HTTPException(409, 'This request was already sent with different details. Review the original ticket.')
+        return result
+
     if request_key:
-        again=_first_ticket_for(db,session_id)
-        if again:return again   # a double tap or a retry: hand back the first ticket
+        again = replay()
+        if again:return again
     session=ChatSession(id=session_id,user_id=user.id,pending=None)
     db.add(session)
     try:db.flush()
     except IntegrityError:
         db.rollback()
-        again=_first_ticket_for(db,session_id)
+        again = replay()
         if again:return again
         raise
     source=ChatMessage(session_id=session.id,user_id=user.id,speaker='user',content=evidence+'\n'+json.dumps(data,ensure_ascii=False,sort_keys=True))
@@ -626,7 +642,7 @@ def _manual_draft(db, user, kind, data, evidence='Typed form reviewed as a draft
     try:db.commit()
     except IntegrityError:
         db.rollback()
-        again=_first_ticket_for(db,session_id) if request_key else None
+        again = replay() if request_key else None
         if again:return again
         raise
     res = {'ticket_id':ticket.id,'item_id':item.id,'state':'pending','changed':False}
@@ -711,7 +727,9 @@ def project_progressive_options(user: User = Depends(permit('admin', 'manager'))
 
 @app.get('/api/projects/controls')
 def get_project_controls(_user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return {'controls': project_budget.get_controls(db), 'stages': list(project_budget.PROJECT_STAGES)}
+    from .roles import ALL_ROLES
+    return {'controls': project_budget.get_controls(db), 'stages': list(project_budget.PROJECT_STAGES),
+            'widget_options': {role: project_budget.widget_keys(role) for role in ALL_ROLES} if _user.role == 'admin' else {}}
 
 
 @app.post('/api/projects/controls')
@@ -820,6 +838,8 @@ def task_rows(db,allowed=None,user=None):
         rows = [r for r in rows if r[0].project_id in allowed]
     task_ids = [r[0].id for r in rows]
     extra = form_fields.custom_values(db, 'task', task_ids)
+    from .roles import APPROVER_ROLES
+    runs = task_panel.task_runs(db, [row[0] for row in rows]) if user and user.role in APPROVER_ROLES else {}
     sub_counts: dict[int, int] = {}
     if task_ids:
         for pid, cnt in db.execute(
@@ -836,6 +856,7 @@ def task_rows(db,allowed=None,user=None):
                 task, name, stage_id=stage_id, stage_name=stage_name or '', subtask_count=sub_counts.get(task.id, 0)
             ),
             'custom': extra.get(task.id, []),
+            **({'run': runs[task.id]} if task.id in runs else {}),
         }
         for task, name, stage_id, stage_name in rows
     ]
@@ -1052,6 +1073,9 @@ def post_task(v:TaskIn,user:User=Depends(permit('admin','manager','architect','s
             'reviewer': v.reviewer or '',
             'client_reviewer': v.client_reviewer or '',
         }
+        for key in ('room', 'trade', 'workflow_key', 'workflow_version'):
+            if getattr(v, key) is not None and getattr(v, key) != '':
+                data[key] = getattr(v, key)
         if v.visibility:
             data['visibility'] = v.visibility
         if v.stage_id is not None:

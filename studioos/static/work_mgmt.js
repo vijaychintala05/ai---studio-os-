@@ -41,7 +41,7 @@ function wmCaptureRfiDraft() {
 function wmRestoreRfiDraft() {
   const draft = state.wm.rfiDraft;
   const form = $('wmRfiForm');
-  if (!draft || !form) return;
+  if (!draft || !form || (state.scope && Number(draft.project_id) !== state.scope.project_id)) return;
   for (const [name, value] of Object.entries(draft)) {
     const field = form.elements.namedItem(name);
     if (field && (field.tagName !== 'SELECT' || Array.from(field.options).some(option => option.value === value))) {
@@ -54,21 +54,31 @@ function wmSetRfiFormDisabled(disabled) {
   $('wmRfiForm')?.querySelectorAll('input, select, button').forEach(field => { field.disabled = disabled; });
 }
 
+function wmQuery(tasks = false) {
+  const params = [];
+  if (state.scope?.project_id) params.push('project_id=' + Number(state.scope.project_id));
+  if (tasks && state.wm.dueFilter) params.push('due_within_days=' + encodeURIComponent(state.wm.dueFilter));
+  return params.length ? '?' + params.join('&') : '';
+}
+
 async function wmLoadAll() {
   if (state.wm.loading) return;
   state.wm.loading = true;
+  const pid = state.scope?.project_id, session = state.session;
   try {
-    const qs = state.wm.dueFilter ? `?due_within_days=${encodeURIComponent(state.wm.dueFilter)}` : '';
+    const qs = wmQuery(true);
     const [opts, ms, cap, drw, rfi, boq, tsk, lv] = await Promise.all([
       api('/api/work-mgmt/options'),
-      api('/api/work-mgmt/milestones'),
+      api('/api/work-mgmt/milestones' + wmQuery()),
       api('/api/work-mgmt/capacity').catch(() => ({capacity: []})),   // the capacity board is for the working team only
-      api('/api/work-mgmt/drawings'),
-      api('/api/work-mgmt/rfis'),
-      api('/api/work-mgmt/boq'),
+      api('/api/work-mgmt/drawings' + wmQuery()),
+      api('/api/work-mgmt/rfis' + wmQuery()),
+      api('/api/work-mgmt/boq' + wmQuery()),
       api('/api/work-mgmt/tasks' + qs),
       api('/api/work-mgmt/leave'),
     ]);
+    if (session !== state.session || pid !== state.scope?.project_id) return;
+    if (pid) opts.projects = (opts.projects || []).filter(p => Number(p.id) === Number(pid));
     state.wm.options = opts;
     state.wm.milestones = ms.milestones || [];
     state.wm.capacity = cap.capacity || [];
@@ -80,6 +90,7 @@ async function wmLoadAll() {
     state.wm.loaded = true;
     state.wm.failed = false;
   } catch (err) {
+    if (session !== state.session || pid !== state.scope?.project_id) return;
     state.wm.failed = true;
     state.wm.loaded = true;
     notify(err.message || 'Could not load Work Management data.', true);
@@ -292,7 +303,7 @@ function wmTasksLeaveTab() {
   // Leave is asked for and decided under People, Leave, where balances, the monthly limit and the approver apply.
   const lRows = (state.wm.leave || []).map(l => `
     <tr><td><strong>${esc(l.user_name)}</strong> (${esc(wmWord(l.kind))})</td><td>${esc(wmDay(l.from_date))}${l.to_date && l.to_date !== l.from_date ? ' → ' + esc(wmDay(l.to_date)) : ''}</td><td>${esc(l.reason || '—')}</td><td><span class="badge">${esc(wmWord(l.status))}</span></td></tr>`).join('');
-  const csvHref = '/api/work-mgmt/tasks/export.csv' + (state.wm.dueFilter ? `?due_within_days=${encodeURIComponent(state.wm.dueFilter)}` : '');
+  const csvHref = '/api/work-mgmt/tasks/export.csv' + wmQuery(true);
   return `
     <section class="panel section-gap">
       <div class="panel-head">
@@ -363,7 +374,17 @@ function wmOtherReviewTab() {
 }
 
 function workMgmtView() {
+  const scope = state.scope?.project_id || null;
+  if (state.wm.scope !== scope || state.wm.session !== state.session) {
+    if (state.wm.session !== state.session) {
+      state.wm.rfiDraft = null;
+      state.wm.other = null;
+    }
+    Object.assign(state.wm, {scope, session: state.session, edit: null, loaded: false, failed: false});
+  }
   if (!state.wm.loaded && !state.wm.loading) wmLoadAll();
+  if (!state.wm.loaded) return '<div class="loading">Loading project work…</div>';
+  if (state.wm.failed) return '<button type="button" class="btn btn-secondary" data-wm-retry>Could not load work. Try again</button>';
   const tabs = [
     ['drawings', 'Drawings'],
     ['milestones', 'Milestones & Capacity'],
@@ -380,7 +401,8 @@ function workMgmtView() {
   else if (state.wm.tab === 'rfiboq') body = wmRfiBoqTab();
   else if (state.wm.tab === 'otherreview') body = wmOtherReviewTab();
   else body = wmTasksLeaveTab();
-  return head('Drawings and milestones', 'Drawing revisions, milestones, RFIs, quantities and leave.') + bar + body;
+  return head('Drawings and milestones', 'Capacity, leave and other reviews are company-wide.') +
+    (state.scope ? `<button type="button" class="pp-back" data-project-open="${Number(scope)}">← ${esc(state.scope.name)}</button>` : '') + bar + body;
 }
 
 document.addEventListener('click', e => {
@@ -435,6 +457,7 @@ document.addEventListener('change', e => {
 });
 
 document.addEventListener('click', e => {
+  if (e.target.closest('[data-wm-retry]')) { wmLoadAll(); return; }
   const tab = e.target.closest('[data-wm-tab]');
   if (tab) {
     state.wm.tab = tab.dataset.wmTab;
