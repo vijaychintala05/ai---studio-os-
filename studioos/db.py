@@ -93,6 +93,10 @@ class ProjectBudgetRevision(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 class Task(Base):
+    workflow_id: Mapped[int | None] = mapped_column(ForeignKey('work_workflows.id'))
+    workflow_step: Mapped[str | None] = mapped_column(String(100))
+    room: Mapped[str | None] = mapped_column(String(80))
+    trade: Mapped[str | None] = mapped_column(String(80))
     __tablename__ = "tasks"
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id"), nullable=True, index=True)

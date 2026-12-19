@@ -572,7 +572,7 @@ def _work_hub(db, user, message: str) -> dict:
             return _reply('No leave request is waiting for review.', [link])
         lines = [f"- {r['user_name']}: {r['kind']} {r['from_date']} to {r['to_date']}" for r in rows[:10]]
         return _reply('Leave waiting for review (approve or reject on the Work hub):\n' + '\n'.join(lines), [link])
-    rows = W.list_filtered_tasks(7, user, db)['tasks']
+    rows = W.list_filtered_tasks(7, user=user, db=db)['tasks']
     if not rows:
         return _reply('No task is due in the next 7 days.', [link])
     lines = [f"- {t['title']} ({t['project_name']}) - {t['assignee'] or 'unassigned'}, due {t['due_date']}" for t in rows[:10]]

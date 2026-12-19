@@ -77,11 +77,14 @@ const _outboxApi = api;
 api = async function (path, opts = {}) {
   const method = (opts.method || 'GET').toUpperCase();
   const owner = state.user?.id, session = state.session;
+  if (owner != null && outboxQueueable(method, path)) {
+    opts = {...opts, body: outboxEnsureRequestKey(opts.body)};
+  }
   try { return await _outboxApi(path, opts); }
   catch (err) {
     if (err instanceof TypeError && owner != null && session === state.session && outboxQueueable(method, path)) {
       try {
-        const bodyWithKey = outboxEnsureRequestKey(opts.body || '');
+        const bodyWithKey = opts.body;
         await outboxAdd({path, method, body: bodyWithKey, label: outboxLabel(path, bodyWithKey), at: Date.now(), user: owner});
         if (session === state.session) {
           notify('Saved on your phone. It will be sent when you are back online.');
