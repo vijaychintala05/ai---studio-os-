@@ -159,3 +159,50 @@ textarea[aria-invalid="true"] {
 }
 .choice-list label:hover { background: var(--sel); }
 .choice-list input { width: 18px; height: 18px; min-height: 0; flex: none; }
+
+/* Inline rows (.v-ask) with two or more fields: a visible label above each field, laid out as a tidy grid. */
+.v-ask.v-labelled {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-3) var(--space-4);
+  align-items: end;
+}
+.v-ask.v-labelled > .btn { width: 100%; }
+.v-field { display: grid; gap: var(--space-1); min-width: 0; }
+.v-field-label { font-size: var(--fs-caption); font-weight: 600; color: var(--ink); }
+.v-ask.v-labelled .form-input { height: auto; min-height: 44px; width: 100%; }
+
+/* Required star, drawn here so label text is unchanged. */
+[data-req]::after { content: " *"; color: var(--bad); font-weight: 600; }
+
+/* Small helper buttons that sit under a field. */
+.date-today,
+.pw-toggle {
+  justify-self: start;
+  align-self: start;
+  min-height: 32px;
+  margin-top: var(--space-1);
+  padding: 0 var(--space-2);
+  border: 0;
+  background: transparent;
+  color: var(--link);
+  font: inherit;
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.date-today:hover, .pw-toggle:hover { color: var(--ink); }
+.btn[aria-busy="true"] { opacity: .6; cursor: progress; }
+
+/* Phones: every button inside a form is a full-size touch target. */
+@media (max-width: 760px) {
+  form .btn-sm,
+  .modal .btn-sm,
+  .form-section .btn-sm,
+  .money-form-actions .btn-sm { min-height: 44px; min-width: 44px; padding-left: var(--space-4); padding-right: var(--space-4); }
+  .date-today, .pw-toggle { min-height: 44px; }
+}
+
+.universal-form > .form-more { grid-column: 1 / -1; }
+.form-more > .form-section-body { margin-top: var(--space-3); }

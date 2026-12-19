@@ -104,3 +104,33 @@ def test_the_longest_forms_are_grouped_and_stay_balanced():
 def test_tick_list_follows_replaced_options():
     js = (STATIC / 'forms_ui.js').read_text(encoding='utf-8')
     assert 'observe(select, {childList: true})' in js
+
+
+def test_no_browser_prompt_pop_ups_collect_input_any_more():
+    for path in sorted(STATIC.glob('*.js')):
+        assert 'window.prompt(' not in path.read_text(encoding='utf-8'), f'{path.name}: use askReason / askDate / askText'
+    interaction = (STATIC / 'interaction.js').read_text(encoding='utf-8')
+    assert 'function askReason' in interaction and 'function askDate' in interaction
+    assert 'Write at least 5 characters.' in interaction
+
+
+def test_the_client_portal_says_what_is_wrong_next_to_the_field():
+    js = (STATIC / 'portal.js').read_text(encoding='utf-8')
+    for text in ('Enter your phone number or email address.', 'Enter the 6-digit code we sent you.', 'Say what should change.', 'Write a message first.'):
+        assert f"fieldError(" in js and text in js, text
+    assert 'field-error' in (STATIC / 'portal.css').read_text(encoding='utf-8')
+    # the portal stays a fixed, minimal file list: nothing from the staff form layer is served there
+    html = (STATIC / 'portal.html').read_text(encoding='utf-8')
+    assert 'forms_ui' not in html
+
+
+def test_shared_layer_covers_labels_stars_amounts_dates_passwords_and_saving():
+    js = (STATIC / 'forms_ui.js').read_text(encoding='utf-8')
+    for name in ('fuLabelRow', 'fuMarkRequired', 'fuAmountEcho', 'fuDateShortcuts', 'fuPasswordToggles', 'window.api = function'):
+        assert name in js, name
+    css = (STATIC / 'forms_ui.css').read_text(encoding='utf-8')
+    for rule in ('[data-req]::after', '.v-ask.v-labelled', '.date-today', '.pw-toggle', '.btn[aria-busy="true"]', 'min-height: 44px'):
+        assert rule in css, rule
+    quick = (STATIC / 'quickadd.js').read_text(encoding='utf-8')
+    assert "new Event('invalid'" in quick, 'the quick-add form skips the browser check, so it raises the same inline errors itself'
+    assert 'function uGroupFields' in (STATIC / 'universal.js').read_text(encoding='utf-8')

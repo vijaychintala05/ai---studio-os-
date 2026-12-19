@@ -396,19 +396,19 @@ document.addEventListener('click', async e => {
       await api(`/api/books/reports/saved/${Number(el.dataset.id)}/remove`, {method: 'POST', body: JSON.stringify({})});
       b.saved = (await api('/api/books/reports/saved')).reports; render(); return;
     }
-    const jday = q => { const d = window.prompt(q); return d && /^\d{4}-\d{2}-\d{2}$/.test(d.trim()) ? d.trim() : null; };
+    const jday = q => askDate(q);
     const jkey = () => 'j-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
     if (a === 'bm-jcopy') {
-      const day = jday('Date for the new journal (YYYY-MM-DD)'); if (!day) return;
+      const day = await jday('Date for the new journal'); if (!day) return;
       bmTicket(await api(`/api/books/manual-journals/${Number(el.dataset.id)}/copy`, {method: 'POST', body: JSON.stringify({entry_date: day, reference: '', request_key: jkey()})}), 'Approve it to post the copy.'); return;
     }
     if (a === 'bm-jrev') {
-      const day = jday('Date to reverse it on (YYYY-MM-DD, after the journal)'); if (!day) return;
+      const day = await jday('Date to reverse it on (after the journal)'); if (!day) return;
       await api(`/api/books/manual-journals/${Number(el.dataset.id)}/reverse-on`, {method: 'POST', body: JSON.stringify({reverse_on: day})});
       notify('Planned. On that day a reversing journal is drafted for approval.'); return;
     }
     if (a === 'bm-juse') {
-      const day = jday('Date for the journal (YYYY-MM-DD)'); if (!day) return;
+      const day = await jday('Date for the journal'); if (!day) return;
       bmTicket(await api(`/api/books/journal-templates/${Number(el.dataset.id)}/use`, {method: 'POST', body: JSON.stringify({entry_date: day, reference: '', request_key: jkey()})}), 'Approve it to post the journal.'); return;
     }
     if (a === 'bm-jtdel') {
@@ -438,12 +438,12 @@ document.addEventListener('click', async e => {
       b.cat = Number(el.dataset.id); render(); document.getElementById('bmCatForm')?.scrollIntoView({block: 'center'}); return;
     }
     if (a === 'bm-copy-expense') {
-      const day = window.prompt('Date for the new expense (YYYY-MM-DD)');
+      const day = await askDate('Date for the new expense');
       if (!day) return;
       bmTicket(await api(`/api/books/expenses/${Number(el.dataset.id)}/clone`, {method: 'POST', body: JSON.stringify({date: day.trim(), request_key: 'copy-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8)})}), 'Approve it to record the copy.'); return;
     }
     if (a === 'bm-undo-period') {
-      const reason = window.prompt('Why are you undoing this reconciliation? (at least 5 characters)');
+      const reason = await askReason('Why are you undoing this reconciliation?');
       if (!reason) return;
       bmTicket(await api('/api/books/bank-periods/undo', {method: 'POST', body: JSON.stringify({period_rec_id: Number(el.dataset.id), reason: reason.trim()})}), 'Approve it to unlock the period.');
       return;
@@ -512,14 +512,14 @@ document.addEventListener('submit', async e => {
     if (f.id === 'bmLinesForm') {
       const ids = ticked('line');
       if (!ids.length) { notify('Tick at least one line.', true); return; }
-      const reason = window.prompt('Why are these lines set aside? (at least 5 characters)');
+      const reason = await askReason('Why are these lines set aside?');
       if (!reason) return;
       bmTicket(await api('/api/books/bank-lines/exclude', {method: 'POST', body: JSON.stringify({bank_id: Number(b.bankId), statement_line_ids: ids, reason: reason.trim()})}), 'Approve it to set the lines aside.'); return;
     }
     if (f.id === 'bmBackForm') {
       const ids = ticked('back');
       if (!ids.length) { notify('Tick at least one line.', true); return; }
-      const reason = window.prompt('Why are these lines being put back? (at least 5 characters)');
+      const reason = await askReason('Why are these lines being put back?');
       if (!reason) return;
       bmTicket(await api('/api/books/bank-lines/restore', {method: 'POST', body: JSON.stringify({exclusion_ids: ids, reason: reason.trim()})}), 'Approve it to put the lines back.'); return;
     }

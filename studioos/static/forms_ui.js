@@ -208,3 +208,161 @@ new MutationObserver(records => {
   for (const record of records) record.addedNodes.forEach(node => { if (node.nodeType === 1) fuUpgradeChoices(node); });
 }).observe(document.body, {childList: true, subtree: true});
 fuUpgradeChoices(document.body);
+
+// ---- Visible labels for inline rows ----
+// A row such as "Person / Due date / Start date / Hours / Check" was drawn with placeholders and aria-labels only, so once
+// someone typed, the hint was gone. A row with two or more fields gets a small visible label above each field. A row with a
+// single field (a search or ask box) is left alone.
+function fuLabelRow(row) {
+  if (row.dataset.vLabelled) return;
+  const controls = Array.from(row.querySelectorAll(':scope > input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file]), :scope > select, :scope > textarea'));
+  if (controls.length < 2) return;
+  row.dataset.vLabelled = '1';
+  row.classList.add('v-labelled');
+  for (const control of controls) {
+    if (control.labels && control.labels.length) continue;
+    const words = control.getAttribute('aria-label') || control.title || control.placeholder;
+    if (!words) continue;
+    const wrap = document.createElement('label');
+    wrap.className = 'v-field';
+    const text = document.createElement('span');
+    text.className = 'v-field-label';
+    text.textContent = words;
+    control.insertAdjacentElement('beforebegin', wrap);
+    wrap.append(text, control);
+  }
+}
+function fuUpgradeRows(root) {
+  if (!root || !root.querySelectorAll) return;
+  root.querySelectorAll('form.v-ask, .v-ask').forEach(fuLabelRow);
+  if (root.matches && root.matches('.v-ask')) fuLabelRow(root);
+}
+new MutationObserver(records => {
+  for (const record of records) record.addedNodes.forEach(node => { if (node.nodeType === 1) fuUpgradeRows(node); });
+}).observe(document.body, {childList: true, subtree: true});
+fuUpgradeRows(document.body);
+
+// ---- A star on every required field, drawn by CSS so the label text itself never changes ----
+function fuMarkRequired(root) {
+  if (!root || !root.querySelectorAll) return;
+  const controls = Array.from(root.querySelectorAll('input[required], select[required], textarea[required]'));
+  if (root.matches && root.matches('input[required], select[required], textarea[required]')) controls.push(root);
+  for (const control of controls) {
+    if (control.type === 'hidden' || control.closest('table')) continue;
+    const label = control.labels && control.labels[0];
+    if (!label) continue;
+    // A wrapped label (<label><span>Name</span><input></label>) is marked on its first span; a plain label on itself.
+    const target = label.contains(control) ? label.querySelector(':scope > span') : label;
+    if (!target || target.dataset.req || target.querySelector('.req-star') || /\*\s*$/.test(target.textContent)) continue;
+    target.dataset.req = '1';
+  }
+}
+new MutationObserver(records => {
+  for (const record of records) record.addedNodes.forEach(node => { if (node.nodeType === 1) fuMarkRequired(node); });
+}).observe(document.body, {childList: true, subtree: true});
+fuMarkRequired(document.body);
+
+// ---- The live rupee text under every rupee field (the page already fills "data-amount-for" on typing) ----
+function fuAmountEcho(root) {
+  if (!root || !root.querySelectorAll) return;
+  for (const control of root.querySelectorAll('input[inputmode="decimal"]')) {
+    if (!control.form || !control.name || control.readOnly || control.closest('table')) continue;
+    const label = control.labels && control.labels[0];
+    if (!label || !label.textContent.includes('₹')) continue;
+    if (control.form.querySelector('[data-amount-for="' + control.name + '"]')) continue;
+    const note = document.createElement('small');
+    note.className = 'muted amount-echo';
+    note.dataset.amountFor = control.name;
+    note.setAttribute('aria-live', 'polite');
+    control.insertAdjacentElement('afterend', note);
+    if (typeof amountEcho === 'function') note.textContent = amountEcho(control.value);
+  }
+}
+new MutationObserver(records => {
+  for (const record of records) record.addedNodes.forEach(node => { if (node.nodeType === 1) fuAmountEcho(node); });
+}).observe(document.body, {childList: true, subtree: true});
+fuAmountEcho(document.body);
+
+// ---- "Today" beside a date, when today is allowed there ----
+function fuToday() {
+  const now = new Date();
+  return now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+}
+function fuDateShortcuts(root) {
+  if (!root || !root.querySelectorAll) return;
+  const today = fuToday();
+  for (const control of root.querySelectorAll('input[type="date"]')) {
+    if (control.dataset.today || control.readOnly || control.disabled || !control.form) continue;
+    if (!control.closest('.field, label, .universal-form')) continue;
+    if ((control.min && control.min > today) || (control.max && control.max < today)) continue;
+    control.dataset.today = '1';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'date-today';
+    button.textContent = 'Today';
+    button.setAttribute('aria-label', 'Set to today');
+    button.addEventListener('click', () => {
+      control.value = today;
+      control.dispatchEvent(new Event('input', {bubbles: true}));
+      control.dispatchEvent(new Event('change', {bubbles: true}));
+      control.focus();
+    });
+    control.insertAdjacentElement('afterend', button);
+  }
+}
+new MutationObserver(records => {
+  for (const record of records) record.addedNodes.forEach(node => { if (node.nodeType === 1) fuDateShortcuts(node); });
+}).observe(document.body, {childList: true, subtree: true});
+fuDateShortcuts(document.body);
+
+// ---- Show / hide a password ----
+function fuPasswordToggles(root) {
+  if (!root || !root.querySelectorAll) return;
+  for (const control of root.querySelectorAll('input[type="password"]')) {
+    if (control.dataset.toggle || control.readOnly) continue;
+    control.dataset.toggle = '1';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'pw-toggle';
+    button.textContent = 'Show password';
+    button.setAttribute('aria-pressed', 'false');
+    button.addEventListener('click', () => {
+      const show = control.type === 'password';
+      control.type = show ? 'text' : 'password';
+      button.textContent = show ? 'Hide password' : 'Show password';
+      button.setAttribute('aria-pressed', String(show));
+    });
+    control.insertAdjacentElement('afterend', button);
+  }
+}
+new MutationObserver(records => {
+  for (const record of records) record.addedNodes.forEach(node => { if (node.nodeType === 1) fuPasswordToggles(node); });
+}).observe(document.body, {childList: true, subtree: true});
+fuPasswordToggles(document.body);
+
+// ---- One saving state for every form: the button that was pressed waits for the first request it starts ----
+let fuSubmit = null;
+document.addEventListener('submit', event => {
+  const form = event.target;
+  const button = event.submitter || form.querySelector('button[type="submit"], button:not([type])');
+  fuSubmit = {button, at: Date.now(), held: false};
+}, true);
+if (typeof api === 'function') {
+  const fuApi = api;
+  window.api = function (...args) {
+    const request = fuApi.apply(this, args);
+    const ctx = fuSubmit;
+    const button = ctx && ctx.button;
+    if (ctx && !ctx.held && button && button.isConnected && !button.disabled && Date.now() - ctx.at < 400) {
+      ctx.held = true;
+      button.disabled = true;
+      button.dataset.fuHeld = '1';
+      button.setAttribute('aria-busy', 'true');
+      const release = () => {
+        if (button.dataset.fuHeld) { button.disabled = false; button.removeAttribute('aria-busy'); delete button.dataset.fuHeld; }
+      };
+      request.then(release, release);
+    }
+    return request;
+  };
+}

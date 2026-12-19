@@ -41,6 +41,18 @@
     n.className = 'msg' + (ok ? ' ok' : '');
     n.hidden = !text;
   }
+  // A problem with one field is said under that field, and the field is marked for screen readers.
+  var errSeq = 0;
+  function fieldError(input, text) {
+    var id = input.getAttribute('data-err') || ('fe-' + (++errSeq));
+    var n = document.getElementById(id);
+    if (!text) { if (n) n.remove(); input.removeAttribute('aria-invalid'); input.removeAttribute('aria-describedby'); input.removeAttribute('data-err'); return; }
+    if (!n) { n = document.createElement('p'); n.id = id; n.className = 'field-error'; n.setAttribute('role', 'alert'); input.insertAdjacentElement('afterend', n); }
+    n.textContent = text;
+    input.setAttribute('data-err', id); input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', id);
+    input.focus();
+  }
+  document.addEventListener('input', function (ev) { if (ev.target.getAttribute && ev.target.getAttribute('data-err')) fieldError(ev.target, ''); });
   function fail(e, id) {
     if (e && e.status === 401 && $('main') && !$('main').hidden) { toLogin('Your session ended. Sign in again.'); return; }
     say(id, e && e.message ? e.message : 'Something went wrong.');
@@ -71,7 +83,7 @@
   $('ask-form').addEventListener('submit', function (ev) {
     ev.preventDefault();
     var ident = $('ident').value.trim();
-    if (!ident) { say('login-msg', 'Enter your phone number or email address.'); return; }
+    if (!ident) { fieldError($('ident'), 'Enter your phone number or email address.'); return; }
     state.ident = ident;
     var btn = ev.target.querySelector('button'); btn.disabled = true;
     api('/login/request', 'POST', { identifier: ident }).then(function (r) {
@@ -82,6 +94,7 @@
   });
   $('code-form').addEventListener('submit', function (ev) {
     ev.preventDefault();
+    if (!$('code').value.trim()) { fieldError($('code'), 'Enter the 6-digit code we sent you.'); return; }
     var btn = ev.target.querySelector('button[type=submit]'); btn.disabled = true;
     api('/login/verify', 'POST', { identifier: state.ident, code: $('code').value }).then(function () {
       say('login-msg', ''); start();
@@ -150,7 +163,7 @@
     approve.addEventListener('click', function () { if (a.state !== 'approved') submit('approved', '', [approve, change]); });
     change.addEventListener('click', function () { form.hidden = !form.hidden; if (!form.hidden) ta.focus(); });
     send.addEventListener('click', function () {
-      if (ta.value.trim().length < 3) { msg.textContent = 'Say what should change.'; msg.hidden = false; return; }
+      if (ta.value.trim().length < 3) { fieldError(ta, 'Say what should change.'); return; }
       submit('changes_requested', ta.value, [send, approve, change]);
     });
     buttons.appendChild(approve); buttons.appendChild(change);
@@ -279,7 +292,8 @@
   $('chat-form').addEventListener('submit', function (ev) {
     ev.preventDefault();
     var ta = $('chat-body'), body = ta.value.trim();
-    if (!body || state.sending) return;
+    if (!body) { fieldError(ta, 'Write a message first.'); return; }
+    if (state.sending) return;
     state.sending = true;
     var btn = ev.target.querySelector('button'); btn.disabled = true;
     api('/chat', 'POST', { body: body }).then(function () { ta.value = ''; say('main-msg', ''); loadChat(false); })
