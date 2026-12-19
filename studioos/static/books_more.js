@@ -166,13 +166,14 @@ function bmAssetsPanel(ch) {
   return bmPanel('Fixed assets', 'Register an asset, then post each month’s depreciation. Straight line or written-down value; the first month is pro rata by days.',
     `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Asset</th><th scope="col">Method</th><th scope="col">Cost</th><th scope="col">Depreciation so far</th><th scope="col">Book value</th><th scope="col">Next month</th></tr></thead><tbody>${rows || '<tr><td colspan="6">No assets yet.</td></tr>'}</tbody></table></div>` +
     '<form id="bmDepForm" class="section-gap"><div class="g-form"><label class="g-field"><span>Post depreciation for month</span><input type="month" name="ym" class="form-input" required></label></div><div class="money-form-actions"><button type="submit" class="btn btn-secondary">Send for approval</button></div></form>' +
-    '<form id="bmAssetForm" class="section-gap"><h3>Register an asset</h3><div class="g-form"><label class="g-field"><span>Name</span><input name="name" class="form-input" required maxlength="150"></label>' +
+    '<form id="bmAssetForm" class="section-gap"><h3>Register an asset</h3><fieldset class="form-section"><legend>Asset</legend><div class="form-section-body"><label class="g-field"><span>Name</span><input name="name" class="form-input" required maxlength="150"></label>' +
     '<label class="g-field"><span>Purchase date</span><input type="date" name="purchase_date" class="form-input" required></label>' +
     '<label class="g-field"><span>Cost (₹)</span><input name="cost" class="form-input" required inputmode="decimal"></label><label class="g-field"><span>Salvage value (₹)</span><input name="salvage" class="form-input" inputmode="decimal" value="0"></label>' +
-    '<label class="g-field"><span>Method</span><select name="method" class="form-input"><option value="slm">Straight line</option><option value="wdv">Written-down value</option></select></label>' +
+    '</div></fieldset><fieldset class="form-section"><legend>Depreciation</legend><div class="form-section-body"><label class="g-field"><span>Method</span><select name="method" class="form-input"><option value="slm">Straight line</option><option value="wdv">Written-down value</option></select></label>' +
     '<label class="g-field"><span>Life in months (straight line)</span><input type="number" name="life" class="form-input" min="1" max="600"></label>' +
     '<label class="g-field"><span>Yearly rate % (written-down value)</span><input name="rate" class="form-input" inputmode="decimal"></label>' +
-    `${sel('asset_account_id', 'Asset account')}${sel('expense_account_id', 'Depreciation expense account')}${sel('accum_account_id', 'Accumulated depreciation account')}</div>` +
+    '</div></fieldset><fieldset class="form-section"><legend>Books accounts</legend><div class="form-section-body">' +
+    `${sel('asset_account_id', 'Asset account')}${sel('expense_account_id', 'Depreciation expense account')}${sel('accum_account_id', 'Accumulated depreciation account')}</div></fieldset>` +
     '<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form>');
 }
 

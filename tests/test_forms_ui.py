@@ -83,3 +83,24 @@ def test_long_forms_are_grouped_into_labelled_sections():
     assert '<legend>What to run</legend>' in books and '<legend>Narrow it down</legend>' in books
     assert 'hold Ctrl' not in books, 'the multi-select is a tick-list now'
     assert '<legend>Order details</legend>' in (STATIC / 'universal.js').read_text(encoding='utf-8')
+
+
+def test_the_longest_forms_are_grouped_and_stay_balanced():
+    expected = {
+        'books.js': ('Who it is from', 'Bill details', 'Tax', 'Extras', 'What was spent', 'Who was paid and how', 'Billing and project', 'Notes and reason', 'Accounts', 'Amount and details'),
+        'work_mgmt.js': ('Drawing', 'Revision', 'Quantity and rate'),
+        'reports.js': ('Place of supply', 'Tax rules', 'Which account', 'What to repeat'),
+        'universal.js': ('Bank account', 'Account codes'),
+        'books_more.js': ('Asset', 'Depreciation', 'Books accounts'),
+        'ai_reader.js': ('Model', 'Spending limits'),
+    }
+    for name, titles in expected.items():
+        source = (STATIC / name).read_text(encoding='utf-8')
+        for title in titles:
+            assert f'<legend>{title}</legend>' in source, (name, title)
+        assert source.count('<fieldset class="form-section">') == source.count('</fieldset>') - source.count('<fieldset class="g-field">'), f'{name}: every section opens and closes'
+
+
+def test_tick_list_follows_replaced_options():
+    js = (STATIC / 'forms_ui.js').read_text(encoding='utf-8')
+    assert 'observe(select, {childList: true})' in js

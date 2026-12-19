@@ -178,18 +178,24 @@ function fuChoiceList(select) {
   list.setAttribute('role', 'group');
   const caption = select.labels && select.labels[0] ? fuLabelOf(select) : (select.getAttribute('aria-label') || 'Choices');
   list.setAttribute('aria-label', caption);
-  Array.from(select.options).forEach(option => {
-    const row = document.createElement('label');
-    const box = document.createElement('input');
-    box.type = 'checkbox';
-    box.checked = option.selected;
-    box.addEventListener('change', () => {
-      option.selected = box.checked;
-      select.dispatchEvent(new Event('change', {bubbles: true}));
+  const draw = () => {
+    list.replaceChildren();
+    Array.from(select.options).forEach(option => {
+      const row = document.createElement('label');
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = option.selected;
+      box.addEventListener('change', () => {
+        option.selected = box.checked;
+        select.dispatchEvent(new Event('change', {bubbles: true}));
+      });
+      row.append(box, document.createTextNode(option.textContent));
+      list.append(row);
     });
-    row.append(box, document.createTextNode(option.textContent));
-    list.append(row);
-  });
+  };
+  draw();
+  // A screen that replaces the options later (a new company, a new period) gets a fresh list, with the ticks kept.
+  new MutationObserver(draw).observe(select, {childList: true});
   select.hidden = true;
   select.insertAdjacentElement('afterend', list);
 }

@@ -754,14 +754,18 @@ document.addEventListener('click',async e=>{
    output.innerHTML=`<form id="uSetupFinanceForm" class="form-grid section-gap">
     <h3>Set up company &amp; bank</h3>
     <p class="muted">Creates a draft company and starter chart of accounts for approval.</p>
+    <fieldset class="form-section"><legend>Company</legend><div class="form-section-body">
     <label class="field"><span>Company name</span><input class="form-input" name="entity_name" required maxlength="160" placeholder="e.g. Studio Design Pvt Ltd"></label>
     <label class="field"><span>GST state</span><select class="form-input" name="state_code" required><option value="">Choose the company's state</option>${Object.entries(typeof SALES_STATES!=='undefined'?SALES_STATES:{}).map(([c,n])=>`<option value="${esc(c)}">${esc(n)} (${esc(c)})</option>`).join('')}</select></label>
+    </div></fieldset><fieldset class="form-section"><legend>Bank account</legend><div class="form-section-body">
     <label class="field"><span>Bank account name</span><input class="form-input" name="bank_name" required maxlength="120" placeholder="e.g. HDFC Current"></label>
     <label class="field"><span>Bank account last 4 digits</span><input class="form-input" name="bank_masked" required maxlength="40" value="****1234" placeholder="****1234"></label>
     <label class="field"><span>Bank account code</span><input class="form-input" name="bank_code" required maxlength="20" value="1000"></label>
+    </div></fieldset><fieldset class="form-section"><legend>Account codes</legend><div class="form-section-body">
     <label class="field"><span>Accounts Payable (AP) code</span><input class="form-input" name="ap_code" required maxlength="20" value="2100"></label>
     <label class="field"><span>Expense account code</span><input class="form-input" name="expense_code" required maxlength="20" value="5000"></label>
-    <div class="row-actions"><button class="btn btn-primary" type="submit">Send setup for approval</button><button class="btn btn-secondary" type="button" data-u="cancel-setup-finance">Cancel</button></div>
+    </div></fieldset>
+    <div class="row-actions form-actions"><button class="btn btn-primary" type="submit">Send setup for approval</button><button class="btn btn-secondary" type="button" data-u="cancel-setup-finance">Cancel</button></div>
    </form>`;
    output.scrollIntoView({behavior:'smooth'});
    return;
