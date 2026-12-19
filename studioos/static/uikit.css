@@ -86,3 +86,9 @@ input[type="checkbox"],input[type="radio"]{width:18px;height:18px;accent-color:v
   .cx-link,.project-name,.hub-open,.mw-focus-open{display:inline-flex;align-items:center;min-height:44px}
   details > summary{min-height:44px;padding-block:11px;box-sizing:border-box}   /* keeps its open/closed marker */
 }
+
+/* ---- a loading state made of placeholder rows that also carries .loading: no second pulse on the block, the rows shimmer instead */
+.ui-skel.loading{animation:none;color:inherit}
+/* ---- a box above a long dropdown that narrows its choices */
+.ui-find{width:100%;min-height:44px;margin:0 0 var(--space-2)}
+.ui-find[hidden]{display:none}

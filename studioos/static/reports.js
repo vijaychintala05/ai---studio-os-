@@ -425,7 +425,7 @@ function rpReportsView() {
   if (!RP_ROLES.includes(state.user?.role)) return head('Reports', 'Financial reports are for the owner and accounts.');
   if (!state.rp.opts) {
     rpInit();
-    return head('Reports', 'Profit & Loss, Balance Sheet, Trial Balance, Cash Flow, and Tax Reports.') + '<div class="loading">Loading…</div>';
+    return head('Reports', 'Profit & Loss, Balance Sheet, Trial Balance, Cash Flow, and Tax Reports.') + (typeof uiLoading === 'function' ? uiLoading(4) : '<div class="loading">Loading…</div>');
   }
   const opts = state.rp.opts;
   const tab = state.rp.tab;
@@ -469,7 +469,7 @@ function rpTaxToolsView() {
   if (!RP_ROLES.includes(state.user?.role)) return head('Tax and recurring', 'For owner and accounts.');
   if (!state.rp.opts) {
     rpInit();
-    return head('Tax and recurring', 'Work out GST and TDS, repeat entries and set budgets.') + '<div class="loading">Loading…</div>';
+    return head('Tax and recurring', 'Work out GST and TDS, repeat entries and set budgets.') + (typeof uiLoading === 'function' ? uiLoading(4) : '<div class="loading">Loading…</div>');
   }
   const opts = state.rp.opts;
   const entId = state.rp.entityId || opts.companies[0]?.id;
@@ -518,14 +518,14 @@ function rpTaxToolsView() {
     `<label class="g-field"><span>Entry type</span><select name="entry_kind" class="form-input" required><option value="direct_bill">Supplier bill</option><option value="sales_invoice">Client invoice</option><option value="manual_journal">Manual journal</option></select></label>` +
     `<label class="g-field"><span>How often</span><select name="cadence" class="form-input" required><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="yearly">Yearly</option></select></label>` +
     `<label class="g-field"><span>First draft date</span><input type="date" name="next_run_date" class="form-input" required value="${esc(localTodayIso())}"></label>` +
-    `<label class="g-field"><span>Repeat this saved entry</span><select name="copy_from_id" class="form-input" required><option value="">Loading…</option></select></label>` +
+    `<label class="g-field"><span>Repeat this saved entry</span><select name="copy_from_id" class="form-input" data-find required><option value="">Loading…</option></select></label>` +
     `</div><p class="muted">Each draft copies that entry's lines and tax.</p>` +
     `<div class="section-gap"><button type="submit" class="btn btn-primary">Send repeating entry for approval</button></div></form></details>` +
     `</div></section>` +
     rpFoldOpen('Monthly account budget', 'A spending target for one account in one month.') +
     `<form id="rpBudgetForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
     `<label class="g-field"><span>Company</span><select name="entity_id" class="form-input" required>${compOpts}</select></label>` +
-    `<label class="g-field"><span>Account</span><select name="account_id" class="form-input" required disabled><option value="">Loading accounts…</option></select></label>` +
+    `<label class="g-field"><span>Account</span><select name="account_id" class="form-input" data-find required disabled><option value="">Loading accounts…</option></select></label>` +
     `<label class="g-field"><span>Financial year</span><input name="fiscal_year" class="form-input" required value="${esc(defaultFy)}"></label>` +
     `<label class="g-field"><span>Month</span><input type="month" name="year_month" class="form-input" required value="${esc(state.rp.month)}"></label>` +
     `<label class="g-field"><span>Monthly budget (₹)</span><input name="budget" class="form-input" inputmode="decimal" required placeholder="50000.00"></label>` +
