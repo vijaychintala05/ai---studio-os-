@@ -221,7 +221,19 @@ select.form-input{min-height:44px;padding-top:6px;padding-bottom:6px;line-height
   .sense-split{grid-template-columns:1fr}
   .sense-split-left{max-height:none}
 }
+/* The drawer's grab handle exists for the phone sheet only. */
+.sense-drawer-handle{display:none}
 @media (max-width:599px){
+  /* A phone shows the side panel as a bottom sheet: its own height up to 88% of the screen, or full height (is-full). */
+  .sense-drawer{top:auto;left:0;right:0;bottom:0;width:100vw;max-height:88vh;max-height:88dvh;border-left:0;
+    border-radius:var(--radius-sheet,16px) var(--radius-sheet,16px) 0 0;box-shadow:0 -12px 40px rgba(0,0,0,0.2);
+    transform:translateY(100%);transition:transform 320ms var(--ease-arch),max-height var(--dur-micro) var(--ease-snappy)}
+  .sense-drawer.open{transform:translateY(0)}
+  .sense-drawer.is-full,.sense-drawer.sense-drawer-ask{height:calc(100dvh - env(safe-area-inset-top,0px) - 8px);max-height:none}
+  .sense-drawer-handle{display:block;flex:none;width:40px;height:4px;border-radius:2px;background:var(--edge);margin:8px auto 0;padding:0;border:0;cursor:pointer;position:relative}
+  .sense-drawer-handle::after{content:"";position:absolute;inset:-14px -40px}
+  .sense-drawer-handle:focus-visible{outline:2px solid var(--ink);outline-offset:6px}
+  .sense-drawer-foot{padding-bottom:calc(var(--space-4) + env(safe-area-inset-bottom,0px))}
   .sense-drawer{width:100vw}
   .sense-quick-btn span.sense-quick-label{display:none}
   .sense-home-strip{padding:var(--space-3) var(--space-4)}
