@@ -5,6 +5,8 @@
 StudioOS is the business system for a design firm: projects, tasks, costs, payments, site reports and documents, with an
 AI assistant that **proposes** changes. A person approves every change as a ticket before anything is saved.
 
+[Projects roadmap and feature plans](plans/projects/README.md)
+
 ## What to know first
 - **The AI proposes, a person approves.** Nothing reaches the business records except through an approved ticket.
 - **Money is stored in whole paise.** Corrections and reversals are new rows, never overwrites.
