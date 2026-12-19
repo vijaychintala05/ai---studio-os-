@@ -2831,3 +2831,40 @@ def test_automation_location(admin, browser, width):
             screen.ready()
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         assert not screen.errors, sorted(screen.errors)
+
+
+@pytest.mark.parametrize('width', [390, 1366])
+def test_project_template_picker(admin, browser, width):
+    from tests.test_new_project_plan import publish_plan
+    finance_setup(admin)
+    publish_plan(admin)
+    with browser.new_context(viewport={'width': width, 'height': 900}, service_workers='block') as context:
+        screen = Screen(context, admin, timeout=8000)
+        page = screen.page
+        screen.open_view('projects')
+        page.locator('#mainContent [data-action="project"]').click()
+        form = page.locator('#entryForm')
+        form.get_by_label('Project name').fill('Fictional kitchen')
+        picker = form.get_by_label('Project template', exact=True)
+        picker.select_option('kitchen')
+        preview = form.locator('#ppPlanPreview')
+        expect(preview).to_contain_text('Choose a start date')
+        picker.select_option('')
+        expect(preview).to_be_empty()
+        picker.select_option('kitchen')
+        form.get_by_label('Start date').fill('2026-11-03')
+        expect(preview).to_contain_text('2 tasks')
+        preview.locator('summary').click()
+        expect(preview).to_contain_text('After Measure kitchen')
+        preview.locator('[data-plan-owner=measure]').select_option(index=1)
+        form.get_by_label('Start date').fill('2026-11-05')
+        expect(preview.locator('[data-plan-owner=measure]')).not_to_have_value('')
+        assert form.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+        with page.expect_response(lambda r: r.request.method == 'POST' and urlsplit(r.url).path == '/api/projects') as response:
+            form.get_by_role('button', name='Send for approval').click()
+        assert response.value.ok, response.value.text()
+        ticket = admin.get(f'/api/tickets/{response.value.json()["ticket_id"]}').json()
+        item = ticket['items'][0]
+        assert item['after']['project_plan']['owners']['measure']
+        assert '2026-11-08' in item['display_values']['project_plan']
+        assert not screen.errors, sorted(screen.errors)

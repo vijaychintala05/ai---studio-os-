@@ -60,7 +60,7 @@ REGISTRY = {
 # (they come from pickers, the review editor or the server).
 TICKET_ONLY_KEYS = {
     'project': ('client', 'amount_paise', 'stage', 'company_id', 'client_id', 'custom', 'service_type', 'cost_centre',
-                'contract_value_paise', 'contract_status', 'budget_status'),
+                'contract_value_paise', 'contract_status', 'budget_status', 'project_plan'),
     'task': ('progress', 'custom'),
     'person': (),
 }

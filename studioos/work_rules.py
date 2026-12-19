@@ -271,8 +271,49 @@ def _project_owner(db, pid, uid):
     return user.display_name or user.username
 
 
-def _validate_apply_template(db, d):
-    _live_project(db, _int(d, 'project_id'))
+def new_project_plan(db, item):
+    from .roles import APPROVER_ROLES
+    from .db import ApprovalTicket
+    ticket = db.get(ApprovalTicket, item.ticket_id)
+    proposer = db.get(User, ticket.submitter_id) if ticket and ticket.submitter_id else None
+    if not proposer or not proposer.active or proposer.role not in APPROVER_ROLES:
+        raise ValueError('An active project manager or owner must propose this plan.')
+    plan = item.after_data['project_plan']
+    if not isinstance(plan, dict) or set(plan) - {'template_key', 'template_version', 'owners'}:
+        raise ValueError('Choose a published project template.')
+    _int(plan, 'template_version')
+    _template_plan(db, {**plan, 'start_date': item.after_data.get('start_date')})
+
+
+def project_plan_review(db, data):
+    plan = data['project_plan']
+    try:
+        if not isinstance(plan, dict):
+            raise ValueError('Choose a published project template.')
+        tpl, rows = _template_plan(db, {**plan, 'start_date': data.get('start_date')})
+    except ValueError as exc:
+        return f'Plan needs review. {exc}'
+    owners = plan.get('owners', {})
+    names = {t['key']: t['title'] for t in rows}
+    stages = {s['key']: s['name'] for s in tpl.definition['stages']}
+    parts = [f'{tpl.name} v{tpl.version} · {len(stages)} stages · {len(rows)} tasks']
+    for task in rows:
+        uid = owners.get(task['key'])
+        owner = _project_owner(db, None, uid) if uid else 'Unassigned'
+        parts.append(f"{stages[task['stage']]} / {task['title']} ({task['start_date']} – {task['due_date']}, {owner})")
+    for link in tpl.definition.get('links', []):
+        parts.append(f"{names[link['pred']]} → {names[link['succ']]} ({link['kind']})")
+    return ' · '.join(parts)
+
+
+def apply_new_project_plan(db, item, project_id, actor):
+    data = item.after_data
+    command = {**data['project_plan'], 'start_date': data['start_date'], 'project_id': project_id}
+    _validate_apply_template(db, command)
+    _apply_apply_template(db, command, actor, item)
+
+
+def _template_plan(db, d):
     core._key(d.get('template_key'), 'Template key')
     row = db.scalar(select(WorkTemplate).where(WorkTemplate.key == d['template_key'], WorkTemplate.status == 'live')
                     .order_by(WorkTemplate.version.desc()))
@@ -284,9 +325,17 @@ def _validate_apply_template(db, d):
     if not isinstance(owners, dict) or set(owners) - {t['key'] for t in row.definition['tasks']}:
         raise ValueError('Choose owners for tasks in this template only.')
     for uid in owners.values():
-        _project_owner(db, d['project_id'], uid)
+        _project_owner(db, d.get('project_id'), uid)
     template_flows(db, row.definition)
-    core.expand_template(row.definition, d.get('start_date'))
+    try:
+        return row, core.expand_template(row.definition, d.get('start_date'))
+    except OverflowError as exc:
+        raise ValueError('Choose an earlier project start date.') from exc
+
+
+def _validate_apply_template(db, d):
+    _live_project(db, _int(d, 'project_id'))
+    _template_plan(db, d)
     if db.scalar(select(func.count()).select_from(TaskStructure).join(Task, Task.id == TaskStructure.task_id)
                  .where(Task.project_id == d['project_id'], TaskStructure.template_key == d['template_key'],
                         Task.deleted_at.is_(None))):
@@ -484,6 +533,8 @@ def _apply_template_publish(db, d, actor, item):
 def _apply_apply_template(db, d, actor, item):
     tpl = db.scalar(select(WorkTemplate).where(WorkTemplate.key == d['template_key'], WorkTemplate.status == 'live')
                     .order_by(WorkTemplate.version.desc()))
+    if not tpl or d.get('template_version', tpl.version) != tpl.version:
+        raise ValueError('The project automation changed. Refresh and preview it again.')
     plan = core.expand_template(tpl.definition, d['start_date'])
     flows = template_flows(db, tpl.definition)
     bindings = {step['key']: flows[step['workflow_key']] for step in tpl.definition['tasks'] if 'workflow_key' in step}

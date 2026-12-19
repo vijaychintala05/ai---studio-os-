@@ -350,6 +350,10 @@ def can_review(db:Session,role:str,item_type:str,item=None,user_id=None):
     if item_type in ('people_leave_request','people_attendance_fix') and item is not None and user_id is not None:   # v0.91/v0.92: a manager decides someone else's leave or attendance fix
         from .people_leave import may_approve
         if may_approve(db,role,item,user_id):return True
+    if item_type == 'create_project' and item is not None:
+        data = item.get('after') if isinstance(item, dict) else item.after_data
+        if (data or {}).get('project_plan') and not can_review(db, role, 'work_apply_template', user_id=user_id):
+            return False
     if role in policy(db).get(item_type,[]):return True
     if role=='manager' and item_type in LIMITED_MONEY_TYPES and item is not None:   # v0.25: owner-granted limit; off unless the owner sets one
         data=item.get('after') if isinstance(item,dict) else getattr(item,'after_data',None)
@@ -743,6 +747,9 @@ def validate_item(db:Session,item):
         if kind == 'create_project':
             form_fields.details(d, form_fields.PROJECT_FIELDS)
             form_fields.checked_custom_values(db, 'project', d)
+            if 'project_plan' in d:
+                from .work_rules import new_project_plan
+                new_project_plan(db, item)
         name=d.get('name')
         if (kind=='create_project' or 'name' in d) and (not isinstance(name,str) or len(name.strip())<2):
             raise ValueError('Enter a project name of at least 2 characters.')
@@ -993,6 +1000,10 @@ def apply_item(db:Session,item,actor):
         if 'client_id' not in d and d.get('client'):
             obj.client_id = _client_for_typed_name(db, item, d['client'], d.get('client_phone', '')).id
         project_budget.sync_work_budget(db, obj, actor)   # the Work project budget is the approved budget (G1)
+        if 'project_plan' in d:
+            from .work_rules import apply_new_project_plan
+            db.flush()
+            apply_new_project_plan(db, item, obj.id, actor)
     elif typ=='update_project':
         obj=db.get(Project,d['id'])
         if not obj or obj.deleted_at:raise ValueError('Project no longer exists')
@@ -1388,6 +1399,9 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
         return out
     def item_display_values(item):
         data = item.after_data or {}
+        if item.item_type == 'create_project' and 'project_plan' in data:
+            from .work_rules import project_plan_review
+            return {'display_values': {'project_plan': project_plan_review(db, data)}}
         if item.item_type == form_fields.SALARY_TYPE:
             ident = data.get('user_id')
             person = db.get(User, ident) if type(ident) is int else None
