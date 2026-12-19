@@ -246,3 +246,17 @@ def test_screens_have_one_name_and_one_job():
 
 def test_the_inbox_number_says_what_it_counts():
     assert 'money ${money === 1' in NAV and 'change ${requests === 1' in NAV   # the hover text names what the number holds
+
+
+@needs_node
+def test_search_forgives_shortened_words_but_never_shows_hidden_screens():
+    def top(role, query):
+        return run_node(f"navSearch(navEntriesFor({json.dumps(role)}, ROLE_MENU[{json.dumps(role)}]), {json.dumps(query)}).map(e => e.view)")
+    # Letters in order are enough (the cmdk idea): shortened words still find the screen.
+    assert top('accounts', 'bnk')[:1] == ['bankfeed']
+    assert 'myclaims' in top('architect', 'exp clm') and top('admin', 'acct setup')[:1] == [run_node("navSearch(navEntriesFor('admin', ROLE_MENU['admin']), 'accounting and setup')[0].view")]
+    # A spelled-out word always beats a shortened one, and short scraps never fuzz.
+    assert top('accounts', 'bank')[:2] == ['bankfeed', 'books']
+    assert run_node("navFuzzy('Banking and controls', 'bk')") == 0 and run_node("navFuzzy('Banking and controls', 'zzz')") == 0
+    # Fuzzy matching never reaches a screen the role cannot open.
+    assert top('site_engineer', 'ledger') == [] and top('viewer', 'team') == [] and top('admin', 'zzzz') == []

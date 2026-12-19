@@ -71,7 +71,7 @@ function homeMetric({title, value, detail = '', glyph = '', tone = '', open = ''
   const badge = HOME_BADGE[tone] ? `<span class="sr-only">${HOME_BADGE[tone]}</span>` : '';   // the coloured edge and squares show it; this is for screen readers
   return `<section class="panel hub-metric kpi-tile${tone ? ` hub-tone-${esc(tone)}` : ''}">
     <div class="kpi-top"><div class="kpi-label">${glyph ? icon(glyph, 14) : ''}<h3>${esc(title)}</h3></div>${badge}</div>
-    <div class="kpi-main"><div class="kpi-val"><strong class="hub-number">${esc(value)}</strong>
+    <div class="kpi-main"><div class="kpi-val"><strong class="hub-number">${typeof uiDigits === 'function' ? uiDigits(value, 'kpi:' + title) : esc(value)}</strong>
     ${detail ? `<p class="kpi-sub">${esc(detail)}</p>` : ''}</div>${visual}</div>${open}</section>`;
 }
 

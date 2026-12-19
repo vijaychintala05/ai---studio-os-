@@ -190,3 +190,10 @@
 .mw-page .mw-rail .panel-head{text-align:left;align-items:flex-start}
 .mw-page .mw-rail .panel-title,.mw-page .mw-rail .panel-sub{text-align:left}
 .mw-page .mw-rail .panel-body{padding:10px 14px}
+
+/* Ticking a task off (Bencho checklist idea): the tick draws in and the words strike out while the save goes through. */
+.mw-row.is-completing .mw-row-title{text-decoration:line-through;text-decoration-color:var(--muted);color:var(--muted);transition:color var(--dur-micro) var(--ease-snappy)}
+.mw-row.is-completing .mw-st-done circle{fill:var(--ok-bg)}
+.mw-row.is-completing .mw-st-tick{stroke-dasharray:10;stroke-dashoffset:10;animation:mw-tick var(--dur-micro) var(--ease-snappy) forwards}
+@keyframes mw-tick{to{stroke-dashoffset:0}}
+@media (prefers-reduced-motion:reduce){.mw-row.is-completing .mw-st-tick{animation:none;stroke-dashoffset:0}}

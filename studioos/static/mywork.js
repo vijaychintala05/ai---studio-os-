@@ -632,8 +632,16 @@ document.addEventListener('click', async e => {
   if (doneBtn) {
     await mwDoOnce(doneBtn, async () => {
       // Same call as the task's own "Completed" step: saved now if you may approve it, otherwise sent for approval.
-      const res = await api(`/api/tasks/${Number(doneBtn.dataset.mwDone)}/transition`, {method: 'POST', body: JSON.stringify({status: 'done'})});
-      notify(res.applied ? 'Marked done.' : `Done is waiting for approval in Change requests (change request #${res.ticket_id}).`);
+      // The row ticks itself off at once (the tick draws in, the words strike out) while the save goes through.
+      const row = doneBtn.closest('.mw-row');
+      row?.classList.add('is-completing');
+      const st = row?.querySelector('.mw-st');
+      if (st) st.outerHTML = mwStatusIcon({status: 'done'});
+      try {
+        const res = await api(`/api/tasks/${Number(doneBtn.dataset.mwDone)}/transition`, {method: 'POST', body: JSON.stringify({status: 'done'})});
+        notify(res.applied ? 'Marked done.' : `Done is waiting for approval in Change requests (change request #${res.ticket_id}).`, false, null,
+          res.applied || !res.ticket_id ? null : {label: 'Review', run: () => openTicketReview(res.ticket_id)});
+      } catch (err) { row?.classList.remove('is-completing'); throw err; }
     });
     return;
   }

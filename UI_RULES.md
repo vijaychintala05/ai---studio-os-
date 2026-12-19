@@ -7,8 +7,8 @@ Short rules for anyone (or any AI) building or changing a screen. `AGENTS.md` st
 2. **Three themes.** Every change is checked in Light, Dark and Sunlight.
 3. **No inline styles, scripts or `onclick`.** Use classes and `addEventListener` (strict CSP, `style-src 'self'`).
    Anything animated by value uses classes or data attributes.
-4. **Parts before pages.** Look for an existing helper (`homeSegs`, `homeStage`, `hm-bar`, `mwStatusIcon`, `notify`,
-   `ovOpen`) before writing a new one. One source of truth for each fact.
+4. **Parts before pages.** Look for an existing helper (`homeSegs`, `homeStage`, `hm-bar`, `mwStatusIcon`, `notify` with its
+   optional action, `ovOpen`, and from `uikit.js` `uiDigits`, `uiSkeleton`) before writing a new one. One source of truth for each fact.
 5. **Pictures before paragraphs.** Prefer a bar, pip row, status icon or meter over a sentence, with a text label for access.
 6. **Focus and touch.** Visible focus ring, 44 px touch targets, full keyboard use, `aria-live` for changing counts.
 7. **Motion answers an action.** Reduced motion respected. No decorative loops, sounds or background effects.
