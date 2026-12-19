@@ -260,6 +260,30 @@ def dry_run(defn, roles, path):
     return visited
 
 
+def simulate_branches(definition, roles):
+    """Exercise every edge once from a shortest path, including loops back for rework."""
+    from collections import deque
+    start = validate_workflow_definition(definition, roles)
+    queue = deque([start])
+    paths = {start: []}
+    output = []
+    while queue:
+        current = queue.popleft()
+        for move in definition['transitions']:
+            if move['from'] != current:
+                continue
+            step = {'transition': move['name'], 'role': move['roles'][0], 'actor_id': len(paths[current]) + 1,
+                    'evidence': {'photo_document_id': 1, 'measurement': '1 m', 'comment': 'Sample inspection',
+                                 'signoff_by': 'Sample reviewer'}}
+            path = [*paths[current], step]
+            visited = dry_run(definition, roles, path)
+            output.append({'action': move['name'], 'visited': visited})
+            if visited[-1] not in paths:
+                paths[visited[-1]] = path
+                queue.append(visited[-1])
+    return output
+
+
 def status_class(defn, status):
     for s in defn['statuses']:
         if s['key'] == status:

@@ -97,6 +97,7 @@ def transitions(workflow_key: str, target_id: int, user: User = Depends(permit('
 
 
 class DryRun(BaseModel):
+    simulate_branches: bool = False
     definition: dict
     path: list[dict] = []
 
@@ -105,7 +106,10 @@ class DryRun(BaseModel):
 def dry_run(v: DryRun, user: User = Depends(permit('admin', 'manager')), db: Session = Depends(get_db)):
     """Walk sample steps through a workflow definition. Nothing is written."""
     try:
-        return {'ok': True, 'visited': core.dry_run(v.definition, ROLES, v.path)}
+        result = {'ok': True, 'visited': core.dry_run(v.definition, ROLES, v.path)}
+        if v.simulate_branches:
+            result['branches'] = core.simulate_branches(v.definition, ROLES)
+        return result
     except ValueError as e:
         raise HTTPException(400, str(e))
 

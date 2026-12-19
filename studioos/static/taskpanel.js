@@ -1268,7 +1268,8 @@ function tpTaskBadgesHtml(t) {
     ? `<span class="tp-tag-mini tp-tag-mini-type">${esc(t.task_type_label || t.task_type)}</span>` : '';
   const subTag = t.subtask_count
     ? `<span class="tp-tag-mini tp-tag-mini-plain">${Number(t.subtask_count)} subtask${t.subtask_count === 1 ? '' : 's'}</span>` : '';
-  return (typeTag || tags || subTag) ? `<div class="tp-badge-row">${typeTag}${tags}${subTag}</div>` : '';
+  const step = t.workflow_step ? `<span class="tp-tag-mini tp-tag-mini-type">${esc(t.run?.label || t.workflow_step.replaceAll('_', ' '))}</span>` : '';
+  return (step || typeTag || tags || subTag) ? `<div class="tp-badge-row">${step}${typeTag}${tags}${subTag}</div>` : '';
 }
 
 function tpTaskCardHtml(t, {showProject, canAct, showMove}) {
@@ -1300,7 +1301,7 @@ function tpTaskCardHtml(t, {showProject, canAct, showMove}) {
       <div>${moveControl}</div>
       <div class="row-actions">
         <button type="button" class="btn btn-secondary btn-sm" data-action="open-task-detail" data-id="${Number(t.id)}">Details</button>
-        ${(canAct && curStatus !== 'done' && !showMove) ? `<button type="button" class="btn btn-secondary btn-sm" data-action="complete" data-id="${Number(t.id)}">Mark complete</button>` : ''}
+        ${(canAct && !t.workflow_step && curStatus !== 'done' && !showMove) ? `<button type="button" class="btn btn-secondary btn-sm" data-action="complete" data-id="${Number(t.id)}">Mark complete</button>` : ''}
       </div>
     </div>
   </article>`;
@@ -1575,7 +1576,7 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
       <td class="tp-col-compact">${start ? esc(dayText(start)) : '—'}</td>
       <td class="tp-col-compact">${due ? (overdue ? pill(dayText(due), 'critical') : esc(dayText(due))) : '—'}</td>
       <td class="tp-col-compact">${pill(t.priority || 'Medium', tpPriorityTone(t.priority))}</td>
-      <td class="tp-col-compact">${canAct && !['cancelled', 'closed'].includes(String(t.status || '').toLowerCase())
+      <td class="tp-col-compact">${canAct && !t.workflow_step && !['cancelled', 'closed'].includes(String(t.status || '').toLowerCase())
         ? `<select class="tp-move-select ${tpStatusToneClass(tpNormStatus(t.status))}" data-tp-move-id="${Number(t.id)}" aria-label="Status for ${esc(t.title)}">${TP_KANBAN_COLUMNS.map(c => `<option value="${c.key}"${c.key === tpNormStatus(t.status) ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`
         : tpStatusPillHtml(t.status)}</td>
     </tr>`;

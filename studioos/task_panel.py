@@ -1002,6 +1002,72 @@ def serialize_task_row(task: Task, project_name: str | None, *, stage_id: int | 
     }
 
 
+def task_runs(db, tasks):
+    """Summarise assigned flows in the caller's visible list without querying per task."""
+    from .roles import ALL_PROJECTS_ROLES, WORK_ROLES
+    from .db import ApprovalTicketItem
+    from .work_models import WorkTransitionLog, WorkWorkflow
+    from .work_rules_core import SUCCESSFUL_TASK_STATUSES
+    bound = {t.id: t for t in tasks if t.workflow_id}
+    if not bound:
+        return {}
+    workflows = {w.id: w for w in db.scalars(select(WorkWorkflow).where(
+        WorkWorkflow.id.in_({t.workflow_id for t in bound.values()})))}
+    members = {}
+    for project_id, user_id in db.execute(select(ProjectMember.project_id, ProjectMember.user_id).where(
+            ProjectMember.project_id.in_({t.project_id for t in bound.values()}))):
+        members.setdefault(project_id, set()).add(user_id)
+    people = db.scalars(select(User).where(User.active.is_(True), User.role.in_(WORK_ROLES))
+                        .order_by(User.display_name, User.username)).all()
+    latest = select(func.max(WorkTransitionLog.id)).where(
+        WorkTransitionLog.target == 'task', WorkTransitionLog.target_id.in_(bound.keys())
+    ).group_by(WorkTransitionLog.target_id)
+    previous = {log.target_id: log for log in db.scalars(select(WorkTransitionLog).where(WorkTransitionLog.id.in_(latest)))}
+    links = [link for link in active_links(db, bound) if link['kind'] == 'hard' and link['successor_id'] in bound]
+    predecessors = {t.id: t for t in db.scalars(select(Task).where(
+        Task.id.in_({link['predecessor_id'] for link in links})))}
+    waits = {}
+    for link in links:
+        successor = bound[link['successor_id']]
+        pred = predecessors.get(link['predecessor_id'])
+        if not pred or pred.deleted_at or pred.project_id != successor.project_id:
+            waits.setdefault(successor.id, []).append('Unavailable predecessor')
+        elif pred.status not in SUCCESSFUL_TASK_STATUSES:
+            waits.setdefault(successor.id, []).append(pred.title)
+    pending = set()
+    for change in db.scalars(select(ApprovalTicketItem.after_data).where(
+            ApprovalTicketItem.item_type == 'work_transition',
+            ApprovalTicketItem.status.in_(('pending', 'approved')),
+            ApprovalTicketItem.after_data['target_id'].as_integer().in_(bound.keys()))):
+        if change.get('target') != 'task' or type(change.get('target_id')) is not int:
+            continue
+        target = bound.get(change['target_id'])
+        if target and target.revision_no == change.get('expected_revision'):
+            pending.add(target.id)
+    runs = {}
+    for tid, task in bound.items():
+        wf = workflows[task.workflow_id]
+        last = previous.get(tid)
+        choices = []
+        for a in wf.definition['transitions']:
+            if a['from'] != task.workflow_step:
+                continue
+            requires = a.get('requires', [])
+            eligible = [u.display_name or u.username for u in people
+                        if u.role in a['roles'] and
+                        (u.role in ALL_PROJECTS_ROLES or u.id in members.get(task.project_id, set())) and
+                        not ('different_person' in requires and last and u.id == last.actor_id)]
+            choices.append({'action': a['name'], 'people': eligible, 'proof': requires})
+        runs[tid] = {
+            'label': next(s['label'] for s in wf.definition['statuses'] if s['key'] == task.workflow_step),
+            'name': wf.name, 'version': wf.version, 'next': choices, 'waiting_on': waits.get(tid, []),
+            'pending': tid in pending,
+            'last_action': last.transition if last else '', 'last_actor': last.actor if last else '',
+            'entered_at': (last.created_at if last else task.created_at).isoformat(),
+        }
+    return runs
+
+
 def serialize_task_detail(db: Session, user: User, task: Task) -> dict | None:
     """Full Level 1–4 task record including system-generated metrics, subtasks, dependencies and audit log."""
     if not can_access_task(db, user, task):
@@ -1115,14 +1181,15 @@ def serialize_task_detail(db: Session, user: User, task: Task) -> dict | None:
         history = db.scalars(select(WorkTransitionLog).where(WorkTransitionLog.target == 'task',
             WorkTransitionLog.target_id == task.id, WorkTransitionLog.workflow_key == w.key)
             .order_by(WorkTransitionLog.id.desc()).limit(10)).all()
+        run = task_runs(db, [task])[task.id]
         base['automation'] = {
+            **run,
             'photos': [{'id': doc.id, 'name': doc.name} for doc in db.scalars(
                 select(Document).where(Document.project_id == task.project_id).order_by(Document.id.desc()))
                 if doc.name.lower().endswith(('.jpg', '.jpeg', '.png', '.webp'))],
-            'step': task.workflow_step, 'name': w.name, 'key': w.key, 'version': w.version,
-            'label': next(s['label'] for s in w.definition['statuses'] if s['key'] == task.workflow_step),
+            'step': task.workflow_step, 'key': w.key,
             'actions': [a for a in w.definition['transitions']
-                        if a['from'] == task.workflow_step and user.role in a['roles']
+                        if not run['pending'] and not run['waiting_on'] and a['from'] == task.workflow_step and user.role in a['roles']
                         and not ('different_person' in a.get('requires', []) and history and history[0].actor_id == user.id)],
             'history': [{'action': r.transition, 'actor': r.actor} for r in history],
         }

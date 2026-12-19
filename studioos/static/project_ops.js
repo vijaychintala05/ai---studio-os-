@@ -135,6 +135,15 @@ document.addEventListener('click', e => {
   }
 });
 
+function runSummary(run) {
+  if (!run) return '';
+  if (run.pending) return '<p role="status">Step submitted. Waiting for approval in Inbox.</p>';
+  return `${run.waiting_on.length ? `<p>Waiting for · ${esc(run.waiting_on.join(', '))}</p>` : ''}
+    ${run.next.map(a => `<div>${esc(a.action.replaceAll('_',' '))} · ${esc(a.people.join(', ') || 'No eligible person. Check project membership.')}
+      ${a.proof.length ? ' · ' + esc(a.proof.map(k => k.replaceAll('_',' ')).join(', ')) : ''}</div>`).join('')}
+    <small class="muted">${run.last_action ? esc(run.last_action.replaceAll('_',' ') + ' · ' + run.last_actor) : 'Started'} · ${esc(time(run.entered_at))}</small>`;
+}
+
 function taskFlowPanel(task, canEdit) {
   const w = task.automation;
   const proof = key => {
@@ -146,6 +155,7 @@ function taskFlowPanel(task, canEdit) {
       <input class="form-input" name="${key === 'signoff' ? 'signoff_by' : esc(key)}" minlength="${key === 'comment' ? 3 : 1}" maxlength="500" required></label>`;
   };
   return `<section class="tp-section"><strong>${esc(w.name)} v${w.version} · ${esc(w.label)}</strong>
+    ${runSummary(w)}
     ${canEdit && w.actions.length ? w.actions.map(a => `<form class="ops-row" data-ops-propose="work_transition">
       <input type="hidden" name="expected_revision" value="${Number(task.revision_no)}"><input type="hidden" name="target_id" value="${Number(task.id)}"><input type="hidden" name="workflow_key" value="${esc(w.key)}">
       <input type="hidden" name="transition" value="${esc(a.name)}">${(a.requires || []).map(proof).join('')}
@@ -164,7 +174,7 @@ function operationsHub() {
     const rows = (state.tasks || []).filter(t => t.workflow_step && (!state.scope || t.project_id === state.scope.project_id));
     return bar + `<section class="panel panel-body"><h3>${esc(state.scope?.name || 'All projects')} · Automated tasks</h3>
       ${rows.map(t => `<div class="ops-row"><button class="pp-back" data-ops-task="${t.id}">${esc(t.title)}</button>
-        · ${esc(t.workflow_step)} · ${esc(t.assignee || 'Unassigned')} · ${esc(t.project)}</div>`).join('') || '<p>No automated tasks in this view yet.</p>'}</section>`;
+        · ${esc(t.run?.label || t.workflow_step)} · ${esc(t.assignee || 'Unassigned')} · ${esc(t.project)}${runSummary(t.run)}</div>`).join('') || '<p>No automated tasks in this view yet.</p>'}</section>`;
   }
   if (!state.opsTemplates || state.opsTemplates.session !== state.session) {
     const load = state.opsTemplates = {session: state.session};
@@ -282,6 +292,11 @@ document.addEventListener('submit', async e => {
       data = {...values, project_id: Number(values.project_id), template_version: Number(values.template_version)};
     }
     const result = await api('/api/work/propose', {method: 'POST', body: JSON.stringify({kind, data, request_key: formRequestKey()})});
+    if (kind === 'work_transition') {
+      form.parentElement.querySelectorAll('button').forEach(button => { button.disabled = true; });
+      const task = state.tasks?.find(row => row.id === data.target_id);
+      if (task?.run && !result.queued) task.run.pending = true;
+    }
     message.textContent = result.queued ? 'Saved on this device. Waiting to send.' : `Ticket #${result.ticket_id} sent to Inbox for approval.`;
   } catch (err) {
     message.textContent = err.message;

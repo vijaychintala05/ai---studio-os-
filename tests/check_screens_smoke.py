@@ -2484,6 +2484,8 @@ def test_project_operations_walkthrough(admin, browser, width):
         if width < 960:
             page.locator('.ops-menu > summary').click()
         page.locator('.ops-nav [data-ops-automations]').click()
+        page.get_by_role('button', name='Monitor', exact=True).click()
+        expect(page.locator('#mainContent')).to_contain_text('Waiting for approval in Inbox')
         page.get_by_role('button', name='Project automation', exact=True).click()
         page.get_by_text('Create a project automation').click()
         form = page.locator('[data-ops-propose=work_template_publish]')
@@ -2562,4 +2564,17 @@ def test_operations_place_drawing_pin(admin, browser, tmp_path, monkeypatch):
         expect(dialog).not_to_be_visible()
         page.get_by_text('Show image pin').click()
         expect(page.locator('#mainContent .ops-drawing canvas')).to_be_visible()
+        assert not screen.errors, sorted(screen.errors)
+
+
+def test_operations_simulate_rework(admin, browser):
+    with browser.new_context(viewport={'width': 1366, 'height': 900}, service_workers='block') as context:
+        screen = Screen(context, admin, timeout=10000)
+        page = screen.page
+        page.locator('#mainNav [data-ops-automations]').click()
+        page.get_by_role('button', name='Use Site Issue Approval').click()
+        page.get_by_role('button', name='Test this flow').click()
+        page.get_by_text('Show simulated paths').click()
+        expect(page.locator('.wf-ok-box')).to_contain_text('reopen issue')
+        expect(page.locator('.wf-ok-box')).to_contain_text('close issue')
         assert not screen.errors, sorted(screen.errors)

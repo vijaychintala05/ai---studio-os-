@@ -32,6 +32,7 @@ def test_task_keeps_published_version_and_project_totals(admin):
     tid = approved_form(admin, 'post', '/api/tasks', data).json()['id']
     url = f'/api/tasks/{tid}'
     assert admin.get(url).json()['automation']['step'] == 'ready'
+    assert admin.get(url).json()['automation']['next'][0]['proof'] == ['comment']
     save(admin, 'work_workflow_publish', {**wf, 'name': 'New finish'})
     assert write(admin, 'post', '/api/tasks', data).status_code >= 400
     assert write(admin, 'patch', url, {'status': 'done'}).status_code >= 400
@@ -117,6 +118,10 @@ def test_project_template_binds_flow_and_rechecks_dependencies(admin):
         assert second.workflow_step == 'ready'
         move = dict(target='task', target_id=second.id, workflow_key='inspect', expected_revision=1, transition='verify')
         first_id = first.id
+    monitor = next(t for t in admin.get('/api/tasks').json() if t['id'] == second.id)
+    assert monitor['run']['waiting_on'] == ['Layout']
+    assert monitor['run']['next'][0]['people']
+    assert admin.get(f'/api/tasks/{second.id}').json()['automation']['actions'] == []
     assert propose(admin, 'work_transition', move).status_code == 400
     changed = write(admin, 'patch', f'/api/tasks/{first_id}', {'status': 'done', 'direct_save': True})
     assert changed.json()['direct_saved']
@@ -171,9 +176,22 @@ def test_bound_task_proof_and_access_are_rechecked(admin):
         assert admin.get(f'/api/tasks/{tid}').json()['automation']['actions'] == []
         assert propose(admin, 'work_transition', move).status_code == 400
         ticket = propose(site, 'work_transition', move).json()['ticket_id']
+        pending = site.get(f'/api/tasks/{tid}').json()['automation']
+        assert pending['pending'] and pending['actions'] == []
         assert write(admin, 'put', members, {'user_ids': []}).status_code == 200
         refused = write(admin, 'post', f'/api/tickets/{ticket}/approve-and-save', {'confirmed': [], 'note': 'Recheck'})
         assert 400 <= refused.status_code < 500
         assert admin.get(f'/api/tasks/{tid}').json()['automation']['step'] == 'ready'
     finally:
         site.close()
+
+
+def test_simulation_covers_rework_and_normal_paths(admin):
+    from tests.test_v017_work_rules_core import good_workflow
+    definition = good_workflow()
+    result = write(admin, 'post', '/api/work/workflows/dry-run',
+                   {'definition': definition, 'path': [], 'simulate_branches': True}).json()
+    paths = {step['action']: step['visited'] for step in result['branches']}
+    assert paths['send_back'] == ['reported', 'assigned', 'fixed', 'assigned']
+    assert paths['close'] == ['reported', 'assigned', 'fixed', 'verified', 'closed']
+    assert len(paths) == len(definition['transitions'])

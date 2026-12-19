@@ -99,7 +99,7 @@ function ovBody(kind) {
   if (kind === 'peek') {
     const x = o.item;
     if (!x) return '';
-    const canDone = x.type === 'task' && roleIn('WORK_ROLES');
+    const canDone = x.type === 'task' && roleIn('WORK_ROLES') && !(state.tasks || []).find(t => t.id === Number(x.id))?.workflow_step;
     const backBtn = o.back ? '<p><button type="button" class="btn btn-secondary btn-sm" data-ov="back">← Back to search</button></p>' : '';
     return `${backBtn}<h3>${esc(x.title)}</h3><p class="muted">${esc(x.detail || '')}</p>` +
       `<div class="ov-actions"><button type="button" class="btn btn-primary" data-ov="open-item">Open</button>${canDone ? '<button type="button" class="btn btn-secondary" data-ov="done-item">Mark done</button>' : ''}</div>`;

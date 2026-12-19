@@ -835,6 +835,8 @@ def task_rows(db,allowed=None,user=None):
         rows = [r for r in rows if r[0].project_id in allowed]
     task_ids = [r[0].id for r in rows]
     extra = form_fields.custom_values(db, 'task', task_ids)
+    from .roles import APPROVER_ROLES
+    runs = task_panel.task_runs(db, [row[0] for row in rows]) if user and user.role in APPROVER_ROLES else {}
     sub_counts: dict[int, int] = {}
     if task_ids:
         for pid, cnt in db.execute(
@@ -851,6 +853,7 @@ def task_rows(db,allowed=None,user=None):
                 task, name, stage_id=stage_id, stage_name=stage_name or '', subtask_count=sub_counts.get(task.id, 0)
             ),
             'custom': extra.get(task.id, []),
+            **({'run': runs[task.id]} if task.id in runs else {}),
         }
         for task, name, stage_id, stage_name in rows
     ]
