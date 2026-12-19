@@ -94,6 +94,6 @@ def test_accounting_screens_use_plain_words():
                    'PostgreSQL concurrency', 'AP control'):
         assert jargon not in universal, jargon
     nav = _js('nav.js')
-    assert "label: 'Accounting & setup'" in nav and 'Ledger & setup' not in nav
+    assert "label: 'Accounting and setup'" in nav and 'Ledger & setup' not in nav
     for name in ('chat_actions.py', 'chat_actions_finance.py', 'chat_screens.py', 'chat_app_help.py'):
         assert 'Ledger & setup' not in (ROOT / 'studioos' / name).read_text(encoding='utf-8'), name

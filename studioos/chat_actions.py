@@ -108,7 +108,7 @@ ACTIONS = (
      'about': 'Shows your petty cash balance and what the company owes you in reimbursements.'},
     {'key': 'site_expense_draft', 'label': 'Draft a site expense', 'kind': 'draft', 'roles': ('admin', 'manager', 'site_engineer'),
      'about': 'Drafts a site expense for approval (within the ₹5,000 site limit).'},
-    # ---- Package 4: Reports & tax ----
+    # ---- Package 4: Reports and tax ----
     {'key': 'books_reports', 'label': 'Financial and tax reports', 'kind': 'read', 'roles': ('admin', 'accounts'),
      'about': 'Summarises P&L, Balance Sheet, Cash Flow, Trial Balance, AR Ageing, GSTR-1/3B, TDS Register, and Project Profitability.'},
     {'key': 'period_and_tax_read', 'label': 'Period locks and tax rules', 'kind': 'read', 'roles': FINANCE_WRITE,
@@ -1195,7 +1195,7 @@ def chat_action_reply(db, user, message: str, source_id: int):
             return _no('viewing the ledger')
         choice = 'a bank' if ambiguous[1] == 'bank_book' else 'an account'
         return _reply(f"Is that a company or {choice}? Ask 'show {capability['phrase']}' and I will ask for the details.",
-                      [{'label': 'Open Accounting & setup', 'view': 'ledger', 'kind': 'screen'}])
+                      [{'label': 'Open Accounting and setup', 'view': 'ledger', 'kind': 'screen'}])
     report_request = parse_report_request(msg)
     if report_request:
         return run_ai_action(db, user, report_request[0], report_request[1], source_id)

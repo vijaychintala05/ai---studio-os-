@@ -77,7 +77,7 @@ function twMyPanels() {
   return gkSections('twSection', [
     state.nw?.time?.settings?.can_log_time !== false && ['add', 'Add time', () => gkPanel('Add time', 'For work the timer did not catch.', add)],
     ['submit', 'Submit', () => gkPanel('Submit your time', 'Submitted time goes to a manager.', list)],
-    ['leave', 'Leave', () => gkPanel('Leave', '', leave + leaveForm)],
+    ['leave', 'My leave', () => gkPanel('My leave', '', leave + leaveForm)],
     estimate && ['estimate', 'Estimate a task', () => estimate],
   ]);
 }

@@ -2901,8 +2901,8 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             try:
                 result, snapshot = chat_query.query(db, user, supplier_query)
             except ValueError:
-                return _preview_reply(db, session, 'I cannot complete that lookup. Open Books & cash to review supplier balances.',
-                                      links=[{'label': 'Open Books & cash', 'view': 'books', 'kind': 'screen'}] if user.role in BOOKS_ROLES else [])
+                return _preview_reply(db, session, 'I cannot complete that lookup. Open Books and cash to review supplier balances.',
+                                      links=[{'label': 'Open Books and cash', 'view': 'books', 'kind': 'screen'}] if user.role in BOOKS_ROLES else [])
             if not result['matched']:
                 return _preview_reply(db, session, 'No outstanding supplier bills were found.')
             snapshot['text_lookup'] = True

@@ -9,8 +9,8 @@ const NAV_SECTIONS = [
   {id: 'home', label: 'Home', icon: 'home', tabs: [
     {view: 'home', label: 'Home', words: 'start page what needs me'},
     {view: 'today', label: 'Today', words: 'my day to do morning list'},
-    {view: 'myclaims', label: 'My claims', words: 'reimbursement expense claim owed to me', inside: 'mytime'},
-    {view: 'mytime', label: 'My time', words: 'timesheet hours log time leave holiday', short: 'Time'},
+    {view: 'mytime', label: 'My time', words: 'timesheet hours log time leave holiday', short: 'Time and leave'},
+    {view: 'myclaims', label: 'My claims', words: 'reimbursement expense claim owed to me', inside: 'mytime', short: 'Expense claims'},
     {view: 'insights', label: 'Dashboards', words: 'ask questions charts reports dashboards'},
   ]},
   {id: 'inbox', label: 'Inbox', icon: 'inbox', tabs: [
@@ -41,13 +41,13 @@ const NAV_SECTIONS = [
     {view: 'workcalendar', label: 'Work calendar', words: 'holidays state holiday half day leave policy working days year calendar'},
   ]},
   {id: 'money', label: 'Money', icon: 'books', tabs: [
-    {view: 'books', label: 'Books & cash', need: 'books', words: 'books accounts bank cash vendors'},
-    {view: 'sales', label: 'Sales & receipts', need: 'finance', words: 'quotes tax invoices credit notes'},
-    {view: 'receipts', label: 'Receipts & retainers', need: 'finance', parent: 'sales', words: 'client payments advances customer statement'},
+    {view: 'books', label: 'Books and cash', need: 'books', words: 'books accounts bank cash vendors'},
+    {view: 'sales', label: 'Sales and receipts', need: 'finance', words: 'quotes tax invoices credit notes'},
+    {view: 'receipts', label: 'Receipts and retainers', need: 'finance', parent: 'sales', words: 'client payments advances customer statement'},
     {view: 'budget', label: 'Budgets and costs', need: 'finance', words: 'expenses bills purchase orders'},
-    {view: 'reports', label: 'Reports & tax', need: 'books', words: 'profit loss balance sheet cash flow budget actual'},
-    {view: 'taxtools', label: 'Tax & Recurring', need: 'books', parent: 'reports', words: 'gst tds calculator recurring budgets'},
-    {view: 'ledger', label: 'Accounting & setup', need: 'finance', words: 'ledger journal entries'},
+    {view: 'reports', label: 'Reports and tax', need: 'books', words: 'profit loss balance sheet cash flow budget actual'},
+    {view: 'taxtools', label: 'Tax and recurring', need: 'books', parent: 'reports', words: 'gst tds calculator recurring budgets'},
+    {view: 'ledger', label: 'Accounting and setup', need: 'finance', words: 'ledger journal entries'},
     {view: 'chart', label: 'Chart of accounts', need: 'finance', parent: 'ledger', words: 'ledger heads'},
     {view: 'activity', label: 'Activity log', need: 'finance', parent: 'ledger', words: 'audit history'},
     {view: 'bankfeed', label: 'Banking and controls', need: 'books', parent: 'ledger', words: 'bank statement csv import match reconcile reconciliation rules', short: 'Bank feed'},
@@ -64,8 +64,8 @@ const NAV_SECTIONS = [
     {view: 'aireader', group: 'AI', label: 'AI reader', need: 'admin', words: 'fields extraction'},
     {view: 'agents', group: 'AI', label: 'Automatic checks', need: 'approver', words: 'hooks agents'},
     {view: 'newtypes', group: 'Records', tab: 'types', label: 'Record types', words: 'fields kinds of record'},
-    {view: 'universal', group: 'Records', label: 'Other record types', words: 'custom records'},
-    {view: 'restructure', group: 'Records', label: 'Change a record type', need: 'admin', words: 'rename fields'},
+    {view: 'universal', group: 'Records', label: 'Custom record types', words: 'custom records'},
+    {view: 'restructure', group: 'Records', label: 'Edit a record type', need: 'admin', words: 'rename fields'},
     {view: 'allsettings', group: 'System', label: 'All settings', need: 'admin', words: 'every setting limits switches spending cap chat email address numbering prefix server file history'},
     {view: 'selfcheck', group: 'System', label: 'System check', words: 'health diagnostics'},
     {view: 'approvalrules', group: 'People', label: 'Rules and working time', need: 'admin', words: 'who approves roles policy', short: 'Approval rules'},
@@ -292,6 +292,8 @@ function navRefresh() {
     // Opening Inbox lands where something is waiting: money approvals when no change request needs this person
     inboxBtn.dataset.view = !requests && money ? 'approvals' : 'tickets';
     inboxBtn.setAttribute('aria-label', waiting ? `Inbox, ${waiting} waiting` : 'Inbox');
+    // The number counts change requests and money approvals only, so say so (new files and timesheets are not in it).
+    inboxBtn.title = waiting ? `${requests} change ${requests === 1 ? 'request' : 'requests'} and ${money} money ${money === 1 ? 'approval' : 'approvals'} waiting` : '';
   }
   // Settings shows a "!" when the System check has failed (admins only). The button's name says so, since a badge span cannot be announced.
   const needsAttention = isAdmin() && state.safety?.overall === 'fail';
@@ -346,7 +348,9 @@ function navRefresh() {
   const focusedView = sec.id === 'home' && strip.contains(document.activeElement) ? document.activeElement.dataset.view : '';
   const tabButton = t => {
     const current = navTabIsCurrent(t, state.view, state.ntTab, sec);
-    return `<button type="button" class="section-tab" data-view="${esc(t.view)}"${t.tab ? ` data-tab="${esc(t.tab)}"` : ''}${current ? ' aria-current="page"' : ''}>${esc(t.label)}${tabCount(t)}</button>`;
+    const inside = navTabsFor(sec, role, menu).filter(c => c.parent === t.view || c.inside === t.view).length;   // screens that open from inside this tab
+    const more = inside ? `<span class="tab-more" aria-hidden="true">+${inside}</span>` : '';
+    return `<button type="button" class="section-tab" data-view="${esc(t.view)}"${t.tab ? ` data-tab="${esc(t.tab)}"` : ''}${current ? ' aria-current="page"' : ''}${inside ? ` title="${inside} more ${inside === 1 ? 'screen' : 'screens'} inside"` : ''}>${esc(t.label)}${more}${tabCount(t)}</button>`;
   };
   strip.innerHTML = indexed
     ? navGroupTabs(tabs).map(g => `<div class="section-group" role="group" aria-label="${esc(g.name)}"><div class="section-group-name" aria-hidden="true">${esc(g.name)}</div>${g.tabs.map(tabButton).join('')}</div>`).join('')
