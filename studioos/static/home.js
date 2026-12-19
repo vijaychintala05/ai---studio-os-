@@ -432,10 +432,14 @@ function homeView() {
     .map(key => widgets.find(w => w.key === key))
     .find(w => w && navCanOpen(w.screen) && (w.kind === 'metric' ? w.value > 0 : w.rows.length));
   const count = priority?.kind === 'list' ? priority.rows.length + (priority.more || 0) : priority?.value;
-  const next = priority ? homeLink(priority.screen, HOME_WIDGET_LINKS[priority.key], HOME_WIDGET_ICONS[priority.key] || 'task', 'btn-primary')
+  // One next step. When the My work brief is shown, your own tasks are a step into My work (it holds today's tasks too), so
+  // Home never offers "Open Today" and "Open My work" side by side. Something more urgent (approvals, snags, money) still leads.
+  // "Full agenda" still opens Today.
+  const mine = homeBrief && (!priority || priority.key === 'my_tasks');
+  const next = mine ? homeLink('mywork', 'Open My work', 'task', 'btn-primary')
+    : priority ? homeLink(priority.screen, HOME_WIDGET_LINKS[priority.key], HOME_WIDGET_ICONS[priority.key] || 'task', 'btn-primary')
     : homeLink('today', 'Open Today', 'overdue', 'btn-primary');
-  const hour = new Date().getHours();
-  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  const greeting = studioGreeting();   // the Studio's clock, as the My work brief and Ask use
   const first = state.user?.display_name?.trim().split(/\s+/)[0];
   const heading = homeHeading(first ? `${greeting}, ${first}` : greeting, '', '', d?.date);
   const overdue = state.home.day?.items?.filter(item => item.reason === 'overdue').length || 0;
@@ -474,7 +478,7 @@ function homeView() {
         <div class="hub-heading-actions">${next}</div></div>
         ${severity}
         <div class="panel-body">
-          ${priority ? `<p class="studio-lead">${esc(priority.title)} · ${esc(count)}</p>` : !focus.length && !risks ? `<p class="hub-empty">${esc(reminder)}</p>` : ''}
+          ${priority ? `<p class="studio-lead">${esc(priority.title)} · ${esc(count)}</p>` : !focus.length && !risks && !homeBrief ? `<p class="hub-empty">${esc(reminder)}</p>` : ''}
           ${attention || risks ? `<ul>${attention}${risks}</ul>` : ''}
           ${homeBrief}
         </div>

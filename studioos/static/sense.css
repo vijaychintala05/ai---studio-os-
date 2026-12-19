@@ -510,3 +510,10 @@ select.form-input{min-height:44px;padding-top:6px;padding-bottom:6px;line-height
 .di-legend{gap:4px 10px}
 .di-legend-item{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
 .di-legend-item .di-key{margin-left:0}
+/* Tax and recurring: setup forms people change rarely open on a click. */
+.rp-fold > summary{cursor:pointer;list-style:none}
+.rp-fold > summary::-webkit-details-marker{display:none}
+.rp-fold > summary::after,.rp-more > summary::after{content:'';flex:none;width:8px;height:8px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);margin-left:var(--space-3)}
+.rp-fold[open] > summary::after,.rp-more[open] > summary::after{transform:rotate(-135deg)}
+.rp-more > summary{display:flex;align-items:center;min-height:44px;cursor:pointer;list-style:none;font-weight:600;color:var(--link)}
+.rp-more > summary::-webkit-details-marker{display:none}

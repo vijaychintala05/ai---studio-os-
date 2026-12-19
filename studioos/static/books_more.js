@@ -185,7 +185,7 @@ function bmJournalPanel() {
   const trows = t.map(x => `<tr><td>${bmEsc(x.name)}</td><td>${bmEsc(x.narration)}</td><td>${(x.lines || []).length} lines</td><td>` +
     `<button type="button" class="btn btn-secondary btn-sm" data-action="bm-juse" data-id="${Number(x.id)}">Use</button> ` +
     `<button type="button" class="btn btn-secondary btn-sm" data-action="bm-jtdel" data-id="${Number(x.id)}">Remove</button></td></tr>`).join('');
-  return bmPanel('Journal tools', 'Copy a journal, reuse a template, import many journals from a CSV, or plan a reversing journal for a later date. Every journal is still a ticket that a person approves.',
+  return bmPanel('Journal tools', 'Copy a journal, reuse a template, import many journals from a CSV, or plan a reversing journal for a later date. Every journal is still a change request that a person approves.',
     `<h3>Posted journals</h3><div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Date</th><th scope="col">Reference</th><th scope="col">Narration</th><th scope="col">Total</th><th scope="col">Actions</th></tr></thead><tbody>${rows || '<tr><td colspan="5">No journals yet.</td></tr>'}</tbody></table></div>` +
     `<h3 class="section-gap">Templates</h3><div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Name</th><th scope="col">Narration</th><th scope="col">Lines</th><th scope="col">Actions</th></tr></thead><tbody>${trows || '<tr><td colspan="4">No templates yet.</td></tr>'}</tbody></table></div>` +
     '<form id="bmJTemplateForm" class="section-gap"><h3>Save a template</h3><div class="g-form"><label class="g-field"><span>Name</span><input name="name" class="form-input" required maxlength="120"></label>' +
@@ -201,7 +201,7 @@ function bmBudgetPanel() {
   const accts = (state.bm.accounts || []).map(x => `<option value="${Number(x.id)}">${bmEsc(x.code)} · ${bmEsc(x.name)}</option>`).join('');
   const yr = studioFyStart();   // the current financial year, not the calendar year (in Feb 2027 that is still 2026-27)
   const years = [yr - 1, yr, yr + 1].map(y => `<option value="${y}"${y === yr ? ' selected' : ''}>${y}-${String(y + 1).slice(2)}</option>`).join('');
-  return bmPanel('Yearly budgets', 'Set a whole financial year (April to March) for one account in one go, or copy one year to the next with a rise. Each is one ticket; the Budget vs actual report shows the result.',
+  return bmPanel('Yearly budgets', 'Set a whole financial year (April to March) for one account in one go, or copy one year to the next with a rise. Each is one change request; the Budget vs actual report shows the result.',
     `<form id="bmBudgetYearForm"><h3>Set a year</h3><div class="g-form"><label class="g-field"><span>Account</span><select name="account" class="form-input" required><option value="">Choose an account</option>${accts}</select></label>` +
     `<label class="g-field"><span>Financial year</span><select name="year" class="form-input">${years}</select></label>` +
     `<label class="g-field"><span>For one project (optional)</span><select name="project" class="form-input"><option value="">Whole company</option>${((state.rp.opts && state.rp.opts.projects) || []).filter(p => Number(p.company_id) === bmEntity()).map(p => `<option value="${Number(p.id)}">${bmEsc(p.name)}</option>`).join('')}</select></label>` +
@@ -235,7 +235,7 @@ function bmExpensePanel() {
   const projects = ((state.rp.opts || {}).projects || []).filter(p => !state.rp.entityId || Number(p.company_id) === Number(state.rp.entityId));
   const shareRows = [0, 1, 2, 3].map(i => `<div class="g-form"><label class="g-field"><span>Project ${i + 1}</span><select name="sp${i}" class="form-input">${bmExpOptions(projects, 'None')}</select></label><label class="g-field"><span>Share (₹)</span><input name="sa${i}" class="form-input" inputmode="decimal"></label></div>`).join('');
   const recent = (state.bm.expList || []).slice(0, 15).map(x => `<tr><td>${bmEsc(x.date)}</td><td>${bmEsc(x.vendor || '')}</td><td>${bmEsc(x.note || '')}</td><td class="b-num">${bmEsc(bmRs(x.amount_paise))}</td><td><button type="button" class="btn btn-secondary btn-sm" data-action="bm-copy-expense" data-id="${Number(x.id)}">Copy…</button></td></tr>`).join('');
-  return bmPanel('Expense tools', 'Share one bill between projects, copy an earlier expense, or add several at once. Each becomes an ordinary expense on one approval ticket.',
+  return bmPanel('Expense tools', 'Share one bill between projects, copy an earlier expense, or add several at once. Each becomes an ordinary expense on one change request.',
     `<form id="bmSplitForm"><h3>Share one bill between projects</h3><div class="g-form"><label class="g-field"><span>Date</span><input type="date" name="date" class="form-input" required></label>${shared}` +
     '<label class="g-field"><span>Bill total (₹)</span><input name="total" class="form-input" required inputmode="decimal"></label><label class="g-field"><span>Note</span><input name="note" class="form-input" maxlength="400"></label></div>' +
     `${shareRows}<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form>` +

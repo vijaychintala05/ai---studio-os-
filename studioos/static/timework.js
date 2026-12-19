@@ -256,10 +256,13 @@ function twSettingsView() {
       (people.length ? gkForm('rate', gkSelect('Person', 'user_id', people.map(u => [u.id, u.display_name]), people[0].id) +
         gkInput('Cost per hour (₹)', 'rupees', 'required inputmode="decimal"') + gkInput('Applies from', 'effective_from', 'required', 'date'), 'Draft rate') : '');
   }
-  return head(title, 'Limits, days off, holidays and what an hour costs.') + gkSections('wtSection', [
+  // Project and task rules are studio rules too; they used to sit at the bottom of AI settings.
+  return head(title, 'Limits, days off, holidays, what an hour costs, and project and task rules.') + gkSections('wtSection', [
     isAdmin() && ['limits', 'Limits and days off', () => gkPanel('Limits and days off', '', limits)],
     ['holidays', 'Holidays', () => gkPanel('Holidays', '', holidays)],
     ['rates', 'Cost rates', () => gkPanel('Cost rates', 'Seen only by roles that see money.', rateList)],
+    isAdmin() && typeof projectControlsPanelHtml === 'function' && ['projects', 'Project rules', () => projectControlsPanelHtml()],
+    isAdmin() && typeof taskControlsPanelHtml === 'function' && ['tasks', 'Task rules', () => taskControlsPanelHtml()],
   ]);
 }
 

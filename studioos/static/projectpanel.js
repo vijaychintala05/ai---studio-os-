@@ -556,12 +556,12 @@ document.addEventListener('submit', async e => {
 
 if (typeof onAfterRender === 'function') {
   onAfterRender(() => {
-    if (state.view === 'settings' && isAdmin() && !ppFormState.controlsLoading && !state.projectControls) {
+    if (state.view === 'worktime' && isAdmin() && !ppFormState.controlsLoading && !state.projectControls) {
       ppFormState.controlsLoading = true;
       api('/api/projects/controls').then(res => {
         state.projectControls = res.controls;
         ppFormState.controlsLoading = false;
-        if (state.view === 'settings') render();
+        if (state.view === 'worktime') render();
       }).catch(() => { ppFormState.controlsLoading = false; });
     }
   });

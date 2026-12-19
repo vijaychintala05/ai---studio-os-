@@ -786,3 +786,7 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
   #mainContent :is(.headline, .grid-2 .panel-head, .budget-banner) { flex-wrap: wrap; }
   #mainContent .headline h1 { overflow-wrap: anywhere; }
 }
+/* All settings: a setting's longer note folds under "More". */
+.as-more{margin-top:var(--space-1)}
+.as-more > summary{cursor:pointer;color:var(--link);font-size:13px;min-height:24px}
+@media (pointer:coarse){.as-more > summary{min-height:44px;display:flex;align-items:center}}
