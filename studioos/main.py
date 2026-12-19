@@ -200,6 +200,7 @@ class ProjectBudgetFromInvoiceIn(BaseModel):
 
 
 class ProjectControlsIn(BaseModel):
+    dashboard_layouts: dict[str, list[dict]] | None = None
     budget_from_invoice_only: bool | None = None
     payments_require_invoice: bool | None = None
     remind_no_project_budget: bool | None = None
@@ -726,7 +727,9 @@ def project_progressive_options(user: User = Depends(permit('admin', 'manager'))
 
 @app.get('/api/projects/controls')
 def get_project_controls(_user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return {'controls': project_budget.get_controls(db), 'stages': list(project_budget.PROJECT_STAGES)}
+    from .roles import ALL_ROLES
+    return {'controls': project_budget.get_controls(db), 'stages': list(project_budget.PROJECT_STAGES),
+            'widget_options': {role: project_budget.widget_keys(role) for role in ALL_ROLES} if _user.role == 'admin' else {}}
 
 
 @app.post('/api/projects/controls')

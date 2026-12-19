@@ -175,7 +175,7 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
             'contract_value_paise': p.contract_value_paise,
             'contract_status': p.contract_status or 'not_decided',
         })
-    out = {'project': proj_payload, 'today': today.isoformat(), 'stages': _stages(),
+    out = {'widgets': project_budget.dashboard_layout(db, role), 'project': proj_payload, 'today': today.isoformat(), 'stages': _stages(),
            'health': {'status': health['status'], 'blocking': health.get('blocking')}, 'sections': allowed, 'data': {}, 'as_role': as_role}
     if 'tasks' in allowed:
         from .task_panel import TASK_TYPES, PROJECT_OPERATIONS

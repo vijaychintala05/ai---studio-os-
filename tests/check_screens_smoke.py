@@ -2578,3 +2578,21 @@ def test_operations_simulate_rework(admin, browser):
         expect(page.locator('.wf-ok-box')).to_contain_text('reopen issue')
         expect(page.locator('.wf-ok-box')).to_contain_text('close issue')
         assert not screen.errors, sorted(screen.errors)
+
+
+def test_operations_owner_dashboard_settings(admin, browser):
+    with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as context:
+        screen = Screen(context, admin, timeout=10000)
+        page = screen.page
+        screen.open_view('settings')
+        editor = page.locator('#opsLayoutEditor')
+        editor.get_by_label('Dashboard role').select_option('site_engineer')
+        expect(editor.get_by_text('Spent so far')).to_have_count(0)
+        editor.get_by_role('button', name='Move Open tasks up').click()
+        expect(editor.locator('[data-layout-key]').first).to_have_attribute('data-layout-key', 'tasks')
+        editor.locator('[name=wide]').first.check()
+        editor.get_by_text('Preview desktop and phone layouts').click()
+        expect(editor.locator('.ops-phone .ops-wide')).to_have_text('Open tasks')
+        editor.get_by_role('button', name='Propose dashboard layout').click()
+        expect(editor.locator('[role=status]')).to_contain_text('sent to Inbox')
+        assert not screen.errors, sorted(screen.errors)

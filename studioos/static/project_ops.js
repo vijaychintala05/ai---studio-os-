@@ -31,10 +31,6 @@ function projectWorkspace(d, tabs, active, panel) {
   return `<div class="ops-shell"><div><details class="ops-menu" open><summary>Project menu · ${esc(tabs.find(t => t.key === active).label)}</summary>${menu}</details></div><div class="ops-body">${panel}</div></div>`;
 }
 
-function widgetKey() {
-  return 'project-widgets:' + state.user.id + ':' + state.user.role;
-}
-
 function projectWidgets(d) {
   const {tasks, snags, money} = d.data;
   const all = tasks?.completion?.overall?.All;
@@ -49,15 +45,10 @@ function projectWidgets(d) {
   if (snags) widgets.push(['site', 'Open snags', snags.open, 'Inspect site work']);
   if (money) widgets.push(['money', 'Spent so far', ppRs(money.cost_to_date_paise), 'Open accounting']);
   if (!widgets.length) return '';
-  let hidden = [];
-  try {
-    const list = JSON.parse(localStorage.getItem(widgetKey()));
-    if (Array.isArray(list)) hidden = list;
-  } catch (_) { /* private browsing */ }
-  return `<details class="ops-layout"><summary>Choose widgets</summary>${widgets.map(([key, title]) =>
-    `<label><input type="checkbox" data-ops-widget="${key}"${hidden.includes(key) ? '' : ' checked'}> ${title}</label>`).join('')}</details>
-    <div class="ops-grid">${widgets.map(([key, title, value, sub, bar]) =>
-      `<button type="button" ${key === 'milestones' ? 'data-ops-work="milestones"' : 'data-pp="tab"'} data-tab="${key}"${hidden.includes(key) ? ' hidden' : ''}>${title}<strong>${esc(String(value))}</strong>
+  const order = new Map(d.widgets.map((item, index) => [item.key, {...item, index}]));
+  const selected = widgets.filter(([key]) => order.has(key)).sort(([a],[b]) => order.get(a).index - order.get(b).index);
+  return `<div class="ops-grid">${selected.map(([key, title, value, sub, bar]) =>
+      `<button type="button" ${key === 'milestones' ? 'data-ops-work="milestones"' : 'data-pp="tab"'} data-tab="${key}" class="${order.get(key).wide ? 'ops-wide' : ''}">${title}<strong>${esc(String(value))}</strong>
       ${bar ? `<progress value="${bar.done}" max="${bar.total}"></progress>` : ''}<span class="muted">${esc(sub)}</span></button>`).join('')}</div>`;
 }
 
@@ -93,15 +84,6 @@ function projectRegister(d, key) {
 
 document.addEventListener('change', e => {
   if (e.target.matches('[data-ops-switch]')) openProject(Number(e.target.value), state.pp.tab);
-  if (e.target.matches('[data-ops-widget]')) {
-    const hidden = [];
-    document.querySelectorAll('[data-ops-widget]').forEach(box => {
-      document.querySelector(`.ops-grid [data-tab="${box.dataset.opsWidget}"]`).hidden = !box.checked;
-      if (!box.checked) hidden.push(box.dataset.opsWidget);
-    });
-    try { localStorage.setItem(widgetKey(), JSON.stringify(hidden)); }
-    catch (_) { notify('Layout changed for this visit only.', true); }
-  }
 });
 
 document.addEventListener('click', e => {
@@ -358,4 +340,90 @@ document.addEventListener('click', async e => {
     message.textContent = 'Cannot preview this file as an image. Download the drawing to check its position.';
     btn.disabled = false;
   }
+});
+
+const projectWidgetTitles = {progress:'Completion', tasks:'Open tasks', milestones:'Next milestone', site:'Open snags', money:'Spent so far'};
+
+function projectLayoutEditor() {
+  const roles = Object.keys(state.widgetOptions);
+  if (!roles.length) return '';
+  return `<form id="opsLayoutEditor" class="panel-body"><h3>Project dashboard layouts</h3>
+    <p>Choose the widgets each role sees. Project warnings stay visible. Changes go to Inbox for approval.</p>
+    <label>Dashboard role<select class="form-input" name="audience">${roles.map(r =>
+      `<option value="${esc(r)}">${esc(r === 'admin' ? 'Owner' : r.replaceAll('_',' '))}</option>`).join('')}</select></label>
+    <div data-layout-rows>${projectWidgetRows(roles[0])}</div>
+    <details class="ops-layout"><summary>Preview desktop and phone layouts</summary><div data-layout-preview></div></details>
+    <div class="row-actions"><button type="button" class="btn btn-secondary" data-layout-move="reset">Reset to approved</button>
+    <button class="btn btn-primary">Propose dashboard layout</button></div><p role="status"></p></form>`;
+}
+
+function projectWidgetRows(role) {
+  const options = state.widgetOptions[role];
+  const approved = state.projectControls.dashboard_layouts?.[role] || options.map(key => ({key}));
+  const rows = [...approved, ...options.filter(key => !approved.some(r => r.key === key)).map(key => ({key, hidden:true}))];
+  return rows.filter(r => options.includes(r.key)).map(r =>
+    `<div class="ops-row row-actions" data-layout-key="${esc(r.key)}">
+      <label><input type="checkbox" name="visible"${r.hidden ? '' : ' checked'}> ${projectWidgetTitles[r.key]}</label>
+      <label><input type="checkbox" name="wide"${r.wide ? ' checked' : ''}> Full width</label>
+      <button type="button" class="btn btn-secondary btn-sm" data-layout-move="up" aria-label="Move ${projectWidgetTitles[r.key]} up">↑</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-layout-move="down" aria-label="Move ${projectWidgetTitles[r.key]} down">↓</button>
+    </div>`).join('');
+}
+
+function readLayout(form) {
+  return Array.from(form.querySelectorAll('[data-layout-key]')).filter(row => row.querySelector('[name=visible]').checked)
+    .map(row => ({key:row.dataset.layoutKey, wide:row.querySelector('[name=wide]').checked}));
+}
+
+function previewLayout(form) {
+  const preview = form.querySelector('[data-layout-preview]');
+  const cards = readLayout(form).map(item =>
+    `<span class="${item.wide ? 'ops-wide' : ''}">${projectWidgetTitles[item.key]}</span>`).join('');
+  preview.innerHTML = cards ? `<p>Desktop</p><div class="ops-grid ops-preview">${cards}</div>
+    <p>Phone</p><div class="ops-grid ops-preview ops-phone">${cards}</div>` : 'Select a widget to preview the dashboard.';
+}
+
+document.addEventListener('toggle', e => {
+  if (e.target.matches?.('#opsLayoutEditor details') && e.target.open) previewLayout(e.target.closest('form'));
+}, true);
+
+document.addEventListener('click', e => {
+  const btn = e.target.closest('[data-layout-move]');
+  if (!btn) return;
+  const form = btn.form, row = btn.closest('[data-layout-key]');
+  if (!row) {
+    form.querySelector('[data-layout-rows]').innerHTML = projectWidgetRows(form.elements.audience.value);
+    previewLayout(form);
+    return;
+  }
+  if (btn.dataset.layoutMove === 'up') row.previousElementSibling?.before(row);
+  else row.nextElementSibling?.after(row);
+  btn.focus();
+  previewLayout(form);
+});
+
+document.addEventListener('change', e => {
+  const form = e.target.form;
+  if (form?.id !== 'opsLayoutEditor') return;
+  if (e.target.name === 'audience') form.querySelector('[data-layout-rows]').innerHTML = projectWidgetRows(e.target.value);
+  previewLayout(form);
+});
+
+document.addEventListener('submit', async e => {
+  const form = e.target;
+  if (form.id !== 'opsLayoutEditor') return;
+  e.preventDefault();
+  const button = form.querySelector('.btn-primary'), message = form.querySelector('[role=status]');
+  if (button.disabled) return;
+  const widgets = readLayout(form);
+  if (!widgets.length) { message.textContent = 'Choose at least one widget.'; return; }
+  button.disabled = true;
+  try {
+    const dashboard_layouts = {[form.elements.audience.value]: widgets};
+    const r = await api('/api/projects/controls', {method:'POST', body:JSON.stringify({dashboard_layouts})});
+    message.textContent = `Dashboard layout sent to Inbox. Ticket #${r.ticket_id}.`;
+    state.projectControls = null;
+    state.widgetOptions = null;
+    form.querySelectorAll('button, select, input').forEach(el => { el.disabled = true; });
+  } catch (err) { message.textContent = err.message; button.disabled = false; }
 });

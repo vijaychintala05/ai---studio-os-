@@ -195,3 +195,22 @@ def test_simulation_covers_rework_and_normal_paths(admin):
     assert paths['send_back'] == ['reported', 'assigned', 'fixed', 'assigned']
     assert paths['close'] == ['reported', 'assigned', 'fixed', 'verified', 'closed']
     assert len(paths) == len(definition['transitions'])
+
+
+def test_project_widget_defaults_are_scoped_and_reviewed(admin):
+    p, _ = project_with_tasks(admin, 0)
+    url = f"/api/projects/{p['id']}/page"
+    endpoint = '/api/projects/controls'
+    before = admin.get(url).json()['widgets']
+    assert 'money' in [w['key'] for w in before]
+    invalid = dict(dashboard_layouts={'site_engineer': [{'key': 'money', 'wide': False}]})
+    assert write(admin, 'post', endpoint, invalid).status_code == 400
+    layout = [{'key': 'tasks', 'wide': True}, {'key': 'site', 'wide': False}]
+    response = write(admin, 'post', endpoint, dict(dashboard_layouts={'admin': layout}))
+    assert response.status_code == 200, response.text
+    assert admin.get(url).json()['widgets'] == before
+    saved = write(admin, 'post', f"/api/tickets/{response.json()['ticket_id']}/approve-and-save",
+                  {'confirmed': [], 'note': 'Approve test layout'})
+    assert saved.status_code == 200, saved.text
+    assert admin.get(url).json()['widgets'] == layout
+    assert admin.get(url + '?as_role=accounts').json()['widgets'] == [{'key': 'money', 'wide': False}]
