@@ -48,7 +48,7 @@ Built together on one branch, with tests and Light, Dark and Sunlight screenshot
   ticks a task off (tick draws in, words strike out) while it saves.
 - **Phase 5:** the search sheet has two heights (handle tap or drag), the viewport resizes with the phone keyboard, focused
   fields scroll into view; long lists fade at the top once scrolled; the top bar gets a soft edge when the page scrolls.
-- **Phase 6:** every screen's shared `.loading` line gets a placeholder shape, and every `empty()` state a clearer layout.
+- **Phase 6:** every screen's shared `.loading` line gently pulses (same height as before, so nothing jumps when data arrives), and every `empty()` state has a clearer layout.
 - **Tests:** `tests/test_ui_kit.py` (node and static), `tests/test_nav_menu.py` (fuzzy search, hidden screens stay hidden),
   `tests/check_screens_smoke.py::test_approvals_decision_inbox_toasts_search_and_sheet` (browser, runs in CI).
 

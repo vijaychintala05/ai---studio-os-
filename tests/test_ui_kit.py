@@ -43,6 +43,17 @@ def test_messages_follow_the_agreed_timing_and_never_lose_an_error():
     assert "find(t => !t.classList.contains('error'))" in UIKIT                                # the oldest good news goes first
 
 
+def test_loading_lines_never_change_height_so_the_page_does_not_jump():
+    # A taller loading placeholder pushed rows down and then snapped them back when the data came,
+    # so a tap meant for one task missed it. The loading line may change colour or fade, never size.
+    rules = re.findall(r'(\.loading[^{,]*)\{([^}]*)\}', UIKIT_CSS)
+    assert rules, 'uikit.css should style the shared loading line'
+    for selector, body in rules:
+        assert '::after' not in selector and '::before' not in selector, selector
+        for prop in ('height', 'padding', 'margin', 'display', 'font-size', 'gap'):
+            assert not re.search(r'(^|;)\s*' + prop + r'\s*:', body), f'{selector} sets {prop}'
+
+
 @needs_node
 def test_rolling_numbers_keep_the_real_text():
     setup = UIKIT.split('const UI_NUM_LAST')[0].replace("'use strict';", '') + UIKIT[UIKIT.index('function uiSkeleton'):]

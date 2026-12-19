@@ -64,13 +64,12 @@ body.is-scrolled .topbar{box-shadow:0 1px 0 var(--line),0 8px 16px -12px var(--e
 @keyframes ui-shimmer{to{background-position:-200% 0}}
 @media (prefers-reduced-motion:reduce){.ui-skel-dot,.ui-skel-line{animation:none}}
 
-/* ---- every screen's loading line (the shared .loading class): the words stay, with a calm placeholder shape under them */
-.loading{display:grid;gap:10px;color:var(--muted);font-size:13px;padding:8px 0}
-.loading::after{content:"";display:block;height:54px;max-width:520px;border-radius:var(--radius-control);
-  background:linear-gradient(var(--line),var(--line)) 0 0/72% 10px no-repeat,linear-gradient(var(--line),var(--line)) 0 22px/52% 10px no-repeat,linear-gradient(var(--line),var(--line)) 0 44px/84% 10px no-repeat;
-  animation:ui-pulse 1.4s ease-in-out infinite}
-@keyframes ui-pulse{50%{opacity:.45}}
-@media (prefers-reduced-motion:reduce){.loading::after{animation:none}}
+/* ---- every screen's loading line (the shared .loading class): the words gently pulse.
+   It must keep the same height as before. A taller placeholder makes the page jump when the data
+   arrives, and a tap meant for one row then lands on another (seen in check_task_review_feedback). */
+.loading{color:var(--muted);animation:ui-pulse 1.4s ease-in-out infinite}
+@keyframes ui-pulse{50%{opacity:.5}}
+@media (prefers-reduced-motion:reduce){.loading{animation:none}}
 
 /* ---- every empty list (the shared empty() helper): the mark in a soft circle, a clear title, one line on what to do */
 .empty{display:grid;justify-items:center;gap:4px;padding:32px 22px;line-height:1.6}
