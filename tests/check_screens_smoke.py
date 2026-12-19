@@ -2236,6 +2236,17 @@ def test_books_and_site_reports_follow_current_project(admin, browser):
         assert not screen.errors, sorted(screen.errors)
 
 
+def recent_working_day():
+    """The latest date that is neither in the future nor the weekly day off (Sunday), in the studio's own time zone, so time-entry
+    tests do not depend on which weekday they run on."""
+    import datetime as _dt
+    from studioos.time_routes import studio_today
+    day = studio_today()
+    while day.weekday() == 6:
+        day -= _dt.timedelta(days=1)
+    return day.isoformat()
+
+
 def test_mobile_time_error_leaves_correction_reachable(admin, browser):
     with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as context:
         screen = Screen(context, admin)
@@ -2253,7 +2264,7 @@ def test_mobile_time_error_leaves_correction_reachable(admin, browser):
         page.get_by_role('tab', name='Add time', exact=True).click()
         expect(form.locator('[name=hours]')).to_have_value('1.25')
         expect(form.locator('[name=note]')).to_have_value('Fictional time note')
-        form.locator('[name=work_date]').fill(page.evaluate('localTodayIso()'))
+        form.locator('[name=work_date]').fill(recent_working_day())
         form.get_by_role('button', name='Save time entry').click()
         expect(page.get_by_text('Fictional measure', exact=True)).to_be_visible()
         assert not screen.errors, sorted(screen.errors)
@@ -2411,7 +2422,7 @@ def test_walkthrough_time(walkthrough):
     p = walkthrough.page
     f = p.locator('[data-time-entry]')
     f.locator('[name=activity]').fill('Check wardrobe')
-    f.locator('[name=work_date]').fill(p.evaluate('localTodayIso()'))
+    f.locator('[name=work_date]').fill(recent_working_day())
     f.locator('[name=hours]').fill('1.25')
     f.get_by_role('button', name='Save time entry').dblclick()
     p.wait_for_load_state('networkidle')
@@ -2956,4 +2967,34 @@ def test_more_ui_pieces_in_the_browser(admin, browser):
         expect(page.locator('#findBox select option')).to_have_count(20)
         page.evaluate("notify('Change request #7 opened. Approve it to continue.')")
         expect(page.locator('#toasts .toast-action', has_text='Review')).to_be_visible()
+        assert not screen.errors, sorted(screen.errors)
+
+
+def test_decision_cards_and_phone_sheets_in_the_browser(admin, browser):
+    """On a phone the side panel is a bottom sheet: it opens with a handle, a tap on the handle makes it full height and another
+    tap makes it smaller. Timesheets show one decision card at a time."""
+    with browser.new_context(viewport={'width': 390, 'height': 800}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('home')
+        page.wait_for_timeout(500)
+        page.evaluate("() => openSenseDrawer('Sheet check', 'Fictional', '<p>Body</p>', '', 'task')")
+        drawer = page.locator('#senseDrawer')
+        expect(drawer).to_have_class(re.compile(r'\bopen\b'))
+        handle = page.locator('#senseDrawerHandle')
+        expect(handle).to_be_visible()
+        box = drawer.bounding_box()
+        assert box['x'] == 0 and box['width'] >= 389 and box['y'] > 100        # a sheet from the bottom, not the full page
+        handle.click()
+        expect(drawer).to_have_class(re.compile(r'is-full'))
+        assert handle.get_attribute('aria-label') == 'Make the panel smaller'
+        handle.click()
+        assert 'is-full' not in (drawer.get_attribute('class') or '')
+        assert not screen.errors, sorted(screen.errors)
+    with browser.new_context(viewport={'width': 1280, 'height': 800}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('home')
+        page.evaluate("() => openSenseDrawer('Sheet check', 'Fictional', '<p>Body</p>', '', 'task')")
+        expect(page.locator('#senseDrawerHandle')).to_be_hidden()               # desktop keeps the side panel
         assert not screen.errors, sorted(screen.errors)

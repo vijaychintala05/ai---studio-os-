@@ -234,3 +234,35 @@ if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') 
     findTimer = setTimeout(() => uiFindEnhance(), 30);
   }).observe(document.documentElement, {childList: true, subtree: true});
 }
+
+// ------------------------------------------------------------------ phone bottom sheets
+/* On a phone the side panel (task details, "New" forms, contacts, the Ask panel) is a bottom sheet with two resting heights (the Base UI
+   drawer idea of snap points): its own height, and nearly the full screen. Drag the handle or the title up to make it full; drag down
+   from full to go back, and down again to close. A tap on the handle switches between the two. The CSS decides what the sheet looks
+   like (one class, is-full); on a wide screen the handle is hidden and nothing here runs. */
+const uiSheetPhone = () => !!(window.matchMedia && window.matchMedia('(max-width:599px)').matches);
+function uiSheetSet(full) {
+  const drawer = document.getElementById('senseDrawer'), handle = document.getElementById('senseDrawerHandle');
+  if (!drawer) return;
+  drawer.classList.toggle('is-full', full);
+  if (handle) handle.setAttribute('aria-label', full ? 'Make the panel smaller' : 'Make the panel full height');
+}
+function uiSheetReset(full = false) { uiSheetSet(full); }
+(function uiSheetGestures() {
+  if (typeof document === 'undefined') return;
+  let y0 = null;
+  document.addEventListener('touchstart', e => { y0 = uiSheetPhone() && e.target.closest('#senseDrawerHandle,.sense-drawer-head') && !e.target.closest('button:not(#senseDrawerHandle)') ? e.touches[0].clientY : null; }, {passive: true});
+  document.addEventListener('touchend', e => {
+    if (y0 === null) return;
+    const dy = e.changedTouches[0].clientY - y0; y0 = null;
+    const drawer = document.getElementById('senseDrawer');
+    if (!drawer || drawer.hidden) return;
+    const full = drawer.classList.contains('is-full');
+    if (dy < -60 && !full) uiSheetSet(true);
+    else if (dy > 90) { if (full) uiSheetSet(false); else if (typeof closeSenseDrawer === 'function') closeSenseDrawer(); }
+  }, {passive: true});
+  document.addEventListener('click', e => {
+    if (!e.target.closest('#senseDrawerHandle')) return;
+    uiSheetSet(!document.getElementById('senseDrawer').classList.contains('is-full'));
+  });
+}());

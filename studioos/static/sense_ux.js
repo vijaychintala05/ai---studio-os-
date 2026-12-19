@@ -80,6 +80,7 @@ function openSenseDrawer(title, subtitle, bodyHtml, footHtml = '', kind = null) 
   SENSE_DRAWER.open = true;
   SENSE_DRAWER.kind = kind;
   drawer.classList.toggle('sense-drawer-ask', kind === 'ask');
+  if (typeof uiSheetReset === 'function') uiSheetReset(kind === 'ask');          // on a phone it opens at its own height (the Ask panel opens full)
   senseDrawerLayout();
   $('senseDrawerTitle').textContent = title || 'StudioOS';
   $('senseDrawerSub').textContent = subtitle || '';
