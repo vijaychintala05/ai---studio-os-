@@ -75,8 +75,11 @@ function notify(message,error=false,pendingTicket=null,action=null){if(!message|
  // An optional next step, e.g. {label:'Review', run:()=>...}: a real button inside the message (uikit.js keeps the message while you point at it)
  if(action&&action.label&&typeof action.run==='function'){const go=document.createElement('button');go.type='button';go.className='toast-action';go.textContent=action.label;go.addEventListener('click',()=>{if(typeof uiToastLeave==='function')uiToastLeave(node);else node.remove();action.run();});node.insertBefore(go,node.children[1]||null);}
  if(pendingTicket)node.dataset.pendingTicket=String(pendingTicket);
- if(typeof uiToastAdd==='function'){uiToastAdd(node);return;}   // the stack, timer and swipe live in uikit.js
- $('toasts').appendChild(node);if(!error)setTimeout(()=>node.remove(),4200);}
+ const host=$('toasts');
+ if(typeof uiToastAdd==='function'){uiToastAdd(node);}   // the stack, timer and swipe live in uikit.js
+ else{host.appendChild(node);if(!error)setTimeout(()=>node.remove(),4200);}
+ try{if(host.showPopover){if(host.matches(':popover-open'))host.hidePopover();host.showPopover();}}catch{}   // re-shown each time so it sits above an open dialog (a modal dialog hides ordinary page content, errors included)
+}
 // Open one change request for review from anywhere (used by a message's Review button).
 async function openTicketReview(id){const gen=state.session;await switchView('tickets');if(gen!==state.session||state.view!=='tickets')return;try{state.ticketDetail=await api('/api/tickets/'+Number(id));if(gen!==state.session)return;render();document.getElementById('ticketReview')?.scrollIntoView();}catch(err){notify(err.message,true);}}
 const TYPING_KEY='studioos-kept-typing';
@@ -170,7 +173,7 @@ function plainStructuredValue(val){if(val===null||val===undefined||val==='')retu
 function exportTasksCsv(){const rows=[['Task','Type','Project','Assignee','Start date','Due date','Priority','Status','Tags']];const f=state.ovFilter||{status:'all',mine:false,due:'all',sort:'due'};const me=new Set([state.user?.display_name,state.user?.username].filter(Boolean));const list=(typeof filterTaskRows==='function')?filterTaskRows(state.tasks||[],f,me):(state.tasks||[]);list.forEach(t=>rows.push([t.title||'',t.task_type_label||t.task_type||'General',t.is_personal?'Personal':(t.project||''),t.assignee||'Unassigned',t.start_date||'',t.due_date||'',t.priority||'Medium',statusWords(t.status),(t.tags||[]).join(' ')]));const cell=c=>{let s=String(c??'');const t=s.replace(/^ +/,'');if(/^[\t\r\n]/.test(s)||(/^[=+\-@]/.test(t)&&!/^-?\d+(\.\d+)?$/.test(t)))s="'"+s;return /[",\n\r]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;};const csv=rows.map(r=>r.map(cell).join(',')).join('\r\n');const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`studioos-tasks-${localTodayIso()}.csv`;document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);}
 function taskActions(task, canDelete) {
  const detail=`<button type="button" class="tp-act-btn" data-action="open-task-detail" data-id="${task.id}">Details</button>`;
- const complete=!taskIsClosed(task)?`<button type="button" class="tp-act-btn tp-act-done" data-action="complete" data-id="${task.id}" title="Mark task complete">✓ Complete</button>`:'';
+ const complete=!task.workflow_step&&!taskIsClosed(task)?`<button type="button" class="tp-act-btn tp-act-done" data-action="complete" data-id="${task.id}" title="Mark task complete">✓ Complete</button>`:'';
  const remove=canDelete?`<button type="button" class="tp-act-btn tp-act-del" data-nw="delete-task" data-id="${task.id}" title="Delete task">Delete</button>`:'';
  const inner=complete+detail+remove;
  return inner?`<div class="tp-row-actions">${inner}</div>`:'—';
@@ -780,7 +783,8 @@ function formMarkup(type){const projectSelect=`<div class="field"><label for="f-
 async function peopleModal(projectId){const r=await api('/api/projects/'+Number(projectId)+'/members');const members=new Set(r.members.map(m=>m.user_id));
  const staff=(state.users||[]).filter(u=>!u.sees_all_projects&&u.active);const project=(state.projects||[]).find(p=>p.id===Number(projectId));
  const d=$('entryDialog');d.dataset.type='members';d.dataset.target=String(Number(projectId));$('modalTitle').textContent='People on '+(project?.name||'project');
- $('modalFields').innerHTML=`<p class="muted">${esc(r.note)}</p>`+(staff.length?`<div class="checkbox-list">${staff.map(u=>`<label class="checkbox-row"><input type="checkbox" name="user_ids" value="${Number(u.id)}" ${members.has(u.id)?'checked':''}> <span><strong>${esc(u.display_name)}</strong> · ${esc(u.role.replaceAll('_',' '))}</span></label>`).join('')}</div>`:'<p>No staff accounts need assigning yet. Add architects or site engineers in Team &amp; Roles.</p>');
+ $('modalFields').innerHTML=`<p class="muted">${esc(r.note)}</p>`+(staff.length?`<div class="checkbox-list">${staff.map(u=>`<label class="checkbox-row"><input type="checkbox" name="user_ids" value="${Number(u.id)}" ${members.has(u.id)?'checked':''}> <span><strong>${esc(u.display_name)}</strong> · ${esc(u.role.replaceAll('_',' '))}</span></label>`).join('')}</div>`:`<p>Nobody needs assigning yet: only architects, site engineers and viewers are picked project by project.</p>${isAdmin()?'<p><button type="button" class="btn btn-primary" id="peopleAddPerson">Add a person</button></p>':'<p class="muted">Ask the owner to add architects or site engineers in Team &amp; Roles.</p>'}`);
+ const addPerson=$('peopleAddPerson');if(addPerson)addPerson.onclick=()=>{d.close();modal('user');};   // the empty list is a dead end without a way to add someone
  $('saveEntry').textContent='Save people';d.showModal();}
 function resetPasswordModal(userId){const u=(state.users||[]).find(x=>x.id===Number(userId));const d=$('entryDialog');d.dataset.type='reset-password';d.dataset.target=String(Number(userId));
  $('modalTitle').textContent='Reset password for '+(u?.display_name||'employee');
@@ -1100,6 +1104,7 @@ async function modal(type, opts={}){
  }
 }
 async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d.dataset.type,form=$('entryForm');
+ if(typeof checkEntryForm==='function'&&type!=='task'&&!checkEntryForm(form))return;   // say what is missing instead of doing nothing
  if(type==='task'&&typeof tpBuildPayload==='function'){
   let payload;
   try{payload=tpBuildPayload();}catch(err){notify(err.message,true);return;}
@@ -1111,7 +1116,9 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
   const url=editId?`/api/tasks/${editId}`:'/api/tasks';
   const method=editId?'PATCH':'POST';
   if(editId){delete payload.project_id;}
-  try{const saved=await api(url,{method,body:JSON.stringify(payload)});d.close();d.classList.remove('tp-dialog');delete d.dataset.editTaskId;notify(saved.direct_saved?(editId?'Task updated.':'Task saved.'):saved.ticket_id?(draftSentMessage()+(saved.budget_reminder?' '+saved.budget_reminder:'')):'Entry saved successfully.');await refresh();}
+  try{const saved=await api(url,{method,body:JSON.stringify(payload)});d.close();d.classList.remove('tp-dialog');delete d.dataset.editTaskId;if(saved.queued)return;notify(saved.direct_saved?(editId?'Task updated.':'Task saved.'):saved.ticket_id?(draftSentMessage()+(saved.budget_reminder?' '+saved.budget_reminder:'')):'Entry saved successfully.');await refresh();
+   if(saved.direct_saved && state.view === 'project' && state.pp?.id && await ppLoad(state.pp.id))render();
+  }
   catch(err){notify(err.message,true);}finally{saveButton.disabled=false;saveButton.textContent=saveButton.dataset.label||saveButton.textContent;saveButton.removeAttribute('aria-busy');}
   return;
  }

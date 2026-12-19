@@ -290,6 +290,11 @@ function navRefresh() {
     btn.classList.toggle('active', sec.id === active);
     if (sec.id === active) btn.setAttribute('aria-current', 'page'); else btn.removeAttribute('aria-current');
   });
+  const automations = nav.querySelector('[data-ops-automations]');
+  if (automations) {
+    automations.hidden = !roleIn('APPROVER_ROLES') || !navCanOpen('work');
+    automations.classList.toggle('active', state.view === 'work' && state.g?.tab === 'workflows');
+  }
   const divider = nav.querySelector('.nav-divider');
   const settingsShown = nav.querySelector('[data-section="settings"]') && !nav.querySelector('[data-section="settings"]').hidden;
   if (divider) divider.hidden = !settingsShown;

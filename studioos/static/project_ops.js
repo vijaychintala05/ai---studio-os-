@@ -1,0 +1,468 @@
+'use strict';
+
+const operationNames = {
+  selection: 'Material selections', drawing_pin: 'Drawing pins', scope_change: 'Scope changes',
+  handover: 'Handover', warranty: 'Warranties', service_case: 'Service cases'
+};
+
+function projectWorkspace(d, tabs, active, panel) {
+  const p = d.project;
+  const link = key => {
+    const tab = tabs.find(t => t.key === key);
+    if (!tab) return '';
+    const count = key === 'tasks' ? d.data.tasks.open : key === 'site' ? d.data.snags?.open : 0;
+    return `<button type="button" role="tab" aria-selected="${active === key}" data-pp="tab" data-tab="${key}">${esc(tab.label)}${count ? `<span class="pp-tab-count">${Number(count)}</span>` : ''}</button>`;
+  };
+  const jump = (key, name) => !d.as_role && navCanOpen('workmgmt') ?
+    `<button type="button" data-ops-work="${key}">${name} ↗</button>` : '';
+  const groups = [
+    ['Plan', link('tasks') + link('progress') + jump('milestones', 'Schedule')],
+    ['Design & files', jump('drawings', 'Drawings') + link('drawing_pin') + link('selection') + link('files')],
+    ['Site', link('site') + jump('rfiboq', 'Questions & quantities') + link('handover') + link('warranty') + link('service_case')],
+    ['Costs', link('money') + link('scope_change')],
+    ['People & client', link('team') + link('chat')]
+  ];
+  const menu = `<nav class="ops-nav" aria-label="Project sections">
+    <select class="form-input" aria-label="Switch project" data-ops-switch>${(state.projects || []).map(x =>
+      `<option value="${Number(x.id)}"${Number(x.id) === p.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+    ${link('overview')}${groups.map(([name, html]) => html ? `<details open><summary>${name}</summary>${html}</details>` : '').join('')}
+    ${!d.as_role && roleIn('APPROVER_ROLES') && navCanOpen('work') ? '<button type="button" data-ops-automations>Automations ↗</button>' : ''}
+  </nav>`;
+  return `<div class="ops-shell"><div><details class="ops-menu" open><summary>Project menu · ${esc(tabs.find(t => t.key === active).label)}</summary>${menu}</details></div><div class="ops-body">${panel}</div></div>`;
+}
+
+function projectWidgets(d) {
+  const {tasks, snags, money} = d.data;
+  const all = tasks?.completion?.overall?.All;
+  const widgets = [];
+  if (tasks) {
+    widgets.push(['progress', 'Completion', all ? Math.round(100 * all.done / all.total) + '%' : '—', all ? `${all.done} of ${all.total} tasks` : 'No eligible tasks', all]);
+    widgets.push(['tasks', 'Open tasks', tasks.open, tasks.overdue + ' overdue']);
+  }
+  if (tasks?.milestone && !d.as_role && navCanOpen('workmgmt')) {
+    widgets.push(['milestones', 'Next milestone', plDate(tasks.milestone.date), tasks.milestone.title]);
+  }
+  if (snags) widgets.push(['site', 'Open snags', snags.open, 'Inspect site work']);
+  if (money) widgets.push(['money', 'Spent so far', ppRs(money.cost_to_date_paise), 'Open accounting']);
+  if (!widgets.length) return '';
+  const order = new Map(d.widgets.map((item, index) => [item.key, {...item, index}]));
+  const selected = widgets.filter(([key]) => order.has(key)).sort(([a],[b]) => order.get(a).index - order.get(b).index);
+  return `<div class="ops-grid">${selected.map(([key, title, value, sub, bar]) =>
+      `<button type="button" ${key === 'milestones' ? 'data-ops-work="milestones"' : 'data-pp="tab"'} data-tab="${key}" class="${order.get(key).wide ? 'ops-wide' : ''}">${title}<strong>${esc(String(value))}</strong>
+      ${bar ? `<progress value="${bar.done}" max="${bar.total}"></progress>` : ''}<span class="muted">${esc(sub)}</span></button>`).join('')}</div>`;
+}
+
+function projectRegister(d, key) {
+  const tasks = d.data.tasks;
+  const open = t => `<button type="button" class="pp-back" data-ops-task="${Number(t.id)}">${esc(t.title)} · ${esc(t.workflow_step || statusWords(t.status))}</button>`;
+  if (key === 'progress') {
+    return `<p>Completed tasks divided by all tasks except cancellations. Each task counts once in each breakdown.</p>
+      <div class="ops-grid">${['rooms','trades'].map(group =>
+        `<section class="panel panel-body"><h3>${group === 'rooms' ? 'Rooms & areas' : 'Trades'}</h3>${Object.entries(tasks.completion[group]).map(([name, n]) =>
+          `<details><summary>${esc(name)} · ${n.done}/${n.total}</summary><progress max="${n.total}" value="${n.done}"></progress>
+          ${tasks.all_items.filter(t => (t[group.slice(0,-1)] || 'Unclassified') === name && t.status !== 'cancelled').map(open).join('<br>')}</details>`).join('') || 'Add a project task to start tracking progress.'}</section>`).join('')}</div>
+          ${tasks.quantities.length ? `<section class="panel panel-body"><h3>Installed quantities</h3>
+            ${tasks.quantities.map(q => `<p>${esc(q.unit)} · ${wmQty(q.completed)} of ${wmQty(q.planned)}</p>`).join('')}</section>` : ''}
+          ${tasks.open + tasks.done > tasks.all_items.length ? '<p>Counts include all tasks. Only the first page of tasks is listed here.</p>' : ''}${deliveryDirectory(d)}`;
+  }
+  const rows = tasks.register.filter(t => t.task_type === key);
+  const notes = {
+    handover: `Readiness check · ${tasks.open} open tasks${d.data.snags ? ' · ' + d.data.snags.open + ' open snags' : ''}. Completing a check does not close this project.`,
+    scope_change: 'Internal proposals only. Contract value, budget and Books stay unchanged.',
+    selection: 'Use Files & Portal to share options and collect a client decision. Task completion records internal work only.',
+    drawing_pin: 'Page and position are measured from the top left of the selected revision.',
+    service_case: 'Internal service history. Confirm coverage with the supplier before making a commitment.',
+    warranty: 'Record cover dates and set a task reminder for follow-up.'
+  };
+  return `<section class="panel"><div class="panel-head"><strong>${operationNames[key]}</strong>
+    ${!d.as_role && roleIn('TASK_CREATE_ROLES') ? `<button type="button" class="btn btn-primary" data-ops-new="${key}">Add task</button>` : ''}</div>
+    <div class="panel-body"><p>${esc(notes[key])}</p>
+    ${key === 'handover' ? deliveryPack(d) : ''}
+    ${key === 'warranty' ? `<label>Coverage<select class="form-input" data-coverage><option value="">All</option>
+      ${['Active','Upcoming','Expiring within 30 days','Expired','Unconfirmed'].map(x => '<option>' + x + '</option>').join('')}</select></label>` : ''}
+    ${key === 'selection' && !d.as_role && PA_ROLES.includes(state.user.role) ? '<button class="btn btn-secondary" type="button" data-ops-portal>Open client files and decisions</button>' : ''}${rows.map(t =>
+      `<article class="ops-row" ${key === 'warranty' ? `data-cover="${coverageLabel(d.today,t.fields)}"` : ''}>${open(t)}${deliveryState(d,t)}<div>${esc([t.room,t.trade,t.assignee,t.due_date && plDate(t.due_date)].filter(Boolean).join(' · '))}</div>
+        ${key === 'drawing_pin' ? drawingPreview(t.fields, !t.pdf, false) : ''}
+        ${Object.entries(t.fields).map(([name, v]) => `<div><span class="muted">${esc(name.replaceAll('_',' '))}</span> · ${esc(v)}</div>`).join('')}</article>`).join('') || '<p class="muted">No entries yet.</p>'}</div></section>`;
+}
+
+document.addEventListener('change', e => {
+  if (e.target.matches('[data-ops-switch]')) openProject(Number(e.target.value), state.pp.tab);
+});
+
+document.addEventListener('click', e => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  const data = btn.dataset;
+  if (btn.matches('[data-ops-portal]')) {
+    state.pp.tab = 'files';
+    state.pa.tab = 'files';
+    state.pa.focus = true;
+    paLoad(state.pp.id);
+  }
+  if (data.opsTask) openTaskDetailDrawer(Number(data.opsTask));
+  if (data.opsNew) openTaskPanel({projectId: state.pp.id, prefill: {task_type: data.opsNew}});
+  if (data.opsWork) {
+    ovSetScope(state.pp.data.project);
+    state.wm.tab = data.opsWork;
+    state.wm.loaded = false;
+    switchView('workmgmt');
+  }
+  if (btn.matches('[data-ops-automations]') && wfCanManage()) {
+    state.g.tab = 'workflows';
+    state.wf.list = null;
+    state.opsMode = 'tasks';
+    switchView('work');
+  }
+  if (data.opsMode) {
+    if (data.opsMode === 'projects') state.opsTemplates = null;
+    state.opsMode = data.opsMode;
+    render();
+  }
+});
+
+function runSummary(run) {
+  if (!run) return '';
+  if (run.pending) return '<p role="status">Step submitted. Waiting for approval in Inbox.</p>';
+  return `${run.followup ? `<p>${run.spawned ? 'Created task #' + Number(run.spawned.task_id) : 'On first approved completion'} · ${esc(run.followup.title)} · due ${run.followup.days} days after completion</p>` : ''}
+    ${run.waiting_on.length ? `<p>Waiting for · ${esc(run.waiting_on.join(', '))}</p>` : ''}
+    ${run.next.map(a => `<div>${esc(a.action.replaceAll('_',' '))} · ${esc(a.people.join(', ') || 'No eligible person. Check project membership.')}
+      ${a.proof.length ? ' · ' + esc(a.proof.map(k => k.replaceAll('_',' ')).join(', ')) : ''}</div>`).join('')}
+    <small class="muted">${run.last_action ? esc(run.last_action.replaceAll('_',' ') + ' · ' + run.last_actor) : 'Started'} · ${esc(time(run.entered_at))}</small>`;
+}
+
+function taskFlowPanel(task, canEdit) {
+  const w = task.automation;
+  const proof = key => {
+    if (key === 'different_person') return '<p>The previous actor cannot take this step.</p>';
+    if (key === 'photo') return `<label>Project photo<select class="form-input" name="photo_document_id" required>
+      <option value="">${w.photos.length ? 'Choose a photo' : 'Upload a photo under Files first'}</option>
+      ${w.photos.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label>`;
+    return `<label>${esc(key === 'signoff' ? 'Sign-off reference (internal only)' : key)}
+      <input class="form-input" name="${key === 'signoff' ? 'signoff_by' : esc(key)}" minlength="${key === 'comment' ? 3 : 1}" maxlength="500" required></label>`;
+  };
+  return `<section class="tp-section"><strong>${esc(w.name)} v${w.version} · ${esc(w.label)}</strong>
+    ${runSummary(w)}
+    ${canEdit && w.actions.length ? w.actions.map(a => `<form class="ops-row" data-ops-propose="work_transition">
+      <input type="hidden" name="expected_revision" value="${Number(task.revision_no)}"><input type="hidden" name="target_id" value="${Number(task.id)}"><input type="hidden" name="workflow_key" value="${esc(w.key)}">
+      <input type="hidden" name="transition" value="${esc(a.name)}">${(a.requires || []).map(proof).join('')}
+      <button class="btn btn-primary btn-sm">Propose ${esc(a.name.replaceAll('_',' '))}</button><p role="status"></p></form>`).join('') :
+      '<p class="muted">No further action for you at this step.</p>'}
+    ${w.history.map(r => `<div>${esc(r.action)} · ${esc(r.actor)}</div>`).join('')}</section>`;
+}
+
+function operationsHub() {
+  const mode = state.opsMode || 'tasks';
+  const tabs = [['tasks','Task automation'],['projects','Project automation'],['runs','Monitor']];
+  const bar = `<div class="ov-chips section-gap">${tabs.map(([k,label]) =>
+    `<button type="button" class="ov-chip" aria-pressed="${mode === k}" data-ops-mode="${k}">${label}</button>`).join('')}</div>`;
+  if (mode === 'tasks') return bar + wfTabView();
+  if (mode === 'runs') {
+    const rows = (state.tasks || []).filter(t => t.workflow_step && (!state.scope || t.project_id === state.scope.project_id));
+    return bar + `<section class="panel panel-body"><h3>${esc(state.scope?.name || 'All projects')} · Automated tasks</h3>
+      ${rows.map(t => `<div class="ops-row"><button class="pp-back" data-ops-task="${t.id}">${esc(t.title)}</button>
+        · ${esc(t.run?.label || t.workflow_step)} · ${esc(t.assignee || 'Unassigned')} · ${esc(t.project)}${runSummary(t.run)}</div>`).join('') || '<p>No automated tasks in this view yet.</p>'}</section>`;
+  }
+  if (!state.opsTemplates || state.opsTemplates.session !== state.session) {
+    const load = state.opsTemplates = {session: state.session};
+    Promise.all([api('/api/work/templates'), api('/api/work/workflows')]).then(([rows,flows]) => {
+      load.rows = rows;
+      load.flows = flows.filter(w => w.applies_to.target === 'task');
+    }).catch(err => { load.error = err.message; })
+      .finally(() => { if (state.view === 'work' && load.session === state.session) render(); });
+  }
+  const {rows,error} = state.opsTemplates;
+  if (!rows) return bar + (error ? `<p role="alert">${esc(error)}</p><button class="btn" data-ops-retry>Retry</button>` : '<p>Loading templates…</p>');
+  return bar + `<section class="panel panel-body">
+    <h3>Project templates</h3><p>Preview the stages and tasks before sending a project plan to Inbox. Each template applies once per project.</p>
+    <details><summary>Create a project automation</summary>
+      <form data-ops-propose="work_template_publish">
+        <label>Template name<input class="form-input" name="name" required maxlength="100"></label>
+        <label>Unique key (lowercase letters and underscores)<input class="form-input" name="key" required pattern="[a-z][a-z_]{1,39}"></label>
+        <label>Stages and tasks, one pair per line. Move to the next field to set dates, dependencies and automation. Editing the list resets these settings.
+        <textarea class="form-input" required name="steps" rows="5" placeholder="Design | Prepare concept&#10;Design | Review drawings&#10;Site | Check measurements"></textarea></label>
+        <div data-ops-planner></div>
+        <button class="btn btn-primary">Propose template</button><p role="status"></p>
+      </form></details>
+    ${rows.map(t => `<details class="ops-row"><summary>${esc(t.name)} v${t.version} · ${t.definition.tasks.length} tasks</summary>
+      ${t.definition.stages.map(s => `<strong>${esc(s.name)}</strong><ul>${t.definition.tasks.filter(a => a.stage === s.key).map(a =>
+        `<li>${esc(a.title)} · Day ${1 + (a.offset_days || 0)} · ${a.duration_days || 0} days${a.workflow_key ? ' · ' + esc(a.workflow_key) + ' v' + a.workflow_version : ''}
+        ${a.followup ? ` · Creates “${esc(a.followup.title)}” once on completion, due in ${a.followup.days} days` : ''}
+        ${(t.definition.links || []).filter(l => l.succ === a.key).map(l => ' · After ' + esc(t.definition.tasks.find(task => task.key === l.pred)?.title || '')).join('')}</li>`).join('')}</ul>`).join('')}
+      <form data-ops-propose="work_apply_template"><input type="hidden" name="template_key" value="${esc(t.key)}">
+        <input type="hidden" name="template_version" value="${t.version}">
+        <label>Project<select class="form-input" required name="project_id"><option value="">Choose project</option>
+          ${state.projects.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label>
+        <div data-owners></div>
+        <label>Start date<input type="date" class="form-input" required name="start_date"></label>
+        <button class="btn btn-primary">Propose plan</button><p role="status"></p>
+      </form></details>`).join('') || '<p>No published templates yet.</p>'}</section>`;
+}
+
+function taskAutomationPreview(opts, key) {
+  const flow = opts.automations.find(w => w.key === key);
+  if (!flow) return '<p>Refresh the automation list.</p>';
+  const members = opts.project_context?.members || [];
+  return `<details open><summary>Review steps and required proof</summary>
+    ${flow.transitions.map(a => {
+      const names = members.filter(m => a.roles.includes(m.role)).map(m => m.display_name);
+      return `<p><strong>${esc(a.name.replaceAll('_',' '))}</strong> · ${esc(a.from)} → ${esc(a.to)}
+        <br>${esc(names.join(', ') || 'No matching team member. Check project membership.')}
+        <br>Proof · ${esc((a.requires || []).join(', ') || 'None')}</p>`;
+    }).join('')}</details>`;
+}
+
+document.addEventListener('input', e => {
+  if (!e.target.matches('[data-ops-propose=work_template_publish] textarea')) return;
+  const planner = e.target.form.querySelector('[data-ops-planner]');
+  try {
+    const plan = projectSteps(e.target.value);
+    planner.innerHTML = plan.tasks.map((t, i) => `<fieldset class="ops-row"><legend>${i + 1}. ${esc(t.title)}</legend>
+      <label>Days from start<input class="form-input" type="number" name="start_${i}" min="0" max="3650" value="${i}" required></label>
+      <label>Duration in days<input class="form-input" type="number" name="duration_${i}" min="0" max="3650" value="1" required></label>
+      <label>Task automation<select class="form-input" name="flow_${i}"><option value="">Standard task</option>
+        ${state.opsTemplates.flows.map(w => `<option value="${esc(w.key)}">${esc(w.name)} v${w.version}</option>`).join('')}</select></label>
+      <label>On first approved completion, create a task (optional)<input class="form-input" maxlength="400" name="after_${i}" placeholder="Requires a task automation"></label>
+      <label>Days until follow-up is due<input class="form-input" name="days_${i}" type="number" min="0" max="3650" value="0" required></label>
+      ${i ? 'Wait for completion of' : ''}${plan.tasks.slice(0,i).map(pre =>
+        `<label><input type="checkbox" name="wait_${i}" value="${pre.key}"> ${esc(pre.title)}</label>`).join('')}
+    </fieldset>`).join('');
+  } catch (err) { planner.textContent = err.message; }
+});
+
+function projectSteps(steps, form) {
+  const stages = [], tasks = [];
+  for (const line of steps.trim().split('\n').filter(s => s.trim())) {
+    const [name,title,extra] = line.split('|').map(s => s.trim());
+    if (!name || !title || extra !== undefined) throw new Error('Enter one stage and task per line, separated by |.');
+    let stage = stages.find(s => s.name === name);
+    if (!stage) {
+      stage = {key: 'stage_' + stages.length, name};
+      stages.push(stage);
+    }
+    tasks.push({key: 'task_' + tasks.length, stage: stage.key, title, offset_days: tasks.length, duration_days: 1});
+  }
+  const links = [];
+  if (form) tasks.forEach((t, i) => {
+    if (!form.has('start_' + i)) throw new Error('Review the dates for each step first.');
+    t.offset_days = Number(form.get('start_' + i));
+    t.duration_days = Number(form.get('duration_' + i));
+    const flow = state.opsTemplates.flows.find(w => w.key === form.get('flow_' + i));
+    if (flow) Object.assign(t, {workflow_key: flow.key, workflow_version: flow.version});
+    const after = form.get('after_' + i)?.trim();
+    if (after && !flow) throw new Error('Choose a task automation for ' + t.title + ' before adding a follow-up.');
+    if (after) t.followup = {title: after, days: Number(form.get('days_' + i))};
+    for (const pred of form.getAll('wait_' + i)) links.push({pred, succ: t.key, kind:'hard'});
+  });
+  return {stages,tasks,links};
+}
+
+document.addEventListener('click', e => {
+  if (e.target.closest('[data-ops-retry]')) {
+    state.opsTemplates = null;
+    render();
+  }
+});
+
+document.addEventListener('submit', async e => {
+  const form = e.target;
+  const kind = form.dataset.opsPropose;
+  if (!kind) return;
+  e.preventDefault();
+  const submit = form.querySelector('button'), message = form.querySelector('[role=status]');
+  if (submit.disabled) return;
+  submit.disabled = true;
+  try {
+    const values = Object.fromEntries(new FormData(form));
+    let data;
+    if (kind === 'work_transition') {
+      const {workflow_key, expected_revision, target_id, transition, ...evidence} = values;
+      if (evidence.photo_document_id) evidence.photo_document_id = Number(evidence.photo_document_id);
+      data = {workflow_key, expected_revision: Number(expected_revision), target: 'task', target_id: Number(target_id), transition, evidence};
+    } else if (kind === 'work_template_publish') {
+      if (state.opsTemplates.rows.some(t => t.key === values.key)) throw new Error('Choose a new key. This one is already published.');
+      data = {key: values.key, name: values.name, definition: projectSteps(values.steps, new FormData(form))};
+    } else {
+      const {template_key, start_date, project_id, template_version} = values;
+      const owners = Object.fromEntries([...form.querySelectorAll('[data-owner]')].filter(el => el.value)
+        .map(el => [el.dataset.owner, Number(el.value)]));
+      data = {template_key, start_date, owners, project_id:Number(project_id), template_version:Number(template_version)};
+    }
+    const result = await api('/api/work/propose', {method: 'POST', body: JSON.stringify({kind, data, request_key: formRequestKey()})});
+    if (kind === 'work_transition') {
+      form.parentElement.querySelectorAll('button').forEach(button => { button.disabled = true; });
+      const task = state.tasks?.find(row => row.id === data.target_id);
+      if (task?.run && !result.queued) task.run.pending = true;
+    }
+    message.textContent = result.queued ? 'Saved on this device. Waiting to send.' : `Ticket #${result.ticket_id} sent to Inbox for approval.`;
+  } catch (err) {
+    message.textContent = err.message;
+    submit.disabled = false;
+  }
+});
+
+function drawingPreview(fields, image, editable = true) {
+  const id = Number(fields.document_id);
+  if (!id) return '';
+  return `<div class="ops-drawing"><a href="/api/documents/${id}/file" target="_blank" rel="noopener">Download tagged drawing</a>
+    <button type="button" class="btn btn-secondary" data-pdf="${!image}" data-sheet="${Number(fields.page || 1)}" data-ops-preview="${id}" data-editable="${editable}"
+      data-x="${Number(fields.x)}" data-y="${Number(fields.y)}">${image ? (editable ? 'Place pin on image' : 'Show image pin') : (editable ? 'Load PDF page' : 'Show PDF pin')}</button>
+    <canvas hidden></canvas><span role="status"></span></div>`;
+}
+
+document.addEventListener('click', async e => {
+  const btn = e.target.closest('[data-ops-preview]');
+  if (!btn) return;
+  const canvas = btn.parentElement.querySelector('canvas'), message = btn.parentElement.querySelector('span');
+  btn.disabled = true;
+  try {
+    const sheet = btn.dataset.editable === 'true' ? Number(document.getElementById('tp-tf-page').value) : Number(btn.dataset.sheet);
+    if (!Number.isInteger(sheet) || sheet < 1) throw new Error('Choose a valid page.');
+    const url = '/api/documents/' + Number(btn.dataset.opsPreview) + '/file';
+    const response = await fetch(url + (btn.dataset.pdf === 'true' ? '?drawing_page=' + sheet : ''));
+    if (!response.ok) throw new Error('File unavailable.');
+    const image = await createImageBitmap(await response.blob());
+    if (!canvas.isConnected) { image.close(); return; }
+    const ratio = Math.min(1, 1600 / Math.max(image.width, image.height));
+    canvas.width = Math.max(1, Math.round(image.width * ratio));
+    canvas.height = Math.max(1, Math.round(image.height * ratio));
+    const ctx = canvas.getContext('2d');
+    const draw = (x,y) => {
+      ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      ctx.beginPath();
+      ctx.arc(canvas.width * x / 100, canvas.height * y / 100, canvas.width / 45, 0, 2 * Math.PI);
+      ctx.fillStyle = getComputedStyle(canvas).getPropertyValue('--sense-amber');
+      ctx.fill();
+      ctx.lineWidth = canvas.width / 200;
+      ctx.strokeStyle = getComputedStyle(canvas).getPropertyValue('--text-primary');
+      ctx.stroke();
+    };
+    canvas.hidden = false;
+    draw(Number(btn.dataset.x), Number(btn.dataset.y));
+    btn.hidden = true;
+    if (btn.dataset.editable === 'true') {
+      message.textContent = 'Tap the drawing or enter percentages below.';
+      canvas.addEventListener('click', event => {
+        const box = canvas.getBoundingClientRect();
+        const x = Math.round(10000 * (event.clientX - box.left) / box.width) / 100;
+        const y = Math.round(10000 * (event.clientY - box.top) / box.height) / 100;
+        for (const [key,value] of Object.entries({x,y})) {
+          tpState.draft.type_fields[key] = String(value);
+          document.getElementById('tp-tf-' + key).value = String(value);
+        }
+        draw(x,y);
+      });
+    }
+  } catch (_) {
+    message.textContent = 'Check the page number or download the drawing to inspect the position.';
+    btn.disabled = false;
+  }
+});
+
+const projectWidgetTitles = {progress:'Completion', tasks:'Open tasks', milestones:'Next milestone', site:'Open snags', money:'Spent so far'};
+
+function projectLayoutEditor() {
+  const roles = Object.keys(state.widgetOptions);
+  if (!roles.length) return '';
+  return `<form id="opsLayoutEditor" class="panel-body"><h3>Project dashboard layouts</h3>
+    <p>Choose the widgets each role sees. Project warnings stay visible. Changes go to Inbox for approval.</p>
+    <label>Dashboard role<select class="form-input" name="audience">${roles.map(r =>
+      `<option value="${esc(r)}">${esc(r === 'admin' ? 'Owner' : r.replaceAll('_',' '))}</option>`).join('')}</select></label>
+    <div data-layout-rows>${projectWidgetRows(roles[0])}</div>
+    <details class="ops-layout"><summary>Preview desktop and phone layouts</summary><div data-layout-preview></div></details>
+    <div class="row-actions"><button type="button" class="btn btn-secondary" data-layout-move="reset">Reset to approved</button>
+    <button class="btn btn-primary">Propose dashboard layout</button></div><p role="status"></p></form>`;
+}
+
+function projectWidgetRows(role) {
+  const options = state.widgetOptions[role];
+  const approved = state.projectControls.dashboard_layouts?.[role] || options.map(key => ({key}));
+  const rows = [...approved, ...options.filter(key => !approved.some(r => r.key === key)).map(key => ({key, hidden:true}))];
+  return rows.filter(r => options.includes(r.key)).map(r =>
+    `<div class="ops-row row-actions" data-layout-key="${esc(r.key)}">
+      <label><input type="checkbox" name="visible"${r.hidden ? '' : ' checked'}> ${projectWidgetTitles[r.key]}</label>
+      <label><input type="checkbox" name="wide"${r.wide ? ' checked' : ''}> Full width</label>
+      <button type="button" class="btn btn-secondary btn-sm" data-layout-move="up" aria-label="Move ${projectWidgetTitles[r.key]} up">↑</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-layout-move="down" aria-label="Move ${projectWidgetTitles[r.key]} down">↓</button>
+    </div>`).join('');
+}
+
+function readLayout(form) {
+  return Array.from(form.querySelectorAll('[data-layout-key]')).filter(row => row.querySelector('[name=visible]').checked)
+    .map(row => ({key:row.dataset.layoutKey, wide:row.querySelector('[name=wide]').checked}));
+}
+
+function previewLayout(form) {
+  const preview = form.querySelector('[data-layout-preview]');
+  const cards = readLayout(form).map(item =>
+    `<span class="${item.wide ? 'ops-wide' : ''}">${projectWidgetTitles[item.key]}</span>`).join('');
+  preview.innerHTML = cards ? `<p>Desktop</p><div class="ops-grid ops-preview">${cards}</div>
+    <p>Phone</p><div class="ops-grid ops-preview ops-phone">${cards}</div>` : 'Select a widget to preview the dashboard.';
+}
+
+document.addEventListener('toggle', e => {
+  if (e.target.matches?.('#opsLayoutEditor details') && e.target.open) previewLayout(e.target.closest('form'));
+}, true);
+
+document.addEventListener('click', e => {
+  const btn = e.target.closest('[data-layout-move]');
+  if (!btn) return;
+  const form = btn.form, row = btn.closest('[data-layout-key]');
+  if (!row) {
+    form.querySelector('[data-layout-rows]').innerHTML = projectWidgetRows(form.elements.audience.value);
+    previewLayout(form);
+    return;
+  }
+  if (btn.dataset.layoutMove === 'up') row.previousElementSibling?.before(row);
+  else row.nextElementSibling?.after(row);
+  btn.focus();
+  previewLayout(form);
+});
+
+document.addEventListener('change', e => {
+  const form = e.target.form;
+  if (form?.id !== 'opsLayoutEditor') return;
+  if (e.target.name === 'audience') form.querySelector('[data-layout-rows]').innerHTML = projectWidgetRows(e.target.value);
+  previewLayout(form);
+});
+
+document.addEventListener('submit', async e => {
+  const form = e.target;
+  if (form.id !== 'opsLayoutEditor') return;
+  e.preventDefault();
+  const button = form.querySelector('.btn-primary'), message = form.querySelector('[role=status]');
+  if (button.disabled) return;
+  const widgets = readLayout(form);
+  if (!widgets.length) { message.textContent = 'Choose at least one widget.'; return; }
+  button.disabled = true;
+  try {
+    const dashboard_layouts = {[form.elements.audience.value]: widgets};
+    const r = await api('/api/projects/controls', {method:'POST', body:JSON.stringify({dashboard_layouts})});
+    message.textContent = `Dashboard layout sent to Inbox. Ticket #${r.ticket_id}.`;
+    state.projectControls = null;
+    state.widgetOptions = null;
+    form.querySelectorAll('button, select, input').forEach(el => { el.disabled = true; });
+  } catch (err) { message.textContent = err.message; button.disabled = false; }
+});
+
+document.addEventListener('change', async e => {
+  if (!e.target.matches('[data-ops-propose=work_apply_template] select[name=project_id]')) return;
+  const form = e.target.form, pid = e.target.value, mount = form.querySelector('[data-owners]');
+  const button = form.querySelector('button');
+  button.disabled = true;
+  mount.textContent = pid ? 'Loading team…' : '';
+  if (!pid) return;
+  try {
+    const data = await api('/api/tasks/form-options?project_id=' + encodeURIComponent(pid));
+    if (e.target.value !== pid || !mount.isConnected) return;
+    const tpl = state.opsTemplates.rows.find(t => t.key === form.elements.template_key.value);
+    const choices = data.project_context.members.map(u =>
+      `<option value="${u.id}">${esc(u.display_name)} (@${esc(u.username)})</option>`).join('');
+    mount.innerHTML = tpl.definition.tasks.map(t =>
+      `<label>${esc(t.title)} · Owner<select class="form-input" data-owner="${esc(t.key)}"><option value="">Unassigned</option>${choices}</select></label>`).join('');
+    button.disabled = false;
+  } catch (err) {
+    if (e.target.value === pid) mount.textContent = err.message + ' Select the project again to retry.';
+  }
+});

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import UniqueConstraint, BigInteger, Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base, JSON_TYPE, now
@@ -123,3 +123,45 @@ class WorkTransitionLog(Base):
     evidence: Mapped[dict] = mapped_column(JSON_TYPE)
     ticket_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+
+
+class ProjectArea(Base):
+    """Persistent room or trade identity. Retire entries without rewriting historical evidence."""
+    __tablename__ = 'project_areas'
+    __table_args__ = (UniqueConstraint('project_id', 'kind', 'normalized'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey('projects.id'), index=True)
+    kind: Mapped[str] = mapped_column(String(10))
+    normalized: Mapped[str] = mapped_column(String(300))
+    name: Mapped[str] = mapped_column(String(80))
+    zone: Mapped[str] = mapped_column(String(80), default='')
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class ProjectClassification(Base):
+    """One revision counter per classified source, even when a report covers multiple rooms."""
+    __tablename__ = 'project_classifications'
+    __table_args__ = (UniqueConstraint('source', 'source_id'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey('projects.id'), index=True)
+    source: Mapped[str] = mapped_column(String(20))
+    source_id: Mapped[int] = mapped_column(Integer)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    whole_project: Mapped[bool] = mapped_column(Boolean, default=False)
+    trade_id: Mapped[int | None] = mapped_column(ForeignKey('project_areas.id'))
+    room_ids: Mapped[list] = mapped_column(JSON_TYPE, default=list)
+
+
+class ProjectDeliveryVersion(Base):
+    """Immutable internal variation reviews and client-safe handover manifests."""
+    __tablename__ = 'project_delivery_versions'
+    __table_args__ = (UniqueConstraint('project_id', 'kind', 'anchor', 'version'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey('projects.id'), index=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    anchor: Mapped[int] = mapped_column(Integer)
+    version: Mapped[int] = mapped_column(Integer)
+    snapshot: Mapped[dict] = mapped_column(JSON_TYPE)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
