@@ -1,4 +1,11 @@
 'use strict';
+// A business type's form: the fields it needs first, and the optional ones folded under "Optional details".
+function uGroupFields(fields,render){
+ const needed=fields.filter(f=>f.required),optional=fields.filter(f=>!f.required);
+ if(!needed.length||!optional.length)return fields.map(render).join('');
+ return `<fieldset class="form-section"><legend>Details</legend><div class="form-section-body">${needed.map(render).join('')}</div></fieldset>`+
+  `<details class="form-more"><summary>Optional details (${optional.length})</summary><div class="form-section-body">${optional.map(render).join('')}</div></details>`;
+}
 /* One generic renderer. It never executes metadata or JavaScript obtained from records. */
 let uTypes=[],uRelations=[],uSelected=null,uRecords=[],uFinance=null,uFinanceLoading=false,uNotice='',uEditing=null,uViews=[],uNotifications=[],uCalculations=[],uDocuments=[],uDocPreview=null,uDocHistory=[],uDocProjectId=0;
 function clearUniversalSession(){
@@ -150,7 +157,7 @@ function uGeneralLedgerHtml(r){
 function universalView(){
  const tabs=uTypes.map(x=>`<button class="btn btn-secondary btn-sm" data-u="type" data-key="${esc(x.key)}">${esc(x.title)}</button>`).join(' ');
  const sel=uSelected;
- let body=sel?`<section class="panel"><div class="panel-head"><div><h2>${esc(sel.title)}</h2><p class="muted">Approved metadata version ${Number(sel.definition_version)} · One reusable form for every new business type</p>${isAdmin()?'<button class="btn btn-secondary btn-sm" data-u="extend-type">Add optional field(s) by ticket</button>':''}</div></div><div class="panel-body"><form id="uRecordForm" class="universal-form"><label>Related project<select class="form-input" name="u-project"><option value="">Not project-related (authorized staff only)</option>${(state.projects||[]).map(p=>`<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>${sel.ui_form.fields.map(f=>{
+ let body=sel?`<section class="panel"><div class="panel-head"><div><h2>${esc(sel.title)}</h2><p class="muted">Approved metadata version ${Number(sel.definition_version)} · One reusable form for every new business type</p>${isAdmin()?'<button class="btn btn-secondary btn-sm" data-u="extend-type">Add optional field(s) by ticket</button>':''}</div></div><div class="panel-body"><form id="uRecordForm" class="universal-form"><label>Related project<select class="form-input" name="u-project"><option value="">Not project-related (authorized staff only)</option>${(state.projects||[]).map(p=>`<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>${uGroupFields(sel.ui_form.fields,f=>{
  const key=esc(f.key);const label=esc(f.label);const required=f.required?' required':'';
  if(f.primitive==='boolean')return `<label class="universal-field"><span>${label}</span><select class="form-input" name="u-${key}"><option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option></select></label>`;
  if(f.primitive==='enum')return `<label class="universal-field"><span>${label}</span><select class="form-input" name="u-${key}"${required}><option value="">Select…</option>${f.options.map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('')}</select></label>`;
@@ -158,7 +165,7 @@ function universalView(){
  const typ=f.primitive==='date'?'date':f.primitive==='datetime'?'datetime-local':f.primitive==='integer'?'number': 'text';
  const hint=f.primitive==='money'?'Exact INR value, e.g. 1200.50':f.primitive==='decimal'?'Exact decimal value':'';
  return `<label class="universal-field"><span>${label} ${f.required?'*':''}</span><input class="form-input" type="${typ}" name="u-${key}" ${typ==='number'?'step="1"':''} placeholder="${hint}" ${required}></label>`;
- }).join('')}<button class="btn btn-primary" type="submit">Create / update approval ticket</button></form></div></section>
+ })}<button class="btn btn-primary" type="submit">Create / update approval ticket</button></form></div></section>
  <section class="panel"><div class="panel-head"><div><h3>Records</h3><p class="muted">Saved only after authorized ticket approval</p></div></div><div class="panel-body"><div class="universal-filter"><label>Field<select class="form-input" id="uFilterField"><option value="">All records</option>${sel.ui_form.fields.filter(f=>['text','date','integer','decimal','enum'].includes(f.primitive)).map(f=>`<option value="${esc(f.key)}">${esc(f.label)}</option>`).join('')}</select></label><label>Operator<select id="uFilterOp" class="form-input"><option value="eq">Equals</option><option value="lte">On/before or ≤</option><option value="gte">On/after or ≥</option><option value="contains">Contains</option></select></label><label>Value<input id="uFilterValue" class="form-input" placeholder="Filter value"></label><button class="btn btn-secondary" data-u="filter">Apply filter</button></div><div class="universal-records">${uRecords.length?uRecords.map(r=>`<article class="newtype-card"><strong>#${r.id}</strong> · ${esc(r.type_key)} <button class="btn btn-secondary btn-sm" data-u="edit-record" data-id="${Number(r.id)}">Edit</button> <button class="btn btn-secondary btn-sm" data-u="delete-record" data-id="${Number(r.id)}">Soft delete</button> ${uRelations.some(q=>q.source_type===sel.key)?`<button class="btn btn-secondary btn-sm" data-u="link-record" data-id="${Number(r.id)}">Link related record</button>`:''} <small>Project ${r.project_id??'not specified'}</small><div class="universal-record-values">${Object.entries(r.values||{}).map(([k,v])=>`<div><strong>${esc(k)}:</strong> ${uText(v)}</div>`).join('')}</div></article>`).join(''):'<p class="muted">No records loaded. Use the filter or refresh button.</p>'}</div><button class="btn btn-secondary" data-u="load-records">Refresh records</button> <button class="btn btn-secondary" data-u="dashboard">Count dashboard</button> ${isAdmin()?'<button class="btn btn-secondary" data-u="new-view">Propose saved view</button> <button class="btn btn-secondary" data-u="new-workflow">Propose notification rule</button>':''}</div></section>`:'';
  return head('Universal Business Types','Build new business vocabulary as approved metadata. No per-type code changes or migrations.')+
  `<div class="universal-toolbar"><button class="btn btn-secondary" data-u="load-types">Refresh type catalog</button> ${isAdmin()?'<button class="btn btn-primary" data-u="new-type">Propose a new type</button>':''}</div><div class="universal-tabs">${tabs||'<p>No universal types loaded yet. Refresh the catalog.</p>'}</div><p class="muted" id="uNotice" role="status">${esc(uNotice)}</p>${body}
@@ -285,11 +292,11 @@ async function showPurchaseOrderForm() {
  }
  const picker = (name, label, rows) => '<label class="field"><span>'+label+'</span><select class="form-input" name="'+name+
    '" required><option value="">Choose…</option>'+rows.map(row=>'<option value="'+Number(row.id)+'">'+esc(row.name)+'</option>').join('')+'</select></label>';
- output.innerHTML = '<form id="uPurchaseOrderForm" class="form-grid">'+
+ output.innerHTML = '<form id="uPurchaseOrderForm" class="form-grid"><fieldset class="form-section"><legend>Project and supplier</legend><div class="form-section-body">'+
    picker('project_id','Project',choices)+'<label class="field"><span>Company · From the project</span><input class="form-input" name="company" readonly></label>'+
-   picker('supplier_id','Supplier',options.vendors)+'<label class="field"><span>Purchase order number</span><input class="form-input" name="po_number" required maxlength="120"></label>'+
-   '<label class="field"><span>Amount (₹)</span><input class="form-input" name="amount" inputmode="decimal" required></label>'+
-   '<div class="row-actions"><button class="btn btn-primary" type="submit">Send for approval</button></div></form>';
+   picker('supplier_id','Supplier',options.vendors)+'</div></fieldset><fieldset class="form-section"><legend>Order details</legend><div class="form-section-body"><label class="field"><span>Purchase order number</span><input class="form-input" name="po_number" required maxlength="120"></label>'+
+   '<label class="field"><span>Amount (₹)</span><input class="form-input" name="amount" inputmode="decimal" required></label></div></fieldset>'+
+   '<div class="row-actions form-actions"><button class="btn btn-primary" type="submit">Send for approval</button></div></form>';
  const form = output.querySelector('#uPurchaseOrderForm');
  const project = () => choices.find(row => row.id === Number(form.elements.project_id.value));
  form.elements.project_id.addEventListener('change', () => {
@@ -754,14 +761,18 @@ document.addEventListener('click',async e=>{
    output.innerHTML=`<form id="uSetupFinanceForm" class="form-grid section-gap">
     <h3>Set up company &amp; bank</h3>
     <p class="muted">Creates a draft company and starter chart of accounts for approval.</p>
+    <fieldset class="form-section"><legend>Company</legend><div class="form-section-body">
     <label class="field"><span>Company name</span><input class="form-input" name="entity_name" required maxlength="160" placeholder="e.g. Studio Design Pvt Ltd"></label>
     <label class="field"><span>GST state</span><select class="form-input" name="state_code" required><option value="">Choose the company's state</option>${Object.entries(typeof SALES_STATES!=='undefined'?SALES_STATES:{}).map(([c,n])=>`<option value="${esc(c)}">${esc(n)} (${esc(c)})</option>`).join('')}</select></label>
+    </div></fieldset><fieldset class="form-section"><legend>Bank account</legend><div class="form-section-body">
     <label class="field"><span>Bank account name</span><input class="form-input" name="bank_name" required maxlength="120" placeholder="e.g. HDFC Current"></label>
     <label class="field"><span>Bank account last 4 digits</span><input class="form-input" name="bank_masked" required maxlength="40" value="****1234" placeholder="****1234"></label>
     <label class="field"><span>Bank account code</span><input class="form-input" name="bank_code" required maxlength="20" value="1000"></label>
+    </div></fieldset><fieldset class="form-section"><legend>Account codes</legend><div class="form-section-body">
     <label class="field"><span>Accounts Payable (AP) code</span><input class="form-input" name="ap_code" required maxlength="20" value="2100"></label>
     <label class="field"><span>Expense account code</span><input class="form-input" name="expense_code" required maxlength="20" value="5000"></label>
-    <div class="row-actions"><button class="btn btn-primary" type="submit">Send setup for approval</button><button class="btn btn-secondary" type="button" data-u="cancel-setup-finance">Cancel</button></div>
+    </div></fieldset>
+    <div class="row-actions form-actions"><button class="btn btn-primary" type="submit">Send setup for approval</button><button class="btn btn-secondary" type="button" data-u="cancel-setup-finance">Cancel</button></div>
    </form>`;
    output.scrollIntoView({behavior:'smooth'});
    return;

@@ -1,0 +1,208 @@
+/* Shared form look (loaded last, so it wins over the older per-screen form styles).
+   One type scale, one label style, one grid rhythm, inline errors and grouped sections for every form.
+   Strict CSP: no inline styles; everything here is class based. */
+
+/* 1. One type scale: inputs are body size, labels are caption size but readable, hints sit below. */
+.form-input,
+.g-field .form-input,
+.universal-form .form-input,
+.universal-form input,
+.universal-form select {
+  font-size: var(--fs-body);
+  line-height: 1.4;
+  min-height: 44px;
+  padding: 10px 12px;
+}
+textarea.form-input { min-height: 96px; resize: vertical; }
+.field > label,
+.g-field > span,
+.universal-form > label,
+.form-grid > label {
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: .01em;
+}
+.field small,
+.field .field-hint,
+.g-field small,
+.universal-form small {
+  font-size: var(--fs-caption);
+  color: var(--muted);
+  line-height: var(--lh-caption);
+}
+
+/* 2. One grid rhythm for every form layout (.form-grid, .g-form, .universal-form). */
+.form-grid,
+.g-form,
+.universal-form {
+  gap: var(--space-4) var(--space-4);
+}
+.form-grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.form-grid.cols-2 > .span-2,
+.form-grid > .span-all { grid-column: 1 / -1; }
+@media (max-width: 600px) {
+  .form-grid.cols-2 { grid-template-columns: 1fr; }
+}
+
+/* 3. Grouped sections inside long forms. */
+.form-section {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: block;
+  grid-column: 1 / -1;
+}
+.form-section + .form-section { margin-top: var(--space-5); }
+.form-section + .form-section > legend {
+  width: 100%;
+  padding-top: var(--space-4);
+  border-top: var(--line-width) solid var(--line);
+}
+.form-section > legend {
+  padding: 0;
+  margin-bottom: var(--space-3);
+  font-size: var(--fs-small);
+  font-weight: 600;
+  color: var(--ink);
+}
+.form-section .form-section-hint {
+  margin: 0 0 var(--space-3);
+  font-size: var(--fs-caption);
+  color: var(--muted);
+}
+.form-section-body > .span-all { grid-column: 1 / -1; }
+.form-section-body > .field:has(textarea) { grid-column: 1 / -1; }
+.form-section-body {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+}
+
+/* 4. Inline errors, next to the field that needs fixing. */
+.form-input[aria-invalid="true"],
+input[aria-invalid="true"],
+select[aria-invalid="true"],
+textarea[aria-invalid="true"] {
+  border-color: var(--bad);
+  box-shadow: 0 0 0 3px var(--bad-bg);
+}
+.field-error {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin-top: 2px;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  font-weight: 600;
+  color: var(--bad);
+}
+.field-error::before { content: "!"; flex: none; width: 16px; height: 16px; border-radius: 50%; background: var(--bad); color: var(--card); font-size: 11px; line-height: 16px; text-align: center; font-weight: 700; }
+.form-summary,
+.form-banner {
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: var(--line-width) solid var(--bad);
+  border-radius: var(--radius-control);
+  background: var(--bad-bg);
+  color: var(--ink);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+}
+.form-summary strong,
+.form-banner strong { color: var(--bad); }
+.form-summary ul { margin: var(--space-1) 0 0; padding-left: 18px; }
+.form-summary a { color: var(--ink); text-decoration: underline; }
+
+/* 5. Create dialog: a little wider so two short fields can sit side by side. */
+#entryDialog:not(.tp-dialog):not(.pp-dialog) { width: min(560px, calc(100vw - 24px)); }
+#entryDialog .form-section-body { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 600px) {
+  #entryDialog .form-section-body { grid-template-columns: 1fr; }
+}
+
+/* 6. The same action order everywhere: secondary on the left, primary on the right. */
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+}
+@media (max-width: 500px) {
+  .form-actions .btn { flex: 1 1 100%; }
+}
+
+/* 7. Touch friendly multi-choice list: plain checkboxes in a bordered, scrollable box. */
+.choice-list {
+  display: grid;
+  gap: var(--space-1);
+  max-height: 200px;
+  overflow: auto;
+  padding: var(--space-2);
+  border: var(--line-width) solid var(--edge);
+  border-radius: var(--radius-control);
+  background: var(--card);
+}
+.choice-list label {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: 40px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-chip);
+  font-size: var(--fs-small);
+  font-weight: 400;
+  color: var(--ink);
+  cursor: pointer;
+}
+.choice-list label:hover { background: var(--sel); }
+.choice-list input { width: 18px; height: 18px; min-height: 0; flex: none; }
+
+/* Inline rows (.v-ask) with two or more fields: a visible label above each field, laid out as a tidy grid. */
+.v-ask.v-labelled {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-3) var(--space-4);
+  align-items: end;
+}
+.v-ask.v-labelled > .btn { width: 100%; }
+.v-field { display: grid; gap: var(--space-1); min-width: 0; }
+.v-field-label { font-size: var(--fs-caption); font-weight: 600; color: var(--ink); }
+.v-ask.v-labelled .form-input { height: auto; min-height: 44px; width: 100%; }
+
+/* Required star, drawn here so label text is unchanged. */
+[data-req]::after { content: " *"; color: var(--bad); font-weight: 600; }
+
+/* Small helper buttons that sit under a field. */
+.date-today,
+.pw-toggle {
+  justify-self: start;
+  align-self: start;
+  min-height: 32px;
+  margin-top: var(--space-1);
+  padding: 0 var(--space-2);
+  border: 0;
+  background: transparent;
+  color: var(--link);
+  font: inherit;
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.date-today:hover, .pw-toggle:hover { color: var(--ink); }
+.btn[aria-busy="true"] { opacity: .6; cursor: progress; }
+
+/* Phones: every button inside a form is a full-size touch target. */
+@media (max-width: 760px) {
+  form .btn-sm,
+  .modal .btn-sm,
+  .form-section .btn-sm,
+  .money-form-actions .btn-sm { min-height: 44px; min-width: 44px; padding-left: var(--space-4); padding-right: var(--space-4); }
+  .date-today, .pw-toggle { min-height: 44px; }
+}
+
+.universal-form > .form-more { grid-column: 1 / -1; }
+.form-more > .form-section-body { margin-top: var(--space-3); }

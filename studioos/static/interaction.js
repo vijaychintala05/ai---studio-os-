@@ -18,7 +18,7 @@ function plainChangeCopy(value) {
     .replace(/\bknown costs\b/gi, 'expenses and orders');
 }
 
-function requestDialog(message, {initial, action = 'Continue', maxLength} = {}) {
+function requestDialog(message, {initial, action = 'Continue', maxLength, type, hint, validate, required} = {}) {
   const dialog = document.getElementById('actionDialog');
   if (dialog.open) return Promise.resolve(null);
   const title = document.getElementById('actionDialogTitle');
@@ -28,16 +28,41 @@ function requestDialog(message, {initial, action = 'Continue', maxLength} = {}) 
   document.getElementById('actionDialogSubmit').textContent = action;
   let field;
   if (initial !== undefined) {
-    field = document.createElement(/^[\[{]|\n/.test(initial) ? 'textarea' : 'input');
+    field = document.createElement(type === 'textarea' || /^[\[{]|\n/.test(initial) ? 'textarea' : 'input');
     field.className = 'form-input';
+    if (type && type !== 'textarea') field.type = type;
+    if (required) field.required = true;
     field.setAttribute('aria-labelledby', title.id);
     if (maxLength !== undefined) field.maxLength = maxLength;
     field.value = initial;
     holder.appendChild(field);
+    if (hint) {
+      const note = document.createElement('small');
+      note.className = 'muted field-hint';
+      note.id = 'actionDialogHint';
+      note.textContent = hint;
+      field.setAttribute('aria-describedby', note.id);
+      holder.appendChild(note);
+    }
   }
   dialog.returnValue = '';
+  // Check the answer before the dialog closes, and say what is wrong next to the box instead of closing on it.
+  const form = dialog.querySelector('form');
+  const check = event => {
+    if (!field || !validate || event.submitter?.value !== 'continue') return;
+    const problem = validate(field.value);
+    if (problem) {
+      event.preventDefault();
+      if (typeof fuSetError === 'function') fuSetError(field, problem);
+      field.focus();
+    }
+  };
+  const clear = () => { if (typeof fuClearError === 'function' && field) fuClearError(field); };
+  form.addEventListener('submit', check);
+  if (field) field.addEventListener('input', clear);
   return new Promise(resolve => {
     dialog.addEventListener('close', () => {
+      form.removeEventListener('submit', check);
       resolve(dialog.returnValue === 'continue' ? (field ? field.value : true) : null);
       holder.replaceChildren();
     }, {once: true});
@@ -48,6 +73,23 @@ function requestDialog(message, {initial, action = 'Continue', maxLength} = {}) 
 
 function askText(message, initial = '', action = 'Continue') {
   return requestDialog(message, {initial, action});
+}
+
+// A reason of at least 5 characters, as the Books screens ask for when undoing or setting aside. Null if cancelled.
+function askReason(message, action = 'Continue') {
+  return requestDialog(message, {
+    initial: '', action, type: 'textarea', required: true, maxLength: 400,
+    hint: 'A few words are enough (at least 5 characters). This is kept with the change.',
+    validate: value => (value.trim().length < 5 ? 'Write at least 5 characters.' : ''),
+  }).then(value => (value === null ? null : value.trim()));
+}
+
+// A calendar date as YYYY-MM-DD, picked with the date control. Null if cancelled.
+function askDate(message, {value = '', action = 'Continue'} = {}) {
+  return requestDialog(message, {
+    initial: value, action, type: 'date', required: true,
+    validate: picked => (/^\d{4}-\d{2}-\d{2}$/.test(picked) ? '' : 'Pick a date.'),
+  });
 }
 
 async function askConfirm(message, action = 'Continue') {

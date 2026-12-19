@@ -59,14 +59,15 @@ function aiView() {
       <label class="ai-switch"><input type="checkbox" name="enabled" ${s.enabled ? 'checked' : ''}> <span>Use an AI model to read chat messages</span></label>
       <label class="ai-switch"><input type="checkbox" name="masking" ${s.masking ? 'checked' : ''}> <span>Hide client names, phone numbers, e-mails and amounts from the AI (recommended)</span></label>
       <label class="ai-switch"><input type="checkbox" name="few_shot" ${s.few_shot ? 'checked' : ''}> <span>Show the AI a few earlier corrections as examples</span></label>
-      <div class="ai-grid">
+      <fieldset class="form-section"><legend>Model</legend><div class="form-section-body"><div class="ai-grid">
         <label>Provider<select class="form-input" name="provider">${opt('', 'Choose…', s.provider)}${a.view.providers.map(p => opt(p, {openai: 'OpenAI', claude: 'Anthropic Claude', gemini: 'Google Gemini'}[p] || p, s.provider)).join('')}</select></label>
         <label>Model name<input class="form-input" name="model" value="${esc(s.model)}" maxlength="100" autocomplete="off" spellcheck="false"></label>
+        </div></fieldset><fieldset class="form-section"><legend>Spending limits</legend><div class="form-section-body"><div class="ai-grid">
         <label>Monthly cap (US$)<input class="form-input" name="monthly_cap_usd" value="${esc(s.monthly_cap_usd)}" inputmode="decimal"></label>
         <label>Input price per 1M tokens (US$)<input class="form-input" name="input_usd_per_1m" value="${esc(s.input_usd_per_1m)}" inputmode="decimal"></label>
         <label>Output price per 1M tokens (US$)<input class="form-input" name="output_usd_per_1m" value="${esc(s.output_usd_per_1m)}" inputmode="decimal"></label>
         <label>Longest reply (tokens)<input class="form-input" name="max_output_tokens" value="${Number(s.max_output_tokens)}" inputmode="numeric"></label>
-      </div>
+      </div></fieldset>
       <p class="muted">Prices come from the provider's official price page. The cap is checked before every call using the worst case; the provider's invoice is what counts.</p>
       <button class="btn btn-primary" type="submit" id="aiSave" ${a.saving ? 'disabled' : ''}>${a.saving ? 'Saving…' : 'Save settings'}</button>
     </form></section>

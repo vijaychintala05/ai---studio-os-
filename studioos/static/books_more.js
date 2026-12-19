@@ -65,14 +65,14 @@ function bmReportsPanel() {
   const saved = (b.saved || []).map(s => `<li><button type="button" class="cx-link" data-action="bm-run-saved" data-id="${Number(s.id)}">${bmEsc(s.name)}</button> <button type="button" class="btn btn-secondary btn-sm" data-action="bm-remove-saved" data-id="${Number(s.id)}">Remove</button></li>`).join('');
   const pdf = b.query ? `<a class="btn btn-secondary btn-sm" href="/api/books/reports/run.pdf?${bmEsc(b.query)}" target="_blank" rel="noopener">Download PDF</a>` : '';
   return bmPanel('More reports', 'Every report uses the same periods and can be saved or downloaded as a PDF. Figures come from approved, posted entries only.',
-    `<form id="bmReportForm"><div class="g-form"><label class="g-field"><span>Report</span><select name="kind" class="form-input">${kinds}</select></label>` +
+    `<form id="bmReportForm"><fieldset class="form-section"><legend>What to run</legend><div class="form-section-body"><label class="g-field"><span>Report</span><select name="kind" class="form-input">${kinds}</select></label>` +
     `<label class="g-field"><span>Period</span><select name="preset" class="form-input">${presets}</select></label>` +
     '<label class="g-field"><span>From (custom)</span><input type="date" name="date_from" class="form-input"></label><label class="g-field"><span>To (custom)</span><input type="date" name="date_to" class="form-input"></label>' +
-    '<label class="g-field"><span>Tag name (for “by tag”)</span><input name="tag" class="form-input" maxlength="60"></label>' +
-    `<label class="g-field"><span>Compare projects (profit and loss, cash flow; hold Ctrl to pick 2 to 6)</span><select name="projects" class="form-input" multiple size="4">${((state.rp.opts && state.rp.opts.projects) || []).filter(p => Number(p.company_id) === bmEntity()).map(p => `<option value="${Number(p.id)}">${bmEsc(p.name)}</option>`).join('')}</select></label>` +
+    '</div></fieldset><fieldset class="form-section"><legend>Narrow it down</legend><p class="form-section-hint">Optional. Leave these as they are to cover everything.</p><div class="form-section-body"><label class="g-field"><span>Tag name (for “by tag”)</span><input name="tag" class="form-input" maxlength="60"></label>' +
+    `<label class="g-field"><span>Compare projects (profit and loss, cash flow; pick 2 to 6)</span><select name="projects" class="form-input" multiple size="4">${((state.rp.opts && state.rp.opts.projects) || []).filter(p => Number(p.company_id) === bmEntity()).map(p => `<option value="${Number(p.id)}">${bmEsc(p.name)}</option>`).join('')}</select></label>` +
     `<label class="g-field"><span>Only this account (day book, journals, ledger, expenses)</span><select name="account" class="form-input"><option value="">All accounts</option>${(b.jaccounts || []).map(a => `<option value="${Number(a.id)}">${bmEsc(a.code)} · ${bmEsc(a.name)}</option>`).join('')}</select></label>` +
     `<label class="g-field"><span>Only this supplier or client</span><select name="party" class="form-input"><option value="">Everyone</option>${(b.jparties || []).map(p => `<option value="${Number(p.id)}">${bmEsc(p.name)}</option>`).join('')}</select></label>` +
-    '<label class="g-field"><span>Earlier periods to compare</span><input type="number" name="compare" class="form-input" min="0" max="5" value="0"></label></div>' +
+    '<label class="g-field"><span>Earlier periods to compare</span><input type="number" name="compare" class="form-input" min="0" max="5" value="0"></label></div></fieldset>' +
     `<div class="money-form-actions"><button type="submit" class="btn btn-primary">Run</button> ${pdf}</div></form>` +
     (b.result ? `<div class="section-gap"><h3>${bmEsc(b.result.report.title)}</h3>${bmColumnChooser()}${bmTables(b.result)}</div>` +
       '<form id="bmSaveForm" class="section-gap"><div class="g-form"><label class="g-field"><span>Save this report as</span><input name="name" class="form-input" required minlength="2" maxlength="120"></label></div><div class="money-form-actions"><button type="submit" class="btn btn-secondary">Save</button></div></form>' : '') +
@@ -166,13 +166,14 @@ function bmAssetsPanel(ch) {
   return bmPanel('Fixed assets', 'Register an asset, then post each month’s depreciation. Straight line or written-down value; the first month is pro rata by days.',
     `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Asset</th><th scope="col">Method</th><th scope="col">Cost</th><th scope="col">Depreciation so far</th><th scope="col">Book value</th><th scope="col">Next month</th></tr></thead><tbody>${rows || '<tr><td colspan="6">No assets yet.</td></tr>'}</tbody></table></div>` +
     '<form id="bmDepForm" class="section-gap"><div class="g-form"><label class="g-field"><span>Post depreciation for month</span><input type="month" name="ym" class="form-input" required></label></div><div class="money-form-actions"><button type="submit" class="btn btn-secondary">Send for approval</button></div></form>' +
-    '<form id="bmAssetForm" class="section-gap"><h3>Register an asset</h3><div class="g-form"><label class="g-field"><span>Name</span><input name="name" class="form-input" required maxlength="150"></label>' +
+    '<form id="bmAssetForm" class="section-gap"><h3>Register an asset</h3><fieldset class="form-section"><legend>Asset</legend><div class="form-section-body"><label class="g-field"><span>Name</span><input name="name" class="form-input" required maxlength="150"></label>' +
     '<label class="g-field"><span>Purchase date</span><input type="date" name="purchase_date" class="form-input" required></label>' +
     '<label class="g-field"><span>Cost (₹)</span><input name="cost" class="form-input" required inputmode="decimal"></label><label class="g-field"><span>Salvage value (₹)</span><input name="salvage" class="form-input" inputmode="decimal" value="0"></label>' +
-    '<label class="g-field"><span>Method</span><select name="method" class="form-input"><option value="slm">Straight line</option><option value="wdv">Written-down value</option></select></label>' +
+    '</div></fieldset><fieldset class="form-section"><legend>Depreciation</legend><div class="form-section-body"><label class="g-field"><span>Method</span><select name="method" class="form-input"><option value="slm">Straight line</option><option value="wdv">Written-down value</option></select></label>' +
     '<label class="g-field"><span>Life in months (straight line)</span><input type="number" name="life" class="form-input" min="1" max="600"></label>' +
     '<label class="g-field"><span>Yearly rate % (written-down value)</span><input name="rate" class="form-input" inputmode="decimal"></label>' +
-    `${sel('asset_account_id', 'Asset account')}${sel('expense_account_id', 'Depreciation expense account')}${sel('accum_account_id', 'Accumulated depreciation account')}</div>` +
+    '</div></fieldset><fieldset class="form-section"><legend>Books accounts</legend><div class="form-section-body">' +
+    `${sel('asset_account_id', 'Asset account')}${sel('expense_account_id', 'Depreciation expense account')}${sel('accum_account_id', 'Accumulated depreciation account')}</div></fieldset>` +
     '<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form>');
 }
 
@@ -395,19 +396,19 @@ document.addEventListener('click', async e => {
       await api(`/api/books/reports/saved/${Number(el.dataset.id)}/remove`, {method: 'POST', body: JSON.stringify({})});
       b.saved = (await api('/api/books/reports/saved')).reports; render(); return;
     }
-    const jday = q => { const d = window.prompt(q); return d && /^\d{4}-\d{2}-\d{2}$/.test(d.trim()) ? d.trim() : null; };
+    const jday = q => askDate(q);
     const jkey = () => 'j-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
     if (a === 'bm-jcopy') {
-      const day = jday('Date for the new journal (YYYY-MM-DD)'); if (!day) return;
+      const day = await jday('Date for the new journal'); if (!day) return;
       bmTicket(await api(`/api/books/manual-journals/${Number(el.dataset.id)}/copy`, {method: 'POST', body: JSON.stringify({entry_date: day, reference: '', request_key: jkey()})}), 'Approve it to post the copy.'); return;
     }
     if (a === 'bm-jrev') {
-      const day = jday('Date to reverse it on (YYYY-MM-DD, after the journal)'); if (!day) return;
+      const day = await jday('Date to reverse it on (after the journal)'); if (!day) return;
       await api(`/api/books/manual-journals/${Number(el.dataset.id)}/reverse-on`, {method: 'POST', body: JSON.stringify({reverse_on: day})});
       notify('Planned. On that day a reversing journal is drafted for approval.'); return;
     }
     if (a === 'bm-juse') {
-      const day = jday('Date for the journal (YYYY-MM-DD)'); if (!day) return;
+      const day = await jday('Date for the journal'); if (!day) return;
       bmTicket(await api(`/api/books/journal-templates/${Number(el.dataset.id)}/use`, {method: 'POST', body: JSON.stringify({entry_date: day, reference: '', request_key: jkey()})}), 'Approve it to post the journal.'); return;
     }
     if (a === 'bm-jtdel') {
@@ -437,12 +438,12 @@ document.addEventListener('click', async e => {
       b.cat = Number(el.dataset.id); render(); document.getElementById('bmCatForm')?.scrollIntoView({block: 'center'}); return;
     }
     if (a === 'bm-copy-expense') {
-      const day = window.prompt('Date for the new expense (YYYY-MM-DD)');
+      const day = await askDate('Date for the new expense');
       if (!day) return;
       bmTicket(await api(`/api/books/expenses/${Number(el.dataset.id)}/clone`, {method: 'POST', body: JSON.stringify({date: day.trim(), request_key: 'copy-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8)})}), 'Approve it to record the copy.'); return;
     }
     if (a === 'bm-undo-period') {
-      const reason = window.prompt('Why are you undoing this reconciliation? (at least 5 characters)');
+      const reason = await askReason('Why are you undoing this reconciliation?');
       if (!reason) return;
       bmTicket(await api('/api/books/bank-periods/undo', {method: 'POST', body: JSON.stringify({period_rec_id: Number(el.dataset.id), reason: reason.trim()})}), 'Approve it to unlock the period.');
       return;
@@ -511,14 +512,14 @@ document.addEventListener('submit', async e => {
     if (f.id === 'bmLinesForm') {
       const ids = ticked('line');
       if (!ids.length) { notify('Tick at least one line.', true); return; }
-      const reason = window.prompt('Why are these lines set aside? (at least 5 characters)');
+      const reason = await askReason('Why are these lines set aside?');
       if (!reason) return;
       bmTicket(await api('/api/books/bank-lines/exclude', {method: 'POST', body: JSON.stringify({bank_id: Number(b.bankId), statement_line_ids: ids, reason: reason.trim()})}), 'Approve it to set the lines aside.'); return;
     }
     if (f.id === 'bmBackForm') {
       const ids = ticked('back');
       if (!ids.length) { notify('Tick at least one line.', true); return; }
-      const reason = window.prompt('Why are these lines being put back? (at least 5 characters)');
+      const reason = await askReason('Why are these lines being put back?');
       if (!reason) return;
       bmTicket(await api('/api/books/bank-lines/restore', {method: 'POST', body: JSON.stringify({exclusion_ids: ids, reason: reason.trim()})}), 'Approve it to put the lines back.'); return;
     }

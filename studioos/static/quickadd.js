@@ -253,6 +253,10 @@ async function qaOpen(select, kind) {
   form.addEventListener('submit', async event => {
     event.preventDefault();
     event.stopPropagation();
+    if (!ticket) {   // this form skips the browser's own check, so show the same inline errors for what is missing
+      const missing = Array.from(form.elements).filter(c => c.willValidate && !c.checkValidity() && c.offsetParent !== null);
+      if (missing.length) { missing.forEach(c => c.dispatchEvent(new Event('invalid', {cancelable: true}))); return; }
+    }
     submit.disabled = true;
     try {
       if (!ticket) {
