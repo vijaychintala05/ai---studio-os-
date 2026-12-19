@@ -3,7 +3,7 @@ person to approve (nothing here writes a business table), and the dry run writes
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -20,6 +20,7 @@ router = APIRouter(prefix='/api/work', tags=['Work rules'])
 
 
 class Proposal(BaseModel):
+    request_key: str | None = Field(default=None, min_length=12, max_length=100)
     kind: str
     data: dict
 
@@ -118,6 +119,6 @@ def propose(v: Proposal, user: User = Depends(permit('admin', 'manager', 'archit
         raise HTTPException(403, 'You do not have permission for this action')
     from .main import _manual_draft
     try:
-        return _manual_draft(db, user, v.kind, v.data)
+        return _manual_draft(db, user, v.kind, v.data, request_key=v.request_key)
     except ValueError as e:
         raise HTTPException(400, str(e))

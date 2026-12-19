@@ -65,6 +65,7 @@ function tpResetDraft(opts = {}) {
     client_reviewer: pre.client_reviewer || '',
     attachments: Array.isArray(pre.attachments) ? [...pre.attachments] : [],
     links: Array.isArray(pre.links) ? [...pre.links] : [],
+    room: pre.room || '', trade: pre.trade || '', automation: pre.automation, flow: '',
     tags: baseTags,
     recurring: Boolean(pre.recurrence),
     recurrence_frequency: pre.recurrence?.frequency || 'weekly',
@@ -167,13 +168,20 @@ function tpRenderDynamicTypeFields(d) {
   const controls = meta.fields.map(f => {
     const val = d.type_fields[f.key] || '';
     const id = 'tp-tf-' + f.key;
+    if (f.type === 'hidden') return '';
+    if (f.type === 'drawing') {
+      const revisions = tpState.options?.project_context?.revisions || [];
+      const selected = revisions.find(r => String(r.id) === val);
+      return `<div class="field"><label for="${id}">Drawing revision</label><select class="form-input" id="${id}" data-tp-tf="revision_id"><option value="">${revisions.length ? 'Choose a revision' : 'Add a drawing with a file first'}</option>${revisions.map(r => `<option value="${Number(r.id)}"${String(r.id) === val ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select>
+        ${selected ? drawingPreview(d.type_fields, selected.image) : ''}</div>`;
+    }
     if (f.type === 'select') {
       return `<div class="field"><label for="${esc(id)}">${esc(f.label)}</label><select class="form-input tp-select" id="${esc(id)}" data-tp-tf="${esc(f.key)}"><option value="">Choose…</option>${(f.options || []).map(o => `<option value="${esc(o)}"${o === val ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></div>`;
     }
     if (f.type === 'textarea') {
       return `<div class="field"><label for="${esc(id)}">${esc(f.label)}</label><textarea class="form-input" id="${esc(id)}" rows="2" placeholder="${esc(f.placeholder || '')}" data-tp-tf="${esc(f.key)}">${esc(val)}</textarea></div>`;
     }
-    return `<div class="field"><label for="${esc(id)}">${esc(f.label)}</label><input class="form-input" id="${esc(id)}" type="text" placeholder="${esc(f.placeholder || '')}" value="${esc(val)}" data-tp-tf="${esc(f.key)}"></div>`;
+    return `<div class="field"><label for="${esc(id)}">${esc(f.label)}</label><input class="form-input" id="${esc(id)}" type="${['date','number'].includes(f.type) ? f.type : 'text'}"${f.type === 'number' ? ' step="any"' : ''} placeholder="${esc(f.placeholder || '')}" value="${esc(val)}" data-tp-tf="${esc(f.key)}"></div>`;
   }).join('');
   return `<div class="tp-type-card ${toneCls}">
     <div class="tp-type-card-head"><strong>${esc(meta.label)} details</strong><span class="muted">${esc(meta.due_date_hint || '')}</span></div>
@@ -313,6 +321,13 @@ function tpRenderPanel() {
         <label for="tpDesc">${tpLabel('description')}</label>
         <textarea class="form-input" id="tpDesc" name="description" rows="2" maxlength="${Number(tpField('description').maxlength || 2000)}"${tpRequiredAttr('description')} placeholder="${tpField('description').required ? 'Brief or notes' : 'Optional brief or notes'}" data-tp-field="description">${esc(d.description)}</textarea>
       </div>
+      ${d.mode === 'project' ? `<div class="tp-grid-2">
+        <label class="field">Room or area<input class="form-input" maxlength="80" data-tp-field="room" value="${esc(d.room)}"></label>
+        <label class="field">Trade<input class="form-input" maxlength="80" data-tp-field="trade" value="${esc(d.trade)}"></label>
+      </div>${editing ? (d.automation ? `<p>Automation · ${esc(d.automation.name)} v${Number(d.automation.version)} · ${esc(d.automation.label)}</p>` : '') :
+        `<label class="field">Task automation<select class="form-input" data-tp-field="flow"${d.recurring || d.review_requirement !== "none" ? " disabled" : ""}>
+        <option value="">Standard task</option>${(opts.automations || []).map(w => `<option value="${esc(w.key)}"${d.flow === w.key ? ' selected' : ''}>${esc(w.name)} v${Number(w.version)} · Starts at ${esc(w.start)}</option>`).join('')}</select></label>
+        ${d.flow ? taskAutomationPreview(opts, d.flow) : (d.recurring || d.review_requirement !== "none" ? "Clear recurring and separate review settings to use an automation." : "")}`}` : ''}
       ${extras ? `<div class="tp-grid-2">${extras}</div>` : ''}
 
       <div class="tp-grid-2">
@@ -392,7 +407,7 @@ function tpRenderPanel() {
         </div>
         <div class="field">
           <label for="tpStatus">Status</label>
-          <select class="form-input tp-select ${tpStatusToneClass(d.status)}" id="tpStatus" name="status" data-tp-field="status">
+          <select class="form-input tp-select ${tpStatusToneClass(d.status)}" id="tpStatus" name="status"${d.mode === 'project' && (d.flow || d.automation) ? ' disabled' : ''} data-tp-field="status">
             <option value="open"${d.status === 'open' ? ' selected' : ''}>Not started</option>
             <option value="in_progress"${d.status === 'in_progress' ? ' selected' : ''}>In progress</option>
             <option value="in_review"${d.status === 'in_review' ? ' selected' : ''}>In review</option>
@@ -431,7 +446,7 @@ function tpRenderPanel() {
 
       <!-- Review requirement -->
       <div class="tp-grid-2">
-        ${tpRenderReviewSection(d)}
+        ${d.mode === "project" && (d.flow || d.automation) ? "" : tpRenderReviewSection(d)}
       </div>
 
       <!-- Attachments, Links & Tags -->
@@ -497,7 +512,7 @@ function tpRenderPanel() {
         </div>` : ''}
 
         <div class="tp-list-block">
-          <label class="row-actions"><input type="checkbox" id="tpRecurring" data-tp-field="recurring"${d.recurring ? ' checked' : ''}> <strong>Recurring task</strong></label>
+          <label class="row-actions"><input type="checkbox" id="tpRecurring"${d.flow || d.automation ? " disabled" : ""} data-tp-field="recurring"${d.recurring ? ' checked' : ''}> <strong>Recurring task</strong></label>
           ${d.recurring ? `<div class="tp-grid-3">
             <div class="field"><label for="tpRecFreq">Repeats</label><select class="form-input" id="tpRecFreq" data-tp-field="recurrence_frequency">
               ${['daily', 'weekly', 'biweekly', 'monthly', 'quarterly'].map(f => `<option value="${f}"${d.recurrence_frequency === f ? ' selected' : ''}>${f[0].toUpperCase() + f.slice(1)}</option>`).join('')}
@@ -633,6 +648,16 @@ function tpBuildPayload() {
     reminders: d.reminders,
     type_fields: d.type_fields,
   };
+  if (d.mode === 'project') {
+    payload.room = d.room.trim();
+    payload.trade = d.trade.trim();
+    if (d.flow && !editing) {
+      const flow = tpState.options.automations.find(w => w.key === d.flow);
+      if (!flow) throw new Error('Choose a published workflow again.');
+      payload.workflow_key = flow.key;
+      payload.workflow_version = flow.version;
+    }
+  }
   // Extra fields: a new task sends what was filled in; an edit sends only what changed (a blank clears a saved value).
   const custom = {};
   for (const f of tpFormFields().filter(x => x.custom)) {
@@ -690,7 +715,7 @@ async function openTaskDetailDrawer(taskId) {
       <small class="muted">${esc(tpStageWords(r.stage))} · ${esc(r.actor || '')} · ${esc(time(r.at))}</small>
       ${r.note ? `<div class="tp-comment-body">${esc(r.note)}</div>` : ''}
     </div>`).join('');
-    const canSubmitReview = !(t.is_closed ?? t.status === 'done') && t.status !== 'in_review' && !t.review_waiting_for_registration;   // nothing to review on finished or cancelled work
+    const canSubmitReview = !t.automation && !(t.is_closed ?? t.status === 'done') && t.status !== 'in_review' && !t.review_waiting_for_registration;   // nothing to review on finished or cancelled work
     // F9: the person who sent the work for review does not get the decision buttons.
     const lastSubmission = (t.review_history || []).findLast(entry => entry.action === 'submitted');
     const submittedByMe = !!lastSubmission && (lastSubmission.actor_id != null
@@ -724,7 +749,8 @@ async function openTaskDetailDrawer(taskId) {
         </div>` : ''}
       </div>
 
-      ${canEdit ? `<div class="tp-stage-stepper" role="group" aria-label="Task workflow stage">
+      ${t.room || t.trade ? `<p>${esc([t.room, t.trade].filter(Boolean).join(' · '))}</p>` : ''}
+      ${t.automation ? taskFlowPanel(t, canEdit) : canEdit ? `<div class="tp-stage-stepper"  role="group" aria-label="Task workflow stage">
         ${[['open', '1. Open'], ['in_progress', '2. In progress'], ['in_review', '3. In review'], ['done', '4. Completed']].map(([k, lbl], idx) => {
           const cur = tpNormStatus(t.status);
           const order = {open: 0, in_progress: 1, in_review: 2, done: 3, blocked: -1};
@@ -873,6 +899,12 @@ document.addEventListener('change', async e => {
   const el = e.target;
   if (!tpState.draft || !el.closest || !el.closest('.tp-panel')) return;
   const d = tpState.draft;
+  if (el.dataset.tpTf === 'revision_id') {
+    const revision = tpState.options.project_context.revisions.find(r => String(r.id) === el.value);
+    d.type_fields = revision ? {revision_id: el.value, document_id: String(revision.document_id), page: '1'} : {};
+    tpSyncMount();
+    return;
+  }
   if (el.dataset.tpAction === 'add-collab') {
     if (el.value && !d.collaborators.includes(el.value)) {
       d.collaborators.push(el.value);
@@ -883,7 +915,11 @@ document.addEventListener('change', async e => {
   if (!el.dataset.tpField) return;
   const k = el.dataset.tpField;
   d[k] = el.type === 'checkbox' ? el.checked : el.value;
-  if (k === 'project_id') {
+  if (k === 'flow') {
+    if (d.flow) d.status = "open";
+    tpSyncMount();
+  } else if (k === 'project_id') {
+    if (d.task_type === 'drawing_pin') d.type_fields = {};
     d.stage_id = '';
     d.suggested_due_date = '';
     d.client_reviewer = '';
@@ -1099,7 +1135,7 @@ function tpApplyInlineFilters(list, f, context) {
   if (f.q && f.q.trim()) {
     const q = f.q.trim().toLowerCase();
     out = out.filter(t => {
-      const hay = [t.title, t.project, t.assignee, t.description, t.task_type_label, ...(t.tags || []), ...(t.collaborators || [])]
+      const hay = [t.title, t.room, t.trade, t.project, t.assignee, t.description, t.task_type_label, ...(t.tags || []), ...(t.collaborators || [])]
         .filter(Boolean).join(' ').toLowerCase();
       return hay.includes(q);
     });
@@ -1244,7 +1280,7 @@ function tpTaskCardHtml(t, {showProject, canAct, showMove}) {
   // a cancelled or closed task is not "Done": it shows its own word and is not offered the status menu, whose
   // choices would only reopen or mislabel it
   const finishedOtherwise = ['cancelled', 'closed'].includes(String(t.status || '').toLowerCase());
-  const moveControl = canAct && !finishedOtherwise
+  const moveControl = canAct && !t.workflow_step && !finishedOtherwise
     ? `<select class="tp-move-select ${tpStatusToneClass(curStatus)}" data-tp-move-id="${Number(t.id)}" aria-label="Change status for ${esc(t.title)}">${TP_KANBAN_COLUMNS.map(c => `<option value="${c.key}"${c.key === curStatus ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`
     : tpStatusPillHtml(t.status);
   return `<article class="tp-task-card" tabindex="0" role="button" aria-label="Open task ${esc(t.title)}" data-record-type="task" data-record-id="${Number(t.id)}">

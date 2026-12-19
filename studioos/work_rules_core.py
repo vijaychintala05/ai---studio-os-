@@ -18,6 +18,7 @@ LINK_KINDS = ('hard', 'soft', 'related', 'duplicate')
 PRECEDENCE_KINDS = ('hard', 'soft')            # these have a direction, so a loop through them is refused
 MAX_LINKS_PER_TASK = 25
 CLOSED_TASK_STATUSES = ('done', 'closed', 'cancelled')
+SUCCESSFUL_TASK_STATUSES = frozenset(CLOSED_TASK_STATUSES) - {'cancelled'}
 # The one task priority list. 'Urgent' is the word the old create form used; it means Critical and is still accepted.
 TASK_PRIORITIES = ('Low', 'Medium', 'High', 'Critical')
 ACCEPTED_PRIORITIES = TASK_PRIORITIES + ('Urgent',)
@@ -290,7 +291,7 @@ def validate_template_definition(defn):
         stage_keys.append(s['key'])
     task_keys = []
     for t in tasks:
-        if not isinstance(t, dict) or set(t) - {'key', 'stage', 'title', 'parent', 'offset_days', 'duration_days', 'client_visible'} \
+        if not isinstance(t, dict) or set(t) - {'key', 'stage', 'title', 'parent', 'offset_days', 'duration_days', 'client_visible', 'workflow_key', 'workflow_version'} \
                 or not {'key', 'stage', 'title'} <= set(t):
             raise ValueError('Each task needs a key, a stage and a title')
         _key(t['key'], 'Task key')
@@ -300,6 +301,10 @@ def validate_template_definition(defn):
             raise ValueError(f"Task {t['key']} names a stage that does not exist")
         if not isinstance(t['title'], str) or not 1 <= len(t['title'].strip()) <= 400:
             raise ValueError('Each task needs a short title')
+        if 'workflow_key' in t or 'workflow_version' in t:
+            _key(t.get('workflow_key'), 'Task automation')
+            if type(t.get('workflow_version')) is not int or t['workflow_version'] < 1:
+                raise ValueError('Choose a published task automation version.')
         for field in ('offset_days', 'duration_days'):
             v = t.get(field, 0)
             if type(v) is not int or not 0 <= v <= 3650:

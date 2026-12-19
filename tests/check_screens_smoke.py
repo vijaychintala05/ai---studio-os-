@@ -2455,3 +2455,111 @@ def test_walkthrough_sales(admin, browser):
         assert 'two decimal' in precision and '125.55' in precision
         assert 'not saved yet' not in notices
         assert 'Rounding adjustment' in review and '0.43' in review
+
+
+@pytest.mark.parametrize('width', [390, 1366])
+def test_project_operations_walkthrough(admin, browser, width):
+    from tests.test_v017_work_rules_app import project_with_tasks, save
+    p, _ = project_with_tasks(admin, 0, 'Fictional Elm House')
+    save(admin, 'work_workflow_publish', dict(key='finish', name='Inspect finish', applies_to={'target': 'task'}, definition={
+        'statuses': [dict(key='ready', label='Ready', start=True, **{'class': 'open'}),
+                     dict(key='verified', label='Verified', **{'class': 'closed'})],
+        'transitions': [{'from': 'ready', 'to': 'verified', 'name': 'verify', 'roles': ['admin'], 'requires': ['comment']}]}))
+    approved_form(admin, 'post', '/api/tasks', dict(project_id=p['id'], title='Inspect joinery',
+        workflow_key='finish', workflow_version=1, room='Kitchen', trade='Joinery'))
+    with browser.new_context(viewport={'width': width, 'height': 900}, service_workers='block') as context:
+        screen = Screen(context, admin, timeout=12000)
+        page = screen.page
+        screen.open_view('projects')
+        page.get_by_text(p['name'], exact=True).first.click()
+        expect(page.locator('.ops-grid')).to_be_visible()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        page.get_by_role('tab', name='Rooms & trades').click()
+        page.get_by_text('Kitchen · 0/1').click()
+        page.locator('[data-ops-task]').first.click()
+        page.locator('[data-ops-propose] [name=comment]').fill('Checked the finish')
+        page.get_by_role('button', name='Propose verify').click()
+        expect(page.locator('[data-ops-propose] [role=status]')).to_contain_text('sent to Inbox')
+        page.keyboard.press('Escape')
+        if width < 960:
+            page.locator('.ops-menu > summary').click()
+        page.locator('.ops-nav [data-ops-automations]').click()
+        page.get_by_role('button', name='Project automation', exact=True).click()
+        page.get_by_text('Create a project automation').click()
+        form = page.locator('[data-ops-propose=work_template_publish]')
+        form.locator('[name=name]').fill('Room design')
+        form.locator('[name=key]').fill('room_design')
+        form.locator('[name=steps]').fill('Design | Prepare drawing\nSite | Check layout')
+        form.locator('[name=flow_1]').select_option('finish')
+        form.locator('[name=wait_1]').check()
+        form.get_by_role('button').click()
+        expect(form.locator('[role=status]')).to_contain_text('sent to Inbox')
+        assert not screen.errors, sorted(screen.errors)
+
+
+@pytest.mark.parametrize('width', [320, 1440])
+def test_operations_task_creation_and_scope(admin, browser, width):
+    from tests.test_v017_work_rules_app import project_with_tasks, save
+    p, _ = project_with_tasks(admin, 0, 'Fictional Oak House')
+    project_with_tasks(admin, 0, 'Fictional Maple Studio')
+    save(admin, 'work_workflow_publish', dict(key='survey', name='Survey', applies_to={'target': 'task'}, definition={
+        'statuses': [dict(key='ready', label='Ready', start=True, **{'class': 'open'}),
+                     dict(key='verified', label='Verified', **{'class': 'closed'})],
+        'transitions': [{'from': 'ready', 'to': 'verified', 'name': 'verify', 'roles': ['admin'], 'requires': ['measurement']}]}))
+    with browser.new_context(viewport={'width': width, 'height': 900}, service_workers='block') as context:
+        screen = Screen(context, admin, timeout=10000)
+        page = screen.page
+        screen.open_view('projects')
+        page.get_by_text(p['name'], exact=True).first.click()
+        page.locator('[data-pp=add-task]').click()
+        dialog = page.locator('#entryDialog')
+        dialog.get_by_label('Task title', exact=False).fill('Measure counter')
+        dialog.get_by_label('Room or area').fill('Kitchen')
+        dialog.get_by_label('Trade', exact=True).fill('Carpentry')
+        dialog.get_by_label('Task automation').select_option('survey')
+        expect(dialog.get_by_text('Proof · measurement', exact=False)).to_be_visible()
+        dialog.get_by_role('button', name='Save task').click()
+        expect(dialog).not_to_be_visible()
+        expect(page.locator('.ops-grid')).to_contain_text('0 of 1 tasks')
+        page.locator('[data-ops-work=drawings]').click()
+        page.locator('#wmDrwProj').wait_for(state='attached')
+        expect(page.locator('#wmDrwProj option:not([value="__quickadd__"])')).to_have_count(1)
+        expect(page.locator('#wmDrwProj')).to_have_value(str(p['id']))
+        assert not screen.errors, sorted(screen.errors)
+
+
+def test_operations_place_drawing_pin(admin, browser, tmp_path, monkeypatch):
+    from tests.test_intake_document_files import PNG, _up, save, propose
+    monkeypatch.setenv('STUDIOOS_INTAKE_DIR', str(tmp_path / 'intake'))
+    p = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Kitchen'}).json()
+    upload = _up(admin, 'kitchen.png', PNG).json()
+    doc = save(admin, propose(admin, 'intake_file_accept', {
+        'intake_id': upload['id'], 'name': 'kitchen.png', 'project_id': p['id']}))['id']
+    person = admin.get('/api/work-mgmt/options').json()['people'][0]['id']
+    drawing = write(admin, 'post', '/api/work-mgmt/drawings', dict(
+        project_id=p['id'], drawing_no='A-01', title='Layout', send_for_revision=True,
+        revision_assignee_id=person, document_id=doc)).json()['drawing']
+    with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as context:
+        screen = Screen(context, admin, timeout=10000)
+        page = screen.page
+        screen.open_view('projects')
+        page.get_by_text(p['name'], exact=True).first.click()
+        page.get_by_role('tab', name='Drawing pins').click()
+        page.locator('[data-ops-new=drawing_pin]').click()
+        dialog = page.locator('#entryDialog')
+        dialog.get_by_label('Task title', exact=False).fill('Review counter height')
+        dialog.get_by_label('Drawing revision', exact=True).select_option(str(drawing['id']))
+        dialog.get_by_text('Place pin on image').click()
+        canvas = dialog.locator('canvas')
+        canvas.scroll_into_view_if_needed()
+        box = canvas.bounding_box()
+        x, y = int(box['x'] + box['width'] / 2), int(box['y'] + box['height'] / 2)
+        page.mouse.click(x, y)
+        for key, pos, size in [('x', x, 'width'), ('y', y, 'height')]:
+            value = float(dialog.locator('#tp-tf-' + key).input_value())
+            assert value == pytest.approx(100 * (pos - box[key]) / box[size], abs=0.01)
+        dialog.get_by_role('button', name='Save task').click()
+        expect(dialog).not_to_be_visible()
+        page.get_by_text('Show image pin').click()
+        expect(page.locator('#mainContent .ops-drawing canvas')).to_be_visible()
+        assert not screen.errors, sorted(screen.errors)
