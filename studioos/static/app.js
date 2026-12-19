@@ -1106,7 +1106,7 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
   const url=editId?`/api/tasks/${editId}`:'/api/tasks';
   const method=editId?'PATCH':'POST';
   if(editId){delete payload.project_id;}
-  try{const saved=await api(url,{method,body:JSON.stringify(payload)});d.close();d.classList.remove('tp-dialog');delete d.dataset.editTaskId;notify(saved.direct_saved?(editId?'Task updated.':'Task saved.'):saved.ticket_id?(draftSentMessage()+(saved.budget_reminder?' '+saved.budget_reminder:'')):'Entry saved successfully.');await refresh();
+  try{const saved=await api(url,{method,body:JSON.stringify(payload)});d.close();d.classList.remove('tp-dialog');delete d.dataset.editTaskId;if(saved.queued)return;notify(saved.direct_saved?(editId?'Task updated.':'Task saved.'):saved.ticket_id?(draftSentMessage()+(saved.budget_reminder?' '+saved.budget_reminder:'')):'Entry saved successfully.');await refresh();
    if(saved.direct_saved && state.view === 'project' && state.pp?.id && await ppLoad(state.pp.id))render();
   }
   catch(err){notify(err.message,true);}finally{saveButton.disabled=false;saveButton.textContent=saveButton.dataset.label||saveButton.textContent;saveButton.removeAttribute('aria-busy');}

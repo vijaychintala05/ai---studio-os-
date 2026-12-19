@@ -2596,3 +2596,117 @@ def test_operations_owner_dashboard_settings(admin, browser):
         editor.get_by_role('button', name='Propose dashboard layout').click()
         expect(editor.locator('[role=status]')).to_contain_text('sent to Inbox')
         assert not screen.errors, sorted(screen.errors)
+
+
+@pytest.mark.parametrize('width', [390, 1366])
+def test_delivery_directory(admin, browser, width):
+    from tests.test_v017_work_rules_app import project_with_tasks
+    p, _ = project_with_tasks(admin, 1, 'Fictional Lime House')
+    with browser.new_context(viewport={'width': width, 'height': 900}, service_workers='block') as context:
+        screen = Screen(context, admin, timeout=12000)
+        page = screen.page
+        screen.open_view('projects')
+        page.get_by_text(p['name'], exact=True).first.click()
+        page.get_by_role('tab', name='Rooms & trades').click()
+        page.get_by_text('Add a room or trade', exact=True).click()
+        form = page.locator('[data-delivery=work_area]').first
+        form.locator('[name=name]').fill('Pantry')
+        form.get_by_role('button').click()
+        expect(form.locator('[role=status]')).to_contain_text('sent to Inbox')
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+
+
+@pytest.mark.parametrize('width', [390, 1366])
+def test_delivery_service_case(admin, browser, width):
+    p = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Birch'}).json()
+    w = approved_form(admin, 'post', '/api/tasks', dict(project_id=p['id'], title='Floor cover',
+        task_type='warranty', type_fields=dict(product='Floor', begins='2020-01-01', expires='2021-01-01'))).json()
+    with browser.new_context(viewport={'width': width, 'height': 900}, service_workers='block') as context:
+        screen = Screen(context, admin, timeout=12000)
+        page = screen.page
+        screen.open_view('projects')
+        page.get_by_text(p['name'], exact=True).first.click()
+        page.get_by_role('tab', name='Warranties').click()
+        page.locator('[data-coverage]').select_option('Active')
+        expect(page.locator('[data-service]')).not_to_be_visible()
+        page.locator('[data-coverage]').select_option('Expired')
+        page.get_by_role('button', name='Log service case').click()
+        dialog = page.locator('#entryDialog')
+        expect(dialog.locator('#tp-tf-warranty_id')).to_have_value(str(w['id']))
+        dialog.get_by_label('Task title', exact=False).fill('Inspect parquet')
+        dialog.locator('#tp-tf-symptom').fill('Swollen timber')
+        dialog.get_by_role('button', name='Save task').click()
+        expect(dialog).not_to_be_visible()
+        expect(page.locator('[data-cover]')).to_contain_text('Inspect parquet')
+
+
+def test_delivery_retry_only_selected_draft(admin, browser):
+    with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as context:
+        screen = Screen(context, admin, timeout=12000)
+        page = screen.page
+        screen.open_view('projects')
+        page.evaluate("""async () => {
+            for (const label of ['First task', 'Second task']) {
+                await outboxAdd({user:state.user.id, label, reason:'Offline', failed:true, method:'POST',
+                    path:'/api/tasks', body:JSON.stringify({request_key:label})});
+            }
+            await outboxPaint();
+        }""")
+        received = []
+        def accept(route):
+            received.append(route.request.post_data_json)
+            route.fulfill(json={'id': 8})
+        page.route('**/api/tasks', accept)
+        page.locator('[data-retry-draft]').first.click()
+        expect(page.locator('[data-retry-draft]')).to_have_count(1)
+        assert received == [{'request_key': 'First task'}]
+        expect(page.locator('#outboxChip')).to_contain_text('Second task')
+
+
+def test_delivery_apply_automation(admin, browser):
+    from tests.test_v017_work_rules_app import project_with_tasks, save
+    p, _ = project_with_tasks(admin, 0, 'Fictional Park')
+    save(admin, 'work_workflow_publish', dict(key='survey', name='Survey', applies_to={'target': 'task'}, definition={
+        'statuses': [dict(key='ready', label='Ready', start=True, **{'class': 'open'}),
+                     dict(key='verified', label='Verified', **{'class': 'closed'})],
+        'transitions': [{'from': 'ready', 'to': 'verified', 'name': 'verify', 'roles': ['admin']}]}))
+    definition = dict(stages=[dict(key='design', name='Design')], tasks=[
+        dict(key='check', stage='design', title='Inspect', workflow_key='survey', workflow_version=1,
+             followup=dict(title='Review finish', days=2))])
+    save(admin, 'work_template_publish', dict(name='Layout review', key='review', definition=definition))
+    with browser.new_context(viewport={'width': 1366, 'height': 900}, service_workers='block') as context:
+        screen = Screen(context, admin, timeout=10000)
+        page = screen.page
+        page.locator('#mainNav [data-ops-automations]').click()
+        page.locator('[data-ops-mode=projects]').click()
+        page.get_by_text('Layout review v1', exact=False).first.click()
+        expect(page.get_by_text('Review finish', exact=False).first).to_be_visible()
+        form = page.locator('[data-ops-propose=work_apply_template]')
+        form.locator('[name=project_id]').select_option(str(p['id']))
+        form.locator('[data-owner=check]').select_option(index=1)
+        form.locator('[name=start_date]').fill('2026-08-01')
+        form.get_by_role('button').click()
+        expect(form.locator('[role=status]')).to_contain_text('sent to Inbox')
+        assert not screen.errors, sorted(screen.errors)
+
+
+def test_delivery_variation_paise(admin, browser):
+    p = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Peach'}).json()
+    approved_form(admin, 'post', '/api/tasks', dict(project_id=p['id'], title='Remove pelmet',
+        task_type='scope_change', type_fields={'reason': 'Client request'}))
+    with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as context:
+        screen = Screen(context, admin, timeout=12000)
+        page = screen.page
+        screen.open_view('projects')
+        page.get_by_text(p['name'], exact=True).first.click()
+        page.get_by_role('tab', name='Scope changes').click()
+        page.get_by_text('Commercial review', exact=False).first.click()
+        form = page.locator('[data-delivery=work_variation]')
+        form.locator('[name=delta]').fill('-1.01')
+        form.locator('[name=cost]').fill('0.29')
+        with page.expect_request('**/api/work/propose') as request:
+            form.get_by_role('button').click()
+        body = request.value.post_data_json['data']
+        assert (body['delta_paise'], body['cost_paise']) == (-101, 29)
+        expect(form.locator('[role=status]')).to_contain_text('sent to Inbox')
+        assert not screen.errors, sorted(screen.errors)

@@ -2379,7 +2379,7 @@ REVIEW_INDEXES = tuple(
     for table, columns in REVIEW_INDEX_COLUMNS.items()
     for column in columns
 )
-WORK_HISTORY_TABLES = ('project_baselines', 'project_budget_revisions', 'task_comments', 'work_transition_log', 'time_entry_log', 'view_spec_versions')
+WORK_HISTORY_TABLES = ('project_delivery_versions', 'project_baselines', 'project_budget_revisions', 'task_comments', 'work_transition_log', 'time_entry_log', 'view_spec_versions')
 
 
 @event.listens_for(Session, 'before_flush')
@@ -2427,7 +2427,7 @@ _TRACKED = frozenset({
     'universal_relationship_types', 'universal_reports', 'universal_saved_views', 'universal_type_changes',
     'universal_view_definitions', 'universal_workflow_notices', 'universal_workflows', 'view_spec_versions',
     'view_specs', 'work_budgets', 'work_deletions', 'work_holidays', 'work_leave', 'work_templates',
-    'work_transition_log', 'work_workflows',
+    'work_transition_log', 'work_workflows', 'project_areas', 'project_classifications', 'project_delivery_versions',
     'people_profiles', 'people_jobs', 'people_leave_policies', 'people_leave_adjustments', 'people_attendance_corrections',
     'finance_direct_bills',
     'finance_direct_bill_lines',

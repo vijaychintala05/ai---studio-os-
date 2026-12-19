@@ -168,6 +168,14 @@ function tpRenderDynamicTypeFields(d) {
   const controls = meta.fields.map(f => {
     const val = d.type_fields[f.key] || '';
     const id = 'tp-tf-' + f.key;
+    if (f.type === 'delivery') {
+      const options = tpState.options?.project_context?.delivery?.[f.key] || [];
+      if (f.key === 'release_key' && !roleIn('CLIENT_LINK_ROLES')) return '';
+      const missing = val && !options.some(x => x.key === val);
+      return `<label class="field">${esc(f.label)}<select class="form-input" data-tp-tf="${esc(f.key)}" id="${id}">
+        <option value="">Choose…</option>${missing ? '<option selected disabled>Previous link unavailable</option>' : ''}
+        ${options.map(o => `<option value="${esc(o.key)}"${o.key === val ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select></label>`;
+    }
     if (f.type === 'hidden') return '';
     if (f.type === 'drawing') {
       const revisions = tpState.options?.project_context?.revisions || [];
@@ -899,6 +907,13 @@ document.addEventListener('change', async e => {
   const el = e.target;
   if (!tpState.draft || !el.closest || !el.closest('.tp-panel')) return;
   const d = tpState.draft;
+  if (el.dataset.tpTf === 'page' && d.task_type === 'drawing_pin') {
+    delete d.type_fields.x;
+    delete d.type_fields.y;
+    d.type_fields.page = el.value;
+    tpSyncMount();
+    return;
+  }
   if (el.dataset.tpTf === 'revision_id') {
     const revision = tpState.options.project_context.revisions.find(r => String(r.id) === el.value);
     d.type_fields = revision ? {revision_id: el.value, document_id: String(revision.document_id), page: '1'} : {};
@@ -920,6 +935,8 @@ document.addEventListener('change', async e => {
     tpSyncMount();
   } else if (k === 'project_id') {
     if (d.task_type === 'drawing_pin') d.type_fields = {};
+    delete d.type_fields.warranty_id;
+    delete d.type_fields.release_key;
     d.stage_id = '';
     d.suggested_due_date = '';
     d.client_reviewer = '';

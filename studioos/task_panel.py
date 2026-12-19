@@ -71,21 +71,31 @@ def _project_task(label, hint, fields):
 PROJECT_OPERATIONS = {
     'selection': _project_task('Material selection', 'Record client decisions in the portal', [
         ('material', 'Material or finish', 'text'), ('reference', 'Sample or product reference', 'text'),
-        ('alternatives', 'Options for review', 'textarea')]),
+        ('manufacturer', 'Manufacturer', 'text'), ('model', 'Model', 'text'),
+        ('shade', 'Shade and finish', 'text'), ('dimensions', 'Size and unit', 'text'),
+        ('release_key', 'Client file version', 'delivery'), ('alternatives', 'Options for review', 'textarea')]),
     'drawing_pin': _project_task('Drawing pin', 'Measure from the top left of this revision', [
         ('revision_id', 'Drawing revision', 'drawing'), ('document_id', 'Tagged file', 'hidden'), ('page', 'Page (starts at 1)', 'number'),
-        ('x', 'From left (%)', 'number'), ('y', 'From top (%)', 'number')]),
+        ('issue', 'Link snag or question', 'delivery'), ('x', 'From left (%)', 'number'), ('y', 'From top (%)', 'number')]),
     'scope_change': _project_task('Scope change', 'Internal review only · no change to Books', [
         ('reason', 'Requested change', 'textarea'), ('impact', 'Schedule impact (days, signed)', 'number'),
         ('reference', 'Quote or instruction reference', 'text')]),
     'handover': _project_task('Handover check', 'A check does not close the project', [
-        ('check', 'Acceptance criterion', 'text'), ('reference', 'Document or inspection reference', 'text')]),
+        ('check', 'Acceptance criterion', 'text'), ('exception', 'Resolution or deferral request', 'textarea'), ('reference', 'Document or inspection reference', 'text')]),
+    'service_case': _project_task('Warranty service case', 'Set a follow-up date. Cover must be verified.', [
+        ('warranty_id', 'Covered item', 'delivery'), ('reported', 'Reported on', 'date'),
+        ('symptom', 'Problem reported', 'textarea'), ('channel', 'Contact channel', 'text'),
+        ('severity', 'Severity', 'select'), ('decision', 'Coverage decision and evidence', 'textarea'),
+        ('visit', 'Visit and work performed', 'textarea'), ('confirmation', 'Client confirmation reference', 'text')]),
     'warranty': _project_task('Warranty', 'Use the due date for follow-up', [
         ('product', 'Covered item', 'text'), ('supplier', 'Service contact', 'text'),
-        ('begins', 'Cover starts', 'date'), ('expires', 'Cover ends', 'date'),
+        ('basis', 'Cover basis or terms', 'text'), ('begins', 'Cover starts', 'date'), ('expires', 'Cover ends', 'date'),
         ('reference', 'Certificate or case reference', 'text')]),
 }
 
+
+SERVICE_SEVERITIES = ['Routine', 'Urgent', 'Safety issue']
+next(f for f in PROJECT_OPERATIONS['service_case']['fields'] if f['key'] == 'severity')['options'] = SERVICE_SEVERITIES
 
 TASK_TYPES: dict[str, dict] = {
     **PROJECT_OPERATIONS,
@@ -489,12 +499,31 @@ def validate_project_operation(db, kind, fields, project_id):
     if not project_id:
         raise ValueError('Select a project for this task.')
     required = {'selection': ['material'], 'drawing_pin': ['revision_id', 'page', 'x', 'y'],
-                'scope_change': ['reason'], 'handover': ['check'], 'warranty': ['product', 'begins', 'expires']}
+                'scope_change': ['reason'], 'handover': ['check'], 'warranty': ['product'], 'service_case': ['warranty_id', 'reported', 'symptom']}
     for field in PROJECT_OPERATIONS[kind]['fields']:
         key = field['key']
         if key in required[kind] and not fields.get(key):
             raise ValueError(f"Enter {field['label']}.")
+    if kind == 'service_case':
+        warranty_id = fields['warranty_id']
+        warranty = db.get(Task, int(warranty_id)) if re.fullmatch(r'[1-9][0-9]{0,8}', warranty_id) else None
+        if not warranty or warranty.deleted_at or warranty.task_type != 'warranty' or warranty.project_id != project_id:
+            raise ValueError('Choose a warranty from this project.')
+        _parse_iso_date(fields['reported'], 'Reported date')
+        if fields.get('severity') and fields['severity'] not in SERVICE_SEVERITIES:
+            raise ValueError('Choose a listed severity.')
+    if kind == 'selection' and fields.get('release_key'):
+        from .project_delivery import releases
+        release = releases(db, project_id).get(fields['release_key'])
+        if not release or release['kind'] != 'Material selection':
+            raise ValueError('Choose a current material selection release for this project.')
     if kind == 'drawing_pin':
+        if fields.get('issue'):
+            from .project_delivery import source_query, SOURCES
+            source, _, key = fields['issue'].partition(':')
+            if (source not in ('snag', 'question') or not re.fullmatch(r'[1-9][0-9]{0,8}', key)
+                    or not db.scalar(source_query(source, project_id).where(SOURCES[source].id == int(key)))):
+                raise ValueError('Choose a snag or question on this project.')
         from .work_mgmt_models import DrawingRevision
         if not all(fields[k].isascii() and fields[k].isdigit() and len(fields[k]) <= 10 for k in ('revision_id', 'page')):
             raise ValueError('Choose a drawing and enter a whole page number.')
@@ -514,8 +543,21 @@ def validate_project_operation(db, kind, fields, project_id):
             valid = False
         if not valid:
             raise ValueError('Use a page from 1 and coordinates between 0 and 100%.')
+        if doc.name.lower().endswith('.pdf'):
+            from fastapi import HTTPException
+            from .documents_routes import drawing_image
+            from .intake_documents import approved_source
+            try:
+                path, _, _ = approved_source(db, doc)
+                drawing_image(path, int(fields['page']), validate_only=True)
+            except HTTPException as exc:
+                raise ValueError(exc.detail) from exc
+            except OSError as exc:
+                raise ValueError('The PDF is unavailable. Check the drawing file.') from exc
     if kind == 'warranty':
-        if _parse_iso_date(fields['begins'], 'Start') > _parse_iso_date(fields['expires'], 'End'):
+        start = _parse_iso_date(fields.get('begins'), 'Start')
+        end = _parse_iso_date(fields.get('expires'), 'End')
+        if start and end and start > end:
             raise ValueError('Cover must end on or after the start date.')
     if kind == 'scope_change' and fields.get('impact'):
         try:
@@ -917,7 +959,20 @@ def task_form_options(db: Session, user: User, project_id: int | None = None) ->
             for d in docs
         ]
         from .work_mgmt_models import DrawingRevision
+        from .project_delivery import source_query, source_detail, releases
+        from .roles import CLIENT_LINK_ROLES
+        delivery = {
+            'issue': [{'key': f'{kind}:{r.id}', 'label': f'{kind.title()} · {source_detail(kind, r)[0]}'}
+                      for kind in ('snag', 'question') for r in db.scalars(source_query(kind, project_id))],
+            'warranty_id': [{'key': str(t.id), 'label': f'{t.title} · {(t.type_fields or {}).get("product", "")}'}
+                            for t in db.scalars(source_query('task', project_id).where(Task.task_type == 'warranty'))],
+            'release_key': [],
+        }
+        if user.role in CLIENT_LINK_ROLES:
+            delivery['release_key'] = [dict(key=k, label=f"{r['title']} · v{r['version']}")
+                                       for k, r in releases(db, project_id).items() if r['kind'] == 'Material selection']
         out['project_context'] = {
+            'delivery': delivery,
             'revisions': [{'id': r.id, 'name': f'{r.drawing_no} · {r.revision} · {r.title}',
                            'document_id': doc.id, 'image': not doc.name.lower().endswith('.pdf')}
                           for r, doc in db.execute(select(DrawingRevision, Document)
@@ -1011,6 +1066,11 @@ def task_runs(db, tasks):
     bound = {t.id: t for t in tasks if t.workflow_id}
     if not bound:
         return {}
+    from .work_models import ProjectDeliveryVersion as V
+    followups = {}
+    for v in db.scalars(select(V).where(V.anchor.in_(bound.keys()), V.kind.in_(['followup', 'spawned']))):
+        if bound[v.anchor].project_id == v.project_id:
+            followups.setdefault(v.anchor, {})[v.kind] = v.snapshot
     workflows = {w.id: w for w in db.scalars(select(WorkWorkflow).where(
         WorkWorkflow.id.in_({t.workflow_id for t in bound.values()})))}
     members = {}
@@ -1059,6 +1119,7 @@ def task_runs(db, tasks):
                         not ('different_person' in requires and last and u.id == last.actor_id)]
             choices.append({'action': a['name'], 'people': eligible, 'proof': requires})
         runs[tid] = {
+            **followups.get(tid, {}),
             'label': next(s['label'] for s in wf.definition['statuses'] if s['key'] == task.workflow_step),
             'name': wf.name, 'version': wf.version, 'next': choices, 'waiting_on': waits.get(tid, []),
             'pending': tid in pending,

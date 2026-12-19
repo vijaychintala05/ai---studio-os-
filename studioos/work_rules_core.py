@@ -315,7 +315,7 @@ def validate_template_definition(defn):
         stage_keys.append(s['key'])
     task_keys = []
     for t in tasks:
-        if not isinstance(t, dict) or set(t) - {'key', 'stage', 'title', 'parent', 'offset_days', 'duration_days', 'client_visible', 'workflow_key', 'workflow_version'} \
+        if not isinstance(t, dict) or set(t) - {'key', 'stage', 'title', 'parent', 'offset_days', 'duration_days', 'client_visible', 'workflow_key', 'workflow_version', 'followup'} \
                 or not {'key', 'stage', 'title'} <= set(t):
             raise ValueError('Each task needs a key, a stage and a title')
         _key(t['key'], 'Task key')
@@ -329,6 +329,14 @@ def validate_template_definition(defn):
             _key(t.get('workflow_key'), 'Task automation')
             if type(t.get('workflow_version')) is not int or t['workflow_version'] < 1:
                 raise ValueError('Choose a published task automation version.')
+        if 'followup' in t:
+            rule = t['followup']
+            if 'workflow_key' not in t or not isinstance(rule, dict) or set(rule) != {'title', 'days'}:
+                raise ValueError('Choose a task automation before adding a follow-up.')
+            if not isinstance(rule['title'], str) or not 1 <= len(rule['title'].strip()) <= 400:
+                raise ValueError('Give the follow-up a title of up to 400 characters.')
+            if type(rule['days']) is not int or not 0 <= rule['days'] <= 3650:
+                raise ValueError('Follow-up days must be a whole number from 0 to 3650.')
         for field in ('offset_days', 'duration_days'):
             v = t.get(field, 0)
             if type(v) is not int or not 0 <= v <= 3650:
