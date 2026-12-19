@@ -116,12 +116,15 @@ function ppPlanPreview(d, expanded = false) {
   if (!template) return '';
   const {tasks, stages, links = []} = template.definition;
   const owners = ppFormState.options.plan_owners || [];
+  const ownerLabel = u => owners.some(v => v.id !== u.id && v.name === u.name) ? u.name + ' (@' + u.username + ')' : u.name;
   const titles = new Map(tasks.map(t => [t.key, t.title]));
-  const end = addDaysIso(d.start_date, Math.max(...tasks.map(t => (t.offset_days || 0) + (t.duration_days || 0))));
+  const lastDay = Math.max(...tasks.map(t => (t.offset_days || 0) + (t.duration_days || 0)));
+  const end = addDaysIso(d.start_date, lastDay);
+  const count = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
   const taskRow = task => {
     const start = addDaysIso(d.start_date, task.offset_days || 0);
     const due = addDaysIso(start, task.duration_days || 0);
-    const before = links.filter(l => l.succ === task.key).map(l => 'After ' + titles.get(l.pred) + ' (' + l.kind + ')');
+    const before = links.filter(l => l.succ === task.key).map(l => (l.kind === 'hard' ? 'After ' : 'Preferably after ') + titles.get(l.pred));
     const details = [
       start && dayText(start) + (due === start ? '' : ' – ' + dayText(due)),
       ...before, task.workflow_key && 'Workflow ' + task.workflow_key + ' v' + task.workflow_version,
@@ -131,10 +134,10 @@ function ppPlanPreview(d, expanded = false) {
     return `<div class="pp-plan-row"><div><strong>${esc(task.title)}</strong>
       <div class="muted">${esc(details.join(' · '))}</div></div>
       <label class="field">Task owner<select class="form-input" aria-label="Owner for ${esc(task.title)}" data-plan-owner="${esc(task.key)}">
-        <option value="">Assign later</option>${owners.map(u => `<option value="${u.id}"${d.planOwners[task.key] === u.id ? ' selected' : ''}>${esc(u.name)} (@${esc(u.username)})</option>`).join('')}
+        <option value="">Assign later</option>${owners.map(u => `<option value="${u.id}"${d.planOwners[task.key] === u.id ? ' selected' : ''}>${esc(ownerLabel(u))}</option>`).join('')}
       </select></label></div>`;
   };
-  return `<p><strong>${stages.length} ${stages.length === 1 ? 'stage' : 'stages'} · ${tasks.length} tasks · ${links.length} dependencies</strong></p>
+  return `<p><strong>${count(stages.length, 'stage')} · ${count(tasks.length, 'task')} · ${count(lastDay + 1, 'calendar day')}</strong></p>
     ${end ? `<p>Planned finish · ${esc(dayText(end))}</p>` : '<p role="alert">Choose a start date to schedule this plan.</p>'}
     ${end && d.end_date && end > d.end_date ? '<p role="alert">The plan finishes after the target completion date.</p>' : ''}
     <details class="pp-plan" ${expanded ? 'open' : ''}><summary>Preview plan and assign tasks</summary>
@@ -235,7 +238,7 @@ function ppRenderProjectPanel() {
       </div>
       <div class="tp-grid-3">
         ${fieldRow('project', 'manager', {id: 'ppManager', maxlength: 150, placeholder: 'Assign later', value: d.manager, attrs: 'list="ppMgrList" data-pp-f="manager"', after: `<datalist id="ppMgrList">${managers.map(m => `<option value="${esc(m.display_name)}">`).join('')}</datalist>`})}
-        ${fieldRow('project', 'start_date', {id: 'ppStart', value: d.start_date, attrs: 'data-pp-f="start_date"'})}
+        ${fieldRow('project', 'start_date', {id: 'ppStart', value: d.start_date, required: Boolean(d.planKey) || fieldMeta('project', 'start_date')?.required, attrs: 'data-pp-f="start_date"'})}
         ${fieldRow('project', 'end_date', {id: 'ppEnd', value: d.end_date, attrs: 'data-pp-f="end_date"'})}
       </div>
       ${editing ? '' : ppPlanPicker(d, o)}
@@ -536,7 +539,11 @@ document.addEventListener('change', e => {
     const preview = $('ppPlanPreview');
     if (preview && ['planKey', 'start_date', 'end_date'].includes(el.dataset.ppF)) {
       if (el.dataset.ppF === 'planKey') ppFormState.draft.planOwners = {};
-      $('ppStart').required = Boolean(ppFormState.draft.planKey);
+      const start = $('ppStart');
+      start.required = Boolean(ppFormState.draft.planKey || fieldMeta('project', 'start_date')?.required);
+      const label = start.labels[0];
+      if (start.required && !label.querySelector('.req-star')) label.insertAdjacentHTML('beforeend', ' <span class="req-star">*</span>');
+      if (!start.required) label.querySelector('.req-star')?.remove();
       preview.innerHTML = ppPlanPreview(ppFormState.draft, preview.querySelector('details')?.open);
     }
   } else if (el.dataset.planOwner) {

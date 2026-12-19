@@ -1401,7 +1401,8 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
         data = item.after_data or {}
         if item.item_type == 'create_project' and 'project_plan' in data:
             from .work_rules import project_plan_review
-            return {'display_values': {'project_plan': project_plan_review(db, data)}}
+            saved = ticket.status in ('committed', 'reversed')
+            return {'display_values': {'project_plan': project_plan_review(db, data, saved=saved)}}
         if item.item_type == form_fields.SALARY_TYPE:
             ident = data.get('user_id')
             person = db.get(User, ident) if type(ident) is int else None

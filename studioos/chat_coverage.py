@@ -180,6 +180,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^GET /api/studio-facts$', NEVER, 'Shared values (time zone, GST and TDS lists, stages) the screens read.'),
     (r'^(GET|PUT|POST) /api/finance-ledger/(entry-form|legacy-expenses|chart-ideas|standards|purchase-path)/.*$', NEVER, 'Screen-only setup or form helper.'),
     (r'^(GET /api/tasks/form-options|GET /api/tasks/\{task_id\}|PATCH /api/tasks/\{task_id\}|POST /api/tasks/\{task_id\}/(submit-review|review-decision))$', NEVER, 'Task creation panel and detail drawer endpoints.'),
+    (r'^PUT /api/projects/preferences/widget-order$', NEVER, 'Personal dashboard order is set on the project screen.'),
     (r'^(GET /api/projects/progressive-options|(GET|POST) /api/projects/controls|GET /api/projects/\{project_id\}/budget-options|POST /api/projects/\{project_id\}/budget-from-invoice)$', NEVER, 'Progressive project setup, budget derivation drawer, and owner controls.'),
     (r'^((GET|POST) /api/tasks/controls|(GET|POST) /api/tasks/templates|DELETE /api/tasks/templates/\{template_id\}|GET /api/tasks/reminders|POST /api/projects/\{project_id\}/apply-stage-templates|(GET|POST) /api/tasks/\{task_id\}/comments|POST /api/tasks/\{task_id\}/evidence-upload|GET /api/tasks/\{task_id\}/evidence/\{filename\}|POST /api/tasks/\{task_id\}/transition)$', NEVER, 'Task controls, stage templates, drawer discussion, evidence upload, and workflow transitions.'),
     (r'^GET /health/ready$', NEVER, 'Readiness probe checking database liveness.'),

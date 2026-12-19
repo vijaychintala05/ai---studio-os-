@@ -285,24 +285,51 @@ def new_project_plan(db, item):
     _template_plan(db, {**plan, 'start_date': item.after_data.get('start_date')})
 
 
-def project_plan_review(db, data):
+def project_plan_review(db, data, *, saved):
     plan = data['project_plan']
     try:
         if not isinstance(plan, dict):
             raise ValueError('Choose a published project template.')
-        tpl, rows = _template_plan(db, {**plan, 'start_date': data.get('start_date')})
+        if saved:
+            # A retired version still describes the project that was approved.
+            tpl = db.scalar(select(WorkTemplate).where(WorkTemplate.key == plan['template_key'],
+                                                       WorkTemplate.version == plan['template_version']))
+            if not tpl:
+                return 'The original template is unavailable.'
+            rows = core.expand_template(tpl.definition, data['start_date'])
+        else:
+            tpl, rows = _template_plan(db, {**plan, 'start_date': data.get('start_date')})
     except ValueError as exc:
         return f'Plan needs review. {exc}'
     owners = plan.get('owners', {})
     names = {t['key']: t['title'] for t in rows}
-    stages = {s['key']: s['name'] for s in tpl.definition['stages']}
-    parts = [f'{tpl.name} v{tpl.version} · {len(stages)} stages · {len(rows)} tasks']
+    stages = {s['key']: s for s in tpl.definition['stages']}
+    steps = {t['key']: t for t in tpl.definition['tasks']}
+    people = {u.id: u.display_name or u.username for u in db.scalars(
+        select(User).where(User.id.in_(set(owners.values()))))} if owners else {}
+    counts = [f"{len(group)} {word}{'s' if len(group) != 1 else ''}" for group, word in
+              ((stages, 'stage'), (rows, 'task'))]
+    parts = [f"{tpl.name} v{tpl.version}", *counts]
+    if data.get('end_date') and max(t['due_date'] for t in rows) > data['end_date']:
+        parts.append('The plan finishes after the target completion date.')
     for task in rows:
+        step = steps[task['key']]
+        stage = stages[task['stage']]
         uid = owners.get(task['key'])
-        owner = _project_owner(db, None, uid) if uid else 'Unassigned'
-        parts.append(f"{stages[task['stage']]} / {task['title']} ({task['start_date']} – {task['due_date']}, {owner})")
+        owner = people.get(uid, 'Former team member') if uid else 'Unassigned'
+        details = [f"{task['start_date']} – {task['due_date']}", owner]
+        if stage.get('client_visible'):
+            details.append('Stage visible to client')
+        if task['client_visible']:
+            details.append('Task visible to client')
+        if 'workflow_key' in step:
+            details.append(f"Workflow {step['workflow_key']} v{step['workflow_version']}")
+        if 'followup' in step:
+            details.append(f"Follow-up {step['followup']['title']} after {step['followup']['days']} days")
+        parts.append(f"{stage['name']} / {task['title']} ({', '.join(details)})")
     for link in tpl.definition.get('links', []):
-        parts.append(f"{names[link['pred']]} → {names[link['succ']]} ({link['kind']})")
+        rule = 'must follow' if link['kind'] == 'hard' else 'should follow'
+        parts.append(f"{names[link['succ']]} {rule} {names[link['pred']]}")
     return ' · '.join(parts)
 
 

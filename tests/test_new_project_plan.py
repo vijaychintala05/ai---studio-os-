@@ -58,3 +58,26 @@ def test_plan_requires_start_version_and_eligible_owners(admin):
                       dict(owners={'unknown': 1}), dict(project_id=1)]:
         bad = dict(data, project_plan={**data['project_plan'], **overrides})
         assert write(admin, 'post', '/api/projects', bad).status_code == 400
+
+
+def test_combined_review_requires_both_existing_policies(monkeypatch):
+    from studioos import tickets
+    item = {'after': {'project_plan': {'template_key': 'kitchen', 'template_version': 1}}}
+    with SessionLocal() as db:
+        rules = {'create_project': ['manager'], 'work_apply_template': ['admin']}
+        monkeypatch.setattr(tickets, 'policy', lambda db: rules)
+        assert tickets.can_review(db, 'manager', 'create_project', {'after': {}})
+        assert not tickets.can_review(db, 'manager', 'create_project', item)
+        rules['work_apply_template'].append('manager')
+        assert tickets.can_review(db, 'manager', 'create_project', item)
+        rules['create_project'].clear()
+        assert not tickets.can_review(db, 'manager', 'create_project', item)
+
+
+def test_saved_review_keeps_original_version(admin):
+    data = publish_plan(admin)
+    tid = write(admin, 'post', '/api/projects', data).json()['ticket_id']
+    assert approve(admin, tid).status_code == 200
+    publish_plan(admin)
+    review = admin.get(f'/api/tickets/{tid}').json()['items'][0]['display_values']['project_plan']
+    assert 'Kitchen fitout v1' in review and 'Measure kitchen' in review

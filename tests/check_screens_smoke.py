@@ -2892,6 +2892,7 @@ def test_automation_location(admin, browser, width):
         expect(page.locator('#mainNav [data-ops-automations]')).to_have_count(0)
         if width < 960:
             page.locator('[data-shell-tab=me]').click()
+            page.locator('[data-me-group=settings] > summary').click()
             page.locator('.me-link[data-view=automations]').click()
             expect(page.locator('[data-shell-tab=me]')).to_have_attribute('aria-current', 'page')
         else:
@@ -2928,7 +2929,7 @@ def test_project_template_picker(admin, browser, width):
         expect(preview).to_be_empty()
         picker.select_option('kitchen')
         form.get_by_label('Start date').fill('2026-11-03')
-        expect(preview).to_contain_text('2 tasks')
+        expect(preview).to_contain_text('1 stage · 2 tasks · 4 calendar days')
         preview.locator('summary').click()
         expect(preview).to_contain_text('After Measure kitchen')
         preview.locator('[data-plan-owner=measure]').select_option(index=1)
@@ -2942,6 +2943,21 @@ def test_project_template_picker(admin, browser, width):
         item = ticket['items'][0]
         assert item['after']['project_plan']['owners']['measure']
         assert '2026-11-08' in item['display_values']['project_plan']
+        review = page.locator('#senseDrawerBody')
+        expect(review).to_contain_text('Kitchen fitout v1')
+        expect(review).to_contain_text('Draw layout')
+        expect(review).not_to_contain_text('template_key')
+        with page.expect_response(lambda r: r.request.method == 'POST' and r.url.endswith('/approve-and-save')) as approval:
+            page.locator('#senseDrawer [data-sense-approve]').click()
+        assert approval.value.ok, approval.value.text()
+        page.reload()
+        screen.open_view('projects')
+        page.get_by_text('Fictional kitchen', exact=True).first.click()
+        if not page.locator('.ops-menu').evaluate('el => el.open'):
+            page.locator('.ops-menu > summary').click()
+        page.locator('.ops-nav [data-tab=tasks]').click()
+        expect(page.locator('.ops-body')).to_contain_text('Measure kitchen')
+        expect(page.locator('.ops-body')).to_contain_text('Draw layout')
         assert not screen.errors, sorted(screen.errors)
 
 

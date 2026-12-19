@@ -9,7 +9,7 @@ def test_every_settings_screen_is_in_exactly_one_group():
       return {all: tabs.map(t => t.view + (t.tab || '')).sort(), grouped: groups.flatMap(g => g.tabs.map(t => t.view + (t.tab || ''))).sort(),
               names: groups.map(g => g.name)}; })()""")
     assert got['grouped'] == got['all']
-    assert got['names'] == ['People', 'AI', 'Records', 'Documents', 'System']
+    assert got['names'] == ['People', 'Work', 'AI', 'Records', 'Documents', 'System']
 
 
 def test_the_list_is_wired_and_styled():
