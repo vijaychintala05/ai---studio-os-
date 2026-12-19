@@ -75,6 +75,9 @@ async function refresh(){
 }
 function notify(message,error=false,pendingTicket=null,action=null){if(!message||!state.user)return;const node=document.createElement('div');node.className='toast'+(error?' error':'');node.setAttribute('role',error?'alert':'status');const text=document.createElement('span');text.textContent=plainChangeCopy(message);node.appendChild(text);
  if(error){const close=document.createElement('button');close.type='button';close.className='toast-close';close.setAttribute('aria-label','Close this message');close.textContent='×';close.addEventListener('click',()=>node.remove());node.appendChild(close);}   // an error stays until the person closes it
+ // A message that names a change request ("change request #12 ...") gets a Review button that opens it, for people who can open change requests.
+ if(!action&&!error&&!pendingTicket){const named=/(?:change request|ticket)\s*#(\d+)/i.exec(String(message));const working=document.querySelector('dialog[open]')||(typeof SENSE_DRAWER!=='undefined'&&SENSE_DRAWER.open);   // never put a button over a panel someone is working in
+  if(named&&!working&&typeof navCanOpen==='function'&&navCanOpen('tickets')){const id=Number(named[1]);action={label:'Review',run:()=>openTicketReview(id)};}}
  // An optional next step, e.g. {label:'Review', run:()=>...}: a real button inside the message (uikit.js keeps the message while you point at it)
  if(action&&action.label&&typeof action.run==='function'){const go=document.createElement('button');go.type='button';go.className='toast-action';go.textContent=action.label;go.addEventListener('click',()=>{if(typeof uiToastLeave==='function')uiToastLeave(node);else node.remove();action.run();});node.insertBefore(go,node.children[1]||null);}
  if(pendingTicket)node.dataset.pendingTicket=String(pendingTicket);

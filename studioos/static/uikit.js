@@ -161,8 +161,76 @@ if (typeof document !== 'undefined') {
 
 // ------------------------------------------------------------------ loading rows
 /* Placeholder rows shaped like the list that is coming, with a short spoken label. Motion stops when reduced motion is asked. */
-function uiSkeleton(rows = 3, label = 'Loading…') {
-  return `<div class="ui-skel" role="status"><span class="sr-only">${esc(label)}</span>` +
+function uiSkeleton(rows = 3, label = 'Loading…', extra = '') {
+  return `<div class="ui-skel${extra ? ' ' + extra : ''}" role="status"><span class="sr-only">${esc(label)}</span>` +
     Array.from({length: rows}, (_, i) => `<div class="ui-skel-row" aria-hidden="true"><span class="ui-skel-dot"></span><span class="ui-skel-lines"><span class="ui-skel-line w${(i % 3) + 1}"></span><span class="ui-skel-line short"></span></span></div>`).join('') +
     `</div>`;
+}
+
+/* A loading state for a whole screen or panel: the same placeholder rows, and also the shared `loading` class so that "is the page
+   still loading?" checks (and the pulse rules for .loading) treat it like the plain line it replaces. */
+function uiLoading(rows = 4, label = 'Loading…') { return uiSkeleton(rows, label, 'loading'); }
+
+// ------------------------------------------------------------------ rolling figures on tiles
+/* Every figure tile (.v-tile-value, .stat-value) rolls its digits when the value changes between draws, with no change to the
+   screens that draw them: after each render the plain text is swapped for the same text made by uiDigits, keyed by screen and
+   label. The real characters stay in the page, so copying, tests and screen readers see the same value. */
+function uiNumberize(root = document.getElementById('mainContent')) {
+  if (!root || !root.querySelectorAll) return;
+  root.querySelectorAll('.v-tile-value,.stat-value').forEach((el, index) => {
+    if (el.children.length || el.querySelector('.ui-num')) return;
+    const text = el.textContent.trim();
+    if (!text || text.length > 20 || !/[0-9]/.test(text)) return;
+    const label = el.parentElement?.querySelector('.v-tile-label,.stat-top')?.textContent.trim() || String(index);
+    el.innerHTML = uiDigits(text, `${typeof state === 'object' ? state.view : ''}|${label}`);
+  });
+}
+if (typeof onAfterRender === 'function') onAfterRender(() => uiNumberize());
+if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
+  // Some panels redraw their figures on their own (a report tab, a refreshed tile row) without a full screen draw.
+  let numTimer = 0;
+  new MutationObserver(records => {
+    if (!records.some(r => [...r.addedNodes].some(n => n.nodeType === 1 && (n.matches?.('.v-tile-value,.stat-value') || n.querySelector?.('.v-tile-value,.stat-value'))))) return;
+    clearTimeout(numTimer);
+    numTimer = setTimeout(() => uiNumberize(), 0);
+  }).observe(document.documentElement, {childList: true, subtree: true});
+}
+
+// ------------------------------------------------------------------ narrow a long list as you type
+/* A select marked data-find gets a small box above its label. Typing keeps the options that fit (the same scoring as the Ctrl+K
+   search: "bnk" finds Bank), always keeping the chosen one. The select is never replaced, so forms, labels and tests are unchanged.
+   The box sits outside the field's <label>, so the field keeps its own name. */
+const UI_FIND_ALL = new WeakMap(), UI_FIND_SHOWN = new WeakMap();
+const uiFindSig = select => [...select.options].map(o => o.value).join('|');
+function uiFindFit(text, query) {
+  const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean), hay = String(text || '').toLowerCase();
+  return words.every(w => hay.includes(w) || (typeof navFuzzy === 'function' && navFuzzy(hay, w) >= 0.6));
+}
+function uiFindApply(select, input) {
+  // If a loader gave the select new choices since the last narrowing, start from those.
+  if (!UI_FIND_ALL.has(select) || UI_FIND_SHOWN.get(select) !== uiFindSig(select)) UI_FIND_ALL.set(select, [...select.options].map(o => o.cloneNode(true)));
+  const keep = select.value;
+  select.replaceChildren(...UI_FIND_ALL.get(select).filter(o => o.value === keep || o.value === '' || uiFindFit(o.textContent, input.value)).map(o => o.cloneNode(true)));
+  select.value = keep;
+  UI_FIND_SHOWN.set(select, uiFindSig(select));
+}
+function uiFindEnhance(root = document) {
+  root.querySelectorAll('select[data-find]:not([data-find-on])').forEach(select => {
+    if (select.options.length < 13) return;                 // a short list needs no box; it is checked again when the choices change
+    select.dataset.findOn = '1';
+    const label = select.closest('label') || select;
+    const input = document.createElement('input');
+    input.type = 'search'; input.className = 'form-input ui-find'; input.placeholder = 'Type to narrow the list';
+    input.setAttribute('aria-label', 'Type to narrow the list'); input.autocomplete = 'off';
+    input.addEventListener('input', () => uiFindApply(select, input));
+    label.parentNode.insertBefore(input, label);
+  });
+}
+if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
+  let findTimer = 0;
+  new MutationObserver(records => {
+    if (!records.some(r => [...r.addedNodes].some(n => n.nodeType === 1 && (n.tagName === 'OPTION' || n.tagName === 'SELECT' || n.querySelector?.('select[data-find]'))))) return;
+    clearTimeout(findTimer);
+    findTimer = setTimeout(() => uiFindEnhance(), 30);
+  }).observe(document.documentElement, {childList: true, subtree: true});
 }

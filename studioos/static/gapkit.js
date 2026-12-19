@@ -37,7 +37,7 @@ function gkForget(prefix = '') {
 }
 
 function gkWait(value) {
-  if (value === undefined) return '<div class="loading">Loading…</div>';
+  if (value === undefined) return typeof uiLoading === 'function' ? uiLoading(3) : '<div class="loading">Loading…</div>';
   if (value && value.gkError) return `<p class="muted">${esc(value.gkError)}</p>`;
   return '';
 }

@@ -2907,3 +2907,53 @@ def test_nine_more_fixes_in_the_browser(admin, browser):
 
         assert page.locator('#mainContent [style]:not([style=""])').count() == 0
         assert not screen.errors, sorted(screen.errors)
+
+
+def test_more_ui_pieces_in_the_browser(admin, browser):
+    """Figure tiles keep their real text while using rolling digits; a loading panel is placeholder rows; a long account list
+    can be narrowed by typing and the form still reads the chosen account; a toast naming a change request has a Review button."""
+    _, entity = books(admin)
+    with browser.new_context(viewport={'width': 1280, 'height': 900}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('reports')
+        page.wait_for_timeout(800)                                              # let the screen finish its own redraws first
+        # A panel that draws its own figures (a report tab) is picked up too: add a tile the way a report does, then change it.
+        page.evaluate("""() => { const t = document.createElement('div'); t.className = 'v-tile'; t.id = 'probeTile';
+            t.innerHTML = '<div class="v-tile-value">₹ 1,200.00</div><div class="v-tile-label">Probe</div>'; document.getElementById('mainContent').appendChild(t); }""")
+        tile = page.locator('#probeTile .v-tile-value')
+        expect(tile.locator('.ui-num')).to_have_count(1)
+        assert tile.inner_text().strip() == '₹ 1,200.00'                       # the real text is still there, spaces and all
+        page.evaluate("""() => { document.getElementById('probeTile').innerHTML = '<div class="v-tile-value">₹ 1,300.00</div><div class="v-tile-label">Probe</div>'; }""")   # a panel redraws its tiles
+        expect(tile.locator('.ui-num')).to_have_count(1)
+        assert tile.inner_text().strip() == '₹ 1,300.00'
+        assert page.locator('#mainContent [style]:not([style=""])').count() == 0
+
+        screen.open_view('taxtools')
+        page.locator('details.rp-fold > summary', has_text='Monthly account budget').click()
+        account = page.locator('#rpBudgetForm select[name="account_id"]')
+        expect(account.locator('option:not([value=""])').first).to_be_attached()
+        total = account.locator('option:not([value=""])').count()
+        if total >= 12:
+            finder = page.locator('#rpBudgetForm').locator('xpath=..').locator('input.ui-find')
+            expect(finder).to_be_visible()
+            finder.fill('cash')
+            narrowed = account.locator('option:not([value=""])').count()
+            assert 0 < narrowed < total
+        # A long dropdown marked data-find gets a box that narrows it; the chosen option stays and the field keeps its own name.
+        page.evaluate("""() => { const box = document.createElement('div'); box.id = 'findBox';
+            box.innerHTML = '<label class="g-field"><span>Pick one</span><select name="pick" class="form-input" data-find>' +
+              Array.from({length: 20}, (_, i) => `<option value="${i}">${['Cash in hand', 'Bank', 'Rent', 'Travel', 'Salary'][i % 5]} ${i}</option>`).join('') + '</select></label>';
+            document.getElementById('mainContent').appendChild(box); }""")
+        finder = page.locator('#findBox input.ui-find')
+        expect(finder).to_be_visible()
+        page.locator('#findBox select').select_option('2')
+        finder.fill('cash')
+        expect(page.locator('#findBox select option')).to_have_count(5)                # 4 cash lines, plus the chosen one (Rent 2)
+        assert page.locator('#findBox select').input_value() == '2'
+        assert page.get_by_label('Pick one').count() == 1                             # the box did not take the field's label
+        finder.fill('')
+        expect(page.locator('#findBox select option')).to_have_count(20)
+        page.evaluate("notify('Change request #7 opened. Approve it to continue.')")
+        expect(page.locator('#toasts .toast-action', has_text='Review')).to_be_visible()
+        assert not screen.errors, sorted(screen.errors)
