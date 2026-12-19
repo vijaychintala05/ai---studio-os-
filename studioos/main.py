@@ -2203,6 +2203,8 @@ def review_agent(v:AgentReviewIn,user:User=Depends(permit('admin','manager')),db
     if v.agent not in AGENT_NAMES:raise HTTPException(400,'Unknown agent')
     return run_review(db,v.agent,v.record)
 
+# A question about all projects or the whole company is never narrowed to the project in view ("Show my projects" must list them all).
+_PORTFOLIO_WIDE = re.compile(r"\b(?:my|all|every|our)\s+(?:active\s+|running\s+)?projects?\b|\bcompany\b|\bgst\b|\bpending approvals?\b", re.I)
 _OLD_FLOW_WORDS = frozenset({'cancel', 'discard', 'stop', 'confirm', 'yes', 'approve', 'save'})   # the older draft flow owns these
 
 
@@ -2709,8 +2711,8 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         # scope to a project they can access; the text saved with the conversation stays exactly what they typed.
         scoped=db.get(Project,v.project_id)
         if not scoped or scoped.deleted_at or not can_access_project(db,user,v.project_id):raise HTTPException(404,'Project not found')
-        if not any(p['name'].casefold() in msg.casefold()
-                   for p in project_data(db, allowed, include_money=False)):
+        if (not _PORTFOLIO_WIDE.search(msg)
+                and not any(p['name'].casefold() in msg.casefold() for p in project_data(db, allowed, include_money=False))):
             msg=f'{msg} for {scoped.name}'
     original=ChatMessage(session_id=sid,user_id=user.id,speaker='user',content=v.message,memory_words=memory_words)
     db.add(original);db.flush()

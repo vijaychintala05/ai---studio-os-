@@ -14,8 +14,8 @@ function turnClient(initial = null, fetch = undefined) {
   };
   const client = runInNewContext(
     source.slice(source.indexOf('function cxTurnSave('), source.indexOf('async function cxTurnReadPage(')) +
-    '\n({cxTurnSave, cxTurnLoad, cxTurnReadStream, cxTurnEvent})',
-    {CX_TURN_KEY: 'studioos-chat-turn', sessionStorage: storage, state: {user: {username: 'fixture'}}, fetch, TextDecoder},
+    '\n({cxTurnSave, cxTurnLoad, cxTurnReadStream, cxTurnEvent, cxReachable})',
+    {CX_TURN_KEY: 'studioos-chat-turn', sessionStorage: storage, state: {user: {username: 'fixture'}}, fetch, TextDecoder, TypeError},
   );
   return {...client, saved: () => stored && JSON.parse(stored)};
 }
@@ -320,4 +320,20 @@ test('a lost attachment reply retries the original upload only in the original s
   state.session++;
   await assert.rejects(send(file), /another conversation/);
   assert.equal(calls.length, 3);
+});
+
+test('a dropped connection reads as plain words, not the browser\'s "Load failed"', async () => {
+  const client = turnClient();
+  await assert.rejects(client.cxReachable(Promise.reject(new TypeError('Load failed'))), (error) => {
+    assert.ok(error instanceof TypeError);
+    assert.equal(error.message, 'Could not reach StudioOS. Check your connection and tap Retry.');
+    assert.equal(error.status, undefined);      // no status: Retry still treats it as "may not have arrived"
+    return true;
+  });
+});
+
+test('an abort is not turned into a connection message', async () => {
+  const abort = new Error('aborted'); abort.name = 'AbortError';
+  const client = turnClient();
+  await assert.rejects(client.cxReachable(Promise.reject(abort)), {name: 'AbortError'});
 });

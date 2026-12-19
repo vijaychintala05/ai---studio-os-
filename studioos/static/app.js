@@ -73,7 +73,9 @@ async function refresh(){
 function notify(message,error=false,pendingTicket=null){if(!message||!state.user)return;const node=document.createElement('div');node.className='toast'+(error?' error':'');node.setAttribute('role',error?'alert':'status');const text=document.createElement('span');text.textContent=plainChangeCopy(message);node.appendChild(text);
  if(error){const close=document.createElement('button');close.type='button';close.className='toast-close';close.setAttribute('aria-label','Close this message');close.textContent='×';close.addEventListener('click',()=>node.remove());node.appendChild(close);}   // an error stays until the person closes it
  if(pendingTicket)node.dataset.pendingTicket=String(pendingTicket);
- $('toasts').appendChild(node);if(!error)setTimeout(()=>node.remove(),4200);}
+ const host=$('toasts');host.appendChild(node);
+ try{if(host.showPopover){if(host.matches(':popover-open'))host.hidePopover();host.showPopover();}}catch{}   // re-shown each time so it sits above an open dialog (a modal dialog hides ordinary page content, errors included)
+ if(!error)setTimeout(()=>node.remove(),4200);}
 const TYPING_KEY='studioos-kept-typing';
 function typingToKeep(username,chatText,dialogType,dialogValues,requestKey,chatContext){const hasValues=dialogValues&&Object.values(dialogValues).some(v=>String(v||'').trim());const chat=String(chatText||'').trim()?String(chatText):'';const filePending=chatContext?.attachmentPending===true;if(!chat&&!hasValues&&!filePending)return null;return {user:username,chat,chatContext:chat||filePending?chatContext:null,dialogType:hasValues?dialogType:'',dialogValues:hasValues?dialogValues:{},requestKey:hasValues?requestKey:''};}
 function keepTyping(){try{if(!state.user)return;const form=$('entryForm'),d=$('entryDialog');const open=d&&d.open&&form&&['project','task','cost','payment','site','siteexpense'].includes(d.dataset.type);const chatContext=typeof cxComposerContext==='function'?cxComposerContext():null;if(chatContext)chatContext.attachmentPending=!!(state.attachments?.length||state.cxPendingFileReminder);const kept=typingToKeep(state.user.username,$('chatInput')?.value,open?d.dataset.type:'',open?Object.fromEntries(new FormData(form).entries()):{},open?d.dataset.requestKey:'',chatContext);if(kept){if((kept.chat||kept.chatContext?.attachmentPending)&&typeof cxStoreComposer==='function')cxStoreComposer();sessionStorage.setItem(TYPING_KEY,JSON.stringify(kept));}}catch(e){}}   // so sign-out recovery is limited to this person, tab, conversation and project
@@ -775,7 +777,8 @@ function formMarkup(type){const projectSelect=`<div class="field"><label for="f-
 async function peopleModal(projectId){const r=await api('/api/projects/'+Number(projectId)+'/members');const members=new Set(r.members.map(m=>m.user_id));
  const staff=(state.users||[]).filter(u=>!u.sees_all_projects&&u.active);const project=(state.projects||[]).find(p=>p.id===Number(projectId));
  const d=$('entryDialog');d.dataset.type='members';d.dataset.target=String(Number(projectId));$('modalTitle').textContent='People on '+(project?.name||'project');
- $('modalFields').innerHTML=`<p class="muted">${esc(r.note)}</p>`+(staff.length?`<div class="checkbox-list">${staff.map(u=>`<label class="checkbox-row"><input type="checkbox" name="user_ids" value="${Number(u.id)}" ${members.has(u.id)?'checked':''}> <span><strong>${esc(u.display_name)}</strong> · ${esc(u.role.replaceAll('_',' '))}</span></label>`).join('')}</div>`:'<p>No staff accounts need assigning yet. Add architects or site engineers in Team &amp; Roles.</p>');
+ $('modalFields').innerHTML=`<p class="muted">${esc(r.note)}</p>`+(staff.length?`<div class="checkbox-list">${staff.map(u=>`<label class="checkbox-row"><input type="checkbox" name="user_ids" value="${Number(u.id)}" ${members.has(u.id)?'checked':''}> <span><strong>${esc(u.display_name)}</strong> · ${esc(u.role.replaceAll('_',' '))}</span></label>`).join('')}</div>`:`<p>Nobody needs assigning yet: only architects, site engineers and viewers are picked project by project.</p>${isAdmin()?'<p><button type="button" class="btn btn-primary" id="peopleAddPerson">Add a person</button></p>':'<p class="muted">Ask the owner to add architects or site engineers in Team &amp; Roles.</p>'}`);
+ const addPerson=$('peopleAddPerson');if(addPerson)addPerson.onclick=()=>{d.close();modal('user');};   // the empty list is a dead end without a way to add someone
  $('saveEntry').textContent='Save people';d.showModal();}
 function resetPasswordModal(userId){const u=(state.users||[]).find(x=>x.id===Number(userId));const d=$('entryDialog');d.dataset.type='reset-password';d.dataset.target=String(Number(userId));
  $('modalTitle').textContent='Reset password for '+(u?.display_name||'employee');
@@ -1095,6 +1098,7 @@ async function modal(type, opts={}){
  }
 }
 async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d.dataset.type,form=$('entryForm');
+ if(typeof checkEntryForm==='function'&&type!=='task'&&!checkEntryForm(form))return;   // say what is missing instead of doing nothing
  if(type==='task'&&typeof tpBuildPayload==='function'){
   let payload;
   try{payload=tpBuildPayload();}catch(err){notify(err.message,true);return;}
