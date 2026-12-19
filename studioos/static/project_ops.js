@@ -62,7 +62,7 @@ function projectRegister(d, key) {
           `<details><summary>${esc(name)} · ${n.done}/${n.total}</summary><progress max="${n.total}" value="${n.done}"></progress>
           ${tasks.all_items.filter(t => (t[group.slice(0,-1)] || 'Unclassified') === name && t.status !== 'cancelled').map(open).join('<br>')}</details>`).join('') || 'Add a project task to start tracking progress.'}</section>`).join('')}</div>
           ${tasks.quantities.length ? `<section class="panel panel-body"><h3>Installed quantities</h3>
-            ${tasks.quantities.map(q => `<p>${esc(q.unit)} · ${Number(q.completed).toLocaleString('en-IN')} of ${Number(q.planned).toLocaleString('en-IN')}</p>`).join('')}</section>` : ''}
+            ${tasks.quantities.map(q => `<p>${esc(q.unit)} · ${wmQty(q.completed)} of ${wmQty(q.planned)}</p>`).join('')}</section>` : ''}
           ${tasks.open + tasks.done > tasks.all_items.length ? '<p>Counts include all tasks. Only the first page of tasks is listed here.</p>' : ''}`;
   }
   const rows = tasks.register.filter(t => t.task_type === key);
