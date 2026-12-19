@@ -143,7 +143,7 @@ function zohoExpenseView(m, v, r) {
     `<small class="muted">Up to 5 files · JPG, PNG or PDF · 8 MB each</small></div>` +
     `<div class="file-previews" aria-live="polite">${typeof moneyFilePreviewsHtml === 'function' ? moneyFilePreviewsHtml() : ''}</div>` +
     (filed.length ? `<div class="zx-filed"><label for="zx-receipt_id">Or one already filed with this project</label>${select('receipt_id', filed.map(x => [x.id, x.name]), v.receipt_id, false, 'None')}</div>` : '') + `</aside>`;
-  return head('New Expense', 'Opens an approval ticket. Books change only after a person reviews and approves it.') +
+  return head('New Expense', 'Opens a change request. Books change only after a person reviews and approves it.') +
     `<form id="moneyEntryForm" class="zx-page"><div class="zx-card"><div class="zx-cardhead"><span class="zx-tab" aria-current="page">Record Expense</span>` +
     `<label class="zx-type"><span class="muted">Entry type</span><select class="form-input" name="recipe" aria-label="Entry type">${opts(m.options.recipes.map(x => [x.key, x.title]), r.key)}</select></label></div>` +
     `<div class="zx-body"><div class="zx-fields">${rows}</div>${side}</div></div>` +
@@ -163,7 +163,7 @@ function moneyEntryView() {
   const settlements=r.key==='client_invoice'?[['credit','On credit']]:[['bank','Bank / UPI'],['cash','Cash']].concat(r.key==='purchase'?[['credit','On credit']]:[]).concat(SPLIT_RECIPES.includes(r.key)?[['split','Part bank, part cash']]:[]);
   const how=settlements.some(([id])=>id===v.settlement)?v.settlement:settlements[0][0];
   const cashBox=`<label class="field"><span>Cash account</span><input class="form-input" value="${esc(m.options.cash_account||'Cash')}" readonly></label>`;
-  return head('New money entry','Opens an approval ticket. Books change only after a person reviews and approves it.')+`<section class="panel"><form class="panel-body" id="moneyEntryForm"><div class="form-grid">
+  return head('New money entry','Opens a change request. Books change only after a person reviews and approves it.')+`<section class="panel"><form class="panel-body" id="moneyEntryForm"><div class="form-grid">
     ${sel('recipe','What happened',m.options.recipes.map(x=>[x.key,x.title]),r.key)}
     ${sel('project_id','Project',[['','Office / common costs'],...(state.projects||[]).filter(p=>p.company_id).map(p=>[p.id,p.name])],v.project_id)}
     <label class="field"><span>Company${v.project_id?' · From the project':''}</span><input class="form-input" value="${esc(m.options.company_name)}" readonly></label>

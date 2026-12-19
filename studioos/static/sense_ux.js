@@ -764,7 +764,17 @@ function senseDecisionInbox(rows, {loading, loadFailed, activeId}) {
     : ordered.length ? `<section class="panel di-pick"><div class="panel-body">${empty('◇', 'Open the first request', 'Choose a request on the left, or press J to start with the first one.')}</div></section>` : '';
   return head('Approvals', 'What needs your decision, and why. Requests you can decide are first.') +
     (loading || loadFailed ? '' : diHead(ordered)) +
-    `<div class="sense-split di-split"><div class="sense-split-left di-list">${list}</div><div class="sense-split-right">${detail}</div></div>`;
+    `<div class="sense-split di-split"><div class="sense-split-left di-list">${list}${loading || loadFailed ? '' : diPager(rows.length)}</div><div class="sense-split-right">${detail}</div></div>`;
+}
+// The server sends the waiting requests a page at a time (DECISION_PAGE). Only when there is more than one page does this show.
+function diPager(shown) {
+  const offset = state.ticketPageOffset || 0, size = typeof DECISION_PAGE === 'number' ? DECISION_PAGE : 200;
+  const total = Number(state.workQueue?.waiting_tickets) || 0;
+  const more = shown >= size || total > offset + shown;
+  if (!offset && !more) return '';
+  const range = shown ? `${offset + 1}–${offset + shown}${total ? ` of ${total}` : ''}` : '0';
+  return `<div class="g-actions ticket-pager di-pager"><button type="button" class="btn btn-secondary btn-sm" data-action="ticket-page" data-offset="${Math.max(0, offset - size)}"${offset ? '' : ' disabled'}>Newer</button>` +
+    `<span class="muted">Showing ${range}</span><button type="button" class="btn btn-secondary btn-sm" data-action="ticket-page" data-offset="${offset + size}"${more ? '' : ' disabled'}>Older</button></div>`;
 }
 async function diOpen(id) {
   const gen = state.session;

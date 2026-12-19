@@ -924,6 +924,10 @@ def test_role_navigation_screens_load(admin, browser, role):
             selector = f'.me-link[data-view="{view}"]'
             if tab:
                 selector += f'[data-tab="{tab}"]'
+            # The Me page folds each place into a group (it was ~3,900px tall); open the group, then click the screen.
+            group = screen.page.locator(f'#mainContent .me-group:has({selector})').first
+            if not group.evaluate('(d) => d.open'):
+                group.locator('> summary').click()
             screen.page.locator(selector).first.click()
             screen.ready()
         if role in {'admin', 'accounts'}:
@@ -1138,6 +1142,8 @@ def test_monthly_budget_can_choose_a_posting_account(admin, browser):
         screen = Screen(context, admin)
         screen.open_view('taxtools')
         page = screen.page
+        # The budget form is folded (Tax and recurring opens on the calculator); open it like a person would.
+        page.locator('details.rp-fold > summary', has_text='Monthly account budget').click()
         form = page.locator('#rpBudgetForm')
         account = form.get_by_label('Account')
         options = account.locator('option:not([value=""])')
@@ -2651,7 +2657,9 @@ def test_operations_owner_dashboard_settings(admin, browser):
     with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as context:
         screen = Screen(context, admin, timeout=10000)
         page = screen.page
-        screen.open_view('settings')
+        # Design change (nine screen fixes): project rules and the dashboard layouts moved from All settings to Working time.
+        screen.open_view('worktime')
+        page.get_by_role('tab', name='Project rules').click()
         editor = page.locator('#opsLayoutEditor')
         editor.get_by_label('Dashboard role').select_option('site_engineer')
         expect(editor.get_by_text('Spent so far')).to_have_count(0)
@@ -2835,3 +2843,67 @@ def test_eight_screen_fixes_in_the_browser(admin, browser):
 
         assert page.locator('#mainContent [style]:not([style=""])').count() == 0
         assert not errors, errors
+
+
+def test_nine_more_fixes_in_the_browser(admin, browser):
+    """The second survey's follow-ups in the real page, fictional data: a viewer's My work explains itself; the Me page is
+    folded and its find box opens the matching group; AI settings has one name and no export button, which is on Data
+    safety; Approvals asks the server for waiting requests; Tax and recurring opens on the calculator. No inline styles."""
+    add_user(admin, 'fictional.nine.viewer', 'viewer')
+    viewer = client_for('fictional.nine.viewer')
+    try:
+        with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as context:
+            screen = Screen(context, viewer)
+            page = screen.page
+            screen.open_view('mywork')
+            expect(page.get_by_text('Your role has no assigned work')).to_be_visible()
+            expect(page.get_by_role('button', name='Try again')).to_have_count(0)
+            assert not screen.errors, sorted(screen.errors)
+    finally:
+        viewer.close()
+
+    with browser.new_context(viewport={'width': 1280, 'height': 900}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('me')
+        groups = page.locator('#mainContent .me-group')
+        assert groups.count() >= 4
+        assert page.evaluate('document.documentElement.scrollHeight') < 2000          # it was about 3,900px for an admin
+        page.locator('#meFind').fill('document look')
+        visible = page.locator('#mainContent .me-link:visible')
+        expect(visible).to_have_count(1)
+        expect(visible).to_have_text('Document look')
+        page.locator('#meFind').fill('zzzz')
+        expect(page.locator('#meFindNone')).to_be_visible()
+
+        screen.open_view('settings')
+        expect(page.locator('#breadcrumb')).to_have_text('AI settings')
+        expect(page.locator('#mainContent h1')).to_have_text(re.compile('AI settings', re.I))
+        expect(page.locator('#mainContent a[href="/api/export"]')).to_have_count(0)
+        expect(page.get_by_text('How StudioOS is built')).to_have_count(0)
+        expect(page.locator('#ppControlsForm')).to_have_count(0)                      # project rules are not AI
+        screen.open_view('worktime')
+        page.locator('[data-gk-click="section"][data-id="projects"]').click()
+        expect(page.locator('#ppControlsForm input[name="budget_from_invoice_only"]')).to_be_visible()
+        page.locator('[data-gk-click="section"][data-id="tasks"]').click()
+        expect(page.locator('#tcPrefix')).to_be_visible()
+        screen.open_view('safety')
+        expect(page.locator('#mainContent a[href="/api/export"]')).to_have_text('Download records')
+
+        with page.expect_request(lambda r: urlsplit(r.url).path == '/api/tickets' and 'waiting=true' in urlsplit(r.url).query) as asked:
+            screen.open_view('approvals')
+        assert 'limit=200' in urlsplit(asked.value.url).query
+
+        screen.open_view('taxtools')
+        expect(page.locator('#rpTaxCalcForm')).to_be_visible()
+        expect(page.locator('#rpBudgetForm')).to_be_hidden()                          # folded until asked for
+        page.locator('details.rp-fold > summary', has_text='Monthly account budget').click()
+        expect(page.locator('#rpBudgetForm')).to_be_visible()
+
+        screen.open_view('pdflook')
+        expect(page.locator('.pl-designs')).to_be_hidden()
+        page.locator('.pl-more > summary').click()
+        expect(page.locator('.pl-designs')).to_be_visible()
+
+        assert page.locator('#mainContent [style]:not([style=""])').count() == 0
+        assert not screen.errors, sorted(screen.errors)

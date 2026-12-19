@@ -444,8 +444,14 @@ function navPaintPins() {
 function navMeView() {
   const u = state.user || {};
   const name = u.display_name || u.username || 'StudioOS', role = String(u.role || '').replace('_', ' ');
-  const sections = navMeSections(navRole(), navMenu()).map(sec => `<section class="panel me-panel"><div class="panel-head"><div class="panel-title">${esc(sec.label)}</div></div>` +
-    `<div class="panel-body me-list">${sec.items.map(i => `<button type="button" class="me-link" data-view="${esc(i.view)}"${i.tab ? ` data-tab="${esc(i.tab)}"` : ''}>${esc(i.label)}</button>`).join('')}</div></section>`).join('');
+  // Each place is one folded row with a count (the page used to list all ~60 screens open, about 3,900px tall for an admin).
+  // The place holding the screen you came from starts open; the find box below opens every group with a match.
+  const from = state.meFrom || '';
+  const sections = navMeSections(navRole(), navMenu()).map(sec => `<details class="panel me-panel me-group" data-me-group="${esc(sec.id)}"${sec.items.some(i => i.view === from) ? ' open' : ''}>` +
+    `<summary class="me-group-head"><span class="me-group-name">${esc(sec.label)}</span><span class="me-group-count muted">${sec.items.length}</span></summary>` +
+    `<div class="panel-body me-list">${sec.items.map(i => `<button type="button" class="me-link" data-view="${esc(i.view)}"${i.tab ? ` data-tab="${esc(i.tab)}"` : ''}>${esc(i.label)}</button>`).join('')}</div></details>`).join('');
+  const find = `<label class="me-find"><span class="sr-only">Find a screen</span><input class="form-input" type="search" id="meFind" placeholder="Find a screen" autocomplete="off"></label>` +
+    `<p class="muted me-find-none" id="meFindNone" hidden>No screen has that name.</p>`;
   return head('Me', 'Your account, the colour theme and every screen you can open.') +
     `<section class="panel me-panel"><div class="panel-body me-who"><span class="avatar" aria-hidden="true">${esc(name.slice(0, 1).toUpperCase())}</span>` +
     `<div><strong>${esc(name)}</strong><div class="muted">${esc(role)}</div></div></div>` +
@@ -453,8 +459,28 @@ function navMeView() {
     `${[['light', 'Light', 'sun'], ['dark', 'Dark', 'moon'], ['sunlight', 'Sunlight (high contrast)', 'contrast']].map(([k, label, ic]) => `<button class="icon-btn" type="button" data-theme-set="${k}" aria-pressed="${document.documentElement.getAttribute('data-theme') === k}" aria-label="${label} theme" title="${label}">${icon(ic, 24)}</button>`).join('')}</div>` +
     `<button type="button" class="btn btn-secondary" data-nav="refresh">Refresh data</button>` +
     `<button type="button" class="btn btn-secondary" data-view="account">My account</button>` +
-    `<button type="button" class="btn btn-secondary" data-nav="signout">Sign out</button></div></section>` + sections;
+    `<button type="button" class="btn btn-secondary" data-nav="signout">Sign out</button></div></section>` + find + sections;
 }
+
+/* Find a screen on the Me page: hides the names that do not match and opens the groups that do, without a re-render. */
+function navMeFilter(text) {
+  const q = String(text || '').trim().toLowerCase();
+  let shown = 0;
+  document.querySelectorAll('#mainContent .me-group').forEach(group => {
+    let hits = 0;
+    group.querySelectorAll('.me-link').forEach(link => {
+      const hit = !q || link.textContent.toLowerCase().includes(q) || group.querySelector('.me-group-name').textContent.toLowerCase().includes(q);
+      link.hidden = !hit;
+      if (hit) hits += 1;
+    });
+    group.hidden = !hits;
+    if (q) group.open = hits > 0;
+    shown += hits;
+  });
+  const none = document.getElementById('meFindNone');
+  if (none) none.hidden = shown > 0;
+}
+document.addEventListener('input', e => { if (e.target && e.target.id === 'meFind') navMeFilter(e.target.value); });
 
 function navPaintMe() {
   document.body.classList.remove('chat-mode');
