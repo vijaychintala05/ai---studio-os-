@@ -434,7 +434,9 @@ def test_salary_screen_and_settings_offer_the_salary(admin):
     app_js = open('studioos/static/app.js', encoding='utf-8').read()
     assert "kind:'staff_salary_set'" in app_js and 'salaryLine(x)' in app_js
     assert "'work_monthly_hours'" in open('studioos/static/timework.js', encoding='utf-8').read()
-    assert "'staff_salary_set'" in open('studioos/static/approvalrules.js', encoding='utf-8').read()
+    # Approval rules no longer keeps its own list of Admin-only kinds: the server's list says a salary is the Admin's alone.
+    kinds = {k['type']: k for k in admin.get('/api/tickets/policy/kinds').json()}
+    assert kinds['staff_salary_set']['admin_only'] is True and kinds['staff_salary_set']['label'] == 'Set a salary'
 
 
 def test_staff_time_is_a_project_cost_in_books_and_every_screen(admin, team):

@@ -65,6 +65,6 @@ def test_a_template_with_nothing_to_repeat_is_refused(admin):
 
 def test_the_form_sends_the_entry_to_copy_and_not_a_bare_amount():
     js = Path('studioos/static/reports.js').read_text()
-    form = js[js.index('id="rpRecurringForm"'):js.index('Send template for approval')]
+    form = js[js.index('id="rpRecurringForm"'):js.index('Send repeating entry for approval')]   # the button was 'Send template for approval'
     assert 'name="copy_from_id"' in form and 'name="amount"' not in form
     assert 'copy_from_id: copyFromId' in js and '/api/books/recurring/sources?' in js

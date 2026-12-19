@@ -697,6 +697,44 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 .bf-choice{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;min-height:44px}
 /* Gap screens (gapkit.js) */
 .gk-check{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px}
+/* Settings -> Approval rules: grouped list, each role a labelled tick (no 13px boxes in a wide grid). */
+.ar-tools{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:var(--space-4)}
+.ar-filter{flex:1 1 260px;min-height:44px}
+.ar-summary,.ar-group-count{color:var(--muted);font-size:13px;font-weight:400}
+.ar-group{margin-top:var(--space-5)}
+.ar-group-title{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;margin:0 0 var(--space-2);font-size:15px}
+.ar-list,.ar-locked{list-style:none;margin:0;padding:0}
+.ar-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;padding:8px 0;border-top:1px solid var(--line)}
+.ar-row[hidden],.ar-group[hidden],.ar-none[hidden]{display:none}
+.ar-row.is-changed{box-shadow:inset 3px 0 0 var(--info);padding-left:12px}
+.ar-name{flex:1 1 220px;min-width:0}
+.ar-unsaved{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:var(--radius-pill);background:var(--info-bg);color:var(--info);font-size:12px}
+.ar-roles{display:flex;flex-wrap:wrap;gap:6px}
+.ar-role{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:var(--radius-pill);background:var(--card);cursor:pointer;font-size:13px}
+.ar-role:has(input:checked){border-color:var(--ok);background:var(--ok-bg)}
+.ar-role:has(input:focus-visible){outline:2px solid var(--info);outline-offset:2px}
+.ar-role input{width:18px;height:18px;margin:0;accent-color:var(--ok)}
+.ar-save-bar{position:static;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;margin-top:var(--space-4);padding:12px 0;background:var(--card);border-top:1px solid var(--line)}
+.ar-save-count{margin-right:auto;color:var(--muted)}
+.ar-save-bar.has-changes{position:sticky;bottom:0;z-index:3}
+.ar-save-bar.has-changes .ar-save-count{color:var(--ink);font-weight:600}
+.ar-locked{columns:2 220px;gap:24px}
+.ar-locked li{padding:4px 0;break-inside:avoid}
+/* Settings -> Working time: the limits as one form, in hours; days off as labelled chips. */
+.g-form:has(> .tw-limits){display:block}
+.g-form:has(> .tw-limits) > div:last-child{margin-top:var(--space-3)}
+.tw-limits{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:var(--space-3) var(--space-4);align-items:end}
+.tw-days{display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px;margin:var(--space-4) 0 0;padding:0;border:0}
+.tw-days legend{width:100%;margin-bottom:var(--space-2);padding:0;font-weight:600;font-size:14px}
+.tw-day{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:var(--radius-pill);background:var(--card);cursor:pointer}
+.tw-day:has(input:checked){border-color:var(--ok);background:var(--ok-bg)}
+.tw-day:has(input:focus-visible){outline:2px solid var(--info);outline-offset:2px}
+.tw-day input{width:18px;height:18px;margin:0;accent-color:var(--ok)}
+/* People directory: a mark with initials beside each name, and a line when job titles are missing. */
+.pe-name{display:inline-flex;align-items:center;gap:10px;min-width:0}
+.pe-initials{display:inline-grid;place-items:center;flex:none;width:32px;height:32px;border-radius:50%;background:var(--subtle);border:1px solid var(--line);color:var(--ink);font-size:12px;font-weight:600}
+.pe-nudge{margin:0 0 var(--space-3);padding:10px 12px;border-radius:var(--radius-control);background:var(--info-bg);color:var(--ink)}
+@media (max-width:600px){.ar-roles{width:100%}.ar-role{flex:1 1 calc(50% - 6px)}.ar-save-bar.has-changes{bottom:calc(60px + env(safe-area-inset-bottom,0px))}}
 .gk-result{max-width:100%;overflow:auto;max-height:320px;font-size:.85rem}
 .empty-action{margin-top:var(--space-3)}
 

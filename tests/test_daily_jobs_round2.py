@@ -78,7 +78,9 @@ def test_open_quote_is_called_open_not_draft():
 
 def test_books_shows_fewer_buttons_with_the_rest_under_more():
     books = _js('books.js')
-    bar = books[books.index('const quickSwitch'):books.index("(ap === 'vendor' ? bkVendorFormHtml()")]
+    # The old "quick switch" row repeated the Money tabs and was removed (one row of tabs, not two), so the bar starts at the actions.
+    assert 'const quickSwitch' not in books
+    bar = books[books.index('const addBillBtn'):books.index("(ap === 'vendor' ? bkVendorFormHtml()")]
     top, more = bar.split('<details class="money-more"', 1)
     visible = len(re.findall(r'<button type="button"', top))
     assert visible <= 10, visible                       # was 21 buttons in a row

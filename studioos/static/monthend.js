@@ -22,10 +22,13 @@ function meView() {
   const rows = result.items.map(i => [`<strong>${esc(i.label)}</strong>`, pill(words[i.status] || i.status, tone[i.status] || ''), esc(i.detail),
     i.view ? `<button type="button" class="btn btn-secondary btn-sm" data-gk-click="open-check" data-target-view="${esc(i.view)}" data-company="${company}" data-month="${esc(month)}">Open →</button>` : '']);
   const summary = result.attention ? `${result.attention} thing${result.attention === 1 ? '' : 's'} to look at.` : 'Nothing needs attention.';
-  const statusBar = `<div class="money-summary-bar"><span><strong>${esc(month)}</strong> · ${esc(summary)}</span>${result.attention ? pill(`${result.attention} to check`, 'warn') : pill('Ready to close', 'good')}</div>`;
-  const closeCta = `<div class="money-form-actions"><button type="button" class="btn btn-primary btn-sm" data-gk-click="lock-month" data-company="${company}" data-month="${esc(month)}">Lock ${esc(month)} →</button></div>`;
-  return head(title, sub) + gkPanel(`${month}: ${summary}`, '', picker + statusBar + gkTable(['Check', 'Status', 'What was found', 'Action'], rows, 'No checks.') + closeCta);
+  const statusBar = `<div class="money-summary-bar"><span><strong>${esc(meWords(month))}</strong> · ${esc(summary)}</span>${result.attention ? pill(`${result.attention} to check`, 'warn') : pill('Ready to close', 'good')}</div>`;
+  const closeCta = `<div class="money-form-actions"><button type="button" class="btn btn-primary btn-sm" data-gk-click="lock-month" data-company="${company}" data-month="${esc(month)}">Lock ${esc(meWords(month))} →</button></div>`;
+  return head(title, sub) + gkPanel(meWords(month), '', picker + statusBar + gkTable(['Check', 'Status', 'What was found', 'Action'], rows, 'No checks.') + closeCta);
 }
+
+/* "2026-12" read as "Dec 2026" (the month box and the server keep the ISO month). */
+const meWords = month => String(dayText(`${month}-01`)).replace(/^\d+\s+/, '');
 
 gkScreen('monthend', {
   title: 'Month-end checklist', roles: ['admin', 'manager', 'accounts'], view: meView,

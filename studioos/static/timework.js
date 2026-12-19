@@ -5,7 +5,9 @@
 
 const TW_STATUS = {draft: ['Not submitted', 'warn'], submitted: ['Waiting for a manager', 'warn'], approved: ['Approved', 'good'], rejected: ['Rejected', 'critical']};
 const TW_LEAVE = [['leave', 'Leave'], ['sick', 'Sick'], ['holiday', 'Holiday'], ['other', 'Other']];
-const TW_SETTINGS = [['time_daily_limit_minutes', 'Most time a day (minutes)'], ['time_weekly_limit_minutes', 'Most time a week (minutes)'], ['work_daily_capacity_minutes', 'Working time a day (minutes)'], ['work_monthly_hours', 'Hours worked in a month (salary ÷ this = hourly cost)']];
+// Every limit is asked for in hours. The server keeps the first three in minutes (key ends in _minutes) and converts nothing itself.
+const TW_SETTINGS = [['work_daily_capacity_minutes', 'Working hours in a day'], ['time_daily_limit_minutes', 'Most hours anyone may log in a day'], ['time_weekly_limit_minutes', 'Most hours anyone may log in a week'], ['work_monthly_hours', 'Hours worked in a month (salary ÷ this = hourly cost)']];
+const twInMinutes = key => key.endsWith('_minutes');
 const TW_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const twMins = m => { m = Number(m) || 0; return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
 const twPerson = id => ((state.users || []).find(u => u.id === id) || {}).display_name || (id === state.user?.id ? 'You' : `Person #${Number(id)}`);
@@ -232,10 +234,14 @@ function twSettingsView() {
   const cal = gkGet('tw:cal', () => api('/api/time/calendar'));
   let limits = gkWait(settings);
   if (settings && !settings.gkError) {
-    limits = TW_SETTINGS.map(([key, label]) => gkForm('setting', gkInput(label, 'value', 'required inputmode="numeric"', 'text', settings[key]),
-      'Draft change', `data-key="${key}"`)).join('') +
-      `<p class="muted">Weekly days off: ${esc((settings.work_week_off || []).map(d => TW_DAYS[d]).join(', ') || 'none')}</p>` +
-      gkForm('weekoff', TW_DAYS.map((d, i) => `<label class="gk-check"><input type="checkbox" name="day${i}" value="${i}"${(settings.work_week_off || []).includes(i) ? ' checked' : ''}> ${d}</label>`).join(''), 'Draft days off');
+    const off = settings.work_week_off || [];
+    limits = gkForm('limits',
+      `<div class="tw-limits">` + TW_SETTINGS.map(([key, label]) =>
+        gkInput(label, key, 'required inputmode="decimal"', 'text', twInMinutes(key) ? twHours(settings[key]) : settings[key])).join('') + `</div>` +
+      `<fieldset class="tw-days"><legend>Weekly days off <span class="muted">(up to three)</span></legend>` +
+      TW_DAYS.map((d, i) => `<label class="tw-day"><input type="checkbox" name="day${i}" value="${i}"${off.includes(i) ? ' checked' : ''}><span>${d}</span></label>`).join('') +
+      `</fieldset><p class="muted">Only what you change is sent, as one change request for the Admin to approve.</p>`,
+      'Send changes for approval');
   }
   let holidays = gkWait(cal);
   if (cal && cal.holidays) {
@@ -261,8 +267,22 @@ gkScreen('worktime', {
   title: 'Working time', roles: ['admin'], view: twSettingsView,
   click: {unholiday: async el => { if (await askConfirm('Draft removing this holiday?', 'Draft removal')) await twPropose('holiday_remove', {holiday_id: Number(el.dataset.id)}); }},
   submit: {
-    setting: async form => { const v = gkValues(form); await twPropose('time_setting', {key: form.dataset.key, value: Number(v.value)}); },
-    weekoff: async form => { await twPropose('time_setting', {key: 'work_week_off', value: Object.values(gkValues(form)).map(Number).sort()}); },
+    limits: async form => {
+      const now = state.gk.data['tw:settings']?.value;
+      if (!now || now.gkError) throw new Error('The current settings are still loading. Try again in a moment.');
+      const v = gkValues(form), changes = [];
+      for (const [key, label] of TW_SETTINGS) {
+        const typed = Number(String(v[key] ?? '').trim());
+        if (!Number.isFinite(typed) || typed <= 0) throw new Error(`${label}: give a number of hours, for example 8 or 7.5.`);
+        const value = twInMinutes(key) ? Math.round(typed * 60) : Math.round(typed);
+        if (value !== Number(now[key])) changes.push({key, value});
+      }
+      const days = TW_DAYS.map((_, i) => i).filter(i => v[`day${i}`] !== undefined);
+      if (days.join() !== [...(now.work_week_off || [])].sort().join()) changes.push({key: 'work_week_off', value: days});
+      if (!changes.length) { notify('Nothing has changed.'); return; }
+      await gkDraft('/api/time/propose-settings', {changes}, changes.length === 1 ? 'One setting sent' : `${changes.length} settings sent`);
+      gkForget('tw:');
+    },
     holiday: async form => { const v = gkValues(form); await twPropose('holiday_add', {date: v.date, name: v.name}); },
     rate: async form => {
       const v = gkValues(form), paise = gkPaise(v.rupees);

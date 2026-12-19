@@ -73,6 +73,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^\w+ /api/work-mgmt(/.*)?$', LINK, 'workmgmt'),
     (r'^GET /api/my-work(/.*)?$', LINK, 'mywork'),
     (r'^\w+ /api/(tickets/policy|approval-limits)(/.*)?$', LINK, 'approvalrules'),
+    (r'^POST /api/time/propose-settings$', LINK, 'worktime'),   # Settings -> Working time: the whole form as one request
     (r'^\w+ /api/users.*$', LINK, 'team'),
     (r'^GET /api/people/calendar$', LINK, 'workcalendar'),   # People tab: a person's job, pay and contacts are sensitive
     (r'^POST /api/people/leave/ask$', READY, 'request_own_leave'),

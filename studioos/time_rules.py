@@ -40,9 +40,9 @@ SETTINGS = {   # key: (default, low, high)
     'work_monthly_hours': (core.DEFAULT_MONTHLY_HOURS, 1, 744),    # hours a person works in a month, for salary costs
 }
 SETTING_LABELS = {   # what the Working time screen calls each setting, so an error names it the same way
-    'time_daily_limit_minutes': 'The most time a day (in minutes)',
-    'time_weekly_limit_minutes': 'The most time a week (in minutes)',
-    'work_daily_capacity_minutes': 'The working time a day (in minutes)',
+    'time_daily_limit_minutes': 'The most time a day',
+    'time_weekly_limit_minutes': 'The most time a week',
+    'work_daily_capacity_minutes': 'The working time a day',
     'work_monthly_hours': 'The hours worked in a month',
 }
 from .roles import RATE_ROLES       # everyone else never sees a rate or a cost
@@ -402,6 +402,8 @@ def _validate_time_setting(db, item, d):
     if key in SETTINGS:
         _, low, high = SETTINGS[key]
         if type(value) is not int or not low <= value <= high:
+            if key.endswith('_minutes'):   # kept in minutes, asked for in hours on the Working time screen
+                raise ValueError(f'{SETTING_LABELS.get(key, key)} must be from {low / 60:g} to {high / 60:g} hours.')
             raise ValueError(f'{SETTING_LABELS.get(key, key)} must be a whole number from {low} to {high}.')
     elif key == 'work_week_off':
         if not isinstance(value, list) or any(type(x) is not int or not 0 <= x <= 6 for x in value) or len(set(value)) != len(value) or len(value) > 3:
