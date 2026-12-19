@@ -178,6 +178,23 @@ function navEntriesFor(role, menu) {
   return out;
 }
 
+// How closely one typed word fits a name when it is not spelled out in full (the idea behind cmdk's command score): the letters
+// must appear in order; a letter right after the last one counts 1, one that starts a word 0.9, any other jump 0.17, and a match
+// that is spread out counts a little less. "bnk" finds Bank feed, "exp clm" finds Expense claims. Words under 3 letters never fuzz.
+function navFuzzy(text, word) {
+  const t = String(text || '').toLowerCase(), w = String(word || '').toLowerCase();
+  if (w.length < 3) return 0;
+  let score = 0, at = -1;
+  for (const ch of w) {
+    const next = t.indexOf(ch, at + 1);
+    if (next < 0) return 0;
+    score += next === at + 1 ? 1 : (next === 0 || /[\s\-\/&(]/.test(t[next - 1])) ? 0.9 : 0.17;
+    at = next;
+  }
+  return (score / w.length) * Math.pow(0.99, at + 1 - w.length);
+}
+const NAV_FUZZY_MIN = 0.6;
+
 function navScore(entry, query) {
   const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return 0;
@@ -187,7 +204,11 @@ function navScore(entry, query) {
     if (label.startsWith(w)) score += 4;
     else if (label.includes(w)) score += 3;
     else if (hay.includes(w)) score += 1;
-    else return 0;                                    // every typed word must match something
+    else {
+      const near = navFuzzy(entry.label, w);           // a shortened or partly typed word: always ranks below a spelled-out match
+      if (near < NAV_FUZZY_MIN) return 0;              // every typed word must match something
+      score += near * 0.5;
+    }
   }
   return score;
 }
@@ -286,7 +307,7 @@ function navRefresh() {
   state.inboxCounts = {...(state.inboxCounts || {}), tickets: requests, approvals: money, parked: state.workQueue?.parked || 0};
   const waiting = navInboxWaiting();
   const badge = document.getElementById('approvalBadge');
-  if (badge) { badge.textContent = String(waiting); badge.hidden = !waiting; }
+  if (badge) { badge.innerHTML = typeof uiDigits === 'function' ? uiDigits(waiting, 'inbox-badge') : String(waiting); badge.hidden = !waiting; }   // the number rolls when it changes
   const inboxBtn = nav.querySelector('[data-section="inbox"]');
   if (inboxBtn) {
     // Opening Inbox lands where something is waiting: money approvals when no change request needs this person

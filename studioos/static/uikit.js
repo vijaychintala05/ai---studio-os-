@@ -1,0 +1,168 @@
+'use strict';
+/* StudioOS UI kit: small shared parts used by many screens. Plain JS, strict CSP: no inline styles, every visual change is a class
+   or a data attribute that the stylesheet (uikit.css) reads. The ideas come from open-source libraries reviewed in
+   UI_IMPROVEMENT_PLAN.md (Sonner for toasts, NumberFlow for rolling numbers, Base UI for sheets, BoardUI for the scroll fade);
+   no code was copied from them. Loaded after app.js and icons.js, before the screens that use it. */
+
+const uiReducedMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+// ------------------------------------------------------------------ rolling numbers
+/* uiDigits('₹12.4L', 'kpi-cash') gives a number whose digits roll to their new value when it changes. Each digit keeps its real
+   character in the page (so copying, tests and screen readers read the true value) and a CSS column of 0-9 slides behind it,
+   chosen by a class d0..d9. Give a stable key to animate between renders; without a key the number is drawn still. */
+function uiDigits(value, key) {
+  const text = String(value ?? '');
+  const cells = [...text].map(ch => /[0-9]/.test(ch)
+    ? `<span class="ui-d d${ch}"><span class="ui-d-real">${ch}</span></span>`
+    : `<span class="ui-d-sym">${esc(ch)}</span>`).join('');
+  return `<span class="ui-num"${key ? ` data-num-key="${esc(key)}"` : ''} data-num="${esc(text)}">${cells}</span>`;
+}
+const UI_NUM_LAST = new Map();
+function uiRollNumbers(root) {
+  const nodes = root.querySelectorAll ? root.querySelectorAll('.ui-num[data-num-key]') : [];
+  nodes.forEach(node => {
+    const key = node.dataset.numKey, now = node.dataset.num, before = UI_NUM_LAST.get(key);
+    UI_NUM_LAST.set(key, now);
+    if (before === undefined || before === now || uiReducedMotion()) return;
+    // Line the old digits up from the right, start every column at its old digit, then let the transition roll to the new one.
+    const digits = [...node.querySelectorAll('.ui-d')];
+    const old = [...before].filter(ch => /[0-9]/.test(ch));
+    const shift = digits.length - old.length;
+    const target = digits.map(d => d.className);
+    digits.forEach((d, i) => { d.className = `ui-d d${old[i - shift] ?? '0'}`; });
+    void node.offsetWidth;                                   // commit the start position before rolling
+    digits.forEach((d, i) => { d.className = target[i] + ' is-rolling'; });
+  });
+}
+if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
+  // Runs before the browser paints the new screen, so the roll starts from the old value with no flash.
+  new MutationObserver(records => {
+    for (const r of records) r.addedNodes.forEach(n => { if (n.nodeType === 1) { if (n.matches?.('.ui-num[data-num-key]')) uiRollNumbers(n.parentNode || n); else uiRollNumbers(n); } });
+  }).observe(document.documentElement, {childList: true, subtree: true});
+}
+
+// ------------------------------------------------------------------ toasts
+/* A stack of short messages at the screen edge. At most three show; the two behind peek out above the front one. A message goes
+   after four seconds (eight with a button). A plain message never blocks the page under it; one with a button can be pointed at or
+   tabbed into, which stops every clock and spreads the stack, and swiped away (45 px, or a quick flick). The clocks also stop while
+   the page is hidden. Errors stay until closed and never hide in the stack. */
+const UI_TOAST = {life: 4000, visible: 3, swipe: 45, flick: 0.11, leave: 200, paused: false};
+const uiToastTimers = new WeakMap();
+
+function uiToastBox() { return document.getElementById('toasts'); }
+function uiToastLayout() {
+  const box = uiToastBox();
+  if (!box) return;
+  const live = [...box.querySelectorAll('.toast:not(.is-leaving)')];
+  // Too many: the oldest message that is not an error goes first, so a problem is never pushed out by good news.
+  while (live.length > UI_TOAST.visible + 2) {
+    const drop = live.find(t => !t.classList.contains('error')) || live[0];
+    live.splice(live.indexOf(drop), 1);
+    uiToastLeave(drop);
+  }
+  // Errors are always in front (newest error first); good news peeks from behind them. The CSS puts errors last in the list too,
+  // so spreading the stack never moves the front message out from under the pointer.
+  const order = [...live.filter(t => !t.classList.contains('error')), ...live.filter(t => t.classList.contains('error'))];
+  order.forEach((t, i) => {
+    const behind = order.length - 1 - i;
+    t.dataset.behind = behind < UI_TOAST.visible ? String(behind) : 'hidden';
+  });
+  box.classList.toggle('has-stack', order.length > 1);
+}
+function uiToastClock(node, start) {
+  const t = uiToastTimers.get(node);
+  if (!t || node.classList.contains('error')) return;
+  clearTimeout(t.timer);
+  if (start && !UI_TOAST.paused && !document.hidden) {
+    t.started = Date.now();
+    t.timer = setTimeout(() => uiToastLeave(node), Math.max(0, t.left));
+  } else if (!start && t.started) {
+    t.left -= Date.now() - t.started;                        // keep what is left, so a pause does not restart the clock
+    t.started = 0;
+  }
+}
+function uiToastAll(start) {
+  const box = uiToastBox();
+  if (box) box.querySelectorAll('.toast:not(.is-leaving)').forEach(n => uiToastClock(n, start));
+}
+function uiToastLeave(node) {
+  if (!node || !node.isConnected || node.classList.contains('is-leaving')) return;
+  const t = uiToastTimers.get(node);
+  if (t) clearTimeout(t.timer);
+  node.classList.add('is-leaving');
+  setTimeout(() => { node.remove(); uiToastLayout(); }, uiReducedMotion() ? 0 : UI_TOAST.leave);
+  uiToastLayout();
+}
+// Called by notify() in app.js with the finished message node.
+function uiToastAdd(node) {
+  const box = uiToastBox();
+  if (!box) return;
+  box.appendChild(node);
+  uiToastTimers.set(node, {timer: 0, left: node.querySelector('.toast-action') ? UI_TOAST.life * 2 : UI_TOAST.life, started: 0});   // a message with a button stays longer
+  uiToastLayout();
+  uiToastClock(node, true);
+}
+(function uiToastWiring() {
+  if (typeof document === 'undefined') return;
+  const pause = on => { UI_TOAST.paused = on; uiToastBox()?.classList.toggle('is-open', on); uiToastAll(!on); };
+  // Leaving closes the stack only after a moment, so crossing the gap between two messages does not fold it under the pointer.
+  let closing = 0;
+  document.addEventListener('pointerover', e => {
+    if (!e.target.closest?.('#toasts .toast')) return;
+    clearTimeout(closing);
+    if (!UI_TOAST.paused) pause(true);
+  });
+  document.addEventListener('pointerout', e => {
+    if (!e.target.closest?.('#toasts') || e.relatedTarget?.closest?.('#toasts .toast')) return;
+    clearTimeout(closing);
+    closing = setTimeout(() => { if (!uiToastBox()?.contains(document.activeElement)) pause(false); }, 300);
+  });
+  document.addEventListener('focusin', e => { if (e.target.closest?.('#toasts')) pause(true); });
+  document.addEventListener('focusout', e => { if (e.target.closest?.('#toasts') && !e.relatedTarget?.closest?.('#toasts')) pause(false); });
+  document.addEventListener('visibilitychange', () => uiToastAll(!document.hidden));
+  // Swipe a message away: right or down. The message follows in three steps (classes), then leaves past 45 px or on a flick.
+  let drag = null;
+  document.addEventListener('pointerdown', e => {
+    const node = e.target.closest?.('#toasts .toast');
+    if (!node || e.target.closest('button,a')) return;
+    drag = {node, x: e.clientX, y: e.clientY, at: Date.now(), dist: 0, axis: ''};
+  });
+  document.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.axis && Math.hypot(dx, dy) > 6) drag.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+    drag.dist = Math.max(0, drag.axis === 'x' ? dx : drag.axis === 'y' ? dy : 0);
+    const step = drag.dist >= 36 ? 3 : drag.dist >= 20 ? 2 : drag.dist >= 8 ? 1 : 0;
+    drag.node.dataset.drag = step ? `${drag.axis}${step}` : '';
+  });
+  const end = () => {
+    if (!drag) return;
+    const {node, dist, at, axis} = drag;
+    drag = null;
+    const speed = dist / Math.max(1, Date.now() - at);
+    if (dist >= UI_TOAST.swipe || (dist > 8 && speed > UI_TOAST.flick)) { node.dataset.drag = ''; node.classList.add(`is-swiped-${axis || 'x'}`); uiToastLeave(node); }
+    else node.dataset.drag = '';
+  };
+  document.addEventListener('pointerup', end);
+  document.addEventListener('pointercancel', end);
+}());
+
+// ------------------------------------------------------------------ scroll fade
+/* Long lists that scroll under a header soften their top edge once you scroll, instead of cutting text in half. The top bar gets
+   the same soft edge when the page itself scrolls. Purely a class; the look is in uikit.css. */
+const UI_FADE_AREAS = '.ov-body,.sense-split-left,.ui-fade,.sense-drawer-body';
+if (typeof document !== 'undefined') {
+  document.addEventListener('scroll', e => {
+    const el = e.target === document ? null : e.target;
+    if (!el) { document.body.classList.toggle('is-scrolled', window.scrollY > 4); return; }
+    if (el.matches?.(UI_FADE_AREAS)) el.classList.toggle('is-scrolled', el.scrollTop > 4);
+  }, {capture: true, passive: true});
+}
+
+// ------------------------------------------------------------------ loading rows
+/* Placeholder rows shaped like the list that is coming, with a short spoken label. Motion stops when reduced motion is asked. */
+function uiSkeleton(rows = 3, label = 'Loading…') {
+  return `<div class="ui-skel" role="status"><span class="sr-only">${esc(label)}</span>` +
+    Array.from({length: rows}, (_, i) => `<div class="ui-skel-row" aria-hidden="true"><span class="ui-skel-dot"></span><span class="ui-skel-lines"><span class="ui-skel-line w${(i % 3) + 1}"></span><span class="ui-skel-line short"></span></span></div>`).join('') +
+    `</div>`;
+}

@@ -2457,6 +2457,73 @@ def test_walkthrough_sales(admin, browser):
         assert 'Rounding adjustment' in review and '0.43' in review
 
 
+def test_approvals_decision_inbox_toasts_search_and_sheet(admin, browser):
+    """The UI plan (UI_IMPROVEMENT_PLAN.md) in the real page, fictional data: Approvals orders and explains what waits, J opens the
+    first request, a decision confirms and folds away and the next request opens; messages stack; search forgives shortened words;
+    the phone sheet goes full height from its handle. No inline styles and no page errors throughout."""
+    from .test_finance_expense import expense_data
+    from .test_v098_universal_accounting import propose
+    company = finance_setup(admin)
+    project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Atrium', 'budget': '300000', 'stage': 'Execution', 'company_id': company}).json()['id']
+    for i, (amount, note) in enumerate(((120_000, 'Fictional site tea'), (860_000, 'Fictional lighting fixtures'))):
+        propose(admin, 'finance_expense', expense_data(admin, company, project_id=project, note=note, amount_paise=amount,
+                                                      request_key=f'fictional-decision-inbox-{i}-abcdef'))
+    with browser.new_context(viewport={'width': 1280, 'height': 900}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('approvals')
+        rows = page.locator('.di-row')
+        expect(rows).to_have_count(2)
+        expect(page.locator('.di-headline')).to_contain_text('2 need your decision')
+        expect(rows.first).to_contain_text('Ready for you')
+        expect(page.locator('.di-list')).to_contain_text('Fictional lighting fixtures')     # each row says what it is, not only "Expense"
+        page.keyboard.press('j')
+        expect(page.locator('.di-step-count')).to_have_text('Request 1 of 2')
+        page.keyboard.press('j')
+        expect(page.locator('.di-step-count')).to_have_text('Request 2 of 2')
+        page.locator('[data-action="approve-save-change"]').click()
+        page.locator('[data-flow="approve-now"]').click()                                   # the existing hold-then-save step stays
+        expect(page.locator('.di-done')).to_contain_text('Saved')
+        expect(page.locator('.di-headline')).to_contain_text('1 need')
+        expect(page.locator('.di-step-count')).to_have_count(0)
+        expect(page.locator('#ticketReview')).to_contain_text('Waiting for approval')     # the next waiting request opened by itself
+        expect(page.locator('.di-done')).to_have_count(0)
+        assert page.locator('#mainContent [style]:not([style=""])').count() == 0
+
+        # Messages: three show and the rest wait behind; past five the oldest good-news message goes; an error stays in front until closed.
+        page.evaluate("() => { notify('Fictional problem.', true); for (const n of [1, 2, 3, 4, 5, 6]) notify('Fictional note ' + n); }")
+        expect(page.locator('#toasts .toast.error')).to_have_count(1)
+        expect(page.locator('#toasts .toast:not(.is-leaving)')).to_have_count(5)
+        expect(page.locator('#toasts .toast[data-behind="0"]')).to_have_class(re.compile(r'\berror\b'))   # an error is always in front
+        expect(page.locator('#toasts .toast[data-behind="1"]')).to_contain_text('Fictional note 6')
+        expect(page.locator('#toasts .toast[data-behind="hidden"]')).to_have_count(2)
+        page.evaluate("() => notify('Fictional with a button.', false, null, {label: 'Review', run: () => { window.__reviewed = true; }})")
+        page.locator('#toasts .toast.error').hover()                                       # pointing at the stack spreads it
+        expect(page.locator('#toasts.is-open')).to_have_count(1)
+        page.locator('#toasts .toast-action').click()
+        assert page.evaluate('() => window.__reviewed === true')
+
+        # Search: a shortened word finds the screen, and "new" actions are searchable.
+        page.keyboard.press('Control+k')
+        page.locator('#ovQuery').fill('bnk')
+        expect(page.locator('#ovResults')).to_contain_text('Banking and controls')
+        page.locator('#ovQuery').fill('new tsk')
+        expect(page.locator('#ovResults [data-ov="new"]')).to_have_count(1)
+        page.keyboard.press('Escape')
+        assert not screen.errors, sorted(screen.errors)
+
+    with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block', has_touch=True) as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.evaluate("() => ovOpen('search')")
+        handle = page.locator('.ov-handle')
+        expect(handle).to_have_attribute('aria-label', 'Make the panel full height')
+        handle.click()
+        expect(page.locator('.ov-sheet.is-full')).to_have_count(1)
+        handle.click()
+        expect(page.locator('.ov-sheet.is-full')).to_have_count(0)
+
+
 @pytest.mark.parametrize('width', [390, 1366])
 def test_project_operations_walkthrough(admin, browser, width):
     from tests.test_v017_work_rules_app import project_with_tasks, save

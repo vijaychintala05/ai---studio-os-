@@ -70,12 +70,18 @@ async function refresh(){
  render();
  await restoreTyping();
 }
-function notify(message,error=false,pendingTicket=null){if(!message||!state.user)return;const node=document.createElement('div');node.className='toast'+(error?' error':'');node.setAttribute('role',error?'alert':'status');const text=document.createElement('span');text.textContent=plainChangeCopy(message);node.appendChild(text);
+function notify(message,error=false,pendingTicket=null,action=null){if(!message||!state.user)return;const node=document.createElement('div');node.className='toast'+(error?' error':'');node.setAttribute('role',error?'alert':'status');const text=document.createElement('span');text.textContent=plainChangeCopy(message);node.appendChild(text);
  if(error){const close=document.createElement('button');close.type='button';close.className='toast-close';close.setAttribute('aria-label','Close this message');close.textContent='×';close.addEventListener('click',()=>node.remove());node.appendChild(close);}   // an error stays until the person closes it
+ // An optional next step, e.g. {label:'Review', run:()=>...}: a real button inside the message (uikit.js keeps the message while you point at it)
+ if(action&&action.label&&typeof action.run==='function'){const go=document.createElement('button');go.type='button';go.className='toast-action';go.textContent=action.label;go.addEventListener('click',()=>{if(typeof uiToastLeave==='function')uiToastLeave(node);else node.remove();action.run();});node.insertBefore(go,node.children[1]||null);}
  if(pendingTicket)node.dataset.pendingTicket=String(pendingTicket);
- const host=$('toasts');host.appendChild(node);
+ const host=$('toasts');
  try{if(host.showPopover){if(host.matches(':popover-open'))host.hidePopover();host.showPopover();}}catch{}   // re-shown each time so it sits above an open dialog (a modal dialog hides ordinary page content, errors included)
- if(!error)setTimeout(()=>node.remove(),4200);}
+ if(typeof uiToastAdd==='function'){uiToastAdd(node);return;}   // the stack, timer and swipe live in uikit.js
+ host.appendChild(node);if(!error)setTimeout(()=>node.remove(),4200);
+}
+// Open one change request for review from anywhere (used by a message's Review button).
+async function openTicketReview(id){const gen=state.session;await switchView('tickets');if(gen!==state.session||state.view!=='tickets')return;try{state.ticketDetail=await api('/api/tickets/'+Number(id));if(gen!==state.session)return;render();document.getElementById('ticketReview')?.scrollIntoView();}catch(err){notify(err.message,true);}}
 const TYPING_KEY='studioos-kept-typing';
 function typingToKeep(username,chatText,dialogType,dialogValues,requestKey,chatContext){const hasValues=dialogValues&&Object.values(dialogValues).some(v=>String(v||'').trim());const chat=String(chatText||'').trim()?String(chatText):'';const filePending=chatContext?.attachmentPending===true;if(!chat&&!hasValues&&!filePending)return null;return {user:username,chat,chatContext:chat||filePending?chatContext:null,dialogType:hasValues?dialogType:'',dialogValues:hasValues?dialogValues:{},requestKey:hasValues?requestKey:''};}
 function keepTyping(){try{if(!state.user)return;const form=$('entryForm'),d=$('entryDialog');const open=d&&d.open&&form&&['project','task','cost','payment','site','siteexpense'].includes(d.dataset.type);const chatContext=typeof cxComposerContext==='function'?cxComposerContext():null;if(chatContext)chatContext.attachmentPending=!!(state.attachments?.length||state.cxPendingFileReminder);const kept=typingToKeep(state.user.username,$('chatInput')?.value,open?d.dataset.type:'',open?Object.fromEntries(new FormData(form).entries()):{},open?d.dataset.requestKey:'',chatContext);if(kept){if((kept.chat||kept.chatContext?.attachmentPending)&&typeof cxStoreComposer==='function')cxStoreComposer();sessionStorage.setItem(TYPING_KEY,JSON.stringify(kept));}}catch(e){}}   // so sign-out recovery is limited to this person, tab, conversation and project
@@ -1302,7 +1308,7 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
         if(state.ticketDetail?.id===id)state.ticketDetail=saved;
       }
       invalidateMoneyCaches();
-      await refresh();if(session===state.session)notify('Change saved.');
+      await refresh();if(session===state.session){notify('Change saved.');if(typeof senseAfterDecision==='function')senseAfterDecision(id);}
     }finally{b.disabled=false;}
     return;
    }
@@ -1312,7 +1318,7 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
     await withBusyButton(b,'Saving…',async()=>{
      const review_fingerprints=Object.fromEntries(state.ticketDetail.items.map(item=>[item.id,item.review_fingerprint]));
      await api('/api/tickets/'+b.dataset.id+'/approve-and-save',{method:'POST',body:JSON.stringify({confirmed:[],review_fingerprints,note:'Reviewed every proposed bank match against the independent statement'})});
-     state.ticketDetail=await api('/api/tickets/'+b.dataset.id);await refresh();notify('Reviewed bank matches saved.');
+     state.ticketDetail=await api('/api/tickets/'+b.dataset.id);await refresh();notify('Reviewed bank matches saved.');if(typeof senseAfterDecision==='function')senseAfterDecision(Number(b.dataset.id));
     });
     return;
    }
@@ -1344,7 +1350,7 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
     if(!b.dataset.flowGo&&!await askConfirm(allRejected?'Record this review?':'Save all approved changes?'))return;
     await api('/api/tickets/'+b.dataset.id+'/commit',{method:'POST'});
     notify(allRejected?'Review recorded. No changes were saved.':'Approved changes saved.');
-    state.ticketDetail=await api('/api/tickets/'+b.dataset.id);await refresh();return;
+    state.ticketDetail=await api('/api/tickets/'+b.dataset.id);await refresh();if(typeof senseAfterDecision==='function')senseAfterDecision(Number(b.dataset.id));return;
    }
    let itemId=b.dataset.id;
    if(a==='edit-ticket-item'){
@@ -1365,7 +1371,7 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
     const review_fingerprint=op==='approve'?state.ticketDetail.items.find(item=>String(item.id)===itemId)?.review_fingerprint:undefined;
     await api('/api/tickets/items/'+itemId+'/'+op,{method:'POST',body:JSON.stringify({note,review_fingerprint})});
    }
-   state.ticketDetail=await api('/api/tickets/'+state.ticketDetail.id);await refresh();notify('Review recorded.');
+   state.ticketDetail=await api('/api/tickets/'+state.ticketDetail.id);await refresh();notify('Review recorded.');if(typeof senseAfterDecision==='function')senseAfterDecision(state.ticketDetail.id);
   }catch(err){notify(err.message,true);}return;
  }
  if (['project','task','site','siteexpense','user','index-nas'].includes(a)) {

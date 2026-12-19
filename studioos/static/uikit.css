@@ -1,0 +1,79 @@
+/* StudioOS UI kit styles (see uikit.js). Tokens only, works in Light, Dark and Sunlight, no inline styles. */
+
+/* ---- rolling numbers: the real digit stays (invisible) for copy, tests and screen readers; a 0-9 column slides behind it */
+.ui-num{display:inline-block;font-variant-numeric:tabular-nums;white-space:nowrap}   /* inline, not flex: copy and screen readers get "0 h 00 min", not one line per character */
+.ui-d{position:relative;display:inline-block;height:1.2em;line-height:1.2em;overflow:hidden;vertical-align:bottom}
+.ui-d-sym{white-space:pre}   /* keeps the space in "0 h 00 min" */
+.ui-d-real{opacity:0}
+.ui-d::before{content:"0\A 1\A 2\A 3\A 4\A 5\A 6\A 7\A 8\A 9";content:"0\A 1\A 2\A 3\A 4\A 5\A 6\A 7\A 8\A 9"/"";white-space:pre;position:absolute;left:0;right:0;top:0;text-align:center;line-height:1.2em;transform:translateY(calc(var(--ui-n,0) * -1.2em))}
+.ui-d.is-rolling::before{transition:transform var(--dur-micro) var(--ease-snappy)}
+.ui-d.d0{--ui-n:0}.ui-d.d1{--ui-n:1}.ui-d.d2{--ui-n:2}.ui-d.d3{--ui-n:3}.ui-d.d4{--ui-n:4}
+.ui-d.d5{--ui-n:5}.ui-d.d6{--ui-n:6}.ui-d.d7{--ui-n:7}.ui-d.d8{--ui-n:8}.ui-d.d9{--ui-n:9}
+@media (prefers-reduced-motion:reduce){.ui-d.is-rolling::before{transition:none}}
+
+/* ---- toast stack: newest in front, two behind peek out; pointing at the stack spreads it into a list */
+.toasts{display:grid;justify-items:end;pointer-events:none}
+.toasts .toast{pointer-events:auto;width:min(356px,calc(100vw - 32px));max-width:none;box-sizing:border-box;touch-action:pan-y;
+  transition:transform var(--dur-micro) var(--ease-snappy),opacity var(--dur-micro) var(--ease-snappy);animation:ui-toast-in var(--dur-micro) var(--ease-snappy)}
+@keyframes ui-toast-in{from{opacity:0;transform:translateY(12px)}}
+.toasts.has-stack:not(.is-open){grid-template-areas:"stack";gap:0}
+.toasts.has-stack:not(.is-open) .toast{grid-area:stack;align-self:stretch}
+.toasts.has-stack:not(.is-open) .toast[data-behind="0"]{align-self:end}   /* the front keeps its own size in both layouts */
+.toasts .toast.error{order:1}
+/* In chat the messages sit at the top of the screen: the front message stays at the top and the others peek out below it */
+body.chat-mode .toasts.has-stack:not(.is-open) .toast[data-behind="0"]{align-self:start}
+body.chat-mode .toasts:not(.is-open) .toast[data-behind="1"]{transform:translateY(10px) scale(.95)}
+body.chat-mode .toasts:not(.is-open) .toast[data-behind="2"]{transform:translateY(20px) scale(.9)}
+body.chat-mode .toasts.is-open{display:flex;flex-direction:column-reverse;align-items:center}
+.toasts:not(.is-open) .toast[data-behind="0"]{z-index:3}
+.toasts:not(.is-open) .toast[data-behind="1"]{z-index:2;transform:translateY(-10px) scale(.95);opacity:.92}
+.toasts:not(.is-open) .toast[data-behind="2"]{z-index:1;transform:translateY(-20px) scale(.9);opacity:.8}
+.toasts:not(.is-open) .toast[data-behind="1"]>*,.toasts:not(.is-open) .toast[data-behind="2"]>*{opacity:0}
+.toasts .toast[data-behind="hidden"]{opacity:0;pointer-events:none}
+/* A plain message lets clicks through to the page under it and leaves on time. Only a message with a button (an error's Close, an
+   action such as Review) takes the pointer: pointing at it pauses the clock and spreads the stack, and it can be swiped away. */
+.toasts .toast:not(:has(button)){pointer-events:none}
+/* The stack above decides what shows (theme.css's older "hide past three" rule could hide an error) */
+.toasts .toast:nth-last-child(n+4){display:flex}
+.toasts.is-open{gap:14px}
+.toasts.is-open .toast[data-behind="hidden"]{opacity:1;pointer-events:auto}
+.toast[data-drag="x1"]{transform:translateX(8px)}.toast[data-drag="x2"]{transform:translateX(20px);opacity:.85}.toast[data-drag="x3"]{transform:translateX(36px);opacity:.65}
+.toast[data-drag="y1"]{transform:translateY(8px)}.toast[data-drag="y2"]{transform:translateY(20px);opacity:.85}.toast[data-drag="y3"]{transform:translateY(36px);opacity:.65}
+.toast.is-leaving{opacity:0;transform:translateY(8px) scale(.97);pointer-events:none}
+.toast.is-swiped-x{transform:translateX(110%)}.toast.is-swiped-y{transform:translateY(110%)}
+.toast-action{margin-left:auto;flex:none;min-height:36px;padding:0 12px;border-radius:var(--radius-control);border:1px solid currentColor;background:transparent;color:inherit;font:inherit;font-weight:700;cursor:pointer}
+.toast-action:focus-visible,.toast-close:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+@media (pointer:coarse){.toast-action{min-height:44px}}
+@media (prefers-reduced-motion:reduce){.toasts .toast{transition:none;animation:none}}
+
+/* ---- scroll fade: a soft top edge once a list scrolls under its header */
+.ov-body,.sense-split-left,.ui-fade,.sense-drawer-body{--ui-fade-from:var(--card)}
+.ov-body.is-scrolled::before,.sense-split-left.is-scrolled::before,.ui-fade.is-scrolled::before,.sense-drawer-body.is-scrolled::before{
+  content:"";position:sticky;top:0;display:block;height:20px;margin-bottom:-20px;z-index:2;pointer-events:none;
+  background:linear-gradient(var(--ui-fade-from),transparent)}
+.sense-split-left{--ui-fade-from:var(--page)}
+body.is-scrolled .topbar{box-shadow:0 1px 0 var(--line),0 8px 16px -12px var(--edge)}
+
+/* ---- loading rows */
+.ui-skel{display:grid;gap:10px;padding:4px 0}
+.ui-skel-row{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--line);border-radius:var(--radius-control);background:var(--card)}
+.ui-skel-dot{width:28px;height:28px;border-radius:8px;flex:none}
+.ui-skel-lines{display:grid;gap:8px;flex:1}
+.ui-skel-line{display:block;height:10px;border-radius:5px}
+.ui-skel-line.w1{width:70%}.ui-skel-line.w2{width:55%}.ui-skel-line.w3{width:80%}.ui-skel-line.short{width:30%}
+.ui-skel-dot,.ui-skel-line{background:linear-gradient(90deg,var(--subtle) 0,var(--line) 50%,var(--subtle) 100%);background-size:200% 100%;animation:ui-shimmer 1.4s linear infinite}
+@keyframes ui-shimmer{to{background-position:-200% 0}}
+@media (prefers-reduced-motion:reduce){.ui-skel-dot,.ui-skel-line{animation:none}}
+
+/* ---- every screen's loading line (the shared .loading class): the words gently pulse.
+   It must keep the same height as before. A taller placeholder makes the page jump when the data
+   arrives, and a tap meant for one row then lands on another (seen in check_task_review_feedback). */
+.loading{color:var(--muted);animation:ui-pulse 1.4s ease-in-out infinite}
+@keyframes ui-pulse{50%{opacity:.5}}
+@media (prefers-reduced-motion:reduce){.loading{animation:none}}
+
+/* ---- every empty list (the shared empty() helper): the mark in a soft circle, a clear title, one line on what to do */
+.empty{display:grid;justify-items:center;gap:4px;padding:32px 22px;line-height:1.6}
+.empty br{display:none}
+.empty strong{color:var(--ink);font-size:15px}
+.empty-big{display:grid;place-items:center;width:48px;height:48px;margin:0 0 8px;border-radius:50%;background:var(--subtle);border:1px solid var(--line);color:var(--ink);font-size:20px;line-height:1}
