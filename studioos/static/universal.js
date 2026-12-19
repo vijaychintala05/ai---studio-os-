@@ -285,11 +285,11 @@ async function showPurchaseOrderForm() {
  }
  const picker = (name, label, rows) => '<label class="field"><span>'+label+'</span><select class="form-input" name="'+name+
    '" required><option value="">Choose…</option>'+rows.map(row=>'<option value="'+Number(row.id)+'">'+esc(row.name)+'</option>').join('')+'</select></label>';
- output.innerHTML = '<form id="uPurchaseOrderForm" class="form-grid">'+
+ output.innerHTML = '<form id="uPurchaseOrderForm" class="form-grid"><fieldset class="form-section"><legend>Project and supplier</legend><div class="form-section-body">'+
    picker('project_id','Project',choices)+'<label class="field"><span>Company · From the project</span><input class="form-input" name="company" readonly></label>'+
-   picker('supplier_id','Supplier',options.vendors)+'<label class="field"><span>Purchase order number</span><input class="form-input" name="po_number" required maxlength="120"></label>'+
-   '<label class="field"><span>Amount (₹)</span><input class="form-input" name="amount" inputmode="decimal" required></label>'+
-   '<div class="row-actions"><button class="btn btn-primary" type="submit">Send for approval</button></div></form>';
+   picker('supplier_id','Supplier',options.vendors)+'</div></fieldset><fieldset class="form-section"><legend>Order details</legend><div class="form-section-body"><label class="field"><span>Purchase order number</span><input class="form-input" name="po_number" required maxlength="120"></label>'+
+   '<label class="field"><span>Amount (₹)</span><input class="form-input" name="amount" inputmode="decimal" required></label></div></fieldset>'+
+   '<div class="row-actions form-actions"><button class="btn btn-primary" type="submit">Send for approval</button></div></form>';
  const form = output.querySelector('#uPurchaseOrderForm');
  const project = () => choices.find(row => row.id === Number(form.elements.project_id.value));
  form.elements.project_id.addEventListener('change', () => {

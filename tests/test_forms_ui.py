@@ -1,0 +1,85 @@
+"""Shared form layer (forms_ui.css / forms_ui.js): plain-English errors, wiring, and grouped sections (fictional data only)."""
+import json
+import re
+import shutil
+import subprocess
+
+import pytest
+
+from tests.format_js import STATIC
+
+needs_node = pytest.mark.skipif(shutil.which('node') is None, reason='node is not installed')
+
+
+def run(body):
+    source = (STATIC / 'forms_ui.js').read_text(encoding='utf-8')
+    # Only the pure helpers: stop before the code that needs a browser page.
+    head = source[:source.index('let fuCounter')]
+    program = f"""
+const vm = require('node:vm');
+const ctx = vm.createContext({{console, JSON, String}});
+vm.runInContext({json.dumps(head)}, ctx);
+vm.runInContext({json.dumps(body)}, ctx);
+"""
+    done = subprocess.run(['node', '-'], input=program, capture_output=True, text=True, encoding='utf-8', timeout=30)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+@needs_node
+def test_error_messages_are_plain_english():
+    got = run("""
+const input = (extra) => Object.assign({type: 'text', tagName: 'INPUT', minLength: 3, maxLength: 10, min: '0', max: '9', title: ''}, extra);
+console.log(JSON.stringify({
+  missing: fuMessage({valid: false, valueMissing: true}, input({})),
+  choose: fuMessage({valid: false, valueMissing: true}, input({tagName: 'SELECT'})),
+  email: fuMessage({valid: false, typeMismatch: true}, input({type: 'email'})),
+  short: fuMessage({valid: false, tooShort: true}, input({})),
+  low: fuMessage({valid: false, rangeUnderflow: true}, input({})),
+  ok: fuMessage({valid: true}, input({})),
+}));""")
+    assert got['missing'] == 'This is needed.'
+    assert got['choose'] == 'Choose an option.'
+    assert 'name@example.com' in got['email']
+    assert got['short'] == 'Use at least 3 characters.'
+    assert got['low'] == 'Must be 0 or more.'
+    assert got['ok'] == ''
+
+
+@needs_node
+def test_label_falls_back_to_aria_label_then_placeholder():
+    got = run("""
+const mk = (labels, aria, placeholder, name) => ({labels, getAttribute: k => (k === 'aria-label' ? aria : null), placeholder, name});
+console.log(JSON.stringify({
+  labelled: fuLabelOf(mk([{textContent: ' Amount (₹) * '}], null, '', 'amount')),
+  aria: fuLabelOf(mk([], 'Search bills', '', 'q')),
+  placeholder: fuLabelOf(mk([], null, 'Vendor name', 'v')),
+  name: fuLabelOf(mk([], null, '', 'gst_no')),
+}));""")
+    assert got == {'labelled': 'Amount (₹)', 'aria': 'Search bills', 'placeholder': 'Vendor name', 'name': 'gst_no'}
+
+
+def test_page_loads_the_shared_form_layer_last():
+    html = (STATIC / 'index.html').read_text(encoding='utf-8')
+    css_links = re.findall(r'href="/static/([^"]+\.css)"', html)
+    assert css_links[-1] == 'forms_ui.css', 'forms_ui.css must load last so it wins over the older form styles'
+    assert html.index('/static/notify.js') < html.index('/static/forms_ui.js'), 'forms_ui.js wraps notify, so it loads after it'
+
+
+def test_shared_layer_has_no_inline_styles_or_script_injection():
+    js = (STATIC / 'forms_ui.js').read_text(encoding='utf-8')
+    assert '.style.' not in js and 'setAttribute(\'style\'' not in js and 'innerHTML' not in js, 'strict CSP: no inline styles, no HTML strings'
+    css = (STATIC / 'forms_ui.css').read_text(encoding='utf-8')
+    for needed in ('.field-error', '.form-summary', '.form-banner', '.form-section', '.choice-list', 'aria-invalid'):
+        assert needed in css
+
+
+def test_long_forms_are_grouped_into_labelled_sections():
+    app = (STATIC / 'app.js').read_text(encoding='utf-8')
+    for title in ('Where and when', 'Work done', 'Materials and problems', 'What was bought', 'How it was paid', 'Sign-in and role'):
+        assert f"formSection('{title}'" in app, title
+    assert "{ kind" not in app  # guard against an accidental paste
+    books = (STATIC / 'books_more.js').read_text(encoding='utf-8')
+    assert '<legend>What to run</legend>' in books and '<legend>Narrow it down</legend>' in books
+    assert 'hold Ctrl' not in books, 'the multi-select is a tick-list now'
+    assert '<legend>Order details</legend>' in (STATIC / 'universal.js').read_text(encoding='utf-8')
