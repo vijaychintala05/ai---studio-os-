@@ -104,10 +104,20 @@ api = async function (path, opts = {}) {
 // ------------------------------------------------------------------ sending when the connection is back
 let outboxBusy = false;
 async function outboxFor(owner) {
-  return owner == null ? [] : (await outboxAll()).filter(i => i.user === owner);
+  if(owner==null)return [];
+  const rows=await outboxAll();
+  for(const row of rows)if(row.photo && row.expires<=Date.now())await outboxDelete(row.id);
+  return rows.filter(i=>i.user===owner && (!i.photo || i.expires>Date.now()));
 }
 
 async function outboxFlush(onlyId = null) {
+  const session=state.session;
+  const send=()=>session===state.session && sendOutboxItems(onlyId);
+  if(navigator.locks)return navigator.locks.request('studioos-send',send);
+  return send();
+}
+
+async function sendOutboxItems(onlyId) {
   if (outboxBusy || !state.user) return;
   const owner = state.user.id, session = state.session;
   outboxBusy = true;
@@ -116,11 +126,15 @@ async function outboxFlush(onlyId = null) {
     for (const it of items) {
       if (session !== state.session) break;
       try {
+        if(it.photo && (it.expires<=Date.now() || !(await outboxFor(owner)).some(row=>row.id===it.id)))continue;
+        if(session!==state.session)break;
         await _outboxApi(it.path, {method: it.method, body: it.body});
         await outboxDelete(it.id);
         if (session === state.session) state.outboxLast = Date.now();
       } catch (err) {
         if (session !== state.session || err instanceof TypeError || [401, 429, 502, 503, 504].includes(err?.status)) break; // retry transient failures later
+        if(it.photo && !(await outboxFor(owner)).some(row=>row.id===it.id))continue;
+        if(session!==state.session)break;
         await outboxPut({...it, failed: true, reason: String(err.message || 'Refused').slice(0, 200)});   // the server said no: show it, do not retry
       }
     }
@@ -201,3 +215,22 @@ render = function () {
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
   window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => { /* the app works without it */ }); });
 }
+
+async function clearOfflinePhotos(owner) {
+  if(owner==null)return;
+  for(const row of await outboxAll())if(row.photo&&row.user===owner)await outboxDelete(row.id);
+}
+
+async function queueSnagPhoto(target,path,body) {
+  if(target.session!==state.session)return;
+  const at=Date.now();
+  try {
+    const id=await outboxAdd({path,body,at,user:target.owner,method:'POST',photo:true,expires:at+86400000,
+      label:'Snag #'+target.id+' · '+target.slot+' photo'});
+    if(target.session!==state.session){await outboxDelete(id);return;}
+    notify('Photo saved on this device for up to 24 hours. Reconnect before signing out.');
+    outboxPaint();
+  } catch (_) { throw new Error('Photo could not be stored. Keep the original and retry online.'); }
+}
+
+setInterval(()=>outboxPaint(),60000);

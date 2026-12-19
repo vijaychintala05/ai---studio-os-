@@ -85,7 +85,7 @@ function ppSection(key, d) {
       `${canPhoto ? `<div class="pp-photo-add"><button type="button" class="btn btn-secondary btn-sm" data-pp="photo" data-id="${Number(x.id)}" data-slot="before">Photo before</button> <button type="button" class="btn btn-secondary btn-sm" data-pp="photo" data-id="${Number(x.id)}" data-slot="after">Photo after</button></div>` : ''}</td>` +
       `<td>${esc(ppSeverity(x.severity))}</td><td>${x.due && String(x.due) < localTodayIso() ? pill(dayText(x.due), 'critical') + ' <span class="muted">Overdue</span>' : esc(x.due ? dayText(x.due) : '—')}</td></tr>`).join('');
     const shownNote = Number(d.shown || d.items.length) < Number(d.open) ? ` · showing the ${Number(d.shown || d.items.length)} due soonest` : '';
-    return `<p class="muted">${Number(d.open)} open${shownNote}</p>` + (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Snag</th><th>Severity</th><th>Due</th></tr></thead><tbody>${rows}</tbody></table></div><input type="file" id="ppPhotoInput" class="newtype-file-input" accept="image/jpeg,image/png" capture="environment" aria-label="Choose a photo" hidden>` : empty('◇', 'No open snags', 'Defects raised on this project appear here until they are closed.'));
+    return `${canPhoto && rows ? '<label><input type="checkbox" id="ppOfflinePhoto"> Private device only · keep failed photo uploads offline (10 MB each). Deleted on sync, sign-out or after 24 hours when StudioOS is open.</label>' : ''}<p class="muted">${Number(d.open)} open${shownNote}</p>` + (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Snag</th><th>Severity</th><th>Due</th></tr></thead><tbody>${rows}</tbody></table></div><input type="file" id="ppPhotoInput" class="newtype-file-input" accept="image/jpeg,image/png" capture="environment" aria-label="Choose a photo" hidden>` : empty('◇', 'No open snags', 'Defects raised on this project appear here until they are closed.'));
   }
   if (key === 'site') {
     const more = Number(d.total) > d.items.length ? `<p class="muted">Showing the latest ${d.items.length} of ${Number(d.total)} reports.</p>` : '';
@@ -246,6 +246,7 @@ function ppView() {
 
   if (typeof projectWorkspace === 'function') {
     if (d.data.tasks) {
+      if (d.data.tasks.conditions && !d.as_role) tabs.push({key:'rules',label:'Project rules'});
       tabs.push({key: 'progress', label: 'Rooms & trades'});
       for (const [key, label] of Object.entries(operationNames)) tabs.push({key, label});
     }
@@ -259,6 +260,8 @@ function ppView() {
   let bodyPanel = '';
   if (activeTab === 'overview') {
     bodyPanel = ppOverviewPanel(d, blocker);
+  } else if (activeTab === 'rules') {
+    bodyPanel = projectRulePanel(d);
   } else if (activeTab === 'tasks') {
     bodyPanel = `<section class="panel" id="pp-tasks"><div class="panel-head"><div class="panel-title">Tasks</div></div><div class="panel-body">${ppSection('tasks', d.data.tasks)}</div></section>`;
   } else if (activeTab === 'site') {
@@ -443,7 +446,7 @@ let ppPhotoFor = null;
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-pp="photo"]');
   if (!b) return;
-  ppPhotoFor = {id: Number(b.dataset.id), slot: b.dataset.slot};
+  ppPhotoFor = {pid:state.pp.id, owner:state.user.id, session:state.session, offline:document.getElementById('ppOfflinePhoto')?.checked, id: Number(b.dataset.id), slot: b.dataset.slot};
   document.getElementById('ppPhotoInput')?.click();
 });
 document.addEventListener('change', async e => {
@@ -454,8 +457,18 @@ document.addEventListener('change', async e => {
   const prevText = btn ? btn.textContent : '';
   if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); btn.textContent = 'Uploading…'; }
   try {
+    if (target.offline && file.size>10000000) throw new Error('Choose a photo of 10 MB or less for offline use.');
     const blob = await ppShrink(file);
-    await api(`/api/snags/${target.id}/photos`, {method: 'POST', body: JSON.stringify({filename: 'snag-photo.jpg', base64: await ppBase64(blob), slot: target.slot})});
+    const path=`/api/snags/${target.id}/photos`;
+    const body=JSON.stringify({filename:'snag-photo.jpg',base64:await ppBase64(blob),slot:target.slot,expected_project_id:target.pid});
+    if(target.session!==state.session || target.owner!==state.user?.id)return;
+    try { await api(path,{method:'POST',body}); }
+    catch(error) {
+      if(!(error instanceof TypeError) || !target.offline || target.session!==state.session)throw error;
+      await queueSnagPhoto(target,path,body);
+      return;
+    }
+    if(target.session!==state.session)return;
     const loaded = await ppLoad(state.pp.id);
     notify('Photo added.');
     if (loaded) render();

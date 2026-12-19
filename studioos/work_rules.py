@@ -16,12 +16,20 @@ from .db import (Config, FlexibleRecord, Project, Task, TicketRecordEvent, Unive
 from .work_models import (ProjectBaseline, ProjectStage, TaskLink, TaskStructure, WorkDeletion, WorkTemplate,
                           WorkTransitionLog, WorkWorkflow)
 
-WORK_TYPES = {'work_variation', 'work_handover', 'work_area', 'work_classify', 'work_stage', 'work_task_structure', 'work_link', 'work_unlink', 'work_workflow_publish',
+PROJECT_COMMANDS = {'work_service','work_match','work_upgrade','work_accept','work_bulk','work_rule','work_weights'}
+WORK_TYPES = PROJECT_COMMANDS | {'work_variation', 'work_handover', 'work_area', 'work_classify', 'work_stage', 'work_task_structure', 'work_link', 'work_unlink', 'work_workflow_publish',
               'work_workflow_retire', 'work_template_publish', 'work_apply_template', 'work_baseline',
               'work_transition', 'work_task_delete', 'work_task_restore'}
 
 WORK_FIELDS = {
-    'work_variation': {'project_id', 'task_id', 'revision', 'delta_paise', 'cost_paise', 'base_paise'},
+    'work_service': {'project_id','task_id','stage','note','revision'},
+    'work_match': {'project_id','task_id','reference','line','revision'},
+    'work_upgrade': {'task_id','revision','version','step'},
+    'work_accept': {'project_id','version','anchor','kind','references'},
+    'work_bulk': {'project_id','records','room_id','trade_id'},
+    'work_weights': {'project_id','revision','weights'},
+    'work_rule': {'project_id','action','id','revision','title','days','automatic','tasks','milestones','drawings','decisions'},
+    'work_variation': {'project_id', 'task_id', 'revision', 'delta_paise', 'cost_paise', 'base_paise', 'reference'},
     'work_handover': {'project_id', 'revision', 'documents'},
     'work_area': {'project_id', 'kind', 'name', 'zone', 'id', 'revision', 'archived'},
     'work_classify': {'project_id', 'source', 'source_id', 'revision', 'rooms', 'trade_id', 'whole_project'},
@@ -141,7 +149,7 @@ def validate(db, item):
         raise ValueError('Unrecognized ticket data')
     db.info['work_item'] = item
     try:
-        if kind in {'work_classify', 'work_area', 'work_variation', 'work_handover', 'work_apply_template'}:
+        if kind in PROJECT_COMMANDS | {'work_classify', 'work_area', 'work_variation', 'work_handover', 'work_apply_template'}:
             from .roles import APPROVER_ROLES
             role, uid = _actor_role(db, d)
             if role not in APPROVER_ROLES or not db.get(User, uid).active:
@@ -400,7 +408,7 @@ def apply(db, item, actor):
     finally:
         db.info.pop('work_item', None)
     db.add(TicketRecordEvent(ticket_id=item.ticket_id, item_id=item.id, entity_type=entity, entity_id=entity_id,
-                             operation='update' if kind in ('work_transition', 'work_task_structure', 'work_task_restore',
+                             operation='update' if kind in ('work_upgrade','work_bulk','work_transition', 'work_task_structure', 'work_task_restore',
                                                             'work_unlink', 'work_workflow_retire') or
                              (kind in ('work_area', 'work_classify') and d.get('revision')) else 'create'))
     add_audit(db, 'ticket_commit', entity, entity_id, f'Ticket #{item.ticket_id}, item #{item.id}: {kind}', actor=actor)
@@ -562,6 +570,8 @@ def _apply_transition(db, d, actor, item):
             t.progress = 100 if closed else 0
             if closed:
                 _first_close(db, t, item)
+                from .project_rules import on_completion
+                on_completion(db,t,item)
         else:
             t.status = to
             if closed:
@@ -653,3 +663,84 @@ def _validate_handover(db, d):
 def _apply_handover(db, d, actor, item):
     from .project_delivery import save_version
     return save_version(db, item, _validate_handover(db, d))
+
+
+def _validate_bulk(db,d):
+    from .project_rules import bulk
+    return bulk(db,d)
+
+
+def _apply_bulk(db,d,actor,item):
+    from .project_rules import apply_bulk
+    return apply_bulk(db,d,item)
+
+
+def _validate_weights(db,d):
+    from .project_rules import weights
+    return weights(db,d)
+
+
+def _apply_weights(db,d,actor,item):
+    from .project_delivery import save_version
+    return save_version(db,item,_validate_weights(db,d))
+
+
+def _validate_rule(db,d):
+    from .project_rules import rule
+    return rule(db,d)
+
+
+def _apply_rule(db,d,actor,item):
+    from .project_rules import rule
+    return rule(db,d,item)
+
+
+def _validate_accept(db,d):
+    from .project_rules import acceptance
+    return acceptance(db,d)
+
+
+def _apply_accept(db,d,actor,item):
+    from .project_delivery import save_version
+    return save_version(db,item,_validate_accept(db,d))
+
+
+def _validate_upgrade(db,d):
+    task=db.scalar(select(Task).where(Task.id==_int(d,'task_id')).with_for_update().execution_options(populate_existing=True))
+    if not task or task.deleted_at or not task.workflow_id or task.revision_no!=_int(d,'revision') or task.workflow_step!=d.get('step'):
+        raise ValueError('The task changed. Review its step again.')
+    previous=db.get(WorkWorkflow,task.workflow_id)
+    latest=workflow_definition(db,previous.key)
+    if (latest.version!=_int(d,'version') or latest.version<=previous.version or latest.applies_to!={'target':'task'}
+            or task.status in core.CLOSED_TASK_STATUSES or not any(s['key']==task.workflow_step and s['class']=='open'
+            for s in latest.definition['statuses'])):
+        raise ValueError('Only an unchanged open step can move to the latest task workflow.')
+    return task,latest
+
+
+def _apply_upgrade(db,d,actor,item):
+    task,wf=_validate_upgrade(db,d)
+    task.workflow_id=wf.id
+    task.revision_no+=1
+    task.updated_at=now()
+    return 'task',task.id
+
+
+def _validate_match(db,d):
+    from .project_rules import match_order
+    return match_order(db,d)
+
+
+def _apply_match(db,d,actor,item):
+    from .project_delivery import save_version
+    return save_version(db,item,_validate_match(db,d))
+
+
+def _validate_service(db,d):
+    from .project_rules import service
+    return service(db,d)
+
+
+def _apply_service(db,d,actor,item):
+    from .project_delivery import save_version
+    return save_version(db,item,_validate_service(db,d))

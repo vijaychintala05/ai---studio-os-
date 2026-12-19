@@ -372,6 +372,7 @@
   "POST /api/viewspecs/propose",
   "GET /api/projects/register",
   "GET /api/projects/{project_id}/page",
+  "PUT /api/projects/preferences/widget-order",
   "GET /api/projects/{project_id}/chat",
   "POST /api/projects/{project_id}/chat",
   "GET /api/snags/{record_id}/photos",
@@ -643,7 +644,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 577,
+ "route_count": 578,
  "routes": [
   {
    "dependencies": [],
@@ -5040,6 +5041,18 @@
     "GET"
    ],
    "path": "/api/projects/form-options",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "save_widget_order",
+   "methods": [
+    "PUT"
+   ],
+   "path": "/api/projects/preferences/widget-order",
    "status_code": null
   },
   {

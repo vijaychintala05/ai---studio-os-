@@ -165,3 +165,11 @@ class ProjectDeliveryVersion(Base):
     snapshot: Mapped[dict] = mapped_column(JSON_TYPE)
     ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ProjectWidgetOrder(Base):
+    """Presentation only. Role defaults decide which widgets can appear."""
+    __tablename__ = 'project_widget_order'
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    role: Mapped[str] = mapped_column(String(30), primary_key=True)
+    keys: Mapped[list] = mapped_column(JSON_TYPE, default=list)

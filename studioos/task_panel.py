@@ -75,7 +75,7 @@ PROJECT_OPERATIONS = {
         ('shade', 'Shade and finish', 'text'), ('dimensions', 'Size and unit', 'text'),
         ('release_key', 'Client file version', 'delivery'), ('alternatives', 'Options for review', 'textarea')]),
     'drawing_pin': _project_task('Drawing pin', 'Measure from the top left of this revision', [
-        ('revision_id', 'Drawing revision', 'drawing'), ('document_id', 'Tagged file', 'hidden'), ('page', 'Page (starts at 1)', 'number'),
+        ('original_pin', 'Original pin', 'hidden'), ('revision_id', 'Drawing revision', 'drawing'), ('document_id', 'Tagged file', 'hidden'), ('page', 'Page (starts at 1)', 'number'),
         ('issue', 'Link snag or question', 'delivery'), ('x', 'From left (%)', 'number'), ('y', 'From top (%)', 'number')]),
     'scope_change': _project_task('Scope change', 'Internal review only · no change to Books', [
         ('reason', 'Requested change', 'textarea'), ('impact', 'Schedule impact (days, signed)', 'number'),
@@ -530,6 +530,16 @@ def validate_project_operation(db, kind, fields, project_id):
         revision = db.get(DrawingRevision, int(fields['revision_id']))
         if not revision or revision.project_id != project_id or not revision.document_id:
             raise ValueError('Choose a revision with a file in this project.')
+        if fields.get('original_pin'):
+            key=fields['original_pin']
+            original=db.get(Task,int(key)) if re.fullmatch(r'[1-9][0-9]{0,8}',key) else None
+            if not original or original.deleted_at or original.project_id!=project_id or original.task_type!='drawing_pin':
+                raise ValueError('Choose an existing pin from this project.')
+            old_key=(original.type_fields or {}).get('revision_id','')
+            old=db.get(DrawingRevision,int(old_key)) if str(old_key).isdigit() else None
+            if (not old or old.project_id!=project_id or old.drawing_no!=revision.drawing_no or
+                    old.id>=revision.id or old.revision==revision.revision):
+                raise ValueError('Choose a later revision of this drawing and place the pin again.')
         doc = db.get(Document, revision.document_id)
         if not doc or doc.project_id != project_id or str(doc.id) != fields.get('document_id'):
             raise ValueError('The drawing file changed. Review the revision again before placing a pin.')
@@ -725,6 +735,8 @@ def validate_task_data(db: Session, data: dict, *, is_update: bool = False,
 
     if task_type in PROJECT_OPERATIONS:
         fields = type_fields if type_fields is not None else (existing_task.type_fields if existing_task else {})
+        if task_type=='drawing_pin' and existing_task and (fields or {}).get('original_pin')!=(existing_task.type_fields or {}).get('original_pin'):
+            raise ValueError('The original pin link cannot be changed.')
         validate_project_operation(db, task_type, fields or {}, effective_project_id)
     workflow = None
     if 'workflow_key' in data or 'workflow_version' in data:
@@ -998,6 +1010,15 @@ def task_form_options(db: Session, user: User, project_id: int | None = None) ->
          'start': next(s['label'] for s in w.definition['statuses'] if s.get('start'))}
         for w in db.scalars(select(WorkWorkflow).where(WorkWorkflow.status == 'live').order_by(WorkWorkflow.name))
         if w.applies_to.get('target') == 'task']
+    if project_id and out.get('project_context'):
+        counts = select(Task.task_type, WorkWorkflow.key, func.count(Task.id)).join(
+            WorkWorkflow, Task.workflow_id == WorkWorkflow.id).where(
+            Task.project_id == project_id, Task.deleted_at.is_(None), WorkWorkflow.status == 'live'
+        ).group_by(Task.task_type, WorkWorkflow.key).order_by(func.count(Task.id).desc(), WorkWorkflow.key)
+        suggestions = {}
+        for kind,key,count in db.execute(counts):
+            suggestions.setdefault(kind or 'general', dict(key=key,count=count))
+        out['project_context']['suggestions']=suggestions
     out['controls'] = task_controls.get_controls(db)
     out['templates'] = task_controls.list_templates(db)
     return out
@@ -1060,7 +1081,8 @@ def serialize_task_row(task: Task, project_name: str | None, *, stage_id: int | 
 def task_runs(db, tasks):
     """Summarise assigned flows in the caller's visible list without querying per task."""
     from .roles import ALL_PROJECTS_ROLES, WORK_ROLES
-    from .db import ApprovalTicketItem
+    from .db import ApprovalTicket, ApprovalTicketItem
+    from .work_rules import _aware
     from .work_models import WorkTransitionLog, WorkWorkflow
     from .work_rules_core import SUCCESSFUL_TASK_STATUSES
     bound = {t.id: t for t in tasks if t.workflow_id}
@@ -1094,8 +1116,9 @@ def task_runs(db, tasks):
             waits.setdefault(successor.id, []).append('Unavailable predecessor')
         elif pred.status not in SUCCESSFUL_TASK_STATUSES:
             waits.setdefault(successor.id, []).append(pred.title)
-    pending = set()
-    for change in db.scalars(select(ApprovalTicketItem.after_data).where(
+    pending = {}
+    for change,created in db.execute(select(ApprovalTicketItem.after_data,ApprovalTicket.created_at)
+            .join(ApprovalTicket,ApprovalTicket.id==ApprovalTicketItem.ticket_id).where(
             ApprovalTicketItem.item_type == 'work_transition',
             ApprovalTicketItem.status.in_(('pending', 'approved')),
             ApprovalTicketItem.after_data['target_id'].as_integer().in_(bound.keys()))):
@@ -1103,7 +1126,19 @@ def task_runs(db, tasks):
             continue
         target = bound.get(change['target_id'])
         if target and target.revision_no == change.get('expected_revision'):
-            pending.add(target.id)
+            pending[target.id]=min(created,pending.get(target.id,created))
+    from .project_rules import clock_for
+    elapsed=clock_for(db,bound.values())
+    visits={}
+    reviewed={}
+    moment=_aware(now())
+    for tid,step,submitted,finished in db.execute(select(
+            WorkTransitionLog.target_id,WorkTransitionLog.to_status,ApprovalTicket.created_at,WorkTransitionLog.created_at
+            ).outerjoin(ApprovalTicket,ApprovalTicket.id==WorkTransitionLog.ticket_id).where(
+            WorkTransitionLog.target=='task',WorkTransitionLog.target_id.in_(bound.keys()))):
+        visits.setdefault(tid,[]).append(step)
+        if submitted:
+            reviewed[tid]=reviewed.get(tid,0)+max(0,(_aware(finished)-_aware(submitted)).total_seconds())
     runs = {}
     for tid, task in bound.items():
         wf = workflows[task.workflow_id]
@@ -1118,7 +1153,16 @@ def task_runs(db, tasks):
                         (u.role in ALL_PROJECTS_ROLES or u.id in members.get(task.project_id, set())) and
                         not ('different_person' in requires and last and u.id == last.actor_id)]
             choices.append({'action': a['name'], 'people': eligible, 'proof': requires})
+        steps=visits.get(tid,[])
+        current_wait=max(0,(moment-_aware(pending[tid])).total_seconds()) if tid in pending else 0
+        review=reviewed.get(tid,0)+current_wait
+        end=_aware(task.completed_at) if task.completed_at else moment
+        outside=max(0,(end-_aware(task.created_at)).total_seconds()-review)
+        age=elapsed(last.created_at if last else task.created_at) if task.status not in SUCCESSFUL_TASK_STATUSES else 0
         runs[tid] = {
+            'review_minutes':int(review//60),'outside_review_minutes':int(outside//60),
+            'working_days':age,'repeat_steps':len(steps)-len(set(steps)),
+            'handoff':next((a['people'][0] for a in choices if len(a['people'])==1),None) if len(choices)==1 else None,
             **followups.get(tid, {}),
             'label': next(s['label'] for s in wf.definition['statuses'] if s['key'] == task.workflow_step),
             'name': wf.name, 'version': wf.version, 'next': choices, 'waiting_on': waits.get(tid, []),
@@ -1243,7 +1287,15 @@ def serialize_task_detail(db: Session, user: User, task: Task) -> dict | None:
             WorkTransitionLog.target_id == task.id, WorkTransitionLog.workflow_key == w.key)
             .order_by(WorkTransitionLog.id.desc()).limit(10)).all()
         run = task_runs(db, [task])[task.id]
+        latest=db.scalar(select(WorkWorkflow).where(WorkWorkflow.key==w.key,WorkWorkflow.status=='live',
+                          WorkWorkflow.version>w.version).order_by(WorkWorkflow.version.desc()))
+        upgrade=None
+        from .roles import APPROVER_ROLES
+        if latest and user.role in APPROVER_ROLES and not run['pending'] and latest.applies_to=={'target':'task'} and any(
+                s['key']==task.workflow_step and s['class']=='open' for s in latest.definition['statuses']):
+            upgrade=dict(version=latest.version,actions=[a for a in latest.definition['transitions'] if a['from']==task.workflow_step])
         base['automation'] = {
+            'upgrade':upgrade,
             **run,
             'photos': [{'id': doc.id, 'name': doc.name} for doc in db.scalars(
                 select(Document).where(Document.project_id == task.project_id).order_by(Document.id.desc()))

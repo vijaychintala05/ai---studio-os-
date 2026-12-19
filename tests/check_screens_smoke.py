@@ -2564,6 +2564,10 @@ def test_operations_place_drawing_pin(admin, browser, tmp_path, monkeypatch):
         expect(dialog).not_to_be_visible()
         page.get_by_text('Show image pin').click()
         expect(page.locator('#mainContent .ops-drawing canvas')).to_be_visible()
+        page.get_by_role('button',name='Rotate 90°').click()
+        page.get_by_role('button',name='Zoom 2×').click()
+        page.get_by_role('button',name='Crop centre').click()
+        expect(page.get_by_role('button',name='Full drawing')).to_be_visible()
         assert not screen.errors, sorted(screen.errors)
 
 
@@ -2710,3 +2714,92 @@ def test_delivery_variation_paise(admin, browser):
         assert (body['delta_paise'], body['cost_paise']) == (-101, 29)
         expect(form.locator('[role=status]')).to_contain_text('sent to Inbox')
         assert not screen.errors, sorted(screen.errors)
+
+
+@pytest.mark.parametrize('width',[390,1366])
+def test_rules_project_screen(admin,browser,width):
+    from tests.test_v017_work_rules_app import project_with_tasks,save
+    p,_=project_with_tasks(admin,2,'Mulberry House')
+    save(admin,'work_area',dict(project_id=p['id'],kind='room',name='Kitchen'))
+    with browser.new_context(viewport={'width':width,'height':900},service_workers='block') as context:
+        s=Screen(context,admin,timeout=10000)
+        page=s.page
+        s.open_view('projects')
+        page.get_by_text(p['name'],exact=True).first.click()
+        page.get_by_role('tab',name='Rooms & trades').click()
+        for name,kind in [('Set task weights','weights'),('Assign matching records','bulk'),('Create a rule','rule')]:
+            if kind=='rule':
+                if width<960 and not page.locator('.ops-menu').evaluate('el => el.open'):
+                    page.locator('.ops-menu > summary').click()
+                page.get_by_role('tab',name='Project rules').click()
+            page.get_by_text(name,exact=True).click()
+            form=page.locator(f'[data-delivery=work_{kind}]').first
+            if kind=='weights':
+                form.locator('input').first.fill('100')
+            elif kind=='bulk':
+                form.locator('[name=room_id]').select_option(index=1)
+                form.locator('input').first.check()
+            else:
+                form.locator('[name=tasks]').first.check()
+                form.locator('[name=title]').fill('Measure island')
+            form.get_by_role('button').click()
+            expect(form.locator('[role=status]')).to_contain_text('sent to Inbox')
+        assert not s.errors,sorted(s.errors)
+
+
+def test_rules_photo_queue(admin,browser):
+    from tests.test_snag_photos import snag
+    pid,rid=snag(admin,'Fictional Oak')
+    with browser.new_context(viewport={'width':390,'height':844},service_workers='block') as context:
+        s=Screen(context,admin,timeout=10000)
+        page=s.page
+        s.open_view('projects')
+        page.get_by_text('Fictional Oak',exact=True).first.click()
+        page.locator('.ops-nav [data-tab=site]').click()
+        page.locator('#ppOfflinePhoto').check()
+        path=f'**/api/snags/{rid}/photos'
+        page.route(path,lambda route:route.abort('internetdisconnected'))
+        with page.expect_file_chooser() as choice:
+            page.get_by_role('button',name='Photo before').first.click()
+        choice.value.set_files(dict(name='door.png',mimeType='image/png',buffer=CHAT_PHOTO))
+        expect(page.locator('#outboxChip')).to_contain_text('1 waiting')
+        page.unroute(path)
+        page.get_by_role('button',name='Send now').click()
+        expect(page.locator('#outboxChip')).not_to_be_visible()
+        assert len(admin.get(f'/api/snags/{rid}/photos').json())==1
+        assert page.evaluate('outboxAll()')==[]
+
+
+def test_rules_personal_order(admin,browser):
+    from tests.test_v017_work_rules_app import project_with_tasks
+    p,_=project_with_tasks(admin,1,'Fictional Fern')
+    for width in (1366,390):
+        with browser.new_context(viewport={'width':width,'height':900},service_workers='block') as context:
+            s=Screen(context,admin,timeout=12000)
+            page=s.page
+            s.open_view('projects')
+            page.get_by_text(p['name'],exact=True).first.click()
+            if width==1366:
+                page.get_by_text('My widget order',exact=True).click()
+                inputs=page.locator('[data-widget-order] input')
+                inputs.nth(0).fill('2')
+                inputs.nth(1).fill('1')
+                page.get_by_role('button',name='Save order').click()
+            expect(page.locator('.ops-grid button').first).to_contain_text('Open tasks')
+            assert not s.errors,sorted(s.errors)
+
+
+def test_rules_offline_retention(admin,browser):
+    with browser.new_context(viewport={'width':390,'height':844},service_workers='block') as context:
+        s=Screen(context,admin,timeout=10000)
+        page=s.page
+        s.open_view('projects')
+        assert page.evaluate("""async ()=>{
+            const user=state.user.id;
+            for(const expires of [Date.now()-1,Date.now()+60000])
+                await outboxAdd({photo:true,user,expires,failed:true});
+            await outboxAdd({user,failed:true,label:'Text'});
+            const visible=await outboxFor(user);
+            await clearOfflinePhotos(user);
+            return [visible.length,(await outboxAll()).map(i=>i.label)];
+        }""")==[2,['Text']]
