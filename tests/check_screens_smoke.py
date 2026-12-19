@@ -102,7 +102,7 @@ def test_home_hub_opens_project_and_covers_home_tabs(admin, browser, width):
         expect(page.get_by_role('region', name='Time summary')).to_be_visible()
         expect(page.get_by_role('button', name='Start timer')).to_be_visible()
         expect(page.get_by_role('tab', name='Add time')).to_be_visible()
-        page.get_by_role('tablist', name='Related screens').get_by_role('tab', name='My claims', exact=True).click()
+        page.get_by_role('tablist', name='Related screens').get_by_role('tab', name='Expense claims', exact=True).click()
         expect(page.get_by_role('heading', name='My claims', exact=True)).to_be_visible()
 
         expect(tabs.get_by_role('button', name='Overview', exact=True)).to_have_count(0)   # Overview was folded into Home

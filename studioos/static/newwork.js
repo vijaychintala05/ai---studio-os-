@@ -63,7 +63,7 @@ function nwTodayView() {
     return `<li class="hm-row hm-rail-${rail}"><span class="hm-ico hm-ico-${rail}">${icon(HOME_REASON_ICONS[i.reason] || 'task', 16)}</span><div class="hm-grow">${title}${due ? `<p class="hub-empty">${esc(due)}</p>` : ''}
       ${waiting ? `<p class="hub-empty">Waiting on ${esc(waiting)}</p>` : ''}</div>${pill(label, tone)}</li>`;
   }).join('');
-  return homeHeading('Today', t.items.length ? `${t.items.length} ${t.items.length === 1 ? 'item' : 'items'} on your agenda` : '', actions, t.date) +
+  return homeHeading('Today', (t.items.length ? `${t.items.length} ${t.items.length === 1 ? 'item' : 'items'} on your agenda. ` : '') + 'Everything still open is under My work.', actions, t.date) +
     `<div class="hub-panels"><section class="panel hub-list"><div class="panel-head"><h2 class="panel-title hub-panel-heading">Your agenda</h2></div>
       ${t.items.length ? `<div class="hm-severity">${homeSegs([[t.items.filter(i => i.reason === 'overdue').length, 'hm-late'], [t.items.filter(i => i.reason === 'due_today' || i.reason === 'snag').length, 'hm-risk'], [t.items.filter(i => i.reason === 'ready').length, 'hm-ok']], 'Agenda by urgency')}</div>` : ''}
       <div class="panel-body"><div class="hub-actions hub-agenda-filters" role="group" aria-label="Filter agenda">${filters.map(([key, label, count]) =>

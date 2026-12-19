@@ -1,5 +1,5 @@
 """A recurring template is made by repeating a saved bill, invoice or journal, so every draft it makes is complete.
-Before this, the Tax & Recurring form saved only an amount and a note, and Generate Draft could never succeed.
+Before this, the Tax and recurring form saved only an amount and a note, and Generate Draft could never succeed.
 Fictional data only."""
 from pathlib import Path
 

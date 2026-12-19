@@ -347,7 +347,7 @@ function mwCycleLinks() {
     <div class="panel-head"><div class="panel-title">Log your day</div><div class="panel-sub">Time you track and your end-of-day status.</div></div>
     <div class="panel-body"><div class="mw-ask-chips">
       <button type="button" class="btn btn-secondary btn-sm" data-mw-nav="mytime">My time &amp; timer</button>
-      <button type="button" class="btn btn-secondary btn-sm" data-mw-nav="today">End-of-day status</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-mw-nav="today">Today’s agenda and end-of-day status</button>
     </div></div>
   </section>`;
 }

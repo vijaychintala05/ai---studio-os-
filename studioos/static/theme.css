@@ -123,3 +123,4 @@ html{scrollbar-gutter:stable}
   .w-table-stack td:not([data-label]){justify-content:flex-start;flex-wrap:wrap;padding-top:8px}
   .w-table-stack td .btn{min-height:40px}
 }
+.tab-more{display:inline-block;margin-left:6px;padding:0 5px;border-radius:999px;border:var(--line-width) solid var(--line);color:var(--muted);font-size:var(--fs-caption);line-height:1.5;font-weight:500}

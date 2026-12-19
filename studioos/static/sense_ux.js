@@ -687,15 +687,17 @@ if (typeof tickets === 'function') {
     const loadFailed = (state.refreshFailed || []).includes(pageKey);
     const allRows = loading ? [] : (state.tickets || []);
     const offset = state.ticketPageOffset || 0;
+    const approvalsPage = state.view === 'approvals';   // Approvals shows only what waits for a decision; Change requests keeps the whole history
     const filtered = allRows.filter(t => {
       const status = t.review_status || t.status;
+      if (approvalsPage) return !['committed', 'rejected', 'reversed'].includes(status);
       if (filter === 'approved') return status === 'committed';
       if (filter === 'rejected') return ['rejected', 'reversed'].includes(status);
       return true;
     });
     const activeId = state.ticketDetail?.id;
     const filters = `<div class="sense-filter-bar" role="tablist" aria-label="Filter change requests">` +
-      [['all', 'All'], ['pending', `Waiting (${state.workQueue?.waiting_tickets || 0})`], ['approved', 'Saved'], ['rejected', 'Rejected / Undone']].map(([k, l]) =>
+      [['all', 'All'], ['pending', `Waiting (${state.workQueue?.waiting_tickets || 0})`], ['approved', 'Saved'], ['rejected', 'Rejected or undone']].map(([k, l]) =>
         `<button type="button" class="sense-filter-pill${filter === k ? ' active' : ''}" data-sense-tfilter="${k}">${esc(l)}</button>`
       ).join('') + `</div>`;
     const queue = filtered.length
@@ -705,17 +707,17 @@ if (typeof tickets === 'function') {
           return `<button type="button" class="sense-queue-item${activeId === t.id ? ' active' : ''}" data-action="open-ticket" data-id="${t.id}">` +
             `<div class="sense-queue-top"><span class="sense-queue-title">Change request #${t.id}</span>${pill(ticketStatusWords(status), tone)}</div>` +
             `<div class="sense-queue-meta">${esc(changeRequestSummary(t.summary))}</div>` +
-            `<div class="sense-queue-meta">${t.items.length} item(s) · ${esc(time(t.created_at))}</div></button>`;
+            `<div class="sense-queue-meta">${t.items.length} ${t.items.length === 1 ? 'item' : 'items'} · ${esc(time(t.created_at))}</div></button>`;
         }).join('')
       : loadFailed ? empty('◇', 'Could not load change requests', 'Refresh data to try again.')
       : loading ? '<p class="muted" role="status">Loading change requests…</p>'
-      : empty('◇', 'No matching requests', 'Change requests for this filter appear here.');
+      : (approvalsPage ? empty('✓', 'Nothing is waiting for you', 'Requests that need your decision appear here.') : empty('◇', 'No matching requests', 'Change requests for this filter appear here.'));
     const rightPane = state.ticketDetail
       ? ticketDetail(state.ticketDetail)
       : !filtered.length ? '' : `<section class="panel"><div class="panel-body">${empty('◇', 'Select a change request', 'Choose a request from the list to review its details and available actions.')}</div></section>`;
     const rangeText = allRows.length ? `Showing ${offset + 1}–${offset + allRows.length}` : 'Showing 0';
-    return head('Change requests', 'Review proposed changes side by side and approve what is ready.') +
-      filters +
+    return (approvalsPage ? head('Approvals', 'Requests waiting for your decision, and what you are allowed to approve.') : head('Change requests', 'Every proposed change, waiting or done. Review side by side and approve what is ready.')) +
+      (approvalsPage ? '' : filters) +
       `<div class="sense-split"><div class="sense-split-left">${queue}` +
       `<div class="g-actions ticket-pager"><button class="btn btn-secondary btn-sm" data-action="ticket-page" data-offset="${Math.max(0, offset - 100)}" ${offset === 0 ? 'disabled' : ''}>Newer</button>` +
       `<span class="muted">${rangeText}</span><button class="btn btn-secondary btn-sm" data-action="ticket-page" data-offset="${offset + 100}" ${allRows.length < 100 ? 'disabled' : ''}>Older</button></div>` +
