@@ -63,7 +63,42 @@ VALID_VISIBILITIES = {key for key, _ in VISIBILITY_OPTIONS}
 
 RECURRENCE_FREQUENCIES = ('daily', 'weekly', 'biweekly', 'monthly', 'quarterly')
 
+def _project_task(label, hint, fields):
+    return {'label': label, 'requires_project': True, 'due_date_hint': hint, 'default_tags': [],
+            'fields': [{'key': k, 'label': title, 'type': kind} for k, title, kind in fields]}
+
+
+PROJECT_OPERATIONS = {
+    'selection': _project_task('Material selection', 'Record client decisions in the portal', [
+        ('material', 'Material or finish', 'text'), ('reference', 'Sample or product reference', 'text'),
+        ('manufacturer', 'Manufacturer', 'text'), ('model', 'Model', 'text'),
+        ('shade', 'Shade and finish', 'text'), ('dimensions', 'Size and unit', 'text'),
+        ('release_key', 'Client file version', 'delivery'), ('alternatives', 'Options for review', 'textarea')]),
+    'drawing_pin': _project_task('Drawing pin', 'Measure from the top left of this revision', [
+        ('revision_id', 'Drawing revision', 'drawing'), ('document_id', 'Tagged file', 'hidden'), ('page', 'Page (starts at 1)', 'number'),
+        ('issue', 'Link snag or question', 'delivery'), ('x', 'From left (%)', 'number'), ('y', 'From top (%)', 'number')]),
+    'scope_change': _project_task('Scope change', 'Internal review only · no change to Books', [
+        ('reason', 'Requested change', 'textarea'), ('impact', 'Schedule impact (days, signed)', 'number'),
+        ('reference', 'Quote or instruction reference', 'text')]),
+    'handover': _project_task('Handover check', 'A check does not close the project', [
+        ('check', 'Acceptance criterion', 'text'), ('exception', 'Resolution or deferral request', 'textarea'), ('reference', 'Document or inspection reference', 'text')]),
+    'service_case': _project_task('Warranty service case', 'Set a follow-up date. Cover must be verified.', [
+        ('warranty_id', 'Covered item', 'delivery'), ('reported', 'Reported on', 'date'),
+        ('symptom', 'Problem reported', 'textarea'), ('channel', 'Contact channel', 'text'),
+        ('severity', 'Severity', 'select'), ('decision', 'Coverage decision and evidence', 'textarea'),
+        ('visit', 'Visit and work performed', 'textarea'), ('confirmation', 'Client confirmation reference', 'text')]),
+    'warranty': _project_task('Warranty', 'Use the due date for follow-up', [
+        ('product', 'Covered item', 'text'), ('supplier', 'Service contact', 'text'),
+        ('basis', 'Cover basis or terms', 'text'), ('begins', 'Cover starts', 'date'), ('expires', 'Cover ends', 'date'),
+        ('reference', 'Certificate or case reference', 'text')]),
+}
+
+
+SERVICE_SEVERITIES = ['Routine', 'Urgent', 'Safety issue']
+next(f for f in PROJECT_OPERATIONS['service_case']['fields'] if f['key'] == 'severity')['options'] = SERVICE_SEVERITIES
+
 TASK_TYPES: dict[str, dict] = {
+    **PROJECT_OPERATIONS,
     'general': {
         'label': 'General',
         'requires_project': True,
@@ -186,6 +221,7 @@ TASK_TYPES: dict[str, dict] = {
 }
 
 EXTRA_TASK_TICKET_FIELDS = {
+    'room', 'trade',
     'task_type', 'visibility', 'stage_id', 'collaborators', 'estimated_minutes',
     'priority', 'start_date', 'description', 'status', 'subtasks', 'checklist',
     'dependencies', 'review_requirement', 'reviewer', 'client_reviewer',
@@ -459,12 +495,96 @@ def _clean_type_fields(task_type: str, raw) -> dict:
     return out
 
 
+def validate_project_operation(db, kind, fields, project_id):
+    if not project_id:
+        raise ValueError('Select a project for this task.')
+    required = {'selection': ['material'], 'drawing_pin': ['revision_id', 'page', 'x', 'y'],
+                'scope_change': ['reason'], 'handover': ['check'], 'warranty': ['product'], 'service_case': ['warranty_id', 'reported', 'symptom']}
+    for field in PROJECT_OPERATIONS[kind]['fields']:
+        key = field['key']
+        if key in required[kind] and not fields.get(key):
+            raise ValueError(f"Enter {field['label']}.")
+    if kind == 'service_case':
+        warranty_id = fields['warranty_id']
+        warranty = db.get(Task, int(warranty_id)) if re.fullmatch(r'[1-9][0-9]{0,8}', warranty_id) else None
+        if not warranty or warranty.deleted_at or warranty.task_type != 'warranty' or warranty.project_id != project_id:
+            raise ValueError('Choose a warranty from this project.')
+        _parse_iso_date(fields['reported'], 'Reported date')
+        if fields.get('severity') and fields['severity'] not in SERVICE_SEVERITIES:
+            raise ValueError('Choose a listed severity.')
+    if kind == 'selection' and fields.get('release_key'):
+        from .project_delivery import releases
+        release = releases(db, project_id).get(fields['release_key'])
+        if not release or release['kind'] != 'Material selection':
+            raise ValueError('Choose a current material selection release for this project.')
+    if kind == 'drawing_pin':
+        if fields.get('issue'):
+            from .project_delivery import source_query, SOURCES
+            source, _, key = fields['issue'].partition(':')
+            if (source not in ('snag', 'question') or not re.fullmatch(r'[1-9][0-9]{0,8}', key)
+                    or not db.scalar(source_query(source, project_id).where(SOURCES[source].id == int(key)))):
+                raise ValueError('Choose a snag or question on this project.')
+        from .work_mgmt_models import DrawingRevision
+        if not all(fields[k].isascii() and fields[k].isdigit() and len(fields[k]) <= 10 for k in ('revision_id', 'page')):
+            raise ValueError('Choose a drawing and enter a whole page number.')
+        revision = db.get(DrawingRevision, int(fields['revision_id']))
+        if not revision or revision.project_id != project_id or not revision.document_id:
+            raise ValueError('Choose a revision with a file in this project.')
+        doc = db.get(Document, revision.document_id)
+        if not doc or doc.project_id != project_id or str(doc.id) != fields.get('document_id'):
+            raise ValueError('The drawing file changed. Review the revision again before placing a pin.')
+        if not doc.name.lower().endswith(('.pdf', '.jpg', '.jpeg', '.png', '.webp')):
+            raise ValueError('Choose a PDF or image drawing.')
+        if not doc.name.lower().endswith('.pdf') and fields['page'] != '1':
+            raise ValueError('An image has only one page.')
+        try:
+            valid = int(fields['page']) > 0 and all(0 <= float(fields[k]) <= 100 for k in ('x', 'y'))
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ValueError('Use a page from 1 and coordinates between 0 and 100%.')
+        if doc.name.lower().endswith('.pdf'):
+            from fastapi import HTTPException
+            from .documents_routes import drawing_image
+            from .intake_documents import approved_source
+            try:
+                path, _, _ = approved_source(db, doc)
+                drawing_image(path, int(fields['page']), validate_only=True)
+            except HTTPException as exc:
+                raise ValueError(exc.detail) from exc
+            except OSError as exc:
+                raise ValueError('The PDF is unavailable. Check the drawing file.') from exc
+    if kind == 'warranty':
+        start = _parse_iso_date(fields.get('begins'), 'Start')
+        end = _parse_iso_date(fields.get('expires'), 'End')
+        if start and end and start > end:
+            raise ValueError('Cover must end on or after the start date.')
+    if kind == 'scope_change' and fields.get('impact'):
+        try:
+            int(fields['impact'])
+        except ValueError:
+            raise ValueError('Use a whole number of days.')
+
+
 def is_personal_task_data(data: dict) -> bool:
     if not isinstance(data, dict):
         return False
     ttype = str(data.get('task_type') or '').strip().lower()
     proj = data.get('project')
     return ttype == 'personal' or (proj is None and ttype == 'personal')
+
+
+def require_completed_work(db, existing_task, checklist=None):
+    items = checklist if checklist is not None else (existing_task.checklist or [])
+    open_items = [c for c in items if isinstance(c, dict) and not c.get('done')]
+    if open_items:
+        raise ValueError(f'Finish the checklist first: {len(open_items)} item{"s" if len(open_items) != 1 else ""} still open.')
+    child_ids = db.scalars(select(TaskStructure.task_id).where(TaskStructure.parent_task_id == existing_task.id)).all()
+    open_children = db.scalars(select(Task.title).where(
+        Task.id.in_(child_ids or [-1]), Task.deleted_at.is_(None), Task.status.notin_(CLOSED_TASK_STATUSES))).all() if child_ids else []
+    if open_children:
+        raise ValueError(f'Finish the sub-tasks first: "{open_children[0]}"'
+                         + (f' and {len(open_children) - 1} more' if len(open_children) > 1 else '') + ' still open.')
 
 
 def validate_task_data(db: Session, data: dict, *, is_update: bool = False,
@@ -588,16 +708,7 @@ def validate_task_data(db: Session, data: dict, *, is_update: bool = False,
     # Owner decision: a task is not finished while its checklist or its child tasks are.
     if is_update and existing_task is not None and status in CLOSED_TASK_STATUSES \
             and existing_task.status not in CLOSED_TASK_STATUSES:
-        items = checklist if checklist is not None else (existing_task.checklist or [])
-        open_items = [c for c in items if isinstance(c, dict) and not c.get('done')]
-        if open_items:
-            raise ValueError(f'Finish the checklist first: {len(open_items)} item{"s" if len(open_items) != 1 else ""} still open.')
-        child_ids = db.scalars(select(TaskStructure.task_id).where(TaskStructure.parent_task_id == existing_task.id)).all()
-        open_children = db.scalars(select(Task.title).where(
-            Task.id.in_(child_ids or [-1]), Task.deleted_at.is_(None), Task.status.notin_(CLOSED_TASK_STATUSES))).all() if child_ids else []
-        if open_children:
-            raise ValueError(f'Finish the sub-tasks first: "{open_children[0]}"'
-                             + (f' and {len(open_children) - 1} more' if len(open_children) > 1 else '') + ' still open.')
+        require_completed_work(db, existing_task, checklist)
 
     # Evidence rule: submitting for review requires an attachment, link, or inspection evidence.
     if status == 'in_review':
@@ -612,7 +723,32 @@ def validate_task_data(db: Session, data: dict, *, is_update: bool = False,
         if review_req == 'internal_and_client' and new_stage == 'approved' and existing_task.review_stage != 'client_pending':
             raise ValueError('Internal review must be completed before final client approval.')
 
+    if task_type in PROJECT_OPERATIONS:
+        fields = type_fields if type_fields is not None else (existing_task.type_fields if existing_task else {})
+        validate_project_operation(db, task_type, fields or {}, effective_project_id)
+    workflow = None
+    if 'workflow_key' in data or 'workflow_version' in data:
+        from .work_rules import workflow_definition
+        if is_update or not effective_project_id or not isinstance(data.get('workflow_key'), str):
+            raise ValueError('Choose a workflow when creating a project task.')
+        workflow = workflow_definition(db, data['workflow_key'])
+        if workflow.applies_to.get('target') != 'task' or workflow.version != data.get('workflow_version'):
+            raise ValueError('The task automation changed. Refresh and select the published version.')
+        if status not in (None, '', 'open') or data.get('progress'):
+            raise ValueError('Automated tasks must start at the first step.')
+    if workflow or (existing_task and existing_task.workflow_id):
+        if recurrence or review_req != 'none' or not effective_project_id:
+            raise ValueError('Use a non-recurring project task with reviews in the automation.')
+        if existing_task and (status and status != existing_task.status or
+                              data.get('progress', existing_task.progress) != existing_task.progress or
+                              'review_stage' in data):
+            raise ValueError('Open this task and use its automation to change the step.')
+    for key in ('room', 'trade'):
+        value = data.get(key, '')
+        if not isinstance(value, str) or len(value) > 80 or (value and not effective_project_id):
+            raise ValueError(f'Use a {key} of up to 80 characters on a project task.')
     return {
+        'workflow': workflow,
         'task_type': task_type,
         'visibility': visibility,
         'priority': priority,
@@ -638,6 +774,12 @@ def validate_task_data(db: Session, data: dict, *, is_update: bool = False,
 
 def apply_task_extras(db: Session, task: Task, data: dict, clean: dict, actor: str, *, is_create: bool = False) -> None:
     """Sync TaskStructure, TaskEstimate, subtasks, and dependencies inside an approved ticket commit."""
+    if clean['workflow']:
+        task.workflow_id = clean['workflow'].id
+        task.workflow_step = next(s['key'] for s in clean['workflow'].definition['statuses'] if s.get('start'))
+    for key in ('room', 'trade'):
+        if key in data:
+            setattr(task, key, data[key].strip() or None)
     # Sync TaskStructure (stage_id and start_date) so Gantt/workload/structure views stay consistent.
     stage_id = clean.get('stage_id')
     start_date = (clean.get('start_date') or '') if 'start_date' in data else (task.start_date or '')
@@ -689,7 +831,8 @@ def apply_task_extras(db: Session, task: Task, data: dict, clean: dict, actor: s
                 due_date=sub.get('due_date') or task.due_date,
                 start_date=task.start_date,
                 priority=task.priority or 'Medium',
-                task_type=task.task_type,
+                task_type="general" if task.task_type in PROJECT_OPERATIONS else task.task_type,
+                room=task.room, trade=task.trade,
                 visibility=task.visibility,
                 created_by_id=task.created_by_id,
                 tags=list(task.tags or []),
@@ -815,7 +958,28 @@ def task_form_options(db: Session, user: User, project_id: int | None = None) ->
             {'id': d.id, 'name': d.name, 'category': d.category or ''}
             for d in docs
         ]
+        from .work_mgmt_models import DrawingRevision
+        from .project_delivery import source_query, source_detail, releases
+        from .roles import CLIENT_LINK_ROLES
+        delivery = {
+            'issue': [{'key': f'{kind}:{r.id}', 'label': f'{kind.title()} · {source_detail(kind, r)[0]}'}
+                      for kind in ('snag', 'question') for r in db.scalars(source_query(kind, project_id))],
+            'warranty_id': [{'key': str(t.id), 'label': f'{t.title} · {(t.type_fields or {}).get("product", "")}'}
+                            for t in db.scalars(source_query('task', project_id).where(Task.task_type == 'warranty'))],
+            'release_key': [],
+        }
+        if user.role in CLIENT_LINK_ROLES:
+            delivery['release_key'] = [dict(key=k, label=f"{r['title']} · v{r['version']}")
+                                       for k, r in releases(db, project_id).items() if r['kind'] == 'Material selection']
         out['project_context'] = {
+            'delivery': delivery,
+            'revisions': [{'id': r.id, 'name': f'{r.drawing_no} · {r.revision} · {r.title}',
+                           'document_id': doc.id, 'image': not doc.name.lower().endswith('.pdf')}
+                          for r, doc in db.execute(select(DrawingRevision, Document)
+                              .join(Document, DrawingRevision.document_id == Document.id)
+                              .where(DrawingRevision.project_id == project_id, Document.project_id == project_id)
+                              .order_by(DrawingRevision.id.desc()))
+                          if doc.name.lower().endswith(('.pdf', '.jpg', '.jpeg', '.png', '.webp'))],
             'project_id': project.id,
             'project_name': project.name,
             'client': project.client or '',
@@ -827,6 +991,13 @@ def task_form_options(db: Session, user: User, project_id: int | None = None) ->
             'documents': project_documents,
         }
     from . import task_controls
+    from .work_models import WorkWorkflow
+    out['automations'] = [
+        {'key': w.key, 'name': w.name, 'version': w.version,
+         'transitions': w.definition['transitions'],
+         'start': next(s['label'] for s in w.definition['statuses'] if s.get('start'))}
+        for w in db.scalars(select(WorkWorkflow).where(WorkWorkflow.status == 'live').order_by(WorkWorkflow.name))
+        if w.applies_to.get('target') == 'task']
     out['controls'] = task_controls.get_controls(db)
     out['templates'] = task_controls.list_templates(db)
     return out
@@ -850,6 +1021,7 @@ def serialize_task_row(task: Task, project_name: str | None, *, stage_id: int | 
         'project': project_name or ('Personal' if is_personal else ''),
         'is_personal': is_personal,
         'title': task.title,
+        'room': task.room, 'trade': task.trade, 'workflow_step': task.workflow_step,
         'description': task.description or '',
         'task_type': task.task_type or 'general',
         'task_type_label': TASK_TYPES.get(task.task_type or 'general', TASK_TYPES['general'])['label'],
@@ -883,6 +1055,78 @@ def serialize_task_row(task: Task, project_name: str | None, *, stage_id: int | 
         'updated_at': task.updated_at.isoformat() if task.updated_at else '',
         'completed_at': task.completed_at.isoformat() if task.completed_at else '',
     }
+
+
+def task_runs(db, tasks):
+    """Summarise assigned flows in the caller's visible list without querying per task."""
+    from .roles import ALL_PROJECTS_ROLES, WORK_ROLES
+    from .db import ApprovalTicketItem
+    from .work_models import WorkTransitionLog, WorkWorkflow
+    from .work_rules_core import SUCCESSFUL_TASK_STATUSES
+    bound = {t.id: t for t in tasks if t.workflow_id}
+    if not bound:
+        return {}
+    from .work_models import ProjectDeliveryVersion as V
+    followups = {}
+    for v in db.scalars(select(V).where(V.anchor.in_(bound.keys()), V.kind.in_(['followup', 'spawned']))):
+        if bound[v.anchor].project_id == v.project_id:
+            followups.setdefault(v.anchor, {})[v.kind] = v.snapshot
+    workflows = {w.id: w for w in db.scalars(select(WorkWorkflow).where(
+        WorkWorkflow.id.in_({t.workflow_id for t in bound.values()})))}
+    members = {}
+    for project_id, user_id in db.execute(select(ProjectMember.project_id, ProjectMember.user_id).where(
+            ProjectMember.project_id.in_({t.project_id for t in bound.values()}))):
+        members.setdefault(project_id, set()).add(user_id)
+    people = db.scalars(select(User).where(User.active.is_(True), User.role.in_(WORK_ROLES))
+                        .order_by(User.display_name, User.username)).all()
+    latest = select(func.max(WorkTransitionLog.id)).where(
+        WorkTransitionLog.target == 'task', WorkTransitionLog.target_id.in_(bound.keys())
+    ).group_by(WorkTransitionLog.target_id)
+    previous = {log.target_id: log for log in db.scalars(select(WorkTransitionLog).where(WorkTransitionLog.id.in_(latest)))}
+    links = [link for link in active_links(db, bound) if link['kind'] == 'hard' and link['successor_id'] in bound]
+    predecessors = {t.id: t for t in db.scalars(select(Task).where(
+        Task.id.in_({link['predecessor_id'] for link in links})))}
+    waits = {}
+    for link in links:
+        successor = bound[link['successor_id']]
+        pred = predecessors.get(link['predecessor_id'])
+        if not pred or pred.deleted_at or pred.project_id != successor.project_id:
+            waits.setdefault(successor.id, []).append('Unavailable predecessor')
+        elif pred.status not in SUCCESSFUL_TASK_STATUSES:
+            waits.setdefault(successor.id, []).append(pred.title)
+    pending = set()
+    for change in db.scalars(select(ApprovalTicketItem.after_data).where(
+            ApprovalTicketItem.item_type == 'work_transition',
+            ApprovalTicketItem.status.in_(('pending', 'approved')),
+            ApprovalTicketItem.after_data['target_id'].as_integer().in_(bound.keys()))):
+        if change.get('target') != 'task' or type(change.get('target_id')) is not int:
+            continue
+        target = bound.get(change['target_id'])
+        if target and target.revision_no == change.get('expected_revision'):
+            pending.add(target.id)
+    runs = {}
+    for tid, task in bound.items():
+        wf = workflows[task.workflow_id]
+        last = previous.get(tid)
+        choices = []
+        for a in wf.definition['transitions']:
+            if a['from'] != task.workflow_step:
+                continue
+            requires = a.get('requires', [])
+            eligible = [u.display_name or u.username for u in people
+                        if u.role in a['roles'] and
+                        (u.role in ALL_PROJECTS_ROLES or u.id in members.get(task.project_id, set())) and
+                        not ('different_person' in requires and last and u.id == last.actor_id)]
+            choices.append({'action': a['name'], 'people': eligible, 'proof': requires})
+        runs[tid] = {
+            **followups.get(tid, {}),
+            'label': next(s['label'] for s in wf.definition['statuses'] if s['key'] == task.workflow_step),
+            'name': wf.name, 'version': wf.version, 'next': choices, 'waiting_on': waits.get(tid, []),
+            'pending': tid in pending,
+            'last_action': last.transition if last else '', 'last_actor': last.actor if last else '',
+            'entered_at': (last.created_at if last else task.created_at).isoformat(),
+        }
+    return runs
 
 
 def serialize_task_detail(db: Session, user: User, task: Task) -> dict | None:
@@ -991,4 +1235,23 @@ def serialize_task_detail(db: Session, user: User, task: Task) -> dict | None:
             for a in audit_entries
         ],
     })
+    base.update(room=task.room or '', trade=task.trade or '')
+    if task.workflow_id:
+        from .work_models import WorkWorkflow, WorkTransitionLog
+        w = db.get(WorkWorkflow, task.workflow_id)
+        history = db.scalars(select(WorkTransitionLog).where(WorkTransitionLog.target == 'task',
+            WorkTransitionLog.target_id == task.id, WorkTransitionLog.workflow_key == w.key)
+            .order_by(WorkTransitionLog.id.desc()).limit(10)).all()
+        run = task_runs(db, [task])[task.id]
+        base['automation'] = {
+            **run,
+            'photos': [{'id': doc.id, 'name': doc.name} for doc in db.scalars(
+                select(Document).where(Document.project_id == task.project_id).order_by(Document.id.desc()))
+                if doc.name.lower().endswith(('.jpg', '.jpeg', '.png', '.webp'))],
+            'step': task.workflow_step, 'key': w.key,
+            'actions': [a for a in w.definition['transitions']
+                        if not run['pending'] and not run['waiting_on'] and a['from'] == task.workflow_step and user.role in a['roles']
+                        and not ('different_person' in a.get('requires', []) and history and history[0].actor_id == user.id)],
+            'history': [{'action': r.transition, 'actor': r.actor} for r in history],
+        }
     return base

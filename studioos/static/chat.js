@@ -1261,11 +1261,11 @@ function cxShowStreamText(text) {
 }
 
 async function cxStreamChat(body, controller, session) {
-  const response = await fetch('/api/chat/stream', {
+  const response = await cxReachable(fetch('/api/chat/stream', {
     method: 'POST', credentials: 'same-origin', signal: controller.signal,
     headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf()},
     body: JSON.stringify(body),
-  });
+  }));
   if (response.status === 401 && session === state.session && state.user) {
     showLogin('Your session ended. Sign in again.');
     throw new DOMException('', 'AbortError');
@@ -1415,11 +1415,23 @@ function cxTurnEvent(rec, ev) {
   return false;
 }
 
+// The browser's own network error text ("Load failed" in Safari, "Failed to fetch" elsewhere) means nothing to a person.
+// Same plain wording as api() in app.js; it stays a TypeError with no status, so Retry still treats it as "may not have arrived".
+// It wraps the fetch() promise rather than calling fetch itself, so each call site keeps a plain fetch() of its own address
+// that tests/check_write_routes_have_ui.mjs can see.
+async function cxReachable(request) {
+  try { return await request; }
+  catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    throw new TypeError('Could not reach StudioOS. Check your connection and tap Retry.', {cause: error});
+  }
+}
+
 // Read one live connection. Ends when the server closes it (it does so every ~25 seconds) or the turn is over.
 async function cxTurnReadStream(rec, signal) {
-  const response = await fetch(`/api/ai/turns/${encodeURIComponent(rec.turn_id)}/events?after_seq=${rec.last_seq}`, {
+  const response = await cxReachable(fetch(`/api/ai/turns/${encodeURIComponent(rec.turn_id)}/events?after_seq=${rec.last_seq}`, {
     credentials: 'same-origin', signal, headers: {Accept: 'text/event-stream', 'Last-Event-ID': String(rec.last_seq)},
-  });
+  }));
   if (!response.ok || !(response.headers.get('content-type') || '').includes('text/event-stream') || !response.body) {
     const error = new Error('No live connection.');
     error.status = response.status;

@@ -79,7 +79,7 @@ ALLOWED_FIELDS={
  'update_client':{'id','name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','trade'},
  'create_vendor':{'name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','default_tds_section','bank_account_name','bank_ifsc','bank_masked_number','trade'},
  'update_vendor':{'id','name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','default_tds_section','bank_account_name','bank_ifsc','bank_masked_number','trade'},
- 'create_task':set(form_field_defs.ticket_keys('task')) | task_panel.EXTRA_TASK_TICKET_FIELDS,
+ 'create_task':{'workflow_key', 'workflow_version'} | set(form_field_defs.ticket_keys('task')) | task_panel.EXTRA_TASK_TICKET_FIELDS,
  'update_task':{'id','project','title','assignee','due_date','progress','status','add_time_minutes','custom'} | task_panel.EXTRA_TASK_TICKET_FIELDS,
  'task_comment':{'id','project','note'},
  'record_cost':{'project','kind','title','vendor','amount_paise','payment_mode','date','gst_included','category'},
