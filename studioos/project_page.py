@@ -175,7 +175,14 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
             'contract_value_paise': p.contract_value_paise,
             'contract_status': p.contract_status or 'not_decided',
         })
-    out = {'widgets': project_budget.dashboard_layout(db, role), 'project': proj_payload, 'today': today.isoformat(), 'stages': _stages(),
+    widgets = project_budget.dashboard_layout(db, role)
+    if not as_role:
+        from .work_models import ProjectWidgetOrder
+        preference = db.get(ProjectWidgetOrder,(user.id,role))
+        if preference:
+            positions = {key:i for i,key in enumerate(preference.keys)}
+            widgets.sort(key=lambda row:positions.get(row['key'],len(positions)))
+    out = {'widgets': widgets, 'project': proj_payload, 'today': today.isoformat(), 'stages': _stages(),
            'health': {'status': health['status'], 'blocking': health.get('blocking')}, 'sections': allowed, 'data': {}, 'as_role': as_role}
     if 'tasks' in allowed:
         from .task_panel import TASK_TYPES, PROJECT_OPERATIONS
@@ -318,4 +325,21 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
             out['data']['people']['contact_options'] = contact_options(db)
     from .project_delivery import enrich_delivery
     enrich_delivery(db, p.id, role, out)
+    if "tasks" in allowed:
+        from .project_rules import current, weighted
+        plan = current(db,p.id,"weights").get(0)
+        if plan:
+            out["data"]["tasks"]["weighted"] = weighted(plan,tasks)
     return out
+
+
+@router.put('/preferences/widget-order')
+def save_widget_order(keys: list[str], user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from .project_budget import dashboard_layout
+    from .work_models import ProjectWidgetOrder
+    allowed = {r['key'] for r in dashboard_layout(db,user.role)}
+    if keys and (len(keys)!=len(allowed) or set(keys)!=allowed):
+        raise HTTPException(409,'Available widgets changed. Refresh the dashboard and try again.')
+    db.merge(ProjectWidgetOrder(user_id=user.id,role=user.role,keys=keys))
+    db.commit()
+    return {'keys':keys}

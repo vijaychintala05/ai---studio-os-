@@ -335,7 +335,7 @@ function tpRenderPanel() {
       </div>${editing ? (d.automation ? `<p>Automation · ${esc(d.automation.name)} v${Number(d.automation.version)} · ${esc(d.automation.label)}</p>` : '') :
         `<label class="field">Task automation<select class="form-input" data-tp-field="flow"${d.recurring || d.review_requirement !== "none" ? " disabled" : ""}>
         <option value="">Standard task</option>${(opts.automations || []).map(w => `<option value="${esc(w.key)}"${d.flow === w.key ? ' selected' : ''}>${esc(w.name)} v${Number(w.version)} · Starts at ${esc(w.start)}</option>`).join('')}</select></label>
-        ${d.flow ? taskAutomationPreview(opts, d.flow) : (d.recurring || d.review_requirement !== "none" ? "Clear recurring and separate review settings to use an automation." : "")}`}` : ''}
+        ${d.flow ? taskAutomationPreview(opts, d.flow) : (d.recurring || d.review_requirement !== "none" ? "Clear recurring and separate review settings to use an automation." : suggestedTaskFlow(opts,d.task_type))}`}` : ''}
       ${extras ? `<div class="tp-grid-2">${extras}</div>` : ''}
 
       <div class="tp-grid-2">
@@ -916,7 +916,9 @@ document.addEventListener('change', async e => {
   }
   if (el.dataset.tpTf === 'revision_id') {
     const revision = tpState.options.project_context.revisions.find(r => String(r.id) === el.value);
+    const source=d.type_fields.original_pin;
     d.type_fields = revision ? {revision_id: el.value, document_id: String(revision.document_id), page: '1'} : {};
+    if(source)d.type_fields.original_pin=source;
     tpSyncMount();
     return;
   }
@@ -2017,4 +2019,12 @@ async function tpDeleteStageTemplate(templateId) {
   const res = await api(`/api/tasks/templates/${Number(templateId)}`, {method: 'DELETE'});
   notify(`Change request #${res.ticket_id} opened to remove the template. Approve it in Change requests to remove it.`);
   return res;
+}
+
+
+function suggestedTaskFlow(opts,kind) {
+  const suggestion=opts.project_context?.suggestions?.[kind];
+  const flow=opts.automations?.find(w=>w.key===suggestion?.key);
+  if(!flow)return '';
+  return `<p>Suggested · ${esc(flow.name)} v${Number(flow.version)} was used for ${suggestion.count} similar tasks on this project.</p>`;
 }

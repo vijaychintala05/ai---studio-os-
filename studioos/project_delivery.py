@@ -153,6 +153,7 @@ def version_data(db, project_id, kind, anchor, expected, snapshot):
 
 
 def variation(db, data):
+    from .work_models import ProjectDeliveryVersion as V
     pid = lock_project(db, data)
     tid = data.get('task_id')
     task = db.get(Task, tid, populate_existing=True) if type(tid) is int else None
@@ -167,8 +168,14 @@ def variation(db, data):
         raise ValueError('Enter a signed difference and a non-negative cost in whole paise.')
     if base is not None and base + delta < 0:
         raise ValueError('The proposed contract value cannot be negative.')
+    ref=data.get('reference')
+    if ref is not None and (not isinstance(ref,str) or ref not in releases(db,pid)):
+        raise ValueError('Select a current client release.')
+    if ref and any(v.snapshot.get('reference')==ref for v in db.scalars(select(V).where(
+            V.project_id==pid,V.kind=='variation'))):
+        raise ValueError('Release a new document version for this estimate.')
     return version_data(db, pid, 'variation', tid, data.get('revision'), dict(
-        title=task.title, task_id=tid, base_paise=base, delta_paise=delta, cost_paise=cost,
+        title=task.title, task_id=tid, reference=ref, base_paise=base, delta_paise=delta, cost_paise=cost,
         proposed_paise=base + delta if base is not None else None, scope=task.type_fields or {}))
 
 
@@ -204,6 +211,15 @@ def enrich_delivery(db, pid, role, result):
         data['money']['variations'] = [dict(version=v.version, **v.snapshot) for v in db.scalars(
             select(V).where(V.project_id == pid, V.kind == 'variation').order_by(V.id.desc()))]
     if role in CLIENT_LINK_ROLES and 'tasks' in data:
+        from .project_rules import describe
+        describe(db,pid,data['tasks'])
         data['tasks']['released'] = releases(db, pid)
         data['tasks']['packs'] = [dict(version=v.version, **v.snapshot) for v in db.scalars(
             select(V).where(V.project_id == pid, V.kind == 'handover').order_by(V.id.desc()))]
+        from .project_rules import acceptance_states
+        acceptance_states(db,pid,data)
+        if 'money' in data:
+            from .project_rules import order_lines, current
+            data['tasks']['orders']=order_lines(db,pid)
+            data['tasks']['matches']={key:dict(revision=v.version,**v.snapshot)
+                                      for key,v in current(db,pid,'match').items()}

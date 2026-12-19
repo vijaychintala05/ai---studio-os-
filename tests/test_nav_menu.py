@@ -230,3 +230,11 @@ def test_task_panel_colours_come_from_tokens():
 def test_project_panel_colours_come_from_tokens():
     pp_css = (STATIC / 'projectpanel.css').read_text(encoding='utf-8')
     assert re.search(r'#[0-9a-fA-F]{3,8}\b', pp_css) is None, 'projectpanel.css colours come from tokens.css'
+
+
+@needs_node
+def test_automations_in_settings_for_approvers_only():
+    assert run_node("navSectionOf('automations')") == 'settings'
+    for role in ROLES:
+        visible = run_node(f"navTabsFor(NAV_SECTIONS.find(s => s.id === 'settings'), '{role}', ROLE_MENU['{role}']).some(t => t.view === 'automations')")
+        assert visible == (role in ('admin', 'manager'))

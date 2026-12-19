@@ -2481,10 +2481,12 @@ def test_project_operations_walkthrough(admin, browser, width):
         page.get_by_role('button', name='Propose verify').click()
         expect(page.locator('[data-ops-propose] [role=status]')).to_contain_text('sent to Inbox')
         page.keyboard.press('Escape')
-        if width < 960:
-            page.locator('.ops-menu > summary').click()
-        page.locator('.ops-nav [data-ops-automations]').click()
-        page.get_by_role('button', name='Monitor', exact=True).click()
+        expect(page.locator('.ops-nav [data-ops-automations]')).to_have_count(0)
+        page.locator('.pp-top [data-ops-automations]').click()
+        expect(page.locator('.ov-chip[data-ops-mode=runs]')).to_have_attribute('aria-pressed', 'true')
+        expect(page.locator('#mainContent h3')).to_contain_text(p['name'])
+        page.locator('[data-ov=widen]').click()
+        expect(page.locator('#mainContent h3')).to_contain_text('All projects')
         expect(page.locator('#mainContent')).to_contain_text('Waiting for approval in Inbox')
         page.get_by_role('button', name='Project automation', exact=True).click()
         page.get_by_text('Create a project automation').click()
@@ -2564,6 +2566,10 @@ def test_operations_place_drawing_pin(admin, browser, tmp_path, monkeypatch):
         expect(dialog).not_to_be_visible()
         page.get_by_text('Show image pin').click()
         expect(page.locator('#mainContent .ops-drawing canvas')).to_be_visible()
+        page.get_by_role('button',name='Rotate 90°').click()
+        page.get_by_role('button',name='Zoom 2×').click()
+        page.get_by_role('button',name='Crop centre').click()
+        expect(page.get_by_role('button',name='Full drawing')).to_be_visible()
         assert not screen.errors, sorted(screen.errors)
 
 
@@ -2571,7 +2577,8 @@ def test_operations_simulate_rework(admin, browser):
     with browser.new_context(viewport={'width': 1366, 'height': 900}, service_workers='block') as context:
         screen = Screen(context, admin, timeout=10000)
         page = screen.page
-        page.locator('#mainNav [data-ops-automations]').click()
+        page.locator('#mainNav [data-section=settings]').click()
+        page.locator('#sectionTabs [data-view=automations]').click()
         page.get_by_role('button', name='Use Site Issue Approval').click()
         page.get_by_role('button', name='Test this flow').click()
         page.get_by_text('Show simulated paths').click()
@@ -2677,7 +2684,8 @@ def test_delivery_apply_automation(admin, browser):
     with browser.new_context(viewport={'width': 1366, 'height': 900}, service_workers='block') as context:
         screen = Screen(context, admin, timeout=10000)
         page = screen.page
-        page.locator('#mainNav [data-ops-automations]').click()
+        page.locator('#mainNav [data-section=settings]').click()
+        page.locator('#sectionTabs [data-view=automations]').click()
         page.locator('[data-ops-mode=projects]').click()
         page.get_by_text('Layout review v1', exact=False).first.click()
         expect(page.get_by_text('Review finish', exact=False).first).to_be_visible()
@@ -2709,4 +2717,117 @@ def test_delivery_variation_paise(admin, browser):
         body = request.value.post_data_json['data']
         assert (body['delta_paise'], body['cost_paise']) == (-101, 29)
         expect(form.locator('[role=status]')).to_contain_text('sent to Inbox')
+        assert not screen.errors, sorted(screen.errors)
+
+
+@pytest.mark.parametrize('width',[390,1366])
+def test_rules_project_screen(admin,browser,width):
+    from tests.test_v017_work_rules_app import project_with_tasks,save
+    p,_=project_with_tasks(admin,2,'Mulberry House')
+    save(admin,'work_area',dict(project_id=p['id'],kind='room',name='Kitchen'))
+    with browser.new_context(viewport={'width':width,'height':900},service_workers='block') as context:
+        s=Screen(context,admin,timeout=10000)
+        page=s.page
+        s.open_view('projects')
+        page.get_by_text(p['name'],exact=True).first.click()
+        page.get_by_role('tab',name='Rooms & trades').click()
+        for name,kind in [('Set task weights','weights'),('Assign matching records','bulk'),('Create a rule','rule')]:
+            if kind=='rule':
+                if width<960 and not page.locator('.ops-menu').evaluate('el => el.open'):
+                    page.locator('.ops-menu > summary').click()
+                page.get_by_role('tab',name='Project rules').click()
+            page.get_by_text(name,exact=True).click()
+            form=page.locator(f'[data-delivery=work_{kind}]').first
+            if kind=='weights':
+                form.locator('input').first.fill('100')
+            elif kind=='bulk':
+                form.locator('[name=room_id]').select_option(index=1)
+                form.locator('input').first.check()
+            else:
+                form.locator('[name=tasks]').first.check()
+                form.locator('[name=title]').fill('Measure island')
+            form.get_by_role('button').click()
+            expect(form.locator('[role=status]')).to_contain_text('sent to Inbox')
+        assert not s.errors,sorted(s.errors)
+
+
+def test_rules_photo_queue(admin,browser):
+    from tests.test_snag_photos import snag
+    pid,rid=snag(admin,'Fictional Oak')
+    with browser.new_context(viewport={'width':390,'height':844},service_workers='block') as context:
+        s=Screen(context,admin,timeout=10000)
+        page=s.page
+        s.open_view('projects')
+        page.get_by_text('Fictional Oak',exact=True).first.click()
+        page.locator('.ops-nav [data-tab=site]').click()
+        page.locator('#ppOfflinePhoto').check()
+        path=f'**/api/snags/{rid}/photos'
+        page.route(path,lambda route:route.abort('internetdisconnected'))
+        with page.expect_file_chooser() as choice:
+            page.get_by_role('button',name='Photo before').first.click()
+        choice.value.set_files(dict(name='door.png',mimeType='image/png',buffer=CHAT_PHOTO))
+        expect(page.locator('#outboxChip')).to_contain_text('1 waiting')
+        page.unroute(path)
+        page.get_by_role('button',name='Send now').click()
+        expect(page.locator('#outboxChip')).not_to_be_visible()
+        assert len(admin.get(f'/api/snags/{rid}/photos').json())==1
+        assert page.evaluate('outboxAll()')==[]
+
+
+def test_rules_personal_order(admin,browser):
+    from tests.test_v017_work_rules_app import project_with_tasks
+    p,_=project_with_tasks(admin,1,'Fictional Fern')
+    for width in (1366,390):
+        with browser.new_context(viewport={'width':width,'height':900},service_workers='block') as context:
+            s=Screen(context,admin,timeout=12000)
+            page=s.page
+            s.open_view('projects')
+            page.get_by_text(p['name'],exact=True).first.click()
+            if width==1366:
+                page.get_by_text('My widget order',exact=True).click()
+                inputs=page.locator('[data-widget-order] input')
+                inputs.nth(0).fill('2')
+                inputs.nth(1).fill('1')
+                page.get_by_role('button',name='Save order').click()
+            expect(page.locator('.ops-grid button').first).to_contain_text('Open tasks')
+            assert not s.errors,sorted(s.errors)
+
+
+def test_rules_offline_retention(admin,browser):
+    with browser.new_context(viewport={'width':390,'height':844},service_workers='block') as context:
+        s=Screen(context,admin,timeout=10000)
+        page=s.page
+        s.open_view('projects')
+        assert page.evaluate("""async ()=>{
+            const user=state.user.id;
+            for(const expires of [Date.now()-1,Date.now()+60000])
+                await outboxAdd({photo:true,user,expires,failed:true});
+            await outboxAdd({user,failed:true,label:'Text'});
+            const visible=await outboxFor(user);
+            await clearOfflinePhotos(user);
+            return [visible.length,(await outboxAll()).map(i=>i.label)];
+        }""")==[2,['Text']]
+
+
+@pytest.mark.parametrize('width', [390, 1366])
+def test_automation_location(admin, browser, width):
+    with browser.new_context(viewport={'width': width, 'height': 880}, service_workers='block') as context:
+        screen = Screen(context, admin, timeout=10000)
+        page = screen.page
+        expect(page.locator('#mainNav [data-ops-automations]')).to_have_count(0)
+        if width < 960:
+            page.locator('[data-shell-tab=me]').click()
+            page.locator('.me-link[data-view=automations]').click()
+            expect(page.locator('[data-shell-tab=me]')).to_have_attribute('aria-current', 'page')
+        else:
+            page.locator('#mainNav [data-section=settings]').click()
+            page.locator('#sectionTabs [data-view=automations]').click()
+        expect(page.locator('[data-ops-mode=tasks]')).to_have_attribute('aria-pressed', 'true')
+        for view, mode in [('projects', 'projects'), ('tasks', 'tasks')]:
+            screen.open_view(view)
+            page.locator('.headline [data-ops-automations]').click()
+            expect(page.locator('#sectionTabs [aria-current=page]')).to_have_text('Automations')
+            expect(page.locator(f'[data-ops-mode={mode}]')).to_have_attribute('aria-pressed', 'true')
+            screen.ready()
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         assert not screen.errors, sorted(screen.errors)
