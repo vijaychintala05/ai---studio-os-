@@ -2,6 +2,8 @@
 
 **Outcome.** Use the same authorised project widgets in different orders without duplicating reports or introducing new access rights. Stable role defaults ship in Release 1. Custom layouts are optional.
 
+![Choose layout. Select widgets. Preview by role. Review and publish. Layout valid for this user? Yes — load allowed widgets. Use the current project only. No — use safe defaults. Exclude restricted data.](diagrams/10-dashboards.svg)
+
 ## Existing foundation
 
 Review `studioos/static/custom_views_dashboards.js`, `studioos/views_routes.py` and `studioos/views_wiring.py`. StudioOS already has a role dashboard builder and personal saved views. Those capabilities are different. A personal saved view does not automatically grant dashboard editing or publishing rights.

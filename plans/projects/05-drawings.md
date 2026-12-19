@@ -2,6 +2,8 @@
 
 **Outcome.** A site engineer taps the kitchen plan and opens the exact snag on the exact sheet. A newer drawing must never silently relocate the defect.
 
+![Open drawing. Identify revision. Place a pin. Link snag or query. New revision issued? Yes — review location. Confirm a linked placement. No — keep original pin. Show it on the recorded sheet.](diagrams/05-drawings.svg)
+
 ## Staff flow
 
 1. Design & files → Drawings → select a numbered revision and page. Show drawing number, revision, status and issue date if available. Clearly distinguish latest recorded from approved for site use.

@@ -2,6 +2,8 @@
 
 **Baseline.** Proposed record names and operations describe intent. Confirm existing fields and readers before writing migrations. These pages are not a second source of business rules.
 
+![Propose change. Check job and actor. Review ticket. Current version. Approved and still valid? Yes — apply once. Keep audit evidence. No — stop the write. Show conflict or review status.](diagrams/delivery.svg)
+
 ## One implementation pattern
 
 1. **Prove the gap.** Run the existing job on two fictional projects. Write a failing behaviour test for a defect or the new outcome. Record the affected screens and current API contract. Define one small read-only slice first.

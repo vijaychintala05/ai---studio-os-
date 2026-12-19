@@ -2,6 +2,8 @@
 
 **Outcome.** A supervisor knows what is only on the device, what reached StudioOS and which photos still need attention. Preserve the existing outbox. Do not promise that a closed browser can send data.
 
+![Save on device. Submit to outbox. Reconnect. Reuse operation key. Receipt confirmed? Yes — link the saved record. Retry failed photos separately. No — check before retry. Keep draft and show reason.](diagrams/09-offline.svg)
+
 ## Existing foundation and limits
 
 `studioos/static/outbox.js` already uses IndexedDB, filters by signed-in user and queues selected POST requests after network failures. It includes site reports, site expense submissions, tasks, time proposals, work proposals and evening status. `studioos/static/sw.js` caches the shell, not API responses. Do not expand the existing allowlist without review. Never queue sign-in, approvals, ledger posting or payments.

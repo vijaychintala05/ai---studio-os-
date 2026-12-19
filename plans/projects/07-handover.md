@@ -2,6 +2,8 @@
 
 **Outcome.** Prepare a job for the client while it is still active. In current StudioOS, “Handover and closure” already counts as closed. Do not move the job there just to begin the inspection.
 
+![Final inspection. Review open snags. Prepare pack. Get client sign-off. Ready and authorised? Yes — confirm closure. Keep history and aftercare. No — keep project active. Resolve outstanding items.](diagrams/07-handover.svg)
+
 ## Staff and client flow
 
 1. Plan → Schedule → Prepare handover. Open the existing final walk task and checklist. Assign an owner and target date. Show a room-by-room inspection list plus unassigned snags.

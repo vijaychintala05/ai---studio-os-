@@ -2,6 +2,8 @@
 
 **Goal.** One consistent project workspace on desktop and phone. Use the existing role and project rules. Preserve old links while new routes are introduced.
 
+![Choose a project, then open one of five groups allowed for your role. Plan, Design and files, Site, Costs, or People and client.](diagrams/release-1.svg)
+
 ## Build sequence
 
 1. Freeze a before-and-after inventory. Capture the route, visible actions, new and edit fields, saved values, exports, approval behaviour and access per role. Use fictional projects A and B, a non-member and a closed project. Label gaps separately from deliberate role restrictions.

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 204" width="1040" height="204" role="img" aria-labelledby="title">
+<title id="title">Add warranty. Store source terms. Log a claim. Check terms. Coverage confirmed? Yes — arrange service. Record visit and resolution. No — review options. Get approval to charge.</title>
+<g font-family="Arial, sans-serif" text-anchor="middle">
+<rect x="0" y="0" width="1040" height="204" rx="13" fill="#F2F6F9" stroke="none" stroke-width="2"/>
+<rect x="12" y="54" width="198" height="96" rx="13" fill="#16374F" stroke="#16374F" stroke-width="2"/>
+<text x="111" y="97" font-size="22" font-weight="700" fill="#FFFFFF">Add warranty</text>
+<text x="111" y="124" font-size="20" font-weight="400" fill="#D9EBF8">Store source terms</text>
+<rect x="244" y="54" width="199" height="96" rx="13" fill="#FFFFFF" stroke="#C3D3DE" stroke-width="2"/>
+<text x="343" y="97" font-size="22" font-weight="700" fill="#19364D">Log a claim</text>
+<text x="343" y="124" font-size="20" font-weight="400" fill="#425F72">Check terms</text>
+<path d="M210 102 h26" stroke="#5A7484" stroke-width="3" fill="none" stroke-linejoin="round"/>
+<path d="M231 95 l11 7 -11 7 Z" fill="#5A7484"/>
+<path d="M443 102 h26" stroke="#5A7484" stroke-width="3" fill="none" stroke-linejoin="round"/>
+<path d="M464 95 l11 7 -11 7 Z" fill="#5A7484"/>
+<rect x="477" y="54" width="180" height="96" rx="13" fill="#E5EEFA" stroke="#A7BFDE" stroke-width="2"/>
+<text x="567" y="97" font-size="21" font-weight="700" fill="#16374F">Coverage</text>
+<text x="567" y="124" font-size="21" font-weight="700" fill="#16374F">confirmed?</text>
+<path d="M657 102 H674 V54 H736" stroke="#086956" stroke-width="3" fill="none" stroke-linejoin="round"/>
+<path d="M732 47 l11 7 -11 7 Z" fill="#086956"/>
+<text x="706" y="45" font-size="18" font-weight="700" fill="#086956">Yes</text>
+<rect x="746" y="14" width="282" height="80" rx="13" fill="#DDF4EC" stroke="#9FD4C2" stroke-width="2"/>
+<text x="887" y="49" font-size="22" font-weight="700" fill="#086956">Arrange service</text>
+<text x="887" y="76" font-size="20" font-weight="400" fill="#086956">Record visit and resolution</text>
+<path d="M657 102 H674 V150 H736" stroke="#904A0D" stroke-width="3" fill="none" stroke-linejoin="round"/>
+<path d="M732 143 l11 7 -11 7 Z" fill="#904A0D"/>
+<text x="706" y="141" font-size="18" font-weight="700" fill="#904A0D">No</text>
+<rect x="746" y="110" width="282" height="80" rx="13" fill="#FFF1DC" stroke="#EAC797" stroke-width="2"/>
+<text x="887" y="145" font-size="22" font-weight="700" fill="#904A0D">Review options</text>
+<text x="887" y="172" font-size="20" font-weight="400" fill="#904A0D">Get approval to charge</text>
+</g>
+</svg>

@@ -2,6 +2,8 @@
 
 **Outcome.** Open Juniper Villa → Site → Rooms → Kitchen and see what is incomplete, who owns it and which evidence belongs there. A room is a location inside one project. It does not create another project or ledger.
 
+![Select project. Choose floor or zone. Name the room. Check sibling names. Unique in this area? Yes — submit for approval. Link by ID once approved. No — resolve duplicate. Reuse room or rename.](diagrams/01-rooms.svg)
+
 ## Staff flow
 
 1. From Project details, the authorised coordinator adds areas individually or reviews a pasted list. Enter floor or zone, room name and optional code. Preview duplicates before submitting. A shop or single-room job can skip floors.

@@ -2,6 +2,8 @@
 
 **Planning document · Baseline f947db0 · No features deployed.** Preserve the work people already do. First make one selected project reliable across screens. Then add room, trade, design, commercial and aftercare workflows in independently testable increments.
 
+![Release 1 establishes project scope and navigation. Release 2 proceeds through work structure, delivery, agreements and field tools in waves A to D.](diagrams/README.svg)
+
 ## Release 1 — connect existing capabilities
 
 Use the [navigation and preservation plan](release-1.md) as the baseline before building Release 2. Capture the existing destinations, permissions and figures first. Fix project scope, add the collapsible project menu and phone sheet, then connect registers and widgets. Extend existing readers only where needed. No schema change is planned for this release.

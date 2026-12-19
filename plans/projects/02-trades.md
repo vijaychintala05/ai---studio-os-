@@ -2,6 +2,8 @@
 
 **Outcome.** A supervisor can ask “What electrical work is blocked across the villa?” and a designer can see which trade must finish before cabinetry starts. A trade describes the work, not a supplier or employee.
 
+![Choose a trade. Filter by room. Open a task. Check task links. Predecessor still blocking? Yes — show the blocker. Open task and see owner. No — continue work. No automatic completion.](diagrams/02-trades.svg)
+
 ## Staff flow
 
 1. Choose a studio trade from the project setup list. Suggested starting entries include carpentry, electrical, plumbing, flooring, painting and ceiling work. Reuse a compatible controlled taxonomy where available.

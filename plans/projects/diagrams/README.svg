@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 222" width="1040" height="222" role="img" aria-labelledby="title">
+<title id="title">Release 1 establishes project scope and navigation. Release 2 proceeds through work structure, delivery, agreements and field tools in waves A to D.</title>
+<g font-family="Arial, sans-serif" text-anchor="middle">
+<rect x="0" y="0" width="1040" height="222" rx="13" fill="#F2F6F9" stroke="none" stroke-width="2"/>
+<rect x="14" y="12" width="1012" height="52" rx="13" fill="#16374F" stroke="none" stroke-width="2"/>
+<text x="520" y="46" font-size="23" font-weight="700" fill="white">Release 1   /   Preserve workflows, isolate projects and connect the screens</text>
+<path d="M520 64 V79 H134 V92 M520 79 H906 V92 M391 79 V92 M649 79 V92" stroke="#5A7484" stroke-width="3" fill="none" stroke-linejoin="round"/>
+<path d="M127 88 l7 10 7 -10 Z" fill="#5A7484"/>
+<rect x="15" y="100" width="238" height="108" rx="13" fill="#FFFFFF" stroke="#C3D3DE" stroke-width="2"/>
+<text x="134" y="130" font-size="21" font-weight="700" fill="#086956">A   /   Work structure</text>
+<text x="134" y="161" font-size="20" font-weight="400" fill="#19364D">Rooms</text>
+<text x="134" y="187" font-size="20" font-weight="400" fill="#19364D">Trades</text>
+<path d="M384 88 l7 10 7 -10 Z" fill="#5A7484"/>
+<rect x="272" y="100" width="238" height="108" rx="13" fill="#FFFFFF" stroke="#C3D3DE" stroke-width="2"/>
+<text x="391" y="130" font-size="21" font-weight="700" fill="#086956">B   /   Delivery</text>
+<text x="391" y="161" font-size="20" font-weight="400" fill="#19364D">Progress · Selections</text>
+<text x="391" y="187" font-size="20" font-weight="400" fill="#19364D">Drawing pins</text>
+<path d="M642 88 l7 10 7 -10 Z" fill="#5A7484"/>
+<rect x="530" y="100" width="238" height="108" rx="13" fill="#FFFFFF" stroke="#C3D3DE" stroke-width="2"/>
+<text x="649" y="130" font-size="21" font-weight="700" fill="#086956">C   /   Agreements</text>
+<text x="649" y="161" font-size="20" font-weight="400" fill="#19364D">Changes · Handover</text>
+<text x="649" y="187" font-size="20" font-weight="400" fill="#19364D">Warranties</text>
+<path d="M899 88 l7 10 7 -10 Z" fill="#5A7484"/>
+<rect x="787" y="100" width="238" height="108" rx="13" fill="#FFFFFF" stroke="#C3D3DE" stroke-width="2"/>
+<text x="906" y="130" font-size="21" font-weight="700" fill="#086956">D   /   Field tools</text>
+<text x="906" y="161" font-size="20" font-weight="400" fill="#19364D">Offline recovery</text>
+<text x="906" y="187" font-size="20" font-weight="400" fill="#19364D">Saved dashboards</text>
+</g>
+</svg>

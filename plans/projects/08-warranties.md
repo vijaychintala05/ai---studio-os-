@@ -2,6 +2,8 @@
 
 **Outcome.** A closed job can receive service without reopening construction or silently changing its profitability. Retain supplier coverage separately from any promise made by the studio.
 
+![Add warranty. Store source terms. Log a claim. Check terms. Coverage confirmed? Yes — arrange service. Record visit and resolution. No — review options. Get approval to charge.](diagrams/08-warranties.svg)
+
 ## Service flow
 
 1. During handover, identify covered items by room, product, serial or batch where relevant, installation date, supplier, responsible party, coverage terms, start basis, start date, end date and evidence. Mark missing coverage “Unconfirmed”.

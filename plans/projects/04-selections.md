@@ -2,6 +2,8 @@
 
 **Outcome.** Track the exact finish approved by the client and prevent procurement from quietly substituting a different specification. Begin with the existing portal file kind “Material selection”.
 
+![Prepare finish. Attach specification. Release to client. Request a decision. This version accepted? Yes — check price and scope. Then prepare an order draft. No — keep order on hold. Await response or revise.](diagrams/04-selections.svg)
+
 ## Staff and client flow
 
 1. Design & files → Selections → New. Choose room, trade, item and target decision date. Add candidate finishes with photo or sample document, manufacturer, model, shade, finish, dimensions, unit and notes.

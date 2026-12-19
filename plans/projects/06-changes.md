@@ -2,6 +2,8 @@
 
 **Outcome.** Separate a client’s request, the studio’s authority to proceed, the approved contract value, the spending budget and actual billing. Each one needs its own evidence.
 
+![Draft variation. Price the difference. Internal review. Then client decision. Approvals and base valid? Yes — apply contract change. Track billing separately. No — hold the change. Resolve review or revise.](diagrams/06-changes.svg)
+
 ## One change from request to settlement
 
 1. From a selection, drawing, snag or Costs → Changes, capture scope, reason, source version, affected room, proposed days, quantities, signed price difference and private estimated cost. Show the existing contract and the proposed total separately.

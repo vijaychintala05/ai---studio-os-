@@ -2,6 +2,8 @@
 
 **Outcome.** Explain exactly what “60% complete” measures. Show work, installed quantities, spending and schedule risk independently. Do not automatically close a project or change its stage.
 
+![Collect tasks. Check access. Filter scope. Remove exclusions. Any eligible tasks? Yes — show completion. Done ÷ eligible, with counts. No — show empty state. No eligible tasks.](diagrams/03-progress.svg)
+
 ## Staff flow
 
 1. Overview shows completed tasks, unresolved blockers and next milestone. Select “How calculated” to see included tasks, exclusions, missing classifications and the last refresh.
