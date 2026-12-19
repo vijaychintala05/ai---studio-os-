@@ -422,8 +422,21 @@ async function openDeriveBudgetDrawer(projectId) {
 }
 
 /* ---------------- Settings: Project & Invoice Controls Panel ---------------- */
+function ppEnsureControls() {
+  // Working time draws this panel inside a section, so it asks for its own data the first time it is drawn.
+  if (!isAdmin() || ppFormState.controlsLoading || state.projectControls) return;
+  ppFormState.controlsLoading = true;
+  api('/api/projects/controls').then(res => {
+    state.projectControls = res.controls || {};
+    state.widgetOptions = res.widget_options;
+    ppFormState.controlsLoading = false;
+    render();
+  }).catch(() => { ppFormState.controlsLoading = false; });
+}
+
 function projectControlsPanelHtml() {
   if (!isAdmin()) return '';
+  ppEnsureControls();
   const c = state.projectControls || {
     budget_from_invoice_only: true,
     payments_require_invoice: false,
