@@ -58,7 +58,7 @@ function coaNewAccountForm(ch) {
   // The same fields, labels and limits as New account in the + menu (account_fields.js).
   const parents = (ch.accounts || []).filter(a => a.active !== false).sort((a, b) => a.name.localeCompare(b.name))
     .map(a => ({id: a.id, label: `${a.name} [${a.account_type_label || a.nature}]`}));
-  return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">New account or sub-account</div><div class="panel-sub">Opens an approval ticket. Choose a parent account to nest as a sub-account, or pick Bank / Credit Card / COGS.</div></div><button type="button" class="btn btn-secondary btn-sm" data-action="coa-toggle-form">Close</button></div><div class="panel-body">` +
+  return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">New account or sub-account</div><div class="panel-sub">Opens a change request. Choose a parent account to nest as a sub-account, or pick Bank / Credit Card / COGS.</div></div><button type="button" class="btn btn-secondary btn-sm" data-action="coa-toggle-form">Close</button></div><div class="panel-body">` +
     `<form id="coaNewAccountForm"><div class="g-form">` +
     accountCreateFieldsHtml({types: ch.account_types, parents, noneLabel: 'None (place under default group)'}) +
     `</div><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button><button type="button" class="btn btn-secondary" data-action="coa-toggle-form">Cancel</button></div></form></div></section>`;
@@ -81,7 +81,7 @@ function chartView() {
       <div class="muted ck-meta">${esc(s.description)}</div><div class="muted ck-meta">${Number(s.groups)} groups, ${Number(s.accounts)} accounts · understands: ${esc(s.recipes.join(', '))}</div></div>
       ${isAdmin() && s.state !== 'installed' ? `<button class="btn btn-primary btn-sm" data-action="coa-install" data-key="${esc(s.key)}">${s.state === 'update available' ? 'Propose update' : 'Propose install'}</button>` : ''}</div>`).join('');
   const ch = c.chart;
-  if (!ch.standard) return head('Chart of accounts',intro,hasFinance()?'New money entry':'','coa-new-entry') + picker + `<section class="panel"><div class="panel-head"><div><div class="panel-title">Choose a chart of accounts</div><div class="panel-sub">Installing opens a ticket; nothing changes until the Admin approves it. Existing accounts are kept and placed in their groups.</div></div></div><div class="panel-body core-packs">${std}</div></section>`;
+  if (!ch.standard) return head('Chart of accounts',intro,hasFinance()?'New money entry':'','coa-new-entry') + picker + `<section class="panel"><div class="panel-head"><div><div class="panel-title">Choose a chart of accounts</div><div class="panel-sub">Installing opens a change request; nothing changes until the Admin approves it. Existing accounts are kept and placed in their groups.</div></div></div><div class="panel-body core-packs">${std}</div></section>`;
   const filteredLedgerEntries = state.coaLedger ? (state.coaLedger.entries || []).filter(r => {
     const d = String(r.posted_date_utc || '').slice(0, 10);
     if (state.coaLedgerFrom && d < state.coaLedgerFrom) return false;

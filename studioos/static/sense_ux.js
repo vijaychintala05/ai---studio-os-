@@ -678,6 +678,154 @@ function senseRenderAskDrawer() {
   if (caret != null) input.setSelectionRange(caret, caret);
 }
 
+// ------------------------------------------------------------------ Approvals as a decision inbox
+/* The Approvals tab answers one question: what needs my decision, and why. Ideas from affectUI's Decision Inbox and approval gates
+   and Beautiful UI's one-at-a-time ApprovalCard (no code copied). Every decision still goes through the existing review buttons in
+   the change request (the checks, the fingerprint and the second-person rule stay exactly as they are); this only orders, explains
+   and steps through what is waiting. Requests you can decide come first, then ones sent back, then ones waiting on someone else. */
+const DI_FLAG_WORDS = [[/possible_duplicate|near_match_existing/, 'Check for a duplicate'], [/unusually_high_amount|amount_from_file/, 'Check the amount'],
+  [/low_confidence|ambiguous_project/, 'Check the details']];
+function diKind(t) {
+  const type = String(t.items?.[0]?.item_type || '');
+  if (/payment|advance|topup|reimburse/.test(type)) return ['payment', 'Money'];
+  if (/^finance_|bill|expense|invoice|journal|transfer/.test(type)) return ['bill', 'Money'];
+  if (/task|time_|timer|leave/.test(type)) return ['task', 'Work'];
+  if (/project|member/.test(type)) return ['projects', 'Project'];
+  if (/document|file/.test(type)) return ['sheet', 'File'];
+  return ['draft', 'Change'];
+}
+function diLane(t) {
+  if (t.can_approve === true || t.can_commit === true) return 'ready';
+  if ((t.items || []).some(i => i.status === 'returned')) return 'returned';
+  return 'waiting';
+}
+function diOrder(rows) {
+  const rank = {ready: 0, returned: 1, waiting: 2};
+  return rows.map((t, i) => ({t, i})).sort((a, b) => rank[diLane(a.t)] - rank[diLane(b.t)] || a.i - b.i).map(x => x.t);
+}
+// The specifics that tell one request from the next: its amount and its own note (from the proposed values, never invented).
+function diWhat(item) {
+  const a = item?.after || {};
+  const paise = [a.amount_paise, a.total_paise].find(v => Number.isInteger(v));
+  const note = [a.note, a.description, a.title, a.name].find(v => typeof v === 'string' && v.trim()) || '';
+  return {amount: paise !== undefined && typeof paiseText === 'function' ? paiseText(paise) : '', note: note.trim()};
+}
+function diRow(t, activeId) {
+  const lane = diLane(t), [glyph, kindWord] = diKind(t);
+  const items = t.items || [], first = items[0] || {};
+  const what = diWhat(first);
+  const title = plainChangeCopy(first.title || 'Proposed change') + (what.amount ? ` · ${what.amount}` : '') + (items.length > 1 ? ` and ${items.length - 1} more` : '');
+  const sub = what.note || changeRequestSummary(t.summary);
+  const flags = items.flatMap(i => i.flags || []).join(' ').toLowerCase();
+  const checks = DI_FLAG_WORDS.filter(([re]) => re.test(flags)).map(([, w]) => `<span class="di-chip di-chip-warn">${icon('attention', 12)}${esc(w)}</span>`).join('');
+  const laneChip = lane === 'ready' ? `<span class="di-chip di-chip-ok">${icon('check', 12)}Ready for you</span>`
+    : lane === 'returned' ? `<span class="di-chip di-chip-info">${icon('history', 12)}Sent back for a fix</span>`
+    : `<span class="di-chip">${icon('locked', 12)}${esc(plainChangeCopy(t.reason || 'Waiting on another reviewer'))}</span>`;
+  const mine = state.user && t.submitter_id === state.user.id ? '<span class="di-mine">You started this</span>' : '';
+  return `<button type="button" class="di-row di-${lane}${activeId === t.id ? ' active' : ''}" data-action="open-ticket" data-id="${Number(t.id)}" aria-current="${activeId === t.id}">` +
+    `<span class="di-tile di-tile-${glyph}" aria-hidden="true">${icon(glyph, 18)}</span>` +
+    `<span class="di-main"><span class="di-top"><span class="di-title">${esc(title)}</span><span class="di-age">${esc(time(t.created_at))}</span></span>` +
+    `<span class="di-sum">${esc(sub)}</span>` +
+    `<span class="di-chips"><span class="sr-only">${esc(kindWord)}, change request #${Number(t.id)}. </span>${laneChip}${checks}${mine}</span></span></button>`;
+}
+function diHead(rows) {
+  const ready = rows.filter(t => diLane(t) === 'ready').length, back = rows.filter(t => diLane(t) === 'returned').length, wait = rows.length - ready - back;
+  const words = ready ? `${ready === 1 ? 'needs' : 'need'} your decision` : rows.length ? 'Nothing needs your decision right now' : 'All clear';
+  const meter = typeof homeSegs === 'function' && rows.length
+    ? homeSegs([[ready, 'hm-ok'], [back, 'hm-soon'], [wait, 'hm-later']], `${ready} ready for you, ${back} sent back, ${wait} waiting on someone else`) : '';
+  const key = (cls, text) => `<span class="di-legend-item"><span class="di-key di-key-${cls}"></span>${text}</span>`;
+  const legend = rows.length ? `<span class="di-legend">${key('ok', `${ready} ready`)}${key('info', `${back} sent back`)}${key('muted', `${wait} waiting on others`)}</span>` : '';
+  const count = ready ? (typeof uiDigits === 'function' ? uiDigits(ready, 'di-ready') : String(ready)) + ' ' : '';
+  return `<header class="di-head${ready ? '' : ' is-clear'}"><div class="di-headline" aria-live="polite">${icon(ready ? 'attention' : 'done', 20)}<strong>${count}${esc(words)}</strong></div>` +
+    `${meter ? `<div class="di-meter">${meter}${legend}</div>` : ''}</header>`;
+}
+// "Request 2 of 5" above the open request, with Previous and Next (also J and K on a keyboard).
+function diStepper(rows, id) {
+  const at = rows.findIndex(t => t.id === id);
+  if (at < 0 || rows.length < 2) return '';
+  return `<nav class="di-step" aria-label="Step through waiting requests"><span class="di-step-count">Request ${uiDigitsOr(at + 1, 'di-step')} of ${rows.length}</span>` +
+    `<span class="di-step-keys" aria-hidden="true"><kbd>K</kbd><kbd>J</kbd></span>` +
+    `<button type="button" class="btn btn-secondary btn-sm" data-di-step="-1" ${at === 0 ? 'disabled' : ''}>Previous</button>` +
+    `<button type="button" class="btn btn-secondary btn-sm" data-di-step="1" ${at === rows.length - 1 ? 'disabled' : ''}>Next</button></nav>`;
+}
+function uiDigitsOr(n, key) { return typeof uiDigits === 'function' ? uiDigits(n, key) : String(n); }
+// The row just decided says so for a moment, then folds away (affectUI's Decision Inbox): state.diDone = {id, word}.
+function diDoneRow() {
+  const d = state.diDone;
+  return d ? `<div class="di-row di-done" role="status">${icon('check', 18)}<span>Change request #${Number(d.id)}: ${esc(d.word)}</span></div>` : '';
+}
+function senseDecisionInbox(rows, {loading, loadFailed, activeId}) {
+  const ordered = diOrder(rows);
+  const list = loadFailed ? empty('◇', 'Could not load requests', 'Refresh data to try again.')
+    : loading ? (typeof uiSkeleton === 'function' ? uiSkeleton(3, 'Loading requests…') : '<p class="muted" role="status">Loading requests…</p>')
+    : ordered.length || state.diDone ? diDoneRow() + ordered.map(t => diRow(t, activeId)).join('')
+    : empty('✓', 'Nothing is waiting for you', 'Requests that need your decision appear here.');
+  const detail = state.ticketDetail ? diStepper(ordered, state.ticketDetail.id) + ticketDetail(state.ticketDetail)
+    : ordered.length ? `<section class="panel di-pick"><div class="panel-body">${empty('◇', 'Open the first request', 'Choose a request on the left, or press J to start with the first one.')}</div></section>` : '';
+  return head('Approvals', 'What needs your decision, and why. Requests you can decide are first.') +
+    (loading || loadFailed ? '' : diHead(ordered)) +
+    `<div class="sense-split di-split"><div class="sense-split-left di-list">${list}${loading || loadFailed ? '' : diPager(rows.length)}</div><div class="sense-split-right">${detail}</div></div>`;
+}
+// The server sends the waiting requests a page at a time (DECISION_PAGE). Only when there is more than one page does this show.
+function diPager(shown) {
+  const offset = state.ticketPageOffset || 0, size = typeof DECISION_PAGE === 'number' ? DECISION_PAGE : 200;
+  const total = Number(state.workQueue?.waiting_tickets) || 0;
+  const more = shown >= size || total > offset + shown;
+  if (!offset && !more) return '';
+  const range = shown ? `${offset + 1}–${offset + shown}${total ? ` of ${total}` : ''}` : '0';
+  return `<div class="g-actions ticket-pager di-pager"><button type="button" class="btn btn-secondary btn-sm" data-action="ticket-page" data-offset="${Math.max(0, offset - size)}"${offset ? '' : ' disabled'}>Newer</button>` +
+    `<span class="muted">Showing ${range}</span><button type="button" class="btn btn-secondary btn-sm" data-action="ticket-page" data-offset="${offset + size}"${more ? '' : ' disabled'}>Older</button></div>`;
+}
+async function diOpen(id) {
+  const gen = state.session;
+  try {
+    const t = await api('/api/tickets/' + Number(id));
+    if (gen !== state.session || state.view !== 'approvals') return;
+    state.ticketDetail = t;
+    render();
+    // Side by side, keep the chosen row in view; on a phone the request sits under the list, so go to it.
+    const stacked = document.querySelector('.di-split') && getComputedStyle(document.querySelector('.di-split')).gridTemplateColumns.split(' ').length < 2;
+    (stacked ? document.querySelector('.di-step') || document.getElementById('ticketReview') : document.querySelector('.di-row.active'))
+      ?.scrollIntoView({block: stacked ? 'start' : 'nearest', behavior: typeof uiReducedMotion === 'function' && uiReducedMotion() ? 'auto' : 'smooth'});
+  } catch (err) { notify(err.message, true); }
+}
+function diWaitingRows() {
+  return diOrder((state.tickets || []).filter(t => !['committed', 'rejected', 'reversed'].includes(t.review_status || t.status)));
+}
+function diMove(step) {
+  const rows = diWaitingRows();
+  if (!rows.length) return;
+  const at = rows.findIndex(t => t.id === state.ticketDetail?.id);
+  const next = rows[Math.min(rows.length - 1, Math.max(0, at < 0 ? 0 : at + step))];
+  if (next && next.id !== state.ticketDetail?.id) diOpen(next.id);
+}
+// Called by app.js after a review is saved. On Approvals, the decided request confirms briefly, folds away and the next one opens.
+function senseAfterDecision(id) {
+  if (state.view !== 'approvals') return;
+  const stillWaiting = diWaitingRows().some(t => t.id === id);
+  if (stillWaiting) return;                                  // more to decide inside this request: stay on it
+  const word = state.ticketDetail?.id === id ? ticketStatusWords(state.ticketDetail.review_status || state.ticketDetail.status) : 'decided';
+  state.diDone = {id, word};
+  render();
+  setTimeout(() => {
+    if (state.diDone?.id !== id) return;
+    state.diDone = null;
+    const next = diWaitingRows().find(t => diLane(t) === 'ready') || diWaitingRows()[0];
+    if (next && state.view === 'approvals') diOpen(next.id); else render();
+  }, typeof uiReducedMotion === 'function' && uiReducedMotion() ? 300 : 1100);
+}
+document.addEventListener('click', e => {
+  const step = e.target.closest('[data-di-step]');
+  if (step) diMove(Number(step.dataset.diStep));
+});
+document.addEventListener('keydown', e => {
+  if (state.view !== 'approvals' || state.ov || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable) return;
+  if (document.querySelector('dialog[open]') || (typeof SENSE_DRAWER !== 'undefined' && SENSE_DRAWER.open)) return;
+  if (e.key === 'j' || e.key === 'J') { e.preventDefault(); diMove(1); }
+  else if (e.key === 'k' || e.key === 'K') { e.preventDefault(); diMove(-1); }
+});
+
 // ------------------------------------------------------------------ Split-Pane Approvals Inbox
 if (typeof tickets === 'function') {
   tickets = function () {
@@ -687,15 +835,18 @@ if (typeof tickets === 'function') {
     const loadFailed = (state.refreshFailed || []).includes(pageKey);
     const allRows = loading ? [] : (state.tickets || []);
     const offset = state.ticketPageOffset || 0;
+    const approvalsPage = state.view === 'approvals';   // Approvals shows only what waits for a decision; Change requests keeps the whole history
     const filtered = allRows.filter(t => {
       const status = t.review_status || t.status;
+      if (approvalsPage) return !['committed', 'rejected', 'reversed'].includes(status);
       if (filter === 'approved') return status === 'committed';
       if (filter === 'rejected') return ['rejected', 'reversed'].includes(status);
       return true;
     });
     const activeId = state.ticketDetail?.id;
+    if (approvalsPage) return senseDecisionInbox(filtered, {loading, loadFailed, activeId});
     const filters = `<div class="sense-filter-bar" role="tablist" aria-label="Filter change requests">` +
-      [['all', 'All'], ['pending', `Waiting (${state.workQueue?.waiting_tickets || 0})`], ['approved', 'Saved'], ['rejected', 'Rejected / Undone']].map(([k, l]) =>
+      [['all', 'All'], ['pending', `Waiting (${state.workQueue?.waiting_tickets || 0})`], ['approved', 'Saved'], ['rejected', 'Rejected or undone']].map(([k, l]) =>
         `<button type="button" class="sense-filter-pill${filter === k ? ' active' : ''}" data-sense-tfilter="${k}">${esc(l)}</button>`
       ).join('') + `</div>`;
     const queue = filtered.length
@@ -705,7 +856,7 @@ if (typeof tickets === 'function') {
           return `<button type="button" class="sense-queue-item${activeId === t.id ? ' active' : ''}" data-action="open-ticket" data-id="${t.id}">` +
             `<div class="sense-queue-top"><span class="sense-queue-title">Change request #${t.id}</span>${pill(ticketStatusWords(status), tone)}</div>` +
             `<div class="sense-queue-meta">${esc(changeRequestSummary(t.summary))}</div>` +
-            `<div class="sense-queue-meta">${t.items.length} item(s) · ${esc(time(t.created_at))}</div></button>`;
+            `<div class="sense-queue-meta">${t.items.length} ${t.items.length === 1 ? 'item' : 'items'} · ${esc(time(t.created_at))}</div></button>`;
         }).join('')
       : loadFailed ? empty('◇', 'Could not load change requests', 'Refresh data to try again.')
       : loading ? '<p class="muted" role="status">Loading change requests…</p>'
@@ -714,8 +865,7 @@ if (typeof tickets === 'function') {
       ? ticketDetail(state.ticketDetail)
       : !filtered.length ? '' : `<section class="panel"><div class="panel-body">${empty('◇', 'Select a change request', 'Choose a request from the list to review its details and available actions.')}</div></section>`;
     const rangeText = allRows.length ? `Showing ${offset + 1}–${offset + allRows.length}` : 'Showing 0';
-    return head('Change requests', 'Review proposed changes side by side and approve what is ready.') +
-      filters +
+    return head('Change requests', 'Every proposed change, waiting or done. Review side by side and approve what is ready.') + filters +
       `<div class="sense-split"><div class="sense-split-left">${queue}` +
       `<div class="g-actions ticket-pager"><button class="btn btn-secondary btn-sm" data-action="ticket-page" data-offset="${Math.max(0, offset - 100)}" ${offset === 0 ? 'disabled' : ''}>Newer</button>` +
       `<span class="muted">${rangeText}</span><button class="btn btn-secondary btn-sm" data-action="ticket-page" data-offset="${offset + 100}" ${allRows.length < 100 ? 'disabled' : ''}>Older</button></div>` +

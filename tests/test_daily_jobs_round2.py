@@ -78,7 +78,9 @@ def test_open_quote_is_called_open_not_draft():
 
 def test_books_shows_fewer_buttons_with_the_rest_under_more():
     books = _js('books.js')
-    bar = books[books.index('const quickSwitch'):books.index("(ap === 'vendor' ? bkVendorFormHtml()")]
+    # The old "quick switch" row repeated the Money tabs and was removed (one row of tabs, not two), so the bar starts at the actions.
+    assert 'const quickSwitch' not in books
+    bar = books[books.index('const addBillBtn'):books.index("(ap === 'vendor' ? bkVendorFormHtml()")]
     top, more = bar.split('<details class="money-more"', 1)
     visible = len(re.findall(r'<button type="button"', top))
     assert visible <= 10, visible                       # was 21 buttons in a row
@@ -94,6 +96,6 @@ def test_accounting_screens_use_plain_words():
                    'PostgreSQL concurrency', 'AP control'):
         assert jargon not in universal, jargon
     nav = _js('nav.js')
-    assert "label: 'Accounting & setup'" in nav and 'Ledger & setup' not in nav
+    assert "label: 'Accounting and setup'" in nav and 'Ledger & setup' not in nav
     for name in ('chat_actions.py', 'chat_actions_finance.py', 'chat_screens.py', 'chat_app_help.py'):
         assert 'Ledger & setup' not in (ROOT / 'studioos' / name).read_text(encoding='utf-8'), name

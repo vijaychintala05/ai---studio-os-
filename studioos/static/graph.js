@@ -112,7 +112,7 @@ function gRecordView() {
       ${canWrite ? '<button class="btn btn-secondary btn-sm" data-g="edit">Edit</button>' : ''}</div>
     <div class="panel-body g-values">${vals}</div></section>
     ${out || inc ? `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Links</div></div><div class="panel-body">${out}${inc}</div></section>` : ''}
-    <section class="panel section-gap"><div class="panel-head"><div class="panel-title">History</div><div class="panel-sub">Every change was an approved ticket.</div></div><div class="panel-body"><ul class="cx-notes">${hist}</ul></div></section>`;
+    <section class="panel section-gap"><div class="panel-head"><div class="panel-title">History</div><div class="panel-sub">Every change was an approved change request.</div></div><div class="panel-body"><ul class="cx-notes">${hist}</ul></div></section>`;
 }
 
 function gToDateTimeLocal(v) {
@@ -172,7 +172,7 @@ function gOpenFormDrawer() {
 function gFormView() {
   const f = state.g.form, t = gType(f.type);
   return `<section class="panel"><div class="panel-head"><div><button class="cx-link" data-g="cancel">← Cancel</button><div class="panel-title">${f.record ? 'Edit' : 'New'} ${esc(t.title.toLowerCase())}</div>
-      <div class="panel-sub">${f.link ? 'Will be linked to ' + esc(f.link.label) + '. ' : ''}Opens a ticket; saved after approval.</div></div></div>
+      <div class="panel-sub">${f.link ? 'Will be linked to ' + esc(f.link.label) + '. ' : ''}Opens a change request; saved after approval.</div></div></div>
     <div class="panel-body">${gFormBodyHtml()}</div></section>`;
 }
 
@@ -202,8 +202,8 @@ function gNoticesView() {
 function gPacksView() {
   const c = state.g.catalog;
   const guide = `<div class="wh-role-banner">
-    <div><strong>Business Packs &amp; Custom Trackers</strong> <span class="wh-role-pill">Owner / Admin setup</span>
-    <div class="muted">1. Install a ready-made pack (or create a custom record type) → 2. Team logs daily records → 3. Add approval workflows &amp; dashboards.</div></div>
+    <div><strong>Add a kind of record</strong>
+    <div class="muted">Install a ready-made pack, or make your own record type.</div></div>
     <button type="button" class="btn btn-primary btn-sm" data-g="new-custom-type">+ New custom record type</button>
   </div>`;
   const packs = c.packs.map(p => {
@@ -219,17 +219,17 @@ function gPacksView() {
     : `<button type="button" class="btn btn-primary btn-sm" data-g="install" data-key="${esc(p.key)}" data-version="${Number(p.version)}" data-sha="${esc(p.sha256)}">Propose install</button>`}
         </div>
       </div>
-      <p class="muted">${esc(p.description)}</p>
       <div class="wh-pill-row">${pills}</div>
       <details class="wh-pack-preview">
-        <summary>Preview what’s included (${Number(p.type_titles.length)} record types · ${Number(p.contents.relations)} links · ${Number(p.contents.reports)} reports · ${Number(p.contents.workflows)} automatic alerts)</summary>
-        <p class="muted">Installing opens one Admin change request. Nothing is added until approved, and zero database tables are created.</p>
+        <summary>More about this pack</summary>
+        <p class="muted">${esc(p.description)}</p>
+        <p class="muted">${Number(p.type_titles.length)} record types, ${Number(p.contents.relations)} links, ${Number(p.contents.reports)} reports and ${Number(p.contents.workflows)} automatic alerts. Nothing is added until the change request is approved.</p>
       </details>
     </article>`;
   }).join('');
-  const legacy = c.legacy_types.length ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Types made in chat</div><div class="panel-sub">Bring them into the same Work screen so they can be linked and reported on. Stored records are not changed.</div></div></div><div class="panel-body">${c.legacy_types.map(t =>
+  const legacy = c.legacy_types.length ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Types made in chat</div><div class="panel-sub">Bring them here so they can be linked and reported on. Their records are not changed.</div></div></div><div class="panel-body">${c.legacy_types.map(t =>
     `<div class="ck-row"><span>${esc(t.title)}</span><button class="btn btn-secondary btn-sm" data-g="adopt" data-key="${esc(t.key)}">Propose</button></div>`).join('')}</div></section>` : '';
-  return guide + `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Ready-made business packs</div><div class="panel-sub">Turn on complete studio modules with one approved change request.</div></div></div><div class="panel-body w-list">${packs}</div></section>${legacy}`;
+  return guide + `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Ready-made packs</div><div class="panel-sub">Each install is one change request.</div></div></div><div class="panel-body w-list">${packs}</div></section>${legacy}`;
 }
 
 function gOpenCustomTypeDrawer() {
@@ -289,19 +289,19 @@ function gRenderCustomTypeDrawer() {
       <button type="button" class="btn btn-primary" data-g="ct-propose" ${ct.busy ? 'disabled' : ''}>Propose record type</button>
     </div>
   </div>`;
-  openSenseDrawer('New custom record type', 'Owner / Admin · saved as metadata via approval ticket', html);
+  openSenseDrawer('New custom record type', 'Owner or Admin · saved after a change request is approved', html);
 }
 
 function workView() {
-  const intro = 'Track studio records, run approval workflows, build custom views & dashboards, and manage business packs.';
-  if (!state.g.catalog) { gLoad().then(() => gRefresh()).catch(err => notify(err.message, true)); return head('Work', intro) + '<div class="loading">Loading…</div>'; }
+  const intro = 'Studio records, their approval steps and dashboards.';
+  if (!state.g.catalog) { gLoad().then(() => gRefresh()).catch(err => notify(err.message, true)); return head('Records and workflows', intro) + '<div class="loading">Loading…</div>'; }
   const tab = state.g.tab;
   const body = tab === 'viewsdash' && typeof cvdTabView === 'function' ? cvdTabView()
     : tab === 'reports' ? gReportsView()
     : tab === 'notices' ? gNoticesView()
     : tab === 'packs' && isAdmin() ? gPacksView()
     : gRecordsView();
-  return head('Work', intro) + gTabs() + body;
+  return head('Records and workflows', intro) + gTabs() + body;
 }
 
 // ------------------------------------------------------------------ data
@@ -376,7 +376,7 @@ render = function () {
     document.body.classList.remove('chat-mode');   // v0.11.0: coming from the chat, the page must scroll again
     updateIdentity();
     $('mainContent').innerHTML = workView();
-    $('breadcrumb').textContent = 'Work';
+    $('breadcrumb').textContent = 'Records and workflows';
     document.querySelectorAll('.nav-link').forEach(b => b.classList.toggle('active', b.dataset.view === state.view));
     if (state.g.form) gFillPickers();
     return;

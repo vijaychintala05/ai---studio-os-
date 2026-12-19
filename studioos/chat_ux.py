@@ -90,6 +90,28 @@ ITEM_TITLES = {
     'metadata_pack_upgrade': 'Business pack upgrade',
     # v0.14.0
     'metadata_import': 'Import rows from a file', 'metadata_summary': 'Scheduled summary', 'intake_file_accept': 'Keep a received file',
+    # Plain names for every kind of change the Approval rules screen lists (so no raw system name is ever shown).
+    'budget_set': 'Set a project budget', 'budget_ack': 'Acknowledge a budget overrun', 'budget_retire': 'Retire a budget',
+    'budget_setting': 'Budget alert settings',
+    'client_conversation_record': 'Record a client conversation', 'client_conversation_add_items': 'Add points to a client conversation',
+    'holiday_add': 'Add a holiday', 'holiday_remove': 'Remove a holiday',
+    'leave_record': 'Record leave', 'leave_cancel': 'Cancel leave', 'people_leave_request': 'Ask for leave',
+    'people_leave_adjust': 'Adjust a leave balance', 'people_attendance_fix': 'Correct attendance',
+    'legacy_money_action': 'Record a historical money entry', 'legal_hold_place': 'Keep a record from being deleted',
+    'legal_hold_release': 'Allow a kept record to be deleted', 'party_tax_profile': 'Tax details of a client or supplier',
+    'period_area_lock': 'Close a month for one area', 'period_area_reopen': 'Reopen a closed month for one area',
+    'rate_set': 'Set an hourly cost rate', 'task_estimate': 'Estimate time for a task',
+    'tax_rule_add': 'Add a tax rule', 'tax_rule_retire': 'Retire a tax rule',
+    'time_log': 'Log time', 'time_edit': 'Correct a time entry', 'time_submit': 'Submit time entry',
+    'time_approve': 'Approve a timesheet', 'time_reject': 'Reject a timesheet', 'time_send_back': 'Send a timesheet back',
+    'time_setting': 'Working time setting',
+    'view_create': 'New saved view', 'view_change': 'Change a saved view', 'view_rollback': 'Undo a saved view change',
+    'view_setting': 'Saved view setting',
+    'work_apply_template': 'Apply a task template', 'work_baseline': 'Freeze the plan baseline', 'work_link': 'Link two tasks',
+    'work_unlink': 'Unlink two tasks', 'work_stage': 'Add a project stage', 'work_task_delete': 'Remove a task',
+    'work_task_restore': 'Restore a removed task', 'work_task_structure': 'Move a task to another stage',
+    'work_template_publish': 'Publish a work template', 'work_transition': 'Move a task to another status',
+    'work_workflow_publish': 'Publish a workflow', 'work_workflow_retire': 'Retire a workflow',
 }
 
 FIELD_LABELS = {

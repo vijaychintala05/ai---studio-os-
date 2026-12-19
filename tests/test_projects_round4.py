@@ -88,7 +88,8 @@ def test_a_timesheet_to_fix_reads_its_day_as_words(admin):
 def test_a_working_time_limit_out_of_range_is_named_as_the_screen_names_it(admin):
     r = write(admin, 'post', '/api/time/propose', {'kind': 'time_setting', 'data': {'key': 'time_daily_limit_minutes', 'value': 5}})
     assert r.status_code == 400
-    assert r.json()['detail'] == 'The most time a day (in minutes) must be a whole number from 60 to 1440.'
+    # The Working time screen asks in hours now (it used to ask in minutes), so the message says hours as the screen does.
+    assert r.json()['detail'] == 'The most time a day must be from 1 to 24 hours.'
 
 
 def test_too_many_days_off_is_said_in_plain_words(admin):

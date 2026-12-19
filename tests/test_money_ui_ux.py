@@ -66,9 +66,11 @@ def test_books_sales_banking_reports_ledger_usability_hooks():
     assert '<th class="num">Income</th>' in reports
 
     universal = _read('universal.js')
-    assert 'Payments &amp; cash' in universal
-    assert 'Reports &amp; registers' in universal
-    assert 'Audit &amp; checks' in universal
+    # The ledger's actions stay grouped. Since the 25-button wall was trimmed, the groups are "Pay" and "See the books",
+    # and the rarer reports and the books check sit under "More reports".
+    assert '>Pay</div>' in universal
+    assert '>See the books</div>' in universal
+    assert 'More reports</summary>' in universal and 'data-u="integrity"' in universal
 
     attachments = _read('attachments.js')
     assert "gkButton('close', 'Close')" in attachments

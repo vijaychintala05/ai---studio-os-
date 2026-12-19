@@ -8,7 +8,7 @@ NAV = pathlib.Path('studioos/static/nav.js').read_text()
 def test_jargon_labels_are_replaced():
     for old in ('Agents &amp; Hooks', 'Agents & Hooks', 'AI Providers', 'Universal Types', 'Self-check'):
         assert old not in HTML and old not in NAV, old
-    for new in ('Automatic checks', 'AI settings', 'Other record types', 'System check', 'Change a record type'):
+    for new in ('Automatic checks', 'AI settings', 'Custom record types', 'System check', 'Edit a record type'):
         assert f"label: '{new}'" in NAV, new
 
 

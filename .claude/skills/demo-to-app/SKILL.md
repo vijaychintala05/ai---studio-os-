@@ -18,6 +18,9 @@ A demo shows how a screen should **look**. StudioOS already knows what the scree
 
 ## Workflow
 
+### 0. Look at three references first
+- Before porting or designing a new screen, name three real reference screens or products and say what you take from each (one dominant direction; do not average them). Keep token meanings fixed. Do not bulk-copy any catalogue. See `UI_RULES.md` and `UI_IMPROVEMENT_PLAN.md`.
+
 ### 1. Intake the demo
 - Read it fully: an HTML file, a claude.ai artifact (`read_artifact`), or images. If it is only screenshots, say so, because exact spacing and behaviour are then inferred.
 - Identify the target screen, the roles the demo depicts, the viewport(s) it covers, and any theme.

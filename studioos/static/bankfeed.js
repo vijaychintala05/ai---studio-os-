@@ -186,7 +186,7 @@ function bfRuleFormHtml(line) {
     `<label class="g-field"><span>When the reference contains</span><input name="match_text" class="form-input" minlength="2" maxlength="120" required value="${esc(line.statement_reference)}"></label>` +
     `<label class="g-field"><span>For</span><select name="direction" class="form-input">` +
     `<option value="any">Money in or out</option><option value="inflow"${direction === 'inflow' ? ' selected' : ''}>Money in</option><option value="outflow"${direction === 'outflow' ? ' selected' : ''}>Money out</option></select></label>` +
-    `<label class="g-field"><span>Suggest this account</span><select name="suggested_account_id" class="form-input" required>${accounts}</select></label>` +
+    `<label class="g-field"><span>Suggest this account</span><select name="suggested_account_id" class="form-input" data-find required>${accounts}</select></label>` +
     `<label class="g-field"><span>Suggest this project (optional)</span><select name="suggested_project_id" class="form-input">${projects}</select></label>` +
     `<label class="g-field"><span>Note (optional)</span><input name="note" class="form-input" maxlength="300"></label>` +
     `<p class="muted">A rule only suggests. It never adds or matches anything by itself.</p>` +

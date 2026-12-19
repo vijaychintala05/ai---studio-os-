@@ -114,7 +114,7 @@ function cxGroupSessions(sessions, nowMs) {
 }
 // --- end pure chat ux helpers
 function plain(s) { return String(s ?? '').replace(/\*\*/g, ''); }
-function greeting() { const h = Number(new Intl.DateTimeFormat('en-GB', {timeZone: studioZone(), hour: '2-digit', hourCycle: 'h23'}).format(new Date())); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; }
+const greeting = () => studioGreeting();   // one greeting for the whole app (app.js)
 function firstName() { return (state.user?.display_name || state.user?.username || '').split(' ')[0]; }
 function cleanStored(text) { return String(text || '').split('\nPROPOSED ACTION:')[0]; }
 function cxOpenDraft() {
@@ -670,7 +670,7 @@ function cxCard(card, asks, review = null) {
   else if (rejected) actions = `<div class="cx-actions"><button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
   else if (reversed) actions = '';
   else if (card.items.some(item => item.revision)) {
-    actions = `<div class="cx-actions"><button class="btn btn-primary" data-action="open-ticket" data-id="${Number(card.id)}">Open ticket for review</button></div>`;
+    actions = `<div class="cx-actions"><button class="btn btn-primary" data-action="open-ticket" data-id="${Number(card.id)}">Open change request</button></div>`;
   }
   else if (card.can_approve === true) {
     const hasPending = card.items.some(x => x.status === 'pending');
@@ -680,7 +680,7 @@ function cxCard(card, asks, review = null) {
     const fullProjBtn = projItem ? `<button type="button" class="btn btn-secondary" data-action="cx-open-project-panel" data-prefill="${esc(JSON.stringify(projItem.after || {}))}">Open full project form</button>` : '';
     actions = `<div class="cx-legend"><span class="ok">✓</span> from you <span class="guess">?</span> AI guess, check <span class="miss">!</span> missing · tap a value to change it</div><div class="cx-actions"><button class="btn btn-primary" data-action="cx-approve" data-id="${Number(card.id)}" data-review="${esc(JSON.stringify(Object.fromEntries(card.items.map(item => [item.id, item.review_fingerprint]))))}" ${review ? `data-card-token="${esc(review.token)}" data-card-id="${Number(review.card_id)}"` : ''}>Approve and save</button>${fullTaskBtn}${fullProjBtn}${hasPending && !review ? `<button class="btn btn-secondary" data-action="cx-discard-draft" data-id="${Number(card.id)}">Discard</button>` : ''}<button class="btn btn-secondary" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div><div class="cx-fine">Saving records your approval.</div>`;
   } else actions = `<div class="cx-waiting">${esc(card.reason || 'Waiting for approval.')}</div><div class="cx-actions"><button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
-  return `<section class="cx-card" aria-label="Draft to review"><div class="cx-card-head">${head}<span class="muted">Ticket #${Number(card.id)}</span></div>${items}${review ? '' : cxMissingForm(card, asks)}${actions}</section>`;
+  return `<section class="cx-card" aria-label="Draft to review"><div class="cx-card-head">${head}<span class="muted">Change request #${Number(card.id)}</span></div>${items}${review ? '' : cxMissingForm(card, asks)}${actions}</section>`;
 }
 // v0.10.0: what a structured draft adds to the card: the double-entry lines, the steps
 // of a procedure, why each account was chosen, and anything still stopping it being saved.
@@ -926,7 +926,7 @@ function cxChooseDraft() {
     const title = document.createElement('strong');
     title.textContent = (item.title || 'Draft') + ' · v' + item.revision.version;
     const details = document.createElement('span');
-    details.textContent = item.line || 'Ticket #' + ticket;
+    details.textContent = item.line || 'Change request #' + ticket;
     button.append(title, details);
     button.onclick = async () => {
       if (button.disabled) return;
@@ -936,7 +936,7 @@ function cxChooseDraft() {
         const current = await api(url);
         if (!dialog.open || session !== state.session || thread !== state.sessionId) return;
         if (current.version !== item.revision.version || current.ticket_item_id !== item.id || !current.can_edit) {
-          throw new Error('This draft has changed. Open its ticket to review the current values.');
+          throw new Error('This draft has changed. Open its change request to review the current values.');
         }
         const fields = cxDraftFieldChoices(item);
         panel.innerHTML = `<h3>${esc(current.title)} · v${Number(current.version)}</h3>
@@ -990,7 +990,7 @@ function cxContextHtml() {
     <h4>Drafts in this thread</h4>${drafts.map(({item, ticket}) => `
       <button class="cx-context-item" data-action="open-ticket" data-id="${Number(ticket)}">
         <strong>${esc(item.title || 'Draft')} · v${Number(item.revision.version)}</strong>
-        <span>${esc(item.line || '')}</span><span>Open ticket ↗</span>
+        <span>${esc(item.line || '')}</span><span>Open change request ↗</span>
       </button>`).join('') || '<p>No open drafts on these cards.</p>'}`;
 }
 
@@ -1261,11 +1261,11 @@ function cxShowStreamText(text) {
 }
 
 async function cxStreamChat(body, controller, session) {
-  const response = await fetch('/api/chat/stream', {
+  const response = await cxReachable(fetch('/api/chat/stream', {
     method: 'POST', credentials: 'same-origin', signal: controller.signal,
     headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf()},
     body: JSON.stringify(body),
-  });
+  }));
   if (response.status === 401 && session === state.session && state.user) {
     showLogin('Your session ended. Sign in again.');
     throw new DOMException('', 'AbortError');
@@ -1415,11 +1415,23 @@ function cxTurnEvent(rec, ev) {
   return false;
 }
 
+// The browser's own network error text ("Load failed" in Safari, "Failed to fetch" elsewhere) means nothing to a person.
+// Same plain wording as api() in app.js; it stays a TypeError with no status, so Retry still treats it as "may not have arrived".
+// It wraps the fetch() promise rather than calling fetch itself, so each call site keeps a plain fetch() of its own address
+// that tests/check_write_routes_have_ui.mjs can see.
+async function cxReachable(request) {
+  try { return await request; }
+  catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    throw new TypeError('Could not reach StudioOS. Check your connection and tap Retry.', {cause: error});
+  }
+}
+
 // Read one live connection. Ends when the server closes it (it does so every ~25 seconds) or the turn is over.
 async function cxTurnReadStream(rec, signal) {
-  const response = await fetch(`/api/ai/turns/${encodeURIComponent(rec.turn_id)}/events?after_seq=${rec.last_seq}`, {
+  const response = await cxReachable(fetch(`/api/ai/turns/${encodeURIComponent(rec.turn_id)}/events?after_seq=${rec.last_seq}`, {
     credentials: 'same-origin', signal, headers: {Accept: 'text/event-stream', 'Last-Event-ID': String(rec.last_seq)},
-  });
+  }));
   if (!response.ok || !(response.headers.get('content-type') || '').includes('text/event-stream') || !response.body) {
     const error = new Error('No live connection.');
     error.status = response.status;

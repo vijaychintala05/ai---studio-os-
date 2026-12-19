@@ -79,7 +79,9 @@ function asChange(s) {
 }
 
 function asRow(s) {
-  const about = [s.help, s.note].filter(Boolean).map(t => `<p class="muted">${esc(t)}</p>`).join('');
+  // One line of help stays in view; the longer note (limits, side effects) folds under "More" so a group reads as a list.
+  const about = (s.help ? `<p class="muted">${esc(s.help)}</p>` : '') +
+    (s.note ? `<details class="as-more"><summary>More</summary><p class="muted">${esc(s.note)}</p></details>` : '');
   return `<li class="as-row"><div class="as-what"><strong>${esc(s.label)}</strong>${about}</div>` +
     `<div class="as-now">${asNow(s)}</div><div class="as-change">${asChange(s)}</div></li>`;
 }
@@ -109,14 +111,14 @@ function asHistoryHtml() {
 
 function asView() {
   const title = 'All settings';
-  const sub = 'Every setting StudioOS has, in one place. Each change is saved with your name in the history below.';
+  const sub = 'Every setting in one place. Each change is saved with your name.';
   const data = gkGet('as:all', () => api(AS_URL));
   if (!data || data.gkError) return head(title, sub) + gkWait(data);
   const query = state.gk.ui.asQuery || '';
   const c = data.counts || {};
-  const find = `<form class="as-find" data-gk-submit="as-find" role="search"><input class="form-input" type="search" name="q" value="${esc(query)}" placeholder="Find a setting, like spending, email or prefix" aria-label="Find a setting" maxlength="60">` +
+  const find = `<form class="as-find" data-gk-submit="as-find" role="search"><input class="form-input" type="search" name="q" value="${esc(query)}" placeholder="Find a setting" aria-label="Find a setting" maxlength="60">` +
     `<button type="submit" class="btn btn-secondary btn-sm">Find</button>${query ? gkButton('as-clear', 'Show all') : ''}</form>`;
-  const counts = `<p class="muted as-counts">${Number(c.panel || 0)} you can change here, ${Number(c.request || 0)} by change request, ${Number(c.screen || 0)} on their own screens and ${Number(c.server || 0)} in the server file.</p>`;
+  const counts = `<p class="muted as-counts">${Number(c.panel || 0)} can be changed here; the rest are on their own screens or in the server file.</p>`;
   let body;
   if (query) {
     body = data.groups.map(g => asGroupHtml(g, query)).join('') || '<p class="muted section-gap">No setting matches that. Try another word.</p>';

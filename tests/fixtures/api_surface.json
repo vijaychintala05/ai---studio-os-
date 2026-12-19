@@ -169,6 +169,7 @@
   "GET /api/time/rates",
   "GET /api/time/workload",
   "POST /api/time/propose",
+  "POST /api/time/propose-settings",
   "GET /api/time/timer",
   "POST /api/time/timer/start",
   "POST /api/time/timer/discard",
@@ -496,6 +497,7 @@
   "GET /api/tickets",
   "GET /api/work-queue",
   "GET /api/tickets/policy",
+  "GET /api/tickets/policy/kinds",
   "PUT /api/tickets/policy",
   "GET /api/my-approval-rights",
   "GET /api/approval-limits",
@@ -644,7 +646,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 578,
+ "route_count": 580,
  "routes": [
   {
    "dependencies": [],
@@ -6324,6 +6326,19 @@
    "dependencies": [
     "current_user",
     "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "get_ticket_policy_kinds",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/tickets/policy/kinds",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
     "permit.<locals>.authorize[('admin', 'manager')]"
    ],
    "handler": "typed_record_proposal",
@@ -6417,6 +6432,19 @@
     "POST"
    ],
    "path": "/api/time/propose",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "propose_settings",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/time/propose-settings",
    "status_code": null
   },
   {

@@ -34,7 +34,7 @@ def test_site_chat_to_owner_approval(admin,one_company,model,drafts,tmp_path,mon
         with p.expect_response(lambda r:r.request.method=='POST' and r.url.endswith('/api/ai/turns')) as submitted:
             p.locator('#chatSend').tap()
         assert submitted.value.ok,submitted.value.text()
-        p.get_by_role('button',name='Open ticket for review',exact=True).tap()
+        p.get_by_role('button',name='Open change request',exact=True).tap()
         staff=p.locator('#ticketReview')
         expect(staff).to_be_visible()
         expect(staff.get_by_role('button',name='Approve and save',exact=True)).to_have_count(0)

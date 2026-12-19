@@ -611,3 +611,10 @@ button.hm-clear-pill:hover { filter: brightness(.95); }
   }
 }
 .studio-home .hm-small-title { font-size: 13px; font-weight: 700; color: var(--muted-strong); margin: 0 0 6px; }
+.studio-home .hm-note { margin: 0; padding: 8px 12px; border: var(--line-width) solid var(--line); border-radius: var(--radius-card); background: var(--card); color: var(--muted-strong); font-size: 13px; }
+/* The narrowest phones (about 320px): the labels stay on one line and the bar stays one row (44px). The arrow is decoration,
+   so it goes before the words do; the button still opens its menu and its name is unchanged. */
+@container (max-width: 340px) {
+  .studio-tools > .btn { white-space: nowrap; }
+  .studio-tools > [popovertarget] > span[aria-hidden="true"] { display: none; }
+}
