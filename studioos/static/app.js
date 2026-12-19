@@ -76,9 +76,9 @@ function notify(message,error=false,pendingTicket=null,action=null){if(!message|
  if(action&&action.label&&typeof action.run==='function'){const go=document.createElement('button');go.type='button';go.className='toast-action';go.textContent=action.label;go.addEventListener('click',()=>{if(typeof uiToastLeave==='function')uiToastLeave(node);else node.remove();action.run();});node.insertBefore(go,node.children[1]||null);}
  if(pendingTicket)node.dataset.pendingTicket=String(pendingTicket);
  const host=$('toasts');
- if(typeof uiToastAdd==='function'){uiToastAdd(node);}   // the stack, timer and swipe live in uikit.js
- else{host.appendChild(node);if(!error)setTimeout(()=>node.remove(),4200);}
  try{if(host.showPopover){if(host.matches(':popover-open'))host.hidePopover();host.showPopover();}}catch{}   // re-shown each time so it sits above an open dialog (a modal dialog hides ordinary page content, errors included)
+ if(typeof uiToastAdd==='function'){uiToastAdd(node);return;}   // the stack, timer and swipe live in uikit.js
+ host.appendChild(node);if(!error)setTimeout(()=>node.remove(),4200);
 }
 // Open one change request for review from anywhere (used by a message's Review button).
 async function openTicketReview(id){const gen=state.session;await switchView('tickets');if(gen!==state.session||state.view!=='tickets')return;try{state.ticketDetail=await api('/api/tickets/'+Number(id));if(gen!==state.session)return;render();document.getElementById('ticketReview')?.scrollIntoView();}catch(err){notify(err.message,true);}}
