@@ -14,6 +14,9 @@
   padding: 10px 12px;
 }
 textarea.form-input { min-height: 96px; resize: vertical; }
+/* A picker is as tall as the text box beside it (the type scale above would make it a few pixels taller). */
+select.form-input,
+.g-field select.form-input { height: 44px; padding-top: 6px; padding-bottom: 6px; line-height: 1.35; }
 .field > label,
 .g-field > span,
 .universal-form > label,
