@@ -3,12 +3,15 @@
 .ov-root{position:fixed;inset:0;z-index:100}
 .ov-root[hidden]{display:none}
 .ov-backdrop{position:absolute;inset:0;background:rgba(0,0,0,.45)}
-.ov-sheet{position:absolute;left:0;right:0;bottom:0;max-height:85vh;display:flex;flex-direction:column;background:var(--card);color:var(--ink);
+.ov-sheet{position:absolute;left:0;right:0;bottom:0;max-height:85vh;max-height:85dvh;transition:max-height var(--dur-micro) var(--ease-snappy);display:flex;flex-direction:column;background:var(--card);color:var(--ink);
   border-radius:var(--radius-sheet,16px) var(--radius-sheet,16px) 0 0;border-top:var(--line-width,1px) solid var(--line);animation:ovUp .18s ease-out;
   padding-bottom:env(safe-area-inset-bottom,0px)}
 @keyframes ovUp{from{transform:translateY(24px);opacity:.4}to{transform:none;opacity:1}}
 @media (prefers-reduced-motion:reduce){.ov-sheet{animation:none}}
-.ov-handle{width:40px;height:4px;border-radius:2px;background:var(--edge);margin:8px auto 0}
+.ov-handle{display:block;width:40px;height:4px;border-radius:2px;background:var(--edge);margin:8px auto 0;padding:0;border:0;cursor:pointer;position:relative}
+.ov-handle::after{content:"";position:absolute;inset:-14px -24px}
+.ov-handle:focus-visible{outline:2px solid var(--ink);outline-offset:6px}
+.ov-sheet.is-full{height:calc(100dvh - env(safe-area-inset-top,0px) - 8px);max-height:none}
 .ov-head{display:flex;align-items:center;justify-content:space-between;padding:8px 16px}
 .ov-head h2{margin:0;font-size:var(--fs-title-s,18px);line-height:var(--lh-title-s,26px)}
 .ov-body{overflow:auto;padding:0 16px 16px;display:grid;gap:8px;align-content:start}
@@ -28,6 +31,7 @@
 .scope-strip[hidden]{display:none}
 @media (min-width:600px){
   .ov-sheet{left:50%;right:auto;bottom:auto;top:12vh;width:min(560px,92vw);transform:translateX(-50%);border-radius:var(--radius-sheet,16px);animation:none}
+  .ov-handle{display:none}.ov-sheet.is-full{height:auto;max-height:76vh}
 }
 
 /* the 10 second undo bar after an approval */
@@ -55,3 +59,9 @@
 .fb-check{display:inline-flex;gap:6px;align-items:center;min-height:32px}
 .fb-card{display:flex;flex-direction:column;gap:4px;margin-bottom:6px}
 @media (max-width:600px){.fb-row .fb-field,.fb-row .fb-op,.fb-row .fb-value,.fb-date{flex:1 1 100%}.fb-date .fb-shortcut{max-width:none}.fb-chips{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch}.fb-chips .ov-chip{flex:0 0 auto}}
+
+/* Keyboard hints under search (desktop only): small keys, never needed to use the sheet */
+.ov-keys{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center;margin:4px 0 0;font-size:12px}
+.ov-keys kbd{display:inline-block;min-width:20px;padding:1px 5px;border:1px solid var(--line);border-bottom-width:2px;border-radius:var(--radius-chip);background:var(--subtle);color:var(--ink);font:inherit;font-size:11px;text-align:center}
+@media (pointer:coarse){.ov-keys{display:none}}
+.ov-row .muted{display:inline-flex;align-items:center;gap:4px}

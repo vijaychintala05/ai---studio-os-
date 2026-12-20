@@ -1537,7 +1537,7 @@ def apply_item(db:Session,item,actor):
         db.add(RegisteredBank(entity_id=obj.id,display_name=d['bank_name'],masked_identifier=d['bank_masked'],
                                gl_account_id=accounts['bank'].id))
         if d.get('state_code'):
-            # TDS stays on, as bills already assumed with no setting; Tax & Recurring can turn it off.
+            # TDS stays on, as bills already assumed with no setting; Tax and recurring can turn it off.
             from .db import FinanceTaxSetting
             db.add(FinanceTaxSetting(entity_id=obj.id, gstin='', state_code=str(d['state_code']),
                                      tds_deductor_active=True, composition_scheme=False, ticket_id=item.ticket_id))

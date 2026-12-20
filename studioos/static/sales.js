@@ -1,7 +1,7 @@
 'use strict';
 const salesDay = typeof dayText === 'function' ? dayText : day => String(day ?? '');   // dates as people read them (app.js)
 
-const SALES_VIEWS = {sales: 'Sales', receipts: 'Receipts & retainers'};
+const SALES_VIEWS = {sales: 'Sales', receipts: 'Receipts and retainers'};
 const SALES_STATES = {
   '01': 'Jammu and Kashmir', '02': 'Himachal Pradesh', '03': 'Punjab', '04': 'Chandigarh',
   '05': 'Uttarakhand', '06': 'Haryana', '07': 'Delhi', '08': 'Rajasthan',
@@ -857,7 +857,7 @@ function salesNeedAccount(id, label, client = null) {
     // instead of a trip to the chart; without one, say where the account is added.
     const error = new Error(client
       ? `${client.name} has no client account in Books yet. Open one, approve it, then send this again.`
-      : 'This company has no accounts receivable account yet. Add one under Money > Accounting & setup > Chart of accounts > + New account (type Accounts Receivable), then try again.');
+      : 'This company has no accounts receivable account yet. Add one under Money > Accounting and setup > Chart of accounts > + New account (type Accounts Receivable), then try again.');
     error.accountMissing = true;
     error.openClientAccount = client || null;
     throw error;

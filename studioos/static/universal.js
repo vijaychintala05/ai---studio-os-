@@ -46,7 +46,7 @@ function uReversalsHtml(data){
   r.original_journal_id?'#'+r.original_journal_id:'—', r.reversing_journal_id?'#'+r.reversing_journal_id:'—',
   r.reason||'—', r.ticket_id?'#'+r.ticket_id:'—',
  ]);
- return uLedgerTable('Reversals (newest first)',['What was reversed','Date','Original entry','Reversing entry','Reason','Ticket'],rows);
+ return uLedgerTable('Reversals (newest first)',['What was reversed','Date','Original entry','Reversing entry','Reason','Change request'],rows);
 }
 function uPeriodsHtml(data){
  const list=Array.isArray(data)?data:(data?.closed_periods||data?.periods||[]);
@@ -55,7 +55,7 @@ function uPeriodsHtml(data){
   p.year_month||p.period||'—', String(p.closed_at||p.created_at||'').slice(0,10)||'—',
   p.ticket_id?'#'+p.ticket_id:'—',
  ]);
- return uLedgerTable('Closed accounting periods',['Period','Closed on','Ticket'],rows);
+ return uLedgerTable('Closed accounting periods',['Period','Closed on','Change request'],rows);
 }
 // Ledger correction forms pick the bill, payment or advance from a list instead of asking for typed numbers.
 const UL_PICK_ACTIONS=['finance-enable-advances','finance-bill','finance-allocate-advance','finance-reverse-payment','finance-reverse-advance-allocation','finance-reverse-bill','finance-close-period'];
@@ -150,7 +150,7 @@ function uGeneralLedgerHtml(r){
 function universalView(){
  const tabs=uTypes.map(x=>`<button class="btn btn-secondary btn-sm" data-u="type" data-key="${esc(x.key)}">${esc(x.title)}</button>`).join(' ');
  const sel=uSelected;
- let body=sel?`<section class="panel"><div class="panel-head"><div><h2>${esc(sel.title)}</h2><p class="muted">Approved metadata version ${Number(sel.definition_version)} · One reusable form for every new business type</p>${isAdmin()?'<button class="btn btn-secondary btn-sm" data-u="extend-type">Add optional field(s) by ticket</button>':''}</div></div><div class="panel-body"><form id="uRecordForm" class="universal-form"><label>Related project<select class="form-input" name="u-project"><option value="">Not project-related (authorized staff only)</option>${(state.projects||[]).map(p=>`<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>${sel.ui_form.fields.map(f=>{
+ let body=sel?`<section class="panel"><div class="panel-head"><div><h2>${esc(sel.title)}</h2><p class="muted">Approved metadata version ${Number(sel.definition_version)} · One reusable form for every new business type</p>${isAdmin()?'<button class="btn btn-secondary btn-sm" data-u="extend-type">Ask to add optional fields</button>':''}</div></div><div class="panel-body"><form id="uRecordForm" class="universal-form"><label>Related project<select class="form-input" name="u-project"><option value="">Not project-related (authorized staff only)</option>${(state.projects||[]).map(p=>`<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>${sel.ui_form.fields.map(f=>{
  const key=esc(f.key);const label=esc(f.label);const required=f.required?' required':'';
  if(f.primitive==='boolean')return `<label class="universal-field"><span>${label}</span><select class="form-input" name="u-${key}"><option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option></select></label>`;
  if(f.primitive==='enum')return `<label class="universal-field"><span>${label}</span><select class="form-input" name="u-${key}"${required}><option value="">Select…</option>${f.options.map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('')}</select></label>`;
@@ -158,17 +158,17 @@ function universalView(){
  const typ=f.primitive==='date'?'date':f.primitive==='datetime'?'datetime-local':f.primitive==='integer'?'number': 'text';
  const hint=f.primitive==='money'?'Exact INR value, e.g. 1200.50':f.primitive==='decimal'?'Exact decimal value':'';
  return `<label class="universal-field"><span>${label} ${f.required?'*':''}</span><input class="form-input" type="${typ}" name="u-${key}" ${typ==='number'?'step="1"':''} placeholder="${hint}" ${required}></label>`;
- }).join('')}<button class="btn btn-primary" type="submit">Create / update approval ticket</button></form></div></section>
- <section class="panel"><div class="panel-head"><div><h3>Records</h3><p class="muted">Saved only after authorized ticket approval</p></div></div><div class="panel-body"><div class="universal-filter"><label>Field<select class="form-input" id="uFilterField"><option value="">All records</option>${sel.ui_form.fields.filter(f=>['text','date','integer','decimal','enum'].includes(f.primitive)).map(f=>`<option value="${esc(f.key)}">${esc(f.label)}</option>`).join('')}</select></label><label>Operator<select id="uFilterOp" class="form-input"><option value="eq">Equals</option><option value="lte">On/before or ≤</option><option value="gte">On/after or ≥</option><option value="contains">Contains</option></select></label><label>Value<input id="uFilterValue" class="form-input" placeholder="Filter value"></label><button class="btn btn-secondary" data-u="filter">Apply filter</button></div><div class="universal-records">${uRecords.length?uRecords.map(r=>`<article class="newtype-card"><strong>#${r.id}</strong> · ${esc(r.type_key)} <button class="btn btn-secondary btn-sm" data-u="edit-record" data-id="${Number(r.id)}">Edit</button> <button class="btn btn-secondary btn-sm" data-u="delete-record" data-id="${Number(r.id)}">Soft delete</button> ${uRelations.some(q=>q.source_type===sel.key)?`<button class="btn btn-secondary btn-sm" data-u="link-record" data-id="${Number(r.id)}">Link related record</button>`:''} <small>Project ${r.project_id??'not specified'}</small><div class="universal-record-values">${Object.entries(r.values||{}).map(([k,v])=>`<div><strong>${esc(k)}:</strong> ${uText(v)}</div>`).join('')}</div></article>`).join(''):'<p class="muted">No records loaded. Use the filter or refresh button.</p>'}</div><button class="btn btn-secondary" data-u="load-records">Refresh records</button> <button class="btn btn-secondary" data-u="dashboard">Count dashboard</button> ${isAdmin()?'<button class="btn btn-secondary" data-u="new-view">Propose saved view</button> <button class="btn btn-secondary" data-u="new-workflow">Propose notification rule</button>':''}</div></section>`:'';
+ }).join('')}<button class="btn btn-primary" type="submit">Send for approval</button></form></div></section>
+ <section class="panel"><div class="panel-head"><div><h3>Records</h3><p class="muted">Saved only after a change request is approved</p></div></div><div class="panel-body"><div class="universal-filter"><label>Field<select class="form-input" id="uFilterField"><option value="">All records</option>${sel.ui_form.fields.filter(f=>['text','date','integer','decimal','enum'].includes(f.primitive)).map(f=>`<option value="${esc(f.key)}">${esc(f.label)}</option>`).join('')}</select></label><label>Operator<select id="uFilterOp" class="form-input"><option value="eq">Equals</option><option value="lte">On/before or ≤</option><option value="gte">On/after or ≥</option><option value="contains">Contains</option></select></label><label>Value<input id="uFilterValue" class="form-input" placeholder="Filter value"></label><button class="btn btn-secondary" data-u="filter">Apply filter</button></div><div class="universal-records">${uRecords.length?uRecords.map(r=>`<article class="newtype-card"><strong>#${r.id}</strong> · ${esc(r.type_key)} <button class="btn btn-secondary btn-sm" data-u="edit-record" data-id="${Number(r.id)}">Edit</button> <button class="btn btn-secondary btn-sm" data-u="delete-record" data-id="${Number(r.id)}">Soft delete</button> ${uRelations.some(q=>q.source_type===sel.key)?`<button class="btn btn-secondary btn-sm" data-u="link-record" data-id="${Number(r.id)}">Link related record</button>`:''} <small>Project ${r.project_id??'not specified'}</small><div class="universal-record-values">${Object.entries(r.values||{}).map(([k,v])=>`<div><strong>${esc(k)}:</strong> ${uText(v)}</div>`).join('')}</div></article>`).join(''):'<p class="muted">No records loaded. Use the filter or refresh button.</p>'}</div><button class="btn btn-secondary" data-u="load-records">Refresh records</button> <button class="btn btn-secondary" data-u="dashboard">Count dashboard</button> ${isAdmin()?'<button class="btn btn-secondary" data-u="new-view">Propose saved view</button> <button class="btn btn-secondary" data-u="new-workflow">Propose notification rule</button>':''}</div></section>`:'';
  return head('Universal Business Types','Build new business vocabulary as approved metadata. No per-type code changes or migrations.')+
  `<div class="universal-toolbar"><button class="btn btn-secondary" data-u="load-types">Refresh type catalog</button> ${isAdmin()?'<button class="btn btn-primary" data-u="new-type">Propose a new type</button>':''}</div><div class="universal-tabs">${tabs||'<p>No universal types loaded yet. Refresh the catalog.</p>'}</div><p class="muted" id="uNotice" role="status">${esc(uNotice)}</p>${body}
  <section class="panel"><div class="panel-body"><h3>Approved saved views</h3><button class="btn btn-secondary" data-u="load-views">Load views</button>
  ${uViews.map(v=>`<article class="newtype-card"><strong>${esc(v.title)}</strong> · ${esc(v.type_key)} <button class="btn btn-secondary btn-sm" data-u="run-view" data-key="${esc(v.key)}">Run</button> <a class="btn btn-secondary btn-sm" href="/api/universal/saved-views/${encodeURIComponent(v.key)}/export.csv">Export CSV</a></article>`).join('')}
- <h3>Approved calculations & document templates</h3><p class="muted">Exact decimal results and source-linked document drafts. Issuance requires a separate Admin ticket; it never posts accounting entries.</p>
+ <h3>Approved calculations & document templates</h3><p class="muted">Exact decimal results and source-linked document drafts. Issuing needs its own Admin change request; it never posts accounting entries.</p>
  <button class="btn btn-secondary" data-u="load-documents">Load documents and formulas</button>
  ${isAdmin()?'<button class="btn btn-secondary" data-u="new-calculation">Propose formula</button> <button class="btn btn-secondary" data-u="new-document">Describe new document type</button>':''}
  <div class="universal-filter"><label>Project for document preview<select id="uDocProject" class="form-input"><option value="">Select project</option>${(state.projects||[]).map(p=>`<option value="${Number(p.id)}" ${Number(p.id)===uDocProjectId?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label></div>
- ${uCalculations.map(c=>`<article class="newtype-card"><strong>${esc(c.title)}</strong> · ${esc(c.type_key)} · ${esc(c.key)} · Admin ticket #${Number(c.approval_ticket_id)}</article>`).join('')}
+ ${uCalculations.map(c=>`<article class="newtype-card"><strong>${esc(c.title)}</strong> · ${esc(c.type_key)} · ${esc(c.key)} · change request #${Number(c.approval_ticket_id)}</article>`).join('')}
  ${uDocuments.map(d=>`<article class="newtype-card"><strong>${esc(d.title)}</strong> · ${esc(d.kind.replaceAll('_',' '))} · ${esc(d.type_key)} · Definition v${Number(d.version||1)} <button class="btn btn-secondary btn-sm" data-u="preview-document" data-key="${esc(d.key)}">Preview draft</button> <button class="btn btn-secondary btn-sm" data-u="view-document-html" data-key="${esc(d.key)}">Print view</button> <button class="btn btn-secondary btn-sm" data-u="download-document" data-key="${esc(d.key)}">Draft PDF</button> <button class="btn btn-secondary btn-sm" data-u="history-document" data-key="${esc(d.key)}">Revision history</button> ${isAdmin()?`<button class="btn btn-secondary btn-sm" data-u="revise-document" data-key="${esc(d.key)}">Revise template</button>`:''}</article>`).join('')}
  ${uDocPreview?`<article class="newtype-card universal-doc-preview"><p class="muted"><strong>UNAPPROVED DRAFT</strong> · ${esc(uDocPreview.title)} · Project #${Number(uDocPreview.project_id)}</p><div class="universal-doc-table"><table><thead><tr>${uDocPreview.columns.map(c=>`<th>${esc(c.replaceAll('_',' '))}</th>`).join('')}</tr></thead><tbody>${uDocPreview.rows.map(r=>`<tr>${r.cells.map(v=>`<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>${uDocPreview.total!==null?`<p class="universal-doc-total">Calculated total: ${esc(uDocPreview.total)}</p>`:''}<p class="muted">Review all ${uDocPreview.source_records?.length||0} source records, relationships, figures and terms. This preview is not a posted financial document.</p>${uDocPreview.aggregates?.map(a=>`<div><strong>${esc(a.label)}</strong>: ${esc(a.value)}</div>`).join('')||''}${uDocPreview.sections?.map(a=>`<div class="universal-doc-section"><strong>${esc(a.title)}</strong><p>${esc(a.text)}</p></div>`).join('')||''}${isAdmin()?`<button class="btn btn-primary btn-sm" data-u="issue-document" data-key="${esc(uDocPreview.template_key)}">Propose issuing this reviewed snapshot</button>`:''}</article>`:''}
  ${uDocHistory.length?`<article class="newtype-card"><strong>Document issue / withdrawal history (append-only)</strong>${uDocHistory.map(h=>`<div class="universal-doc-history"><strong>Revision ${Number(h.revision)}</strong> · ${esc(h.state)} · Ticket #${Number(h.ticket_id)} · ${esc(h.template_key)} <a href="/api/universal/documents/issued/${Number(h.id)}.pdf" target="_blank" rel="noopener">Historical PDF</a> ${isAdmin()&&h===uDocHistory[0]&&h.state==='issued'?`<button class="btn btn-secondary btn-sm" data-u="withdraw-document" data-key="${esc(h.template_key)}" data-revision="${Number(h.revision)}">Propose withdrawal</button>`:''}<small>SHA256 ${esc(h.snapshot_hash)}</small></div>`).join('')}</article>`:''}
@@ -184,13 +184,12 @@ function ledgerView(){
  staffReimbursementPanel()+
  `<section class="panel"><div class="panel-body">
   <div class="w-sub">Everyday accounting</div>
-  <div class="row-actions"><button class="btn btn-secondary" data-u="load-companies">Refresh companies</button> ${isAdmin()?'<button class="btn btn-secondary" data-u="finance-po">Propose PO</button> <button class="btn btn-secondary" data-u="finance-bill">Propose supplier bill</button> <button class="btn btn-secondary" data-u="finance-allocate-advance">Allocate advance</button> <button class="btn btn-secondary" data-u="finance-statement">Import bank statement</button> <button class="btn btn-secondary" data-u="finance-reconcile">Match bank lines</button>':''}</div>
+  <div class="row-actions">${isAdmin()?'<button class="btn btn-secondary" data-u="finance-bill">New supplier bill</button> <button class="btn btn-secondary" data-u="finance-statement">Import bank statement</button> <button class="btn btn-secondary" data-u="finance-reconcile">Match bank lines</button> ':''}<details class="money-more"><summary class="btn btn-secondary">More</summary><div class="money-more-menu">${isAdmin()?'<button class="btn btn-secondary btn-sm" data-u="finance-po">New purchase order</button><button class="btn btn-secondary btn-sm" data-u="finance-allocate-advance">Apply a supplier advance to a bill</button>':''}<button class="btn btn-secondary btn-sm" data-u="load-companies">Reload companies</button></div></details></div>
   ${isAdmin()?`<details class="account-more section-gap"><summary>One-time company setup &amp; adjustments</summary><div class="row-actions mt-12"><button class="btn btn-primary btn-sm" data-u="setup-finance">Set up company &amp; bank</button> <button class="btn btn-secondary btn-sm" data-u="finance-enable-advances">Enable supplier advances</button> <button class="btn btn-secondary btn-sm" data-u="finance-enable-inventory">Turn on stock tracking</button> <button class="btn btn-secondary btn-sm" data-u="finance-grn">Record goods receipt</button> <button class="btn btn-secondary btn-sm" data-u="finance-inventory-bill">Post bill for received goods</button> <button class="btn btn-secondary btn-sm" data-u="finance-issue">Issue project material</button> <button class="btn btn-secondary btn-sm" data-u="finance-reverse-payment">Reverse payment</button> <button class="btn btn-secondary btn-sm" data-u="finance-reverse-advance-allocation">Undo applied advance</button> <button class="btn btn-secondary btn-sm" data-u="finance-reverse-bill">Reverse bill</button> <button class="btn btn-secondary btn-sm" data-u="finance-close-period">Close accounting period</button></div></details>`:''}
   <p class="muted mt-12">Every accounting entry needs an approved change request before posting to the ledger.</p>
   <div id="uFinanceContent">${uFinance===null?'<div class="loading" role="status">Loading companies…</div>':uFinance.length?uFinance.map(c=>`<article class="newtype-card"><h3>${esc(c.name)} (${esc(c.currency)})</h3><div class="money-action-groups">`+
-   `<div class="money-action-group"><div class="money-action-group-label">Payments &amp; cash</div><div class="money-toolbar-group"><button type="button" class="btn btn-primary btn-sm" data-u="finance-pay-vendor" data-entity="${Number(c.id)}">Pay a supplier</button><button type="button" class="btn btn-secondary btn-sm" data-u="finance-pay-advance" data-entity="${Number(c.id)}">Pay a supplier advance</button>${isAdmin()?`<button type="button" class="btn btn-secondary btn-sm" data-u="finance-enable-cash" data-entity="${Number(c.id)}">Set up Cash in Hand</button><button type="button" class="btn btn-secondary btn-sm" data-u="finance-petty-cash-setup" data-entity="${Number(c.id)}">Assign petty cash</button><button type="button" class="btn btn-secondary btn-sm" data-u="finance-reverse-petty-cash">Reverse a petty cash top-up</button>`:''}</div></div>`+
-   `<div class="money-action-group"><div class="money-action-group-label">Reports &amp; registers</div><div class="money-toolbar-group"><button type="button" class="btn btn-secondary btn-sm" data-u="trial" data-entity="${Number(c.id)}">Show trial balance</button><button type="button" class="btn btn-secondary btn-sm" data-u="general-ledger" data-entity="${Number(c.id)}">Trace general ledger</button><button type="button" class="btn btn-secondary btn-sm" data-u="journals" data-entity="${Number(c.id)}">Journal register</button><button type="button" class="btn btn-secondary btn-sm" data-u="finance-expense-categories" data-entity="${Number(c.id)}">Expense categories</button><button type="button" class="btn btn-secondary btn-sm" data-u="advances" data-entity="${Number(c.id)}">Supplier advances</button><button type="button" class="btn btn-secondary btn-sm" data-u="reversals" data-entity="${Number(c.id)}">Reversals</button><button type="button" class="btn btn-secondary btn-sm" data-u="periods" data-entity="${Number(c.id)}">Closed periods</button></div></div>`+
-   `<div class="money-action-group"><div class="money-action-group-label">Audit &amp; checks</div><div class="money-toolbar-group"><button type="button" class="btn btn-secondary btn-sm" data-u="integrity" data-entity="${Number(c.id)}">Verify GL / AP integrity</button></div></div>`+
+   `<div class="money-action-group"><div class="money-action-group-label">Pay</div><div class="money-toolbar-group"><button type="button" class="btn btn-primary btn-sm" data-u="finance-pay-vendor" data-entity="${Number(c.id)}">Pay a supplier</button><button type="button" class="btn btn-secondary btn-sm" data-u="finance-pay-advance" data-entity="${Number(c.id)}">Pay a supplier advance</button>${isAdmin()?`<details class="money-more"><summary class="btn btn-secondary btn-sm">Cash in hand</summary><div class="money-more-menu"><button type="button" class="btn btn-secondary btn-sm" data-u="finance-enable-cash" data-entity="${Number(c.id)}">Set up Cash in Hand</button><button type="button" class="btn btn-secondary btn-sm" data-u="finance-petty-cash-setup" data-entity="${Number(c.id)}">Assign petty cash</button><button type="button" class="btn btn-secondary btn-sm" data-u="finance-reverse-petty-cash">Reverse a petty cash top-up</button></div></details>`:''}</div></div>`+
+   `<div class="money-action-group"><div class="money-action-group-label">See the books</div><div class="money-toolbar-group"><button type="button" class="btn btn-secondary btn-sm" data-u="trial" data-entity="${Number(c.id)}">Trial balance</button><button type="button" class="btn btn-secondary btn-sm" data-u="general-ledger" data-entity="${Number(c.id)}">General ledger</button><button type="button" class="btn btn-secondary btn-sm" data-u="journals" data-entity="${Number(c.id)}">Journal register</button><details class="money-more"><summary class="btn btn-secondary btn-sm">More reports</summary><div class="money-more-menu"><button type="button" class="btn btn-secondary btn-sm" data-u="finance-expense-categories" data-entity="${Number(c.id)}">Expense categories</button><button type="button" class="btn btn-secondary btn-sm" data-u="advances" data-entity="${Number(c.id)}">Supplier advances</button><button type="button" class="btn btn-secondary btn-sm" data-u="reversals" data-entity="${Number(c.id)}">Reversals</button><button type="button" class="btn btn-secondary btn-sm" data-u="periods" data-entity="${Number(c.id)}">Closed periods</button><button type="button" class="btn btn-secondary btn-sm" data-u="integrity" data-entity="${Number(c.id)}">Check the books add up</button></div></details></div></div>`+
    `</div></article>`).join(''):'<p class="muted">No companies set up yet. Open “One-time company setup &amp; adjustments” above to create one.</p>'}</div><div id="uLedgerOutput" class="universal-report"></div></div></section>`;
 }
 function staffReimbursementPanel(){
@@ -270,7 +269,7 @@ document.addEventListener('submit',async e=>{
     amount_paise:amount,payment_date:fields.payment_date.value,payment_reference:fields.payment_reference.value.trim(),
     idempotency_key:form.dataset.key},
   })});
-  form.replaceWith(Object.assign(document.createElement('p'),{textContent:'Advance ticket #'+result.ticket_id+' is ready for approval.'}));
+  form.replaceWith(Object.assign(document.createElement('p'),{textContent:'Advance change request #'+result.ticket_id+' is ready for approval.'}));
  }catch(err){notify(err.message,true);}
  finally{button.disabled=false;}
 });
@@ -370,7 +369,7 @@ document.addEventListener('submit',async e=>{
    data:{entity_id:Number(form.dataset.entity),name:form.elements.name.value.trim(),
     expense_account_id:Number(form.elements.expense_account_id.value)},
   })});
-  form.replaceWith(Object.assign(document.createElement('p'),{textContent:'Category ticket #'+result.ticket_id+' is ready for approval.'}));
+  form.replaceWith(Object.assign(document.createElement('p'),{textContent:'Category change request #'+result.ticket_id+' is ready for approval.'}));
  }catch(err){notify(err.message,true);}
  finally{button.disabled=false;}
 });
@@ -386,7 +385,7 @@ document.addEventListener('submit',async e=>{
    kind:'finance_expense_category_retire',evidence:'Expense category retired in Books',
    data:{entity_id:Number(form.dataset.entity),name:form.elements.name.value.trim()},
   })});
-  form.replaceWith(Object.assign(document.createElement('p'),{textContent:'Retirement ticket #'+result.ticket_id+' is ready for approval.'}));
+  form.replaceWith(Object.assign(document.createElement('p'),{textContent:'Retirement change request #'+result.ticket_id+' is ready for approval.'}));
  }catch(err){notify(err.message,true);}
  finally{button.disabled=false;}
 });
@@ -402,7 +401,7 @@ document.addEventListener('submit',async e=>{
    kind:'finance_open_petty_cash',evidence:'Petty cash custodian selected in Books',
    data:{entity_id:Number(form.dataset.entity),user_id:Number(form.elements.user_id.value)},
   })});
-  form.replaceWith(Object.assign(document.createElement('p'),{textContent:'Account setup ticket #'+result.ticket_id+' is ready for approval.'}));
+  form.replaceWith(Object.assign(document.createElement('p'),{textContent:'Account setup change request #'+result.ticket_id+' is ready for approval.'}));
  }catch(err){notify(err.message,true);}
  finally{button.disabled=false;}
 });
@@ -425,7 +424,7 @@ document.addEventListener('submit',async e=>{
   const result = await api('/api/finance-ledger/proposals',{method:'POST',body:JSON.stringify({
    kind, evidence:'Supplier payment entered in Books', data,
   })});
-  form.replaceWith(Object.assign(document.createElement('p'),{textContent:'Payment ticket #'+result.ticket_id+' is ready for approval.'}));
+  form.replaceWith(Object.assign(document.createElement('p'),{textContent:'Payment change request #'+result.ticket_id+' is ready for approval.'}));
  } catch (error) { notify(error.message,true); }
  finally { button.disabled=false; }
 });
@@ -466,7 +465,7 @@ document.addEventListener('click',async e=>{
   const r=await api('/api/finance-ledger/proposals',{method:'POST',body:JSON.stringify({
    kind:'finance_reverse_staff_payment',data:{payment_id:Number(b.dataset.id),reason:String(reason).trim()},
    evidence:'Staff payback undone from the staff claims screen'})});
-  notify('Undo ticket #'+r.ticket_id+' is ready for approval.');
+  notify('Undo change request #'+r.ticket_id+' is ready for approval.');
  }catch(err){notify(err.message,true);b.disabled=false;}
 });
 document.addEventListener('submit',async e=>{
@@ -484,7 +483,7 @@ document.addEventListener('submit',async e=>{
   const result=await api('/api/finance-ledger/proposals',{method:'POST',body:JSON.stringify({
    kind:'finance_reimburse_staff',data,evidence:'Staff payment selected in Books',
   })});
-  form.replaceWith(Object.assign(document.createElement('p'),{textContent:'Payment ticket #'+result.ticket_id+' is ready for approval.'}));
+  form.replaceWith(Object.assign(document.createElement('p'),{textContent:'Payment change request #'+result.ticket_id+' is ready for approval.'}));
  }catch(err){notify(err.message,true);}
  finally{if(button)button.disabled=false;}
 });
@@ -512,7 +511,7 @@ document.addEventListener('click',async e=>{
    if(!raw)return;
    const r=await api('/api/universal/proposals',{method:'POST',body:JSON.stringify({kind:'metadata_calculation',
       data:JSON.parse(raw),evidence:'Admin proposes a bounded decimal formula for '+uSelected.key})});
-   uNotice=`Formula ticket #${r.ticket_id} awaits Admin approval`;render();return;
+   uNotice=`Formula change request #${r.ticket_id} awaits Admin approval`;render();return;
   }
   if(action==='new-document'){
    if(!uSelected)throw new Error('Select a business type to ground the document in approved fields');
@@ -526,7 +525,7 @@ document.addEventListener('click',async e=>{
    const provider=await askText('Template advisor: demo (offline) or configured openai/claude/gemini','demo')||'demo';
    const advice=await api('/api/universal/documents/suggest',{method:'POST',body:JSON.stringify({
      type_key:uSelected.key,key:typeKey,title,request_text:request,provider})});
-   const raw=await askText('Review and edit the suggested declarative template. Submission requires an Admin ticket.',JSON.stringify(advice.template,null,2));
+   const raw=await askText('Review and edit the suggested declarative template. Sending it needs an Admin change request.',JSON.stringify(advice.template,null,2));
    if(!raw)return;
    const r=await api('/api/universal/proposals',{method:'POST',body:JSON.stringify({kind:'metadata_document',
      data:JSON.parse(raw),evidence:'Owner-requested document template: '+request.slice(0,2000)})});
@@ -536,12 +535,12 @@ document.addEventListener('click',async e=>{
   if(action==='revise-document'){
    const def=await api('/api/universal/documents/'+encodeURIComponent(b.dataset.key)+'/definition');
    const revised={...def.definition};delete revised.version;
-   const raw=await askText('Edit the current approved metadata (new version requires Admin ticket).',JSON.stringify(revised,null,2));
+   const raw=await askText('Edit the current approved metadata (a new version needs an Admin change request).',JSON.stringify(revised,null,2));
    if(!raw)return;
    const result=await api('/api/universal/proposals',{method:'POST',body:JSON.stringify({
        kind:'metadata_document_revision',data:{template_key:def.key,expected_version:def.version,definition:JSON.parse(raw)},
        evidence:'Human-reviewed document definition revision requested'})});
-   uNotice=`Template revision proposed in ticket #${result.ticket_id}. No current documents changed.`;render();return;
+   uNotice=`Template revision proposed in change request #${result.ticket_id}. No current documents changed.`;render();return;
   }
   if(action==='history-document'){
    const sel=document.getElementById('uDocProject');const pid=Number(sel?.value||0);
@@ -554,12 +553,12 @@ document.addEventListener('click',async e=>{
    if(!pid)throw new Error('Select a project first');
    const path='/api/universal/documents/'+encodeURIComponent(b.dataset.key);
    const reviewed=await api(path+'/issue-preview?project_id='+pid);
-   if(!await askConfirm('Issue EXACT reviewed snapshot of '+reviewed.snapshot.rows.length+' records? This creates a pending Admin ticket; no accounting entry.'))return;
+   if(!await askConfirm('Issue EXACT reviewed snapshot of '+reviewed.snapshot.rows.length+' records? This creates an Admin change request; no accounting entry.'))return;
    const r=await api('/api/universal/proposals',{method:'POST',body:JSON.stringify({kind:'metadata_document_issue',
        data:{template_key:b.dataset.key,project_id:pid,expected_revision:reviewed.expected_revision,
              source_digest:reviewed.source_digest},
        evidence:'Human reviewed PDF draft, source record links and calculations before proposing issuance'})});
-   uNotice=`Issuance proposed in ticket #${r.ticket_id}. Only after Admin review will it become an issued, frozen document.`;render();return;
+   uNotice=`Issuance proposed in change request #${r.ticket_id}. Only after Admin review will it become an issued, frozen document.`;render();return;
   }
   if(action==='withdraw-document'){
    const pid=Number(document.getElementById('uDocProject')?.value||0);
@@ -569,7 +568,7 @@ document.addEventListener('click',async e=>{
    const r=await api('/api/universal/proposals',{method:'POST',body:JSON.stringify({kind:'metadata_document_withdraw',
        data:{template_key:b.dataset.key,project_id:pid,expected_revision:Number(b.dataset.revision),reason},
        evidence:'Owner requested withdrawal with audit-preserved historical copy'})});
-   uNotice=`Withdrawal ticket #${r.ticket_id} awaits Admin approval.`;render();return;
+   uNotice=`Withdrawal change request #${r.ticket_id} awaits Admin approval.`;render();return;
   }
   if(action==='preview-document'||action==='download-document'||action==='view-document-html'){
    const selected=document.getElementById('uDocProject');
@@ -592,7 +591,7 @@ document.addEventListener('click',async e=>{
    const raw=await askText('Define an approved saved view: allowed metadata fields, structured filters and columns only.',JSON.stringify(example));
    if(!raw)return;
    const t=await api('/api/universal/proposals',{method:'POST',body:JSON.stringify({kind:'metadata_view',data:JSON.parse(raw),evidence:'User requests bounded saved view on '+uSelected.key})});
-   uNotice=`View ticket #${t.ticket_id} is awaiting Admin approval`;render();return;
+   uNotice=`View change request #${t.ticket_id} is awaiting Admin approval`;render();return;
   }
   if(action==='new-workflow'){
    if(!uSelected)throw new Error('Select an approved type first');
@@ -600,7 +599,7 @@ document.addEventListener('click',async e=>{
    const raw=await askText('Approved declarative workflow; only notify action is permitted.',JSON.stringify(example));
    if(!raw)return;
    const t=await api('/api/universal/proposals',{method:'POST',body:JSON.stringify({kind:'metadata_workflow',data:JSON.parse(raw),evidence:'User requests an internal review notification on '+uSelected.key})});
-   uNotice=`Notification workflow ticket #${t.ticket_id} awaits Admin approval`;render();return;
+   uNotice=`Notification workflow change request #${t.ticket_id} awaits Admin approval`;render();return;
   }
   if(action==='load-types'){uTypes=await api('/api/universal/types');uRelations=await api('/api/universal/relationship-types');uNotice=`${uTypes.length} active or retired definitions`;render();return;}
   if(action==='type'){uSelected=await api('/api/universal/types/'+encodeURIComponent(b.dataset.key));uRecords=[];await uLoadRecords();return;}
@@ -631,7 +630,7 @@ document.addEventListener('click',async e=>{
        f.primitive==='boolean'?String(v):String(v);
     if(f.primitive==='quantity')form.elements['u-unit-'+f.key].value=v.unit;
    }
-   uNotice=`Editing record #${r.id}. Changes still require an approval ticket.`;
+   uNotice=`Editing record #${r.id}. Changes still need a change request.`;
    document.getElementById('uRecordForm').scrollIntoView({block:'center'});return;
   }
   if(action==='delete-record'){
@@ -707,7 +706,7 @@ document.addEventListener('click',async e=>{
     kind:'finance_enable_cash',data:{entity_id:Number(b.dataset.entity)},
     evidence:'Cash in Hand requested for this company in Books',
    })});
-   notify('Cash in Hand ticket #'+response.ticket_id+' is ready for approval.');return;
+   notify('Cash in Hand change request #'+response.ticket_id+' is ready for approval.');return;
   }
   if(action==='finance-pay-vendor'){uLedgerLoading('Loading supplier balances…');await showVendorPayment(Number(b.dataset.entity));return;}
   if(action==='finance-pay-advance'){uLedgerLoading('Loading advance form…');await showSupplierAdvance(Number(b.dataset.entity));return;}
@@ -722,7 +721,7 @@ document.addEventListener('click',async e=>{
     kind:'finance_reverse_petty_cash_topup',data:{journal_id:Number(journal),reason:reason.trim()},
     evidence:'Cash return reviewed in Books',
    })});
-   notify('Reversal ticket #'+response.ticket_id+' is ready for approval.');return;
+   notify('Reversal change request #'+response.ticket_id+' is ready for approval.');return;
   }
   // Bank statements and matching have their own screen (bankfeed.js): pick lines and book entries instead of typing IDs.
   if(action==='finance-statement'||action==='finance-reconcile'){switchView('bankfeed');return;}
@@ -855,7 +854,7 @@ document.addEventListener('submit',async e=>{
   if(uEditing){data.record_id=uEditing.id;data.expected_version=uEditing.current_version;}
   const proposal={kind,data,evidence:'Human submitted typed record to existing approved business type '+uSelected.key};
   const result=await api('/api/universal/proposals',{method:'POST',body:JSON.stringify(proposal)});
-  uEditing=null;uNotice=`Record is NOT saved yet. Review approval ticket #${result.ticket_id}`;render();notify(uNotice);
+  uEditing=null;uNotice=`Record is NOT saved yet. Review change request #${result.ticket_id}`;render();notify(uNotice);
  }catch(err){notify(err.message,true);}
 });
 

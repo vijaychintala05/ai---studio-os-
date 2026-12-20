@@ -6,7 +6,7 @@ function moneyOptions(options,value) {return options.map(o=>`<option value="${Nu
    mandatory ones in red), one narrow column of fields, a receipt box on the right and a bar of buttons at the bottom.
    Zoho's help describes the fields and the Billable / mark-up behaviour; the exact look here follows its familiar layout. */
 function ZX_NO_RATES() { return gstRatesBps(); }
-// The company's saved GST state, '' until it is set in Tax & Recurring (StudioOS no longer assumes Karnataka).
+// The company's saved GST state, '' until it is set in Tax and recurring (StudioOS no longer assumes Karnataka).
 function zxCompanyState() { return String(state.moneyEntry?.options?.company_state || ''); }   // the server's one GST list (app.js), read when the form is drawn
 function zxSplit(amount, bps, mode) {            // [cost before GST, GST] for one typed amount, as the server works it out
   if (mode === 'none' || !bps) return [amount, 0];
@@ -143,7 +143,7 @@ function zohoExpenseView(m, v, r) {
     `<small class="muted">Up to 5 files · JPG, PNG or PDF · 8 MB each</small></div>` +
     `<div class="file-previews" aria-live="polite">${typeof moneyFilePreviewsHtml === 'function' ? moneyFilePreviewsHtml() : ''}</div>` +
     (filed.length ? `<div class="zx-filed"><label for="zx-receipt_id">Or one already filed with this project</label>${select('receipt_id', filed.map(x => [x.id, x.name]), v.receipt_id, false, 'None')}</div>` : '') + `</aside>`;
-  return head('New Expense', 'Opens an approval ticket. Books change only after a person reviews and approves it.') +
+  return head('New Expense', 'Opens a change request. Books change only after a person reviews and approves it.') +
     `<form id="moneyEntryForm" class="zx-page"><div class="zx-card"><div class="zx-cardhead"><span class="zx-tab" aria-current="page">Record Expense</span>` +
     `<label class="zx-type"><span class="muted">Entry type</span><select class="form-input" name="recipe" aria-label="Entry type">${opts(m.options.recipes.map(x => [x.key, x.title]), r.key)}</select></label></div>` +
     `<div class="zx-body"><div class="zx-fields">${rows}</div>${side}</div></div>` +
@@ -163,7 +163,7 @@ function moneyEntryView() {
   const settlements=r.key==='client_invoice'?[['credit','On credit']]:[['bank','Bank / UPI'],['cash','Cash']].concat(r.key==='purchase'?[['credit','On credit']]:[]).concat(SPLIT_RECIPES.includes(r.key)?[['split','Part bank, part cash']]:[]);
   const how=settlements.some(([id])=>id===v.settlement)?v.settlement:settlements[0][0];
   const cashBox=`<label class="field"><span>Cash account</span><input class="form-input" value="${esc(m.options.cash_account||'Cash')}" readonly></label>`;
-  return head('New money entry','Opens an approval ticket. Books change only after a person reviews and approves it.')+`<section class="panel"><form class="panel-body" id="moneyEntryForm"><div class="form-grid">
+  return head('New money entry','Opens a change request. Books change only after a person reviews and approves it.')+`<section class="panel"><form class="panel-body" id="moneyEntryForm"><div class="form-grid">
     ${sel('recipe','What happened',m.options.recipes.map(x=>[x.key,x.title]),r.key)}
     ${sel('project_id','Project',[['','Office / common costs'],...(state.projects||[]).filter(p=>p.company_id).map(p=>[p.id,p.name])],v.project_id)}
     <label class="field"><span>Company${v.project_id?' · From the project':''}</span><input class="form-input" value="${esc(m.options.company_name)}" readonly></label>
@@ -360,7 +360,7 @@ function zxRefreshTotals(form) {
   if (box) box.innerHTML = zxTotalsHtml(f);
   const posHint = form.querySelector('[data-zx-pos-hint]');
   if (posHint && f) {
-    posHint.textContent = !gst.company_state ? 'Set the company\u2019s GST state in Tax & Recurring first, so StudioOS knows CGST + SGST or IGST.'
+    posHint.textContent = !gst.company_state ? 'Set the company\u2019s GST state in Tax and recurring first, so StudioOS knows CGST + SGST or IGST.'
       : !f.intra
       ? (gst.inter_ready ? 'Another state: IGST is claimed.' : 'Ask Accounts to set up the Input IGST account first.')
       : (gst.intra_ready ? 'Your own state: CGST and SGST are claimed.' : 'Ask Accounts to set up the Input CGST and Input SGST accounts first.');

@@ -14,7 +14,7 @@ def test_the_menu_has_seven_places_and_no_show_more_button():
 
 
 def test_every_everyday_screen_is_one_click_from_its_place():
-    for view in ('assistant', 'overview', 'projects', 'inbox', 'tasks', 'site', 'documents', 'tickets', 'budget', 'approvals', 'today', 'account'):
+    for view in ('assistant', 'projects', 'inbox', 'tasks', 'site', 'documents', 'tickets', 'budget', 'approvals', 'today', 'account'):
         assert f"view: '{view}'" in NAV or view in ('assistant', 'account'), view
 
 

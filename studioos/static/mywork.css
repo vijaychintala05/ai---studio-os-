@@ -13,10 +13,10 @@
 .mw-brief-ai-note{font-size:var(--fs-caption);color:var(--muted)}
 
 /* The one thing to do now. The only large type and the only heavy rule on the page. */
-.mw-focus{background:var(--card);border:var(--line-width) solid var(--line);border-top:4px solid var(--sense-amber);border-radius:var(--radius-card);padding:var(--space-5);margin-bottom:var(--space-4);display:grid;gap:var(--space-2)}
-.mw-focus-running{border-top-color:var(--sense-sage)}
+.mw-focus{background:var(--card);border:var(--line-width) solid var(--line);border-left:4px solid var(--warn);border-radius:var(--radius-card);padding:var(--space-4);margin-bottom:var(--space-3);display:grid;gap:var(--space-1)}
+.mw-focus-running{border-left-color:var(--ok)}
 .mw-focus-hello{margin:0;font-size:var(--fs-small);color:var(--muted)}
-.mw-focus-title{margin:var(--space-2) 0 0;font-family:var(--font-display);font-size:26px;line-height:1.25;font-weight:400;color:var(--ink);overflow-wrap:anywhere}
+.mw-focus-title{margin:var(--space-2) 0 0;font-size:18px;line-height:1.3;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
 .mw-focus-open{padding:0;border:0;background:transparent;font:inherit;color:inherit;text-align:left;cursor:pointer}
 .mw-focus-open:hover{color:var(--link)}
 .mw-focus-open:focus-visible{outline:2px solid var(--sense-amber);outline-offset:3px}
@@ -34,7 +34,7 @@
 .mw-kpi{flex:none;display:flex;align-items:baseline;gap:var(--space-2);padding:var(--space-3);border:0;border-bottom:2px solid transparent;background:transparent;color:var(--muted);font:inherit;font-size:13px;white-space:nowrap;cursor:pointer;touch-action:manipulation}
 .mw-kpi:hover{color:var(--ink)}
 .mw-kpi:focus-visible{outline:2px solid var(--sense-amber);outline-offset:-2px}
-.mw-kpi[aria-pressed="true"]{border-bottom-color:var(--sense-amber);color:var(--ink);font-weight:600}
+.mw-kpi[aria-pressed="true"]{border-bottom-color:var(--primary,var(--sense-amber));color:var(--ink);font-weight:600}
 .mw-kpi-val{order:2;font-variant-numeric:tabular-nums;font-weight:600;color:var(--ink)}
 
 .mw-toolbar{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);flex-wrap:wrap;padding:0 0 var(--space-3);margin-bottom:var(--space-2);border-bottom:var(--line-width) solid var(--line)}
@@ -57,24 +57,65 @@
 .mw-rail{display:grid;gap:var(--space-4)}
 .mw-rail .panel-head{flex-direction:column;align-items:flex-start;gap:var(--space-1)}
 
-/* Work lists: hairline rows, not stacked cards. Edge tone marks what needs action. */
-.mw-list{display:grid;border-top:var(--line-width) solid var(--line)}
-.mw-row{position:relative;border-bottom:var(--line-width) solid var(--line);padding:var(--space-4) var(--space-3) var(--space-4) var(--space-4);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--space-4);align-items:center;color:var(--ink);transition:background-color var(--dur-micro) var(--ease-snappy)}
-.mw-row::before{content:"";position:absolute;left:0;top:var(--space-3);bottom:var(--space-3);width:3px;border-radius:2px;background:transparent}
+/* Work lists: one line per item, in groups. Pictures carry status and priority; colour marks what needs action. */
+.mw-groups{display:grid;gap:var(--space-4)}
+.mw-group{background:var(--card);border:var(--line-width) solid var(--line);border-radius:var(--radius-card);overflow:hidden}
+.mw-group-head{display:flex;align-items:center;gap:var(--space-2);padding:8px 14px;background:var(--subtle);border-bottom:var(--line-width) solid var(--line)}
+.mw-group-head h2{margin:0;font-size:13px;font-weight:700;white-space:nowrap}
+.mw-group-count{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.mw-group-sub{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.mw-group-head .hm-segs{margin-left:auto;flex:none;width:72px;height:6px}
+.mw-main > .mw-list{background:var(--card);border:var(--line-width) solid var(--line);border-radius:var(--radius-card);overflow:hidden}
+.mw-list{display:grid}
+.mw-row{position:relative;display:flex;align-items:center;min-height:44px;border-bottom:var(--line-width) solid var(--line)}
+.mw-row:last-child{border-bottom:0}
+.mw-row::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:transparent}
 .mw-row--overdue::before{background:var(--bad)}
-.mw-row--blocked::before{background:var(--warn-edge)}
-.mw-row:hover{background:var(--subtle)}
-.mw-row-main{display:grid;gap:var(--space-2);min-width:0;padding:0;border:0;background:transparent;text-align:left;font:inherit;color:inherit;cursor:pointer}
-.mw-row-main:focus-visible{outline:2px solid var(--sense-amber);outline-offset:2px}
-.mw-row-top{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-3);flex-wrap:wrap}
-.mw-row-title{font-weight:600;font-size:var(--fs-body);color:var(--ink)}
-.mw-row-meta{display:flex;gap:var(--space-3);flex-wrap:wrap;align-items:center;font-size:var(--fs-caption);color:var(--muted)}
-.mw-row-facts{display:flex;gap:var(--space-1) var(--space-3);flex-wrap:wrap;font-size:var(--fs-caption);color:var(--muted)}
-.mw-row-impact{color:var(--warn);font-weight:500}
-.mw-row-overdue{color:var(--bad);font-weight:600}
-.mw-row-next{font-size:var(--fs-small);font-weight:500;color:var(--ink)}
-.mw-row-next-label{color:var(--muted);font-weight:400}
-.mw-row-actions{display:flex;flex-direction:column;gap:var(--space-2);align-items:stretch}
+.mw-row--blocked::before{background:var(--warn)}
+.mw-row:hover,.mw-row:focus-within{background:var(--hover,var(--subtle))}
+.mw-row:has(.mw-row-main:focus-visible){background:var(--sel,var(--subtle));box-shadow:inset 3px 0 var(--primary,var(--ink))}
+.mw-row-main{flex:1;min-width:0;display:grid;grid-template-columns:16px 14px minmax(0,1fr) minmax(0,260px) 96px;align-items:center;gap:10px;padding:6px 14px;border:0;background:transparent;text-align:left;font:inherit;color:inherit;cursor:pointer;min-height:44px}
+.mw-row-main:focus-visible{outline:none}
+.mw-row-title{font-weight:500;font-size:var(--fs-body);color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mw-row-labels{display:contents}
+.mw-row-context{display:none}
+.mw-row-tags{display:flex;gap:8px;align-items:center;justify-content:flex-end;overflow:hidden;font-size:12px;color:var(--muted);white-space:nowrap}
+.mw-row-proj,.mw-row-type{border:var(--line-width) solid var(--line);border-radius:5px;padding:1px 7px}
+.mw-row-impact{color:var(--warn);font-weight:700}
+.mw-row-waiting{color:var(--muted)}
+.mw-row-due{font-size:12px;color:var(--muted);min-width:84px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.mw-row-overdue{color:var(--bad);font-weight:700}
+.mw-row-actions{display:flex;gap:6px;align-items:center;padding-right:12px}
+.mw-row-actions .btn{background:var(--card)}
+.mw-row-actions .btn{min-height:32px;padding:0 10px;font-size:12px}
+.mw-st{width:16px;height:16px;color:var(--muted)}
+.mw-st circle,.mw-st path{fill:none;stroke:currentColor;stroke-width:1.6}
+.mw-st-prog path,.mw-st-rev path{fill:currentColor}
+.mw-st .mw-st-dash{stroke-dasharray:2.4 2}
+.mw-st-prog{color:var(--warn)}.mw-st-rev{color:var(--info)}.mw-st-blk{color:var(--bad)}.mw-st-done{color:var(--ok)}
+.mw-prio{display:inline-flex;align-items:flex-end;gap:2px;height:12px;width:14px}
+.mw-prio i{display:block;width:3px;background:var(--track,var(--line))}
+.mw-prio i:nth-child(1){height:5px}.mw-prio i:nth-child(2){height:8px}.mw-prio i:nth-child(3){height:12px}
+.mw-prio i.on{background:var(--ink)}
+.mw-prio-critical i.on{background:var(--bad)}
+.mw-keys{margin:0;font-size:12px;color:var(--muted)}
+.mw-keys kbd{font:inherit;font-size:11px;border:var(--line-width) solid var(--line);border-radius:4px;padding:0 5px;background:var(--card)}
+.mw-page.studio-home{gap:0}
+.mw-page .headline{margin-bottom:var(--space-3)}
+@media (hover:hover) and (min-width:900px){
+  .mw-row-actions{position:absolute;right:0;top:0;bottom:0;padding-left:24px;background:linear-gradient(90deg,transparent,var(--sel,var(--subtle)) 24px);opacity:0;pointer-events:none}
+  .mw-row:hover .mw-row-actions,.mw-row:focus-within .mw-row-actions{opacity:1;pointer-events:auto}
+}
+@media (max-width:700px){
+  .mw-row{flex-wrap:wrap}
+  .mw-row-main{grid-template-columns:16px 14px minmax(0,1fr) auto}
+  .mw-row-labels{display:grid;grid-column:3;grid-row:1;gap:2px;min-width:0;align-self:center}
+  .mw-row-title{min-width:0}
+  .mw-row-context{display:block;min-width:0;color:var(--muted);font-size:12px;line-height:1.25;white-space:normal;overflow-wrap:anywhere}
+  .mw-row-tags{display:none}
+  .mw-row-actions{display:none}   /* tap the row: the details panel has every button */
+  .mw-group-sub{display:none}
+}
 
 .mw-empty{border:var(--line-width) dashed var(--edge);border-radius:var(--radius-card);padding:var(--space-5);display:grid;gap:var(--space-2);justify-items:start}
 .mw-empty p{margin:0}
@@ -138,3 +179,21 @@
 @media (prefers-reduced-motion:reduce){
   .mw-kpi,.mw-pill,.mw-row,.mw-busy,.mw-ask-chip{transition:none}
 }
+
+/* Slim top strip and a tidy rail. */
+.mw-page .mw-focus{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px}
+.mw-page .mw-focus-hello{flex:1 0 100%}
+.mw-page .mw-focus-title{flex:1 1 280px;margin:0}
+.mw-page .mw-focus-facts{margin:0}
+.mw-page .mw-focus-actions{margin:0}
+.mw-page .mw-focus-more,.mw-page .mw-brief-ai-note{display:none}
+.mw-page .mw-rail .panel-head{text-align:left;align-items:flex-start}
+.mw-page .mw-rail .panel-title,.mw-page .mw-rail .panel-sub{text-align:left}
+.mw-page .mw-rail .panel-body{padding:10px 14px}
+
+/* Ticking a task off (Bencho checklist idea): the tick draws in and the words strike out while the save goes through. */
+.mw-row.is-completing .mw-row-title{text-decoration:line-through;text-decoration-color:var(--muted);color:var(--muted);transition:color var(--dur-micro) var(--ease-snappy)}
+.mw-row.is-completing .mw-st-done circle{fill:var(--ok-bg)}
+.mw-row.is-completing .mw-st-tick{stroke-dasharray:10;stroke-dashoffset:10;animation:mw-tick var(--dur-micro) var(--ease-snappy) forwards}
+@keyframes mw-tick{to{stroke-dashoffset:0}}
+@media (prefers-reduced-motion:reduce){.mw-row.is-completing .mw-st-tick{animation:none;stroke-dashoffset:0}}

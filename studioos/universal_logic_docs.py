@@ -11,14 +11,13 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from html import escape
 from io import BytesIO
 import base64
-import json
-from datetime import datetime, timezone
+from datetime import datetime
 
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .access import require_project_access, visible_project_ids
+from .access import require_project_access
 from .db import (RecordType, FlexibleRecord, UniversalCalculation, UniversalDocumentTemplate,
                  UniversalDocumentDefinitionRevision, UniversalRelationshipType, UniversalEdge,
                  UniversalRecordRevision, Party, Project)

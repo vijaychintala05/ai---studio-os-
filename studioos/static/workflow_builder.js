@@ -100,6 +100,7 @@ async function wfLoadList(force) {
   if (state.wf.list && !force) return;
   state.wf.loading = true;
   try {
+    if (state.view === 'automations' && !state.g.catalog) await gLoad();
     state.wf.list = await api('/api/work/workflows');
   } catch (err) {
     state.wf.list = [];
@@ -315,7 +316,8 @@ function wfRenderDrawer() {
     </div>` : '';
 
   const dryBox = state.wf.dryResult ? (state.wf.dryResult.ok
-    ? `<div class="wf-ok-box" role="status"><strong>Flow check passed.</strong> Every stage is reachable from the start and leads cleanly to a closed stage.</div>`
+    ? `<div class="wf-ok-box" role="status"><strong>Flow check passed.</strong> All moves tested with sample people and proof.
+        <details><summary>Show simulated paths</summary>${state.wf.dryResult.paths.map(path => `<p>${esc(path)}</p>`).join('')}</details></div>`
     : `<div class="wf-err-box" role="alert"><strong>Fix this first:</strong> ${esc(state.wf.dryResult.error)}</div>`) : '';
 
   const html = `
@@ -470,8 +472,10 @@ document.addEventListener('click', async e => {
       state.wf.busy = true; state.wf.error = ''; wfRenderDrawer();
       try {
         const definition = wfBuildDefinition(d);
-        await api('/api/work/workflows/dry-run', { method: 'POST', body: JSON.stringify({ definition, path: [] }) });
-        state.wf.dryResult = { ok: true };
+        const simulation = await api('/api/work/workflows/dry-run', { method: 'POST', body: JSON.stringify({ definition, path: [], simulate_branches: true }) });
+        const labels = new Map(definition.statuses.map(s => [s.key, s.label]));
+        state.wf.dryResult = { ok: true, paths: simulation.branches.map(b =>
+          b.action.replaceAll('_', ' ') + ' · ' + b.visited.map(k => labels.get(k)).join(' → ')) };
       } catch (err) {
         state.wf.dryResult = { ok: false, error: err.message || 'Check failed.' };
       } finally {
@@ -490,11 +494,16 @@ document.addEventListener('click', async e => {
       state.wf.busy = true; state.wf.error = ''; wfRenderDrawer();
       try {
         const definition = wfBuildDefinition(d);
-        await api('/api/work/workflows/dry-run', { method: 'POST', body: JSON.stringify({ definition, path: [] }) });
+        await api('/api/work/workflows/dry-run', { method: 'POST', body: JSON.stringify({ definition, path: [], simulate_branches: true }) });
         const key = d.editingKey || wfSlug(d.key || name, 'workflow');
         const payload = { key, name, applies_to: wfParseAppliesTo(d.applies_to_value), definition };
         const r = await api('/api/work/propose', { method: 'POST', body: JSON.stringify({ kind: 'work_workflow_publish', data: payload }) });
         state.wf.busy = false;
+        if (r.queued) {
+          notify('Workflow saved on this device. Waiting to send it to Inbox.');
+          closeSenseDrawer();
+          return;
+        }
         notify(`Ticket #${r.ticket_id} opened for workflow "${name}".`);
         if (typeof refresh === 'function') await refresh();
         if (typeof senseOfferImmediateReview === 'function' && r.ticket_id) {

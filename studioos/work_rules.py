@@ -16,11 +16,23 @@ from .db import (Config, FlexibleRecord, Project, Task, TicketRecordEvent, Unive
 from .work_models import (ProjectBaseline, ProjectStage, TaskLink, TaskStructure, WorkDeletion, WorkTemplate,
                           WorkTransitionLog, WorkWorkflow)
 
-WORK_TYPES = {'work_stage', 'work_task_structure', 'work_link', 'work_unlink', 'work_workflow_publish',
+PROJECT_COMMANDS = {'work_service','work_match','work_upgrade','work_accept','work_bulk','work_rule','work_weights'}
+WORK_TYPES = PROJECT_COMMANDS | {'work_variation', 'work_handover', 'work_area', 'work_classify', 'work_stage', 'work_task_structure', 'work_link', 'work_unlink', 'work_workflow_publish',
               'work_workflow_retire', 'work_template_publish', 'work_apply_template', 'work_baseline',
               'work_transition', 'work_task_delete', 'work_task_restore'}
 
 WORK_FIELDS = {
+    'work_service': {'project_id','task_id','stage','note','revision'},
+    'work_match': {'project_id','task_id','reference','line','revision'},
+    'work_upgrade': {'task_id','revision','version','step'},
+    'work_accept': {'project_id','version','anchor','kind','references'},
+    'work_bulk': {'project_id','records','room_id','trade_id'},
+    'work_weights': {'project_id','revision','weights'},
+    'work_rule': {'project_id','action','id','revision','title','days','automatic','tasks','milestones','drawings','decisions'},
+    'work_variation': {'project_id', 'task_id', 'revision', 'delta_paise', 'cost_paise', 'base_paise', 'reference'},
+    'work_handover': {'project_id', 'revision', 'documents'},
+    'work_area': {'project_id', 'kind', 'name', 'zone', 'id', 'revision', 'archived'},
+    'work_classify': {'project_id', 'source', 'source_id', 'revision', 'rooms', 'trade_id', 'whole_project'},
     'work_stage': {'project_id', 'name', 'client_visible', 'position'},
     'work_task_structure': {'task_id', 'stage_id', 'parent_task_id', 'client_visible', 'start_date'},
     'work_link': {'predecessor_id', 'successor_id', 'kind'},
@@ -28,9 +40,9 @@ WORK_FIELDS = {
     'work_workflow_publish': {'key', 'name', 'applies_to', 'definition'},
     'work_workflow_retire': {'key'},
     'work_template_publish': {'key', 'name', 'definition'},
-    'work_apply_template': {'template_key', 'project_id', 'start_date'},
+    'work_apply_template': {'template_key', 'template_version', 'project_id', 'start_date', 'owners'},
     'work_baseline': {'project_id', 'label'},
-    'work_transition': {'workflow_key', 'target', 'target_id', 'transition', 'evidence'},
+    'work_transition': {'expected_revision', 'workflow_key', 'target', 'target_id', 'transition', 'evidence'},
     'work_task_delete': {'task_id', 'reason'},
     'work_task_restore': {'task_id'},
 }
@@ -137,6 +149,11 @@ def validate(db, item):
         raise ValueError('Unrecognized ticket data')
     db.info['work_item'] = item
     try:
+        if kind in PROJECT_COMMANDS | {'work_classify', 'work_area', 'work_variation', 'work_handover', 'work_apply_template'}:
+            from .roles import APPROVER_ROLES
+            role, uid = _actor_role(db, d)
+            if role not in APPROVER_ROLES or not db.get(User, uid).active:
+                raise ValueError('An active project manager or owner must propose this change.')
         return globals()['_validate_' + kind[5:]](db, d)
     finally:
         db.info.pop('work_item', None)
@@ -224,20 +241,128 @@ def _validate_workflow_retire(db, d):
     workflow_definition(db, core._key(d.get('key'), 'Workflow key'))
 
 
+def template_flows(db, definition):
+    flows = {}
+    for task in definition['tasks']:
+        if 'workflow_key' not in task:
+            continue
+        key = task['workflow_key']
+        if key not in flows:
+            flows[key] = workflow_definition(db, key)
+        wf = flows[key]
+        if wf.applies_to.get('target') != 'task' or wf.version != task['workflow_version']:
+            raise ValueError('A task automation changed. Review the project template before applying it.')
+    return flows
+
+
 def _validate_template_publish(db, d):
     core._key(d.get('key'), 'Template key')
     _text(d, 'name')
     core.validate_template_definition(d.get('definition'))
+    template_flows(db, d['definition'])
 
 
-def _validate_apply_template(db, d):
-    _live_project(db, _int(d, 'project_id'))
+def _project_owner(db, pid, uid):
+    from .access import can_access_project
+    from .roles import WORK_ROLES
+    user = db.get(User, uid) if type(uid) is int and uid > 0 else None
+    if not user or not user.active or user.role not in WORK_ROLES or not can_access_project(db, user, pid):
+        raise ValueError('Choose an active person with access to this project.')
+    return user.display_name or user.username
+
+
+def new_project_plan(db, item):
+    from .roles import APPROVER_ROLES
+    from .db import ApprovalTicket
+    ticket = db.get(ApprovalTicket, item.ticket_id)
+    proposer = db.get(User, ticket.submitter_id) if ticket and ticket.submitter_id else None
+    if not proposer or not proposer.active or proposer.role not in APPROVER_ROLES:
+        raise ValueError('An active project manager or owner must propose this plan.')
+    plan = item.after_data['project_plan']
+    if not isinstance(plan, dict) or set(plan) - {'template_key', 'template_version', 'owners'}:
+        raise ValueError('Choose a published project template.')
+    _int(plan, 'template_version')
+    _template_plan(db, {**plan, 'start_date': item.after_data.get('start_date')})
+
+
+def project_plan_review(db, data, *, saved):
+    plan = data['project_plan']
+    try:
+        if not isinstance(plan, dict):
+            raise ValueError('Choose a published project template.')
+        if saved:
+            # A retired version still describes the project that was approved.
+            tpl = db.scalar(select(WorkTemplate).where(WorkTemplate.key == plan['template_key'],
+                                                       WorkTemplate.version == plan['template_version']))
+            if not tpl:
+                return 'The original template is unavailable.'
+            rows = core.expand_template(tpl.definition, data['start_date'])
+        else:
+            tpl, rows = _template_plan(db, {**plan, 'start_date': data.get('start_date')})
+    except ValueError as exc:
+        return f'Plan needs review. {exc}'
+    owners = plan.get('owners', {})
+    names = {t['key']: t['title'] for t in rows}
+    stages = {s['key']: s for s in tpl.definition['stages']}
+    steps = {t['key']: t for t in tpl.definition['tasks']}
+    people = {u.id: u.display_name or u.username for u in db.scalars(
+        select(User).where(User.id.in_(set(owners.values()))))} if owners else {}
+    counts = [f"{len(group)} {word}{'s' if len(group) != 1 else ''}" for group, word in
+              ((stages, 'stage'), (rows, 'task'))]
+    parts = [f"{tpl.name} v{tpl.version}", *counts]
+    if data.get('end_date') and max(t['due_date'] for t in rows) > data['end_date']:
+        parts.append('The plan finishes after the target completion date.')
+    for task in rows:
+        step = steps[task['key']]
+        stage = stages[task['stage']]
+        uid = owners.get(task['key'])
+        owner = people.get(uid, 'Former team member') if uid else 'Unassigned'
+        details = [f"{task['start_date']} – {task['due_date']}", owner]
+        if stage.get('client_visible'):
+            details.append('Stage visible to client')
+        if task['client_visible']:
+            details.append('Task visible to client')
+        if 'workflow_key' in step:
+            details.append(f"Workflow {step['workflow_key']} v{step['workflow_version']}")
+        if 'followup' in step:
+            details.append(f"Follow-up {step['followup']['title']} after {step['followup']['days']} days")
+        parts.append(f"{stage['name']} / {task['title']} ({', '.join(details)})")
+    for link in tpl.definition.get('links', []):
+        rule = 'must follow' if link['kind'] == 'hard' else 'should follow'
+        parts.append(f"{names[link['succ']]} {rule} {names[link['pred']]}")
+    return ' · '.join(parts)
+
+
+def apply_new_project_plan(db, item, project_id, actor):
+    data = item.after_data
+    command = {**data['project_plan'], 'start_date': data['start_date'], 'project_id': project_id}
+    _validate_apply_template(db, command)
+    _apply_apply_template(db, command, actor, item)
+
+
+def _template_plan(db, d):
     core._key(d.get('template_key'), 'Template key')
     row = db.scalar(select(WorkTemplate).where(WorkTemplate.key == d['template_key'], WorkTemplate.status == 'live')
                     .order_by(WorkTemplate.version.desc()))
     if not row:
         raise ValueError('No live template with that key')
-    core.expand_template(row.definition, d.get('start_date'))
+    if d.get('template_version', row.version) != row.version:
+        raise ValueError('The project automation changed. Refresh and preview it again.')
+    owners = d.get('owners', {})
+    if not isinstance(owners, dict) or set(owners) - {t['key'] for t in row.definition['tasks']}:
+        raise ValueError('Choose owners for tasks in this template only.')
+    for uid in owners.values():
+        _project_owner(db, d.get('project_id'), uid)
+    template_flows(db, row.definition)
+    try:
+        return row, core.expand_template(row.definition, d.get('start_date'))
+    except OverflowError as exc:
+        raise ValueError('Choose an earlier project start date.') from exc
+
+
+def _validate_apply_template(db, d):
+    _live_project(db, _int(d, 'project_id'))
+    _template_plan(db, d)
     if db.scalar(select(func.count()).select_from(TaskStructure).join(Task, Task.id == TaskStructure.task_id)
                  .where(Task.project_id == d['project_id'], TaskStructure.template_key == d['template_key'],
                         Task.deleted_at.is_(None))):
@@ -251,8 +376,17 @@ def _validate_baseline(db, d):
 
 
 def _validate_transition(db, d):
-    wf = workflow_definition(db, d.get('workflow_key'))
     target, tid = d.get('target'), _int(d, 'target_id')
+    task = db.scalar(select(Task).where(Task.id == tid).with_for_update()
+                     .execution_options(populate_existing=True)) if target == 'task' else None
+    if task and task.workflow_id:
+        if type(d.get('expected_revision')) is not int or task.revision_no != d['expected_revision']:
+            raise ValueError('This task changed. Reopen it and review the current step.')
+        wf = db.get(WorkWorkflow, task.workflow_id)
+        if wf.key != d.get('workflow_key'):
+            raise ValueError('Use the automation assigned to this task.')
+    else:
+        wf = workflow_definition(db, d.get('workflow_key'))
     if target != wf.applies_to.get('target'):
         raise ValueError('This workflow is for a different kind of item')
     current, _ = _current_status(db, wf, tid)
@@ -266,10 +400,29 @@ def _validate_transition(db, d):
         select(WorkTransitionLog).where(WorkTransitionLog.workflow_key == wf.key, WorkTransitionLog.target == target,
                                         WorkTransitionLog.target_id == tid).order_by(WorkTransitionLog.id.desc()).limit(1))]
     to = core.check_transition(wf.definition, current, d.get('transition'), role, evidence, actor_id, previous)
-    if target == 'task' and core.status_class(wf.definition, to) == 'closed':
+    if task and task.workflow_id:
+        from .db import Document
+        requirements = next(a for a in wf.definition['transitions'] if a['from'] == current and a['name'] == d['transition']).get('requires', [])
+        if 'photo' in requirements:
+            doc_id = evidence.get('photo_document_id')
+            doc = db.get(Document, doc_id) if type(doc_id) is int else None
+            if not doc or doc.project_id != task.project_id or not doc.name.lower().endswith(('.jpg', '.jpeg', '.png', '.webp')):
+                raise ValueError('Choose a photo from this project.')
+        for key in ('measurement', 'comment', 'signoff_by'):
+            if key in evidence and (not isinstance(evidence[key], str) or not evidence[key].strip()):
+                raise ValueError('Enter the required proof as text.')
+    closing = core.status_class(wf.definition, to) == 'closed'
+    if target == 'task' and (closing or task.workflow_id):
+        if closing and task.workflow_id:
+            from .task_panel import require_completed_work
+            require_completed_work(db, task)
         links = active_links(db, {tid})
         ids = {tid} | {l['predecessor_id'] for l in links}
         status, _ = _status_due_maps(db, ids)
+        if task.workflow_id:
+            for link in links:
+                if link['kind'] == 'hard' and link['successor_id'] == tid and status.get(link['predecessor_id']) not in core.SUCCESSFUL_TASK_STATUSES:
+                    raise ValueError('Complete the required predecessor first. Cancelled work cannot release this step.')
         core.check_can_close(tid, links, status)
     return wf, current, to
 
@@ -289,7 +442,7 @@ def _actor_role(db, d):
 def _current_status(db, wf, tid):
     if wf.applies_to['target'] == 'task':
         t = _live_task(db, tid)
-        return t.status, t
+        return t.workflow_step or t.status, t
     rec = db.get(FlexibleRecord, tid)
     if not rec or rec.deleted_at or rec.record_type != wf.applies_to['type']:
         raise ValueError('That record does not exist')
@@ -331,8 +484,9 @@ def apply(db, item, actor):
     finally:
         db.info.pop('work_item', None)
     db.add(TicketRecordEvent(ticket_id=item.ticket_id, item_id=item.id, entity_type=entity, entity_id=entity_id,
-                             operation='update' if kind in ('work_transition', 'work_task_structure', 'work_task_restore',
-                                                            'work_unlink', 'work_workflow_retire') else 'create'))
+                             operation='update' if kind in ('work_upgrade','work_bulk','work_transition', 'work_task_structure', 'work_task_restore',
+                                                            'work_unlink', 'work_workflow_retire') or
+                             (kind in ('work_area', 'work_classify') and d.get('revision')) else 'create'))
     add_audit(db, 'ticket_commit', entity, entity_id, f'Ticket #{item.ticket_id}, item #{item.id}: {kind}', actor=actor)
     db.flush()
     return {'type': entity, 'id': entity_id, 'item_id': item.id}
@@ -406,7 +560,11 @@ def _apply_template_publish(db, d, actor, item):
 def _apply_apply_template(db, d, actor, item):
     tpl = db.scalar(select(WorkTemplate).where(WorkTemplate.key == d['template_key'], WorkTemplate.status == 'live')
                     .order_by(WorkTemplate.version.desc()))
+    if not tpl or d.get('template_version', tpl.version) != tpl.version:
+        raise ValueError('The project automation changed. Refresh and preview it again.')
     plan = core.expand_template(tpl.definition, d['start_date'])
+    flows = template_flows(db, tpl.definition)
+    bindings = {step['key']: flows[step['workflow_key']] for step in tpl.definition['tasks'] if 'workflow_key' in step}
     stage_rows = {}
     for pos, s in enumerate(tpl.definition['stages']):
         row = ProjectStage(project_id=d['project_id'], name=s['name'].strip(), position=pos,
@@ -415,10 +573,21 @@ def _apply_apply_template(db, d, actor, item):
         db.flush()
         stage_rows[s['key']] = row.id
     task_ids = {}
+    rules = {step['key']: step['followup'] for step in tpl.definition['tasks'] if 'followup' in step}
     for p in plan:
         t = Task(project_id=d['project_id'], title=p['title'], due_date=p['due_date'], start_date=p['start_date'] or None)
+        if p['key'] in d.get('owners', {}):
+            t.assignee = _project_owner(db, t.project_id, d['owners'][p['key']])
         db.add(t)
         db.flush()
+        if p['key'] in rules:
+            from .project_delivery import save_version
+            save_version(db, item, dict(project_id=t.project_id, kind='followup', anchor=t.id,
+                                        version=1, snapshot=rules[p['key']]))
+        if p['key'] in bindings:
+            wf = bindings[p['key']]
+            t.workflow_id = wf.id
+            t.workflow_step = next(s['key'] for s in wf.definition['statuses'] if s.get('start'))
         task_ids[p['key']] = t.id
         db.add(TaskStructure(task_id=t.id, stage_id=stage_rows[p['stage']],
                              parent_task_id=task_ids.get(p['parent']) if p['parent'] else None,
@@ -444,14 +613,47 @@ def _apply_baseline(db, d, actor, item):
     return 'project_baseline', row.id
 
 
+def _first_close(db, task, item):
+    """Frozen plan and receipt share a transaction with the approved transition."""
+    from .project_delivery import save_version
+    from .task_panel import _firm_today
+    from .work_models import ProjectDeliveryVersion as V
+    records = {v.kind: v.snapshot for v in db.scalars(select(V).where(
+        V.project_id == task.project_id, V.anchor == task.id, V.kind.in_(['followup', 'spawned'])))}
+    if 'followup' not in records or 'spawned' in records:
+        return
+    rule = records['followup']
+    due = _firm_today() + dt.timedelta(days=rule['days'])
+    child = Task(project_id=task.project_id, title=rule['title'].strip(), due_date=due.isoformat())
+    db.add(child)
+    db.flush()
+    save_version(db, item, dict(project_id=task.project_id, kind='spawned', anchor=task.id,
+                                version=1, snapshot={'task_id': child.id}))
+    db.add(TicketRecordEvent(ticket_id=item.ticket_id, item_id=item.id, entity_type='task',
+                             entity_id=child.id, operation='create'))
+
+
 def _apply_transition(db, d, actor, item):
     wf, current, to = _validate_transition(db, d)
     tid = d['target_id']
     if wf.applies_to['target'] == 'task':
         t = db.get(Task, tid)
-        t.status = to
-        if core.status_class(wf.definition, to) == 'closed':
-            t.progress = 100
+        closed = core.status_class(wf.definition, to) == 'closed'
+        if t.workflow_id:
+            t.workflow_step = to
+            t.status = 'done' if closed else 'in_progress'
+            t.completed_at = now() if closed else None
+            t.updated_at = now()
+            t.revision_no += 1
+            t.progress = 100 if closed else 0
+            if closed:
+                _first_close(db, t, item)
+                from .project_rules import on_completion
+                on_completion(db,t,item)
+        else:
+            t.status = to
+            if closed:
+                t.progress = 100
     else:
         rec = db.get(FlexibleRecord, tid)
         before = dict(rec.data or {})
@@ -499,3 +701,124 @@ def _apply_task_restore(db, d, actor, item):
         for row in db.scalars(select(WorkDeletion).where(WorkDeletion.task_id == tid, WorkDeletion.restored_at.is_(None))):
             row.restored_at, row.restored_by = now(), actor
     return 'task', task.id
+
+
+def _validate_area(db, d):
+    from .project_delivery import validate_area
+    return validate_area(db, d)
+
+
+def _apply_area(db, d, actor, item):
+    from .project_delivery import ProjectArea, persist
+    return 'project_area', persist(db, ProjectArea, _validate_area(db, d))
+
+
+def _validate_classify(db, d):
+    from .project_delivery import validate_classify
+    return validate_classify(db, d)
+
+
+def _apply_classify(db, d, actor, item):
+    from .project_delivery import ProjectClassification, persist
+    return 'project_classification', persist(db, ProjectClassification, _validate_classify(db, d))
+
+
+def _validate_variation(db, d):
+    from .project_delivery import variation
+    return variation(db, d)
+
+
+def _apply_variation(db, d, actor, item):
+    from .project_delivery import save_version
+    return save_version(db, item, _validate_variation(db, d))
+
+
+def _validate_handover(db, d):
+    from .project_delivery import manifest
+    return manifest(db, d)
+
+
+def _apply_handover(db, d, actor, item):
+    from .project_delivery import save_version
+    return save_version(db, item, _validate_handover(db, d))
+
+
+def _validate_bulk(db,d):
+    from .project_rules import bulk
+    return bulk(db,d)
+
+
+def _apply_bulk(db,d,actor,item):
+    from .project_rules import apply_bulk
+    return apply_bulk(db,d,item)
+
+
+def _validate_weights(db,d):
+    from .project_rules import weights
+    return weights(db,d)
+
+
+def _apply_weights(db,d,actor,item):
+    from .project_delivery import save_version
+    return save_version(db,item,_validate_weights(db,d))
+
+
+def _validate_rule(db,d):
+    from .project_rules import rule
+    return rule(db,d)
+
+
+def _apply_rule(db,d,actor,item):
+    from .project_rules import rule
+    return rule(db,d,item)
+
+
+def _validate_accept(db,d):
+    from .project_rules import acceptance
+    return acceptance(db,d)
+
+
+def _apply_accept(db,d,actor,item):
+    from .project_delivery import save_version
+    return save_version(db,item,_validate_accept(db,d))
+
+
+def _validate_upgrade(db,d):
+    task=db.scalar(select(Task).where(Task.id==_int(d,'task_id')).with_for_update().execution_options(populate_existing=True))
+    if not task or task.deleted_at or not task.workflow_id or task.revision_no!=_int(d,'revision') or task.workflow_step!=d.get('step'):
+        raise ValueError('The task changed. Review its step again.')
+    previous=db.get(WorkWorkflow,task.workflow_id)
+    latest=workflow_definition(db,previous.key)
+    if (latest.version!=_int(d,'version') or latest.version<=previous.version or latest.applies_to!={'target':'task'}
+            or task.status in core.CLOSED_TASK_STATUSES or not any(s['key']==task.workflow_step and s['class']=='open'
+            for s in latest.definition['statuses'])):
+        raise ValueError('Only an unchanged open step can move to the latest task workflow.')
+    return task,latest
+
+
+def _apply_upgrade(db,d,actor,item):
+    task,wf=_validate_upgrade(db,d)
+    task.workflow_id=wf.id
+    task.revision_no+=1
+    task.updated_at=now()
+    return 'task',task.id
+
+
+def _validate_match(db,d):
+    from .project_rules import match_order
+    return match_order(db,d)
+
+
+def _apply_match(db,d,actor,item):
+    from .project_delivery import save_version
+    return save_version(db,item,_validate_match(db,d))
+
+
+def _validate_service(db,d):
+    from .project_rules import service
+    return service(db,d)
+
+
+def _apply_service(db,d,actor,item):
+    from .project_delivery import save_version
+    return save_version(db,item,_validate_service(db,d))

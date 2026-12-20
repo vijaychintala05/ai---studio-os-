@@ -9,9 +9,8 @@ const NAV_SECTIONS = [
   {id: 'home', label: 'Home', icon: 'home', tabs: [
     {view: 'home', label: 'Home', words: 'start page what needs me'},
     {view: 'today', label: 'Today', words: 'my day to do morning list'},
-    {view: 'myclaims', label: 'My claims', words: 'reimbursement expense claim owed to me', inside: 'mytime'},
-    {view: 'mytime', label: 'My time', words: 'timesheet hours log time leave holiday', short: 'Time'},
-    {view: 'overview', label: 'Overview', words: 'summary figures totals'},
+    {view: 'mytime', label: 'My time', words: 'timesheet hours log time leave holiday', short: 'Time and leave'},
+    {view: 'myclaims', label: 'My claims', words: 'reimbursement expense claim owed to me', inside: 'mytime', short: 'Expense claims'},
     {view: 'insights', label: 'Dashboards', words: 'ask questions charts reports dashboards'},
   ]},
   {id: 'inbox', label: 'Inbox', icon: 'inbox', tabs: [
@@ -42,13 +41,13 @@ const NAV_SECTIONS = [
     {view: 'workcalendar', label: 'Work calendar', words: 'holidays state holiday half day leave policy working days year calendar'},
   ]},
   {id: 'money', label: 'Money', icon: 'books', tabs: [
-    {view: 'books', label: 'Books & cash', need: 'books', words: 'books accounts bank cash vendors'},
-    {view: 'sales', label: 'Sales & receipts', need: 'finance', words: 'quotes tax invoices credit notes'},
-    {view: 'receipts', label: 'Receipts & retainers', need: 'finance', parent: 'sales', words: 'client payments advances customer statement'},
+    {view: 'books', label: 'Books and cash', need: 'books', words: 'books accounts bank cash vendors'},
+    {view: 'sales', label: 'Sales and receipts', sub: 'Sales', need: 'finance', words: 'quotes tax invoices credit notes'},
+    {view: 'receipts', label: 'Receipts and retainers', need: 'finance', parent: 'sales', words: 'client payments advances customer statement'},
     {view: 'budget', label: 'Budgets and costs', need: 'finance', words: 'expenses bills purchase orders'},
-    {view: 'reports', label: 'Reports & tax', need: 'books', words: 'profit loss balance sheet cash flow budget actual'},
-    {view: 'taxtools', label: 'Tax & Recurring', need: 'books', parent: 'reports', words: 'gst tds calculator recurring budgets'},
-    {view: 'ledger', label: 'Accounting & setup', need: 'finance', words: 'ledger journal entries'},
+    {view: 'reports', label: 'Reports and tax', sub: 'Reports', need: 'books', words: 'profit loss balance sheet cash flow budget actual'},
+    {view: 'taxtools', label: 'Tax and recurring', need: 'books', parent: 'reports', words: 'gst tds calculator recurring budgets'},
+    {view: 'ledger', label: 'Accounting and setup', sub: 'Accounting records', need: 'finance', words: 'ledger journal entries'},
     {view: 'chart', label: 'Chart of accounts', need: 'finance', parent: 'ledger', words: 'ledger heads'},
     {view: 'activity', label: 'Activity log', need: 'finance', parent: 'ledger', words: 'audit history'},
     {view: 'bankfeed', label: 'Banking and controls', need: 'books', parent: 'ledger', words: 'bank statement csv import match reconcile reconciliation rules', short: 'Bank feed'},
@@ -60,13 +59,14 @@ const NAV_SECTIONS = [
   ]},
   {id: 'settings', label: 'Settings', icon: 'settings', tabs: [
     {view: 'team', group: 'People', label: 'Team and roles', need: 'admin', words: 'users people permissions'},
+    {view: 'automations', group: 'Work', label: 'Automations', need: 'approver', words: 'task project automation templates workflows rules monitor execution history'},
     {view: 'settings', group: 'AI', label: 'AI settings', need: 'admin', words: 'provider model keys'},
     {view: 'pdflook', group: 'Documents', label: 'Document look', need: 'admin', words: 'pdf logo brand colour invoice bill template letterhead payment history'},
     {view: 'aireader', group: 'AI', label: 'AI reader', need: 'admin', words: 'fields extraction'},
     {view: 'agents', group: 'AI', label: 'Automatic checks', need: 'approver', words: 'hooks agents'},
     {view: 'newtypes', group: 'Records', tab: 'types', label: 'Record types', words: 'fields kinds of record'},
-    {view: 'universal', group: 'Records', label: 'Other record types', words: 'custom records'},
-    {view: 'restructure', group: 'Records', label: 'Change a record type', need: 'admin', words: 'rename fields'},
+    {view: 'universal', group: 'Records', label: 'Custom record types', words: 'custom records'},
+    {view: 'restructure', group: 'Records', label: 'Edit a record type', need: 'admin', words: 'rename fields'},
     {view: 'allsettings', group: 'System', label: 'All settings', need: 'admin', words: 'every setting limits switches spending cap chat email address numbering prefix server file history'},
     {view: 'selfcheck', group: 'System', label: 'System check', words: 'health diagnostics'},
     {view: 'approvalrules', group: 'People', label: 'Rules and working time', need: 'admin', words: 'who approves roles policy', short: 'Approval rules'},
@@ -79,7 +79,7 @@ const NAV_SECTIONS = [
 ];
 
 // The headings of the Settings list, in the order they are shown.
-const NAV_SETTINGS_GROUPS = ['People', 'AI', 'Records', 'Documents', 'System'];
+const NAV_SETTINGS_GROUPS = ['People', 'Work', 'AI', 'Records', 'Documents', 'System'];
 function navGroupTabs(tabs) {
   return NAV_SETTINGS_GROUPS.map(name => ({name, tabs: tabs.filter(t => t.group === name)})).filter(g => g.tabs.length);
 }
@@ -115,6 +115,7 @@ function navHubBar(view, role, menu) {
   const hub = navHubOf(view);
   const section = NAV_SECTIONS.find(s => s.tabs.some(t => t.view === hub && !t.inside));
   if (!section) return '';
+  if (section.tabs.some(t => t.view === hub && t.parent)) return '';   // a hub that is itself a sub-tab is opened out in the sub-tab row: one row, not two
   const members = navTabsFor(section, role, menu).filter(t => t.view === hub || t.inside === hub);
   if (members.length < 2) return '';
   return `<div class="sense-tabs" role="tablist" aria-label="Related screens">` + members.map(t =>
@@ -138,11 +139,15 @@ function navSubTabsFor(section, view, role, menu) {
   const current = navAnchorOf(allowed, view);
   if (!current) return [];
   const rootView = current.parent || current.view;
-  const children = allowed.filter(t => t.parent === rootView);
+  // A sub-tab that is a hub brings its member screens into this row, so a screen is never three rows of tabs deep.
+  const children = allowed.filter(t => t.parent === rootView).flatMap(t => [t, ...allowed.filter(m => m.inside === t.view)]);
   if (!children.length) return [];
   const root = allowed.find(t => t.view === rootView && !t.parent);
   return root ? [root, ...children] : children;
 }
+
+// The name a screen has in the sub-tab row: the screen's own name (as on its heading), not the tab's name again.
+const navSubLabel = t => t.sub || t.short || t.label;
 
 // The sections a role sees in the left menu: those with at least one screen it may open.
 function navSectionsFor(role, menu) {
@@ -179,6 +184,23 @@ function navEntriesFor(role, menu) {
   return out;
 }
 
+// How closely one typed word fits a name when it is not spelled out in full (the idea behind cmdk's command score): the letters
+// must appear in order; a letter right after the last one counts 1, one that starts a word 0.9, any other jump 0.17, and a match
+// that is spread out counts a little less. "bnk" finds Bank feed, "exp clm" finds Expense claims. Words under 3 letters never fuzz.
+function navFuzzy(text, word) {
+  const t = String(text || '').toLowerCase(), w = String(word || '').toLowerCase();
+  if (w.length < 3) return 0;
+  let score = 0, at = -1;
+  for (const ch of w) {
+    const next = t.indexOf(ch, at + 1);
+    if (next < 0) return 0;
+    score += next === at + 1 ? 1 : (next === 0 || /[\s\-\/&(]/.test(t[next - 1])) ? 0.9 : 0.17;
+    at = next;
+  }
+  return (score / w.length) * Math.pow(0.99, at + 1 - w.length);
+}
+const NAV_FUZZY_MIN = 0.6;
+
 function navScore(entry, query) {
   const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return 0;
@@ -188,7 +210,11 @@ function navScore(entry, query) {
     if (label.startsWith(w)) score += 4;
     else if (label.includes(w)) score += 3;
     else if (hay.includes(w)) score += 1;
-    else return 0;                                    // every typed word must match something
+    else {
+      const near = navFuzzy(entry.label, w);           // a shortened or partly typed word: always ranks below a spelled-out match
+      if (near < NAV_FUZZY_MIN) return 0;              // every typed word must match something
+      score += near * 0.5;
+    }
   }
   return score;
 }
@@ -248,18 +274,18 @@ function directoryGroups(section, role, menu) {
     const group = tab.group || parent?.group || ({
       books:'Overview', sales:'Sales', receipts:'Sales', budget:'Purchases', findetail:'Purchases',
       bankfeed:'Banking', monthend:'Banking', moneyfiles:'Banking', periodclose:'Banking',
-      reports:'Reports & tax', taxrules:'Reports & tax', taxtools:'Reports & tax'
+      reports:'Reports and tax', taxrules:'Reports and tax', taxtools:'Reports and tax'
     })[tab.view] || 'Accountant';
     if (!groups.has(group)) groups.set(group, []);
     groups.get(group).push(tab);
   }
   const order = section.id === 'settings' ? NAV_SETTINGS_GROUPS :
-    ['Overview','Sales','Purchases','Banking','Reports & tax','Accountant'];
+    ['Overview','Sales','Purchases','Banking','Reports and tax','Accountant'];
   return order.filter(name => groups.has(name)).map(name => ({name, tabs:groups.get(name)}));
 }
 
 const directoryIcons = {Books:'books', People:'gang', AI:'capture', Documents:'sheet', Records:'boq', System:'settings',
-    Overview:'books', Sales:'payment', Purchases:'bill', Banking:'reconcile', Accountant:'periodlock', 'Reports & tax':'report'};
+    Overview:'books', Sales:'payment', Purchases:'bill', Banking:'reconcile', Accountant:'periodlock', 'Reports and tax':'report'};
 
 function sidebarGroups(groups, strip, tabButton) {
   const previous = new Map([...strip.querySelectorAll('details[data-group]')].map(el => [el.dataset.group, el.open]));
@@ -447,12 +473,14 @@ function navRefresh() {
   state.inboxCounts = {...(state.inboxCounts || {}), tickets: requests, approvals: money, parked: state.workQueue?.parked || 0};
   const waiting = navInboxWaiting();
   const badge = document.getElementById('approvalBadge');
-  if (badge) { badge.textContent = String(waiting); badge.hidden = !waiting; }
+  if (badge) { badge.innerHTML = typeof uiDigits === 'function' ? uiDigits(waiting, 'inbox-badge') : String(waiting); badge.hidden = !waiting; }   // the number rolls when it changes
   const inboxBtn = nav.querySelector('[data-section="inbox"]');
   if (inboxBtn) {
     // Opening Inbox lands where something is waiting: money approvals when no change request needs this person
     inboxBtn.dataset.view = !requests && money ? 'approvals' : 'tickets';
     inboxBtn.setAttribute('aria-label', waiting ? `Inbox, ${waiting} waiting` : 'Inbox');
+    // The number counts change requests and money approvals only, so say so (new files and timesheets are not in it).
+    inboxBtn.title = waiting ? `${requests} change ${requests === 1 ? 'request' : 'requests'} and ${money} money ${money === 1 ? 'approval' : 'approvals'} waiting` : '';
   }
   // Settings shows a "!" when the System check has failed (admins only). The button's name says so, since a badge span cannot be announced.
   const needsAttention = isAdmin() && state.safety?.overall === 'fail';
@@ -508,7 +536,9 @@ function navRefresh() {
   const focusedView = sec.id === 'home' && strip.contains(document.activeElement) ? document.activeElement.dataset.view : '';
   const tabButton = t => {
     const current = indexed ? destinationCurrent(t) : navTabIsCurrent(t, state.view, state.ntTab, sec);
-    return `<button type="button" class="section-tab" ${destinationAttrs(t)}${current ? ' aria-current="page"' : ''}>${esc(t.label)}${tabCount(t)}</button>`;
+    const inside = navTabsFor(sec, role, menu).filter(c => c.parent === t.view || c.inside === t.view).length;   // screens that open from inside this tab
+    const more = inside ? `<span class="tab-more" aria-hidden="true">+${inside}</span>` : '';
+    return `<button type="button" class="section-tab" ${destinationAttrs(t)}${current ? ' aria-current="page"' : ''}${inside ? ` title="${inside} more ${inside === 1 ? 'screen' : 'screens'} inside"` : ''}>${esc(t.label)}${more}${tabCount(t)}</button>`;
   };
   if (indexed) {
     const groups = workspaceGroups(sec.id, sec, role, menu);
@@ -555,11 +585,14 @@ function navRefresh() {
     }
     subStrip.hidden = false;
     subStrip.setAttribute('aria-label', 'In this tab');
+    const listed = subs.some(t => t.view === state.view);
     subStrip.innerHTML = subs.map(t => {
-      const here = navAnchorOf(navTabsFor(sec, role, menu), state.view);      // a hub screen lights its hub's pill
-      const current = t.view === state.view || (here && t.view === here.view);
-      return `<button type="button" class="section-subtab" data-view="${esc(t.view)}"${current ? ' aria-current="page"' : ''}>${esc(t.label)}</button>`;
+      const here = navAnchorOf(navTabsFor(sec, role, menu), state.view);      // a screen not in the row lights its hub's pill
+      const current = t.view === state.view || (!listed && here && t.view === here.view);
+      return `<button type="button" class="section-subtab" data-view="${esc(t.view)}"${current ? ' aria-current="page"' : ''}>${esc(navSubLabel(t))}</button>`;
     }).join('');
+    const here = subStrip.querySelector('[aria-current="page"]');      // on a phone the row scrolls: keep this screen's tab in view
+    if (here && typeof here.scrollIntoView === 'function') here.scrollIntoView({inline: 'nearest', block: 'nearest'});
   } else if (subStrip) {
     subStrip.hidden = true; subStrip.innerHTML = '';
   }
@@ -586,8 +619,14 @@ function navPaintPins() {
 function navMeView() {
   const u = state.user || {};
   const name = u.display_name || u.username || 'StudioOS', role = String(u.role || '').replace('_', ' ');
-  const sections = navMeSections(navRole(), navMenu()).map(sec => `<section class="panel me-panel"><div class="panel-head"><div class="panel-title">${esc(sec.label)}</div>${sec.id === 'settings' ? '<button class="btn btn-secondary" type="button" data-directory="settings">Settings</button>' : ''}</div>` +
-    `<div class="panel-body me-list">${sec.items.map(i => `<button type="button" class="me-link" data-view="${esc(i.view)}"${i.tab ? ` data-tab="${esc(i.tab)}"` : ''}>${esc(i.label)}</button>`).join('')}</div></section>`).join('');
+  // Each place is one folded row with a count (the page used to list all ~60 screens open, about 3,900px tall for an admin).
+  // The place holding the screen you came from starts open; the find box below opens every group with a match.
+  const from = state.meFrom || '';
+  const sections = navMeSections(navRole(), navMenu()).map(sec => `<details class="panel me-panel me-group" data-me-group="${esc(sec.id)}"${sec.items.some(i => i.view === from) ? ' open' : ''}>` +
+    `<summary class="me-group-head"><span class="me-group-name">${esc(sec.label)}</span><span class="me-group-count muted">${sec.items.length}</span></summary>` +
+    `<div class="panel-body me-list">${sec.id === 'settings' ? '<button class="btn btn-secondary" type="button" data-directory="settings">Settings</button>' : ''}${sec.items.map(i => `<button type="button" class="me-link" data-view="${esc(i.view)}"${i.tab ? ` data-tab="${esc(i.tab)}"` : ''}>${esc(i.label)}</button>`).join('')}</div></details>`).join('');
+  const find = `<label class="me-find"><span class="sr-only">Find a screen</span><input class="form-input" type="search" id="meFind" placeholder="Find a screen" autocomplete="off"></label>` +
+    `<p class="muted me-find-none" id="meFindNone" hidden>No screen has that name.</p>`;
   return head('Me', 'Your account, the colour theme and every screen you can open.') +
     `<section class="panel me-panel"><div class="panel-body me-who"><span class="avatar" aria-hidden="true">${esc(name.slice(0, 1).toUpperCase())}</span>` +
     `<div><strong>${esc(name)}</strong><div class="muted">${esc(role)}</div></div></div>` +
@@ -595,8 +634,28 @@ function navMeView() {
     `${[['light', 'Light', 'sun'], ['dark', 'Dark', 'moon'], ['sunlight', 'Sunlight (high contrast)', 'contrast']].map(([k, label, ic]) => `<button class="icon-btn" type="button" data-theme-set="${k}" aria-pressed="${document.documentElement.getAttribute('data-theme') === k}" aria-label="${label} theme" title="${label}">${icon(ic, 24)}</button>`).join('')}</div>` +
     `<button type="button" class="btn btn-secondary" data-nav="refresh">Refresh data</button>` +
     `<button type="button" class="btn btn-secondary" data-view="account">My account</button>` +
-    `<button type="button" class="btn btn-secondary" data-nav="signout">Sign out</button></div></section>` + sections;
+    `<button type="button" class="btn btn-secondary" data-nav="signout">Sign out</button></div></section>` + find + sections;
 }
+
+/* Find a screen on the Me page: hides the names that do not match and opens the groups that do, without a re-render. */
+function navMeFilter(text) {
+  const q = String(text || '').trim().toLowerCase();
+  let shown = 0;
+  document.querySelectorAll('#mainContent .me-group').forEach(group => {
+    let hits = 0;
+    group.querySelectorAll('.me-link').forEach(link => {
+      const hit = !q || link.textContent.toLowerCase().includes(q) || group.querySelector('.me-group-name').textContent.toLowerCase().includes(q);
+      link.hidden = !hit;
+      if (hit) hits += 1;
+    });
+    group.hidden = !hits;
+    if (q) group.open = hits > 0;
+    shown += hits;
+  });
+  const none = document.getElementById('meFindNone');
+  if (none) none.hidden = shown > 0;
+}
+document.addEventListener('input', e => { if (e.target && e.target.id === 'meFind') navMeFilter(e.target.value); });
 
 function navPaintMe() {
   document.body.classList.remove('chat-mode');

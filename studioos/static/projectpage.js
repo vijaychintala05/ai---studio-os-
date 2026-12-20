@@ -40,7 +40,7 @@ async function ppLoad(id, opening = false) {
       state.pp.accounting = accounting;
     }
     let chat = null;
-    if (role !== 'viewer') {
+    if (roleIn('WORK_ROLES', role)) {
       try { chat = await api(`/api/projects/${Number(id)}/chat`); } catch (e) { /* not every role has the chat */ }
       if (!current()) return false;
     }
@@ -85,7 +85,7 @@ function ppSection(key, d) {
       `${canPhoto ? `<div class="pp-photo-add"><button type="button" class="btn btn-secondary btn-sm" data-pp="photo" data-id="${Number(x.id)}" data-slot="before">Photo before</button> <button type="button" class="btn btn-secondary btn-sm" data-pp="photo" data-id="${Number(x.id)}" data-slot="after">Photo after</button></div>` : ''}</td>` +
       `<td>${esc(ppSeverity(x.severity))}</td><td>${x.due && String(x.due) < localTodayIso() ? pill(dayText(x.due), 'critical') + ' <span class="muted">Overdue</span>' : esc(x.due ? dayText(x.due) : '—')}</td></tr>`).join('');
     const shownNote = Number(d.shown || d.items.length) < Number(d.open) ? ` · showing the ${Number(d.shown || d.items.length)} due soonest` : '';
-    return `<p class="muted">${Number(d.open)} open${shownNote}</p>` + (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Snag</th><th>Severity</th><th>Due</th></tr></thead><tbody>${rows}</tbody></table></div><input type="file" id="ppPhotoInput" class="newtype-file-input" accept="image/jpeg,image/png" capture="environment" aria-label="Choose a photo" hidden>` : empty('◇', 'No open snags', 'Defects raised on this project appear here until they are closed.'));
+    return `${canPhoto && rows ? '<label><input type="checkbox" id="ppOfflinePhoto"> Private device only · keep failed photo uploads offline (10 MB each). Deleted on sync, sign-out or after 24 hours when StudioOS is open.</label>' : ''}<p class="muted">${Number(d.open)} open${shownNote}</p>` + (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Snag</th><th>Severity</th><th>Due</th></tr></thead><tbody>${rows}</tbody></table></div><input type="file" id="ppPhotoInput" class="newtype-file-input" accept="image/jpeg,image/png" capture="environment" aria-label="Choose a photo" hidden>` : empty('◇', 'No open snags', 'Defects raised on this project appear here until they are closed.'));
   }
   if (key === 'site') {
     const more = Number(d.total) > d.items.length ? `<p class="muted">Showing the latest ${d.items.length} of ${Number(d.total)} reports.</p>` : '';
@@ -244,6 +244,14 @@ function ppView() {
   if (d.sections.includes('files') || portalPanel) tabs.push({key: 'files', label: 'Files & Portal'});
   if (state.pp.chat) tabs.push({key: 'chat', label: 'Team chat'});
 
+  if (typeof projectWorkspace === 'function') {
+    if (d.data.tasks) {
+      if (d.data.tasks.conditions && !d.as_role) tabs.push({key:'rules',label:'Project rules'});
+      tabs.push({key: 'progress', label: 'Rooms & trades'});
+      for (const [key, label] of Object.entries(operationNames)) tabs.push({key, label});
+    }
+    if (d.data.people) tabs.push({key: 'team', label: 'Project team'});
+  }
   const activeTab = tabs.some(t => t.key === state.pp.tab) ? state.pp.tab : 'overview';
   const counts = {tasks: d.data?.tasks?.open, site: d.data?.snags?.open};
   const tabBar = `<div class="sense-tabs" role="tablist" aria-label="Project workspace">` +
@@ -252,6 +260,8 @@ function ppView() {
   let bodyPanel = '';
   if (activeTab === 'overview') {
     bodyPanel = ppOverviewPanel(d, blocker);
+  } else if (activeTab === 'rules') {
+    bodyPanel = projectRulePanel(d);
   } else if (activeTab === 'tasks') {
     bodyPanel = `<section class="panel" id="pp-tasks"><div class="panel-head"><div class="panel-title">Tasks</div></div><div class="panel-body">${ppSection('tasks', d.data.tasks)}</div></section>`;
   } else if (activeTab === 'site') {
@@ -274,12 +284,17 @@ function ppView() {
     (d.sections.includes('site') && may(['admin', 'manager', 'site_engineer']) ? '<button type="button" class="btn btn-secondary" data-pp="add-report">Add site report</button>' +
       '<button type="button" class="btn btn-secondary" data-pp="add-expense">Add site expense (up to ₹5,000)</button>' : '');
   const fact = (label, value) => value ? `<div class="pp-fact">${label}<b>${value}</b></div>` : '';
-  const top = `<div class="pp-top"><button type="button" class="pp-back" data-pp="all">All projects</button>` +
+  const top = `<div class="pp-top"><button type="button" class="pp-back" data-pp="all">All projects</button>
+    ${!d.as_role && typeof automationShortcut === 'function' ? automationShortcut('runs') : ''}` +
     `<div class="pp-title-row"><div class="pp-title"><h1>${esc(p.name)}</h1>${d.data?.tasks && !(d.data.tasks.open + d.data.tasks.done) ? '' : pill(hl, tone)}</div><div class="pp-actions">${actions}</div></div>` +
     `<div class="pp-facts">${plStageLine(p.stage, d.stages)}${fact('Client', client)}${fact(fieldLabel('project', 'location'), esc(p.location || ''))}${fact(fieldLabel('project', 'manager'), esc(p.manager || ''))}` +
     `${fact(fieldLabel('project', 'end_date'), p.end_date ? esc(plDate(p.end_date)) : '')}${fact(fieldLabel('project', 'project_code'), esc(p.project_code || ''))}${fact('Company', esc(p.company_name || ''))}` +
     `<div class="pp-edit">${canEditDetails ? '<button type="button" class="pp-back" data-pp="edit-details">Edit project details</button>' : ''}</div></div></div>`;
-  return top + tabBar + bodyPanel;
+  if (typeof projectWorkspace !== 'function') return top + tabBar + bodyPanel;
+  if (activeTab === 'overview') bodyPanel = projectWidgets(d) + bodyPanel;
+  if (activeTab === 'team') bodyPanel = '<section class="panel panel-body">' + ppSection('people', d.data.people) + '</section>';
+  if (activeTab === 'progress' || operationNames[activeTab]) bodyPanel = projectRegister(d, activeTab);
+  return top + projectWorkspace(d, tabs, activeTab, bodyPanel);
 }
 
 const _ppRender = render;
@@ -310,7 +325,7 @@ document.addEventListener('click', e => {
   }
   const b = e.target.closest('[data-pp]');
   if (!b) return;
-  if (b.dataset.pp === 'all') { ppSelect(null); switchView('projects'); }
+  if (b.dataset.pp === 'all') { if (typeof ovSetScope === 'function') ovSetScope(null); ppSelect(null); switchView('projects'); }
   if (b.dataset.pp === 'edit-details' && state.pp.data?.project && typeof openProjectPanel === 'function') {
     // The New project panel, filled with what is saved: Edit shows every field New project asks for.
     openProjectPanel({edit: state.pp.data.project});
@@ -322,7 +337,18 @@ document.addEventListener('click', e => {
     const focus = state.pp.contactEdit ? '#ppContactForm select, #ppContactForm input' : '[data-pp="contact-add"]';
     document.querySelector(focus)?.focus();
   }
-  if (b.dataset.pp === 'tab') { state.pp.tab = b.dataset.tab || 'overview'; render(); return; }
+  if (b.dataset.pp === 'tab') { state.pp.tab = b.dataset.tab || 'overview';
+    if (typeof flowSave === 'function') {
+      flowSave();
+      if (history.state?.pid === state.pp.id) history.replaceState({...history.state, projectTab: state.pp.tab}, '');
+    }
+    render();
+    const menu = document.querySelector('.ops-menu');
+    if (menu && window.matchMedia('(max-width:960px)').matches) {
+      menu.open = false;
+      menu.querySelector('summary').focus();
+    } else document.querySelector('.ops-nav [aria-selected=true]')?.focus();
+    return; }
   if (b.dataset.pp === 'add-task') { openTaskPanel({projectId: state.pp.id}); return; }
   if (b.dataset.pp === 'all-files') { state.docPick = String(state.pp.id); switchView('documents'); return; }
   if (b.dataset.pp === 'add-report') { modal('site', {projectId: state.pp.id}); return; }
@@ -332,7 +358,9 @@ document.addEventListener('click', e => {
     const msgs = state.pp.chat?.messages || [];
     const after = msgs.length ? Number(msgs[msgs.length - 1].id || 0) : 0;
     const url = `/api/projects/${Number(state.pp.id)}/chat` + (after ? `?after=${after}` : '');
+    const project = state.pp.data;
     api(url).then(res => {
+      if (project !== state.pp.data) return;
       if (!state.pp.chat) state.pp.chat = res;
       else if (after && res.messages?.length) state.pp.chat.messages = [...state.pp.chat.messages, ...res.messages];
       else if (!after) state.pp.chat = res;
@@ -381,8 +409,13 @@ document.addEventListener('submit', async e => {
   const prevText = btn ? btn.textContent : '';
   if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); btn.textContent = 'Sending…'; }
   try {
-    await api(`/api/projects/${Number(state.pp.id)}/chat`, {method: 'POST', body: JSON.stringify({body})});
-    state.pp.chat = await api(`/api/projects/${Number(state.pp.id)}/chat`);
+    const project = state.pp.data;
+    const url = `/api/projects/${Number(state.pp.id)}/chat`;
+    await api(url, {method: 'POST', body: JSON.stringify({body})});
+    if (project !== state.pp.data) return;
+    const chat = await api(url);
+    if (project !== state.pp.data) return;
+    state.pp.chat = chat;
     render();
   } catch (err) {
     notify(err.message, true);
@@ -414,7 +447,7 @@ let ppPhotoFor = null;
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-pp="photo"]');
   if (!b) return;
-  ppPhotoFor = {id: Number(b.dataset.id), slot: b.dataset.slot};
+  ppPhotoFor = {pid:state.pp.id, owner:state.user.id, session:state.session, offline:document.getElementById('ppOfflinePhoto')?.checked, id: Number(b.dataset.id), slot: b.dataset.slot};
   document.getElementById('ppPhotoInput')?.click();
 });
 document.addEventListener('change', async e => {
@@ -425,8 +458,18 @@ document.addEventListener('change', async e => {
   const prevText = btn ? btn.textContent : '';
   if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); btn.textContent = 'Uploading…'; }
   try {
+    if (target.offline && file.size>10000000) throw new Error('Choose a photo of 10 MB or less for offline use.');
     const blob = await ppShrink(file);
-    await api(`/api/snags/${target.id}/photos`, {method: 'POST', body: JSON.stringify({filename: 'snag-photo.jpg', base64: await ppBase64(blob), slot: target.slot})});
+    const path=`/api/snags/${target.id}/photos`;
+    const body=JSON.stringify({filename:'snag-photo.jpg',base64:await ppBase64(blob),slot:target.slot,expected_project_id:target.pid});
+    if(target.session!==state.session || target.owner!==state.user?.id)return;
+    try { await api(path,{method:'POST',body}); }
+    catch(error) {
+      if(!(error instanceof TypeError) || !target.offline || target.session!==state.session)throw error;
+      await queueSnagPhoto(target,path,body);
+      return;
+    }
+    if(target.session!==state.session)return;
     const loaded = await ppLoad(state.pp.id);
     notify('Photo added.');
     if (loaded) render();

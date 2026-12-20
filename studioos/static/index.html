@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content" />
   <meta name="theme-color" content="#EFEEEA" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="apple-touch-icon" href="/static/icon-180.png" />
@@ -28,6 +28,8 @@
   <link rel="stylesheet" href="/static/chat.css" />
   <link rel="stylesheet" href="/static/notify.css" />
   <link rel="stylesheet" href="/static/home.css" />
+  <link rel="stylesheet" href="/static/uikit.css" />
+  <link rel="stylesheet" href="/static/project_ops.css" />
 </head>
 <body>
   <section id="loginLayer" class="auth-layer" aria-label="StudioOS sign in">
@@ -137,8 +139,8 @@
       <footer class="footer">StudioOS v__APP_VERSION__ · Financial summaries are not statutory accounts.</footer>
     </div>
   </div>
-  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
-  <dialog class="modal" id="entryDialog" aria-labelledby="modalTitle"><form method="dialog" id="entryForm"><div class="modal-head"><h3 id="modalTitle">New entry</h3><button type="button" class="icon-btn" id="closeModal" aria-label="Close" title="Close">✕</button></div><div id="modalFields"></div><div class="modal-actions"><button type="button" class="btn btn-secondary" id="cancelModal">Cancel</button><button type="submit" class="btn btn-primary" id="saveEntry">Save entry</button></div></form></dialog>
+  <div class="toasts" id="toasts" role="status" aria-live="polite" popover="manual"></div>
+  <dialog class="modal" id="entryDialog" aria-labelledby="modalTitle"><form method="dialog" id="entryForm" novalidate><div class="modal-head"><h3 id="modalTitle">New entry</h3><button type="button" class="icon-btn" id="closeModal" aria-label="Close" title="Close">✕</button></div><div id="modalFields"></div><div class="modal-actions"><button type="button" class="btn btn-secondary" id="cancelModal">Cancel</button><button type="submit" class="btn btn-primary" id="saveEntry">Save entry</button></div></form></dialog>
   <dialog class="modal" id="actionDialog" aria-labelledby="actionDialogTitle">
     <form method="dialog">
       <h3 id="actionDialogTitle"></h3>
@@ -151,6 +153,7 @@
   </dialog>
   <div class="sense-scrim" id="senseDrawerScrim" hidden></div>
   <aside class="sense-drawer" id="senseDrawer" role="dialog" aria-modal="true" aria-labelledby="senseDrawerTitle" hidden>
+    <button type="button" class="sense-drawer-handle" id="senseDrawerHandle" aria-label="Make the panel full height"></button>
     <div class="sense-drawer-head">
       <div>
         <h2 class="sense-drawer-title" id="senseDrawerTitle">StudioOS</h2>
@@ -171,6 +174,7 @@
   <script src="/static/taskpanel.js"></script>
   <script src="/static/projectpanel.js"></script>
   <script src="/static/icons.js"></script>
+  <script src="/static/uikit.js"></script>
   <script src="/static/ui_blocks.js"></script>
   <script src="/static/chat.js"></script>
   <script src="/static/waiting.js"></script>
@@ -216,6 +220,8 @@
   <script src="/static/outbox.js"></script>
   <script src="/static/projectlist.js"></script>
   <script src="/static/projectpage.js"></script>
+  <script src="/static/project_ops.js"></script>
+  <script src="/static/project_delivery.js"></script>
   <script src="/static/chatoffer.js"></script>
   <script src="/static/overlays.js"></script>
   <script src="/static/shell.js"></script>

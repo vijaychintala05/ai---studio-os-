@@ -93,6 +93,10 @@ class ProjectBudgetRevision(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 class Task(Base):
+    workflow_id: Mapped[int | None] = mapped_column(ForeignKey('work_workflows.id'))
+    workflow_step: Mapped[str | None] = mapped_column(String(100))
+    room: Mapped[str | None] = mapped_column(String(80))
+    trade: Mapped[str | None] = mapped_column(String(80))
     __tablename__ = "tasks"
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id"), nullable=True, index=True)
@@ -2375,7 +2379,7 @@ REVIEW_INDEXES = tuple(
     for table, columns in REVIEW_INDEX_COLUMNS.items()
     for column in columns
 )
-WORK_HISTORY_TABLES = ('project_baselines', 'project_budget_revisions', 'task_comments', 'work_transition_log', 'time_entry_log', 'view_spec_versions')
+WORK_HISTORY_TABLES = ('project_delivery_versions', 'project_baselines', 'project_budget_revisions', 'task_comments', 'work_transition_log', 'time_entry_log', 'view_spec_versions')
 
 
 @event.listens_for(Session, 'before_flush')
@@ -2416,14 +2420,14 @@ _TRACKED = frozenset({
     'intake_imports', 'legal_holds', 'name_aliases', 'parties', 'party_tax_profiles', 'payment_reversals',
     'payments', 'period_area_locks', 'portal_activity', 'portal_activity_reads', 'project_baselines', 'project_budget_revisions', 'project_chat_messages', 'project_members', 'project_parties', 'project_portals',
     'project_stages', 'projects', 'record_types', 'registered_banks', 'schema_designs', 'schema_suggestions',
-    'site_reports', 'snag_photos', 'staff_salaries', 'task_comments', 'task_estimates', 'task_links', 'task_structure', 'task_templates', 'tasks', 'tax_rules',
+    'site_reports', 'project_widget_order', 'snag_photos', 'staff_salaries', 'task_comments', 'task_estimates', 'task_links', 'task_structure', 'task_templates', 'tasks', 'tax_rules',
     'ticket_record_events', 'ticket_record_links', 'time_entries', 'time_entry_log', 'universal_calculations',
     'universal_document_definition_revisions', 'universal_document_issues', 'universal_document_templates',
     'universal_edges', 'universal_metadata_versions', 'universal_pack_installs', 'universal_record_revisions',
     'universal_relationship_types', 'universal_reports', 'universal_saved_views', 'universal_type_changes',
     'universal_view_definitions', 'universal_workflow_notices', 'universal_workflows', 'view_spec_versions',
     'view_specs', 'work_budgets', 'work_deletions', 'work_holidays', 'work_leave', 'work_templates',
-    'work_transition_log', 'work_workflows',
+    'work_transition_log', 'work_workflows', 'project_areas', 'project_classifications', 'project_delivery_versions',
     'people_profiles', 'people_jobs', 'people_leave_policies', 'people_leave_adjustments', 'people_attendance_corrections',
     'finance_direct_bills',
     'finance_direct_bill_lines',
@@ -2475,6 +2479,7 @@ _API_OPERATIONAL_WRITES = {
     'portal_activity_reads': (r'api:POST /api/portal/[0-9]+/inbox/seen',),
     'universal_workflow_notices': (r'api:GET /api/graph/notices', r'api:POST /api/graph/rules/run'),
     'documents': (r'api:POST /api/documents/index-nas',),
+    'project_widget_order': (r'api:PUT /api/projects/preferences/widget-order',),
     'snag_photos': (r'api:POST /api/snags/[0-9]+/photos',),
     # Work management: day-to-day site and studio records written by the person at the screen, with an audit entry each.
     'project_milestones': (r'api:(POST|PATCH) /api/work-mgmt/milestones(/[0-9]+)?',),

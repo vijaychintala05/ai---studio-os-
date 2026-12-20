@@ -7,10 +7,13 @@ Object.assign(state, {home: {data: null, request: null, failed: false}});
 const HOME_TONE = {good: 'good', warn: 'warn', critical: 'critical'};
 const homeRs = paiseText;
 
-function homeDate(iso) {   // 2026-11-25 -> Wednesday, 25 November 2026
+function homeDate(iso, options = {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'}) {   // 2026-11-25 -> Wednesday, 25 November 2026
   const d = new Date(String(iso || '') + 'T00:00:00');
-  return Number.isNaN(d.getTime()) ? String(iso || '') : d.toLocaleDateString('en-IN', {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'});
+  return Number.isNaN(d.getTime()) ? String(iso || '') : d.toLocaleDateString('en-IN', options);
 }
+
+const HOME_TABS = ['home'];   // screens that read /api/home
+const HOME_SECTION_VIEWS = ['today', 'insights', 'mytime', 'myclaims', 'budget', 'tickets', 'approvals', 'inbox'];   // the other Home tabs, drawn in the same style
 
 function homeLoad() {
   const session = state.session;
@@ -30,7 +33,7 @@ function homeLoad() {
     if (state.session === session) state.home.failed = true;
   }).finally(() => {
     if (state.home.request === request) state.home.request = null;
-    if (state.session === session && state.view === 'home') render();
+    if (state.session === session && HOME_TABS.includes(state.view)) render();
   });
 }
 
@@ -48,19 +51,36 @@ function homeOpen(label, attrs) {
   return `<button type="button" class="hub-open" ${attrs}><span>${esc(label)}</span>${icon('arrowRight', 16)}</button>`;
 }
 
-function homeMetric({title, value, detail = '', glyph = '', tone = '', open = ''}) {
-  return `<section class="panel hub-metric${tone ? ` hub-tone-${esc(tone)}` : ''}">
-    <div class="hub-metric-label">${glyph ? icon(glyph, 20) : ''}<h3>${esc(title)}</h3></div>
-    <strong class="hub-number">${esc(value)}</strong>
-    ${detail ? `<p>${esc(detail)}</p>` : ''}${open}</section>`;
+// A figure the owner can scan: label and badge on top, the number and one plain line below, an optional small picture on the right.
+const HOME_BADGE = {critical: 'Urgent', warn: 'Needs a look'};
+
+function homeSegs(parts, label) {   // a thin stacked bar drawn from real counts: [[count, 'hm-ok'], ...]
+  const total = parts.reduce((sum, [n]) => sum + n, 0);
+  if (!total) return '';
+  let x = 0;
+  const rects = parts.filter(([n]) => n > 0).map(([n, cls]) => {
+    const width = n / total * 68;
+    const rect = `<rect class="${cls}" x="${x.toFixed(1)}" y="0" width="${width.toFixed(1)}" height="8"/>`;
+    x += width;
+    return rect;
+  }).join('');
+  return `<svg class="hm-segs" viewBox="0 0 68 8" preserveAspectRatio="none" role="img" aria-label="${esc(label)}">${rects}</svg>`;
 }
 
-function homeStudioMetrics(includeMoney = false) {
+function homeMetric({title, value, detail = '', glyph = '', tone = '', open = '', visual = ''}) {
+  const badge = HOME_BADGE[tone] ? `<span class="sr-only">${HOME_BADGE[tone]}</span>` : '';   // the coloured edge and squares show it; this is for screen readers
+  return `<section class="panel hub-metric kpi-tile${tone ? ` hub-tone-${esc(tone)}` : ''}">
+    <div class="kpi-top"><div class="kpi-label">${glyph ? icon(glyph, 14) : ''}<h3>${esc(title)}</h3></div>${badge}</div>
+    <div class="kpi-main"><div class="kpi-val"><strong class="hub-number">${typeof uiDigits === 'function' ? uiDigits(value, 'kpi:' + title) : esc(value)}</strong>
+    ${detail ? `<p class="kpi-sub">${esc(detail)}</p>` : ''}</div>${visual}</div>${open}</section>`;
+}
+
+function homeStudioMetrics(includeMoney = false, projects = {}, tasks = {}) {
   const summary = state.summary;
-  if (!summary) return '';
+  if (!summary) return [];
   const figures = [
-    {title: 'Active projects', value: summary.projects, glyph: 'projects', view: 'projects', link: 'View projects'},
-    {title: 'Open tasks', value: summary.open_tasks, glyph: 'task', view: 'tasks', link: 'View tasks'},
+    {title: 'Active projects', value: summary.projects, glyph: 'projects', view: 'projects', link: 'View projects', ...projects},
+    {title: 'Open tasks', value: summary.open_tasks, glyph: 'task', view: 'tasks', link: 'View tasks', ...tasks},
   ];
   if (includeMoney && hasFinance()) {
     figures.push(
@@ -70,7 +90,17 @@ function homeStudioMetrics(includeMoney = false) {
         tone: summary.budget_alerts ? 'warn' : '', detail: 'Expenses and orders over budget'},
     );
   }
-  return figures.map(f => homeMetric({...f, open: navCanOpen(f.view) ? homeOpen(f.link, `data-view="${f.view}"`) : ''})).join('');
+  return figures.map(f => ({tone: f.tone || '', html: homeMetric({...f, open: navCanOpen(f.view) ? homeOpen(f.link, `data-view="${f.view}"`) : ''})}));
+}
+
+// Counts for the projects picture. Only when the list is complete, so the bar never shows a partial total.
+function homeHealthCounts(health) {
+  if (!health || health.more || !state.summary) return null;
+  const rows = health.rows;
+  const late = rows.filter(r => r.tone === 'critical').length;
+  const risk = rows.filter(r => r.tone === 'warn').length;
+  const total = health.key === 'project_health' ? rows.length : Math.max(Number(state.summary.projects) || 0, rows.length);
+  return {late, risk, ok: Math.max(0, total - late - risk), total};
 }
 
 const HOME_WIDGET_LINKS = {
@@ -80,6 +110,7 @@ const HOME_WIDGET_LINKS = {
   tasks_week: 'View tasks', site_today: 'View site reports', site_report_today: 'View site reports',
   vendor_balances: 'Open Books', unmatched_payments: 'Open Books',
 };
+const HOME_COUNTED = ['approvals', 'snags_urgent', 'money_waiting', 'unmatched_payments', 'site_today'];   // figures that count items
 const HOME_WIDGET_ICONS = {
   approvals: 'inbox', cash_bank: 'books', money_waiting: 'bill', snags_urgent: 'attention', site_today: 'report',
   site_report_today: 'report', unmatched_payments: 'reconcile', owed: 'payment',
@@ -89,8 +120,9 @@ function homeWidget(w) {
   const open = w.screen && navCanOpen(w.screen) ? homeOpen(HOME_WIDGET_LINKS[w.key] || 'See details', `data-view="${esc(w.screen)}"`) : '';
   if (w.kind === 'metric') {
     const value = w.key === 'cash_bank' ? homeRs(w.value) : w.value;
-    return homeMetric({title: w.title, value, detail: w.detail,
-      glyph: HOME_WIDGET_ICONS[w.key], tone: HOME_TONE[w.tone], open});
+    const counted = HOME_COUNTED.includes(w.key) && Number.isFinite(Number(w.value));
+    return homeMetric({title: w.title, value, detail: counted ? '' : w.detail,
+      glyph: HOME_WIDGET_ICONS[w.key], tone: HOME_TONE[w.tone], open, visual: counted ? homePips(w.value, w.title) : ''});
   }
   const rows = w.rows.map(r => {
     const status = r.status || ({critical: 'Needs attention', warn: 'Waiting', good: 'On track'})[r.tone];
@@ -177,16 +209,20 @@ function homeShortcuts() {
   return links ? `<section class="studio-destinations" aria-label="Jump to">${links}</section>` : '';
 }
 
+function homeChip(label, attrs, draft = false) {
+  return `<button type="button" class="hm-chip${draft ? ' hm-chip-draft' : ''}" ${attrs}>${icon(draft ? 'task' : 'arrowRight', 14)}<span>${esc(label)}</span></button>`;
+}
+
 function studioContinue() {
   const drafts = [
-    state.nw?.statusText?.trim() && navCanOpen('today') ? homeOpen('Finish evening update', 'data-view="today"') : '',
+    state.nw?.statusText?.trim() && navCanOpen('today') ? homeChip('Finish evening update', 'data-view="today"', true) : '',
     typeof twTimeDraft === 'function' && twTimeDraft().values && navCanOpen('mytime')
-      ? homeOpen('Finish time entry', 'data-view="mytime"') : '',
+      ? homeChip('Finish time entry', 'data-view="mytime"', true) : '',
   ].join('');
   const projects = navCanOpen('projects') ? state.home.recent || [] : [];
   const links = drafts + projects.map(id => (state.projects || []).find(p => Number(p.id) === id))
-    .filter(Boolean).map(p => homeOpen('Resume ' + p.name, `data-home-project="${Number(p.id)}"`)).join('');
-  return links ? `<section class="hub-section"><h2>Continue working</h2><div class="studio-recent">${links}</div></section>` : '';
+    .filter(Boolean).map(p => homeChip('Resume ' + p.name, `data-home-project="${Number(p.id)}"`)).join('');
+  return links ? `<section class="hm-continue" aria-label="Continue working"><span class="hm-continue-label">Continue:</span>${links}</section>` : '';
 }
 
 function homeActionRail() {
@@ -211,18 +247,127 @@ function homeActionRail() {
   </aside>`;
 }
 
+const HOME_REASON_ICONS = {overdue: 'overdue', due_today: 'task', ready: 'done', snag: 'attention'};
 function studioDay(day) {
   if (!navCanOpen('today')) return '';
   const items = day?.items || [];
   const rows = items.slice(0, 3).map(item => {
     const [reason, tone] = NW_REASON[item.reason] || [item.reason, ''];
     const title = item.task_id ? homeOpen(item.title, `data-action="open-task-detail" data-id="${Number(item.task_id)}"`) : esc(item.title);
-    return `<li><div>${title}<p class="hub-empty">${esc(item.project || 'Personal')}</p></div>${pill(reason, tone)}</li>`;
+    return `<li class="hm-row hm-rail-${tone || 'none'}"><span class="hm-ico hm-ico-${tone || 'none'}">${icon(HOME_REASON_ICONS[item.reason] || 'task', 16)}</span>
+      <div class="hm-grow">${title}<p class="hub-empty">${esc(item.project || 'Personal')}</p></div>${pill(reason, tone)}</li>`;
   }).join('');
   return `<section class="panel hub-list studio-day"><div class="panel-head"><h2 class="panel-title">Your day</h2>
     ${homeOpen('Full agenda', 'data-view="today"')}</div><div class="panel-body">
     ${rows ? `<ul>${rows}</ul>` : `<p class="hub-empty">${day ? 'No tasks on your agenda today.' : 'Open Today to check your agenda.'}</p>`}
     </div></section>`;
+}
+
+
+// One small square per item, so a count reads at a glance. Zero shows a tick instead of an empty row.
+function homePips(count, label) {
+  const n = Math.max(0, Number(count) || 0);
+  if (!n) return `<span class="hm-clear-mark" role="img" aria-label="${esc(label)}: none">${icon('done', 20)}</span>`;
+  const shown = Math.min(n, 8);
+  return `<span class="hm-pips" role="img" aria-label="${n} ${esc(label)}">${'<i></i>'.repeat(shown)}${n > shown ? `<b>+${n - shown}</b>` : ''}</span>`;
+}
+
+function homeAddDays(iso, n) {
+  const d = new Date(iso + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+// Open tasks sorted into overdue, one slot per day for the next seven days, and later. Uses the task list the Tasks screen already holds.
+function homeToday() { return state.home.data?.date || state.home.day?.date || state.nw?.today?.date || ''; }
+
+function homeTaskWeek() {
+  const today = homeToday();
+  if (!today || !navCanOpen('tasks') || !Array.isArray(state.tasks)) return null;
+  const closed = closedTaskStatuses();
+  const open = state.tasks.filter(t => !closed.includes(t.status));
+  const days = Array.from({length: 7}, (_, i) => homeAddDays(today, i));
+  const week = days.map(day => open.filter(t => t.due_date === day).length);
+  const overdue = open.filter(t => t.due_date && t.due_date < today).length;
+  const soon = week.reduce((a, b) => a + b, 0);
+  return {today, days, week, overdue, soon, later: Math.max(0, open.length - overdue - soon), total: open.length};
+}
+
+function homeRulerColumn(label, sub, count, cls, aria) {
+  const shown = Math.min(count, 6);
+  const squares = shown ? `${'<i></i>'.repeat(shown)}${count > shown ? `<b>+${count - shown}</b>` : ''}` : '';
+  return `<button type="button" class="hm-day ${cls}" data-view="tasks" aria-label="${esc(aria)}">
+    <span class="hm-day-stack">${squares}</span><span class="hm-day-label">${esc(label)}</span>${sub ? `<span class="hm-day-sub">${esc(sub)}</span>` : ''}</button>`;
+}
+
+// The week ruler: the page's one memorable picture. A scale bar of days with a square for every task due.
+function homeWeekRuler(w) {
+  if (!w || !w.total) return '';
+  const cols = [homeRulerColumn('Overdue', '', w.overdue, 'hm-day-over', `${w.overdue} overdue tasks`)].concat(w.days.map((day, i) => {
+    const name = i === 0 ? 'Today' : homeDate(day, {weekday: 'short'});
+    const num = String(Number(day.slice(8)));
+    return homeRulerColumn(name, num, w.week[i], i === 0 ? 'hm-day-today' : '', `${name} ${num}: ${w.week[i]} tasks due`);
+  }));
+  return `<section class="panel hm-week" aria-label="Tasks due in the next 7 days"><div class="panel-head"><h2 class="panel-title">Next 7 days</h2>
+    <span class="hm-legend"><span class="hm-key hm-key-over">Overdue</span><span class="hm-key hm-key-due">Due</span><span class="hm-key hm-key-none">One square is one task</span></span>
+    ${homeOpen('Tasks', 'data-view="tasks"')}</div><div class="hm-ruler">${cols.join('')}</div></section>`;
+}
+
+function homeStage(stage) {
+  const stages = state.facts?.project_stages || [];
+  const at = stages.indexOf(stage);
+  if (!stage) return '';
+  const line = at < 0 ? '' : `<span class="hm-stage" role="img" aria-label="Stage ${at + 1} of ${stages.length}: ${esc(stage)}">${
+    stages.map((s, i) => `<i class="${i < at ? 'done' : i === at ? 'here' : ''}"></i>`).join('')}</span>`;
+  return `${line}<span class="hm-stage-name">${esc(stage)}</span>`;
+}
+
+function homeAgo(iso) {
+  const minutes = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (Number.isNaN(minutes)) return '';
+  return minutes < 60 ? `${Math.max(1, minutes)}m` : minutes < 1440 ? `${Math.round(minutes / 60)}h` : `${Math.round(minutes / 1440)}d`;
+}
+
+const HOME_FEED_ICONS = {cost: 'bill', task: 'task', project: 'projects'};
+function homeFeed(limit = 3) {
+  const list = (state.activity || []).filter(a => !ACTIVITY_BOOKKEEPING.has(a.action)).slice(0, limit);
+  return `<ul class="hm-feed">${list.map(a => `<li><span class="hm-ico">${icon(HOME_FEED_ICONS[a.entity_type] || 'overdue', 16)}</span>
+    <span class="hm-feed-text">${esc(a.plain || plainChangeCopy(a.description))}<small>${esc(a.actor)}</small></span><time datetime="${esc(a.created_at)}">${esc(homeAgo(a.created_at))}</time></li>`).join('')}</ul>`;
+}
+
+// Project health with stage and spend beside each name. Spend only shows when the person may see money.
+function homeHealthPanel(health) {
+  const budgets = new Map((hasFinance() ? state.budgets || [] : []).map(b => [Number(b.id), b]));
+  const stages = new Map((state.projects || []).map(p => [Number(p.id), p.stage]));
+  const rows = health.rows.map(r => {
+    const budget = budgets.get(Number(r.project_id));
+    const pct = budget && !budget.budget_undecided && Number(budget.budget) > 0
+      ? Math.round(Number(budget.known_costs) / Number(budget.budget) * 100) : null;
+    const spend = pct === null ? '' : `<div class="hm-spend"><strong class="${pct >= 100 ? 'hm-over' : pct >= 85 ? 'hm-near' : ''}">${pct}%</strong>
+      <progress class="hm-bar${pct >= 100 ? ' hm-over' : pct >= 85 ? ' hm-near' : ''}" max="100" value="${Math.min(pct, 100)}" aria-label="Budget used"></progress></div>`;
+    return `<li class="hm-row hm-matrix hm-rail-${esc(r.tone || 'none')}"><div>${homeOpen(r.title || r.label, `data-home-project="${Number(r.project_id)}"`)}
+      ${r.detail ? `<p class="hub-empty">${esc(r.detail)}</p>` : ''}</div><div class="hm-stage-cell">${homeStage(stages.get(Number(r.project_id)))}</div>${r.status ? pill(r.status, r.tone) : ''}${spend}</li>`;
+  }).join('');
+  const all = navCanOpen('projects') ? homeOpen('All projects', 'data-view="projects"') : '';
+  return `<section class="panel hub-list"><div class="panel-head"><h2 class="panel-title">Project health</h2>${all}</div>
+    <div class="panel-body"><ul>${rows}</ul>${health.more ? `<p class="muted">${Number(health.more)} more in the full list</p>` : ''}</div></section>`;
+}
+
+// Budget used, biggest first. Real figures from the same budget list the money screens read.
+function homeBudgetPanel() {
+  if (!hasFinance() || !navCanOpen('budget')) return '';
+  const rows = (state.budgets || []).filter(b => !b.budget_undecided && Number(b.budget) > 0)
+    .map(b => ({b, pct: Math.round(Number(b.known_costs) / Number(b.budget) * 100)}))
+    .sort((x, y) => y.pct - x.pct).slice(0, 4);
+  if (!rows.length) return '';
+  const items = rows.map(({b, pct}) => {
+    const tone = pct >= 100 ? ' hm-over' : pct >= 85 ? ' hm-near' : '';
+    return `<li class="hm-bullet"><div class="hm-bullet-top">${homeOpen(b.name, `data-home-project="${Number(b.id)}"`)}
+      <span class="hm-nums"><strong class="${tone.trim()}">${esc(inr(b.known_costs))}</strong> of ${esc(inr(b.budget))} · ${pct}%</span></div>
+      <progress class="hm-bar${tone}" max="100" value="${Math.min(pct, 100)}" aria-label="${esc(b.name)} budget used"></progress></li>`;
+  }).join('');
+  return `<section class="panel hub-list"><div class="panel-head"><h2 class="panel-title">Budget used</h2>${homeOpen('Budgets', 'data-view="budget"')}</div>
+    <div class="panel-body"><ul>${items}</ul></div></section>`;
 }
 
 function homeView() {
@@ -240,36 +385,61 @@ function homeView() {
   const homeBrief = ['architect', 'site_engineer', 'accounts'].includes(d?.role) && state.myworkBrief
     ? mwBriefCard(state.myworkBrief, {compact: true}) : '';
   const figures = widgets.filter(w => w.kind === 'metric');
+  const lists = widgets.filter(w => w.kind === 'list');
+  const health = lists.find(w => ['project_health', 'projects_at_risk'].includes(w.key));
+  const counts = homeHealthCounts(health);
+  const projectFigure = counts ? {
+    detail: counts.late || counts.risk
+      ? [counts.late && `${counts.late} delayed`, counts.risk && `${counts.risk} at risk`].filter(Boolean).join(' · ') : 'All on track',
+    tone: counts.late ? 'critical' : counts.risk ? 'warn' : '',
+    visual: homeSegs([[counts.ok, 'hm-ok'], [counts.risk, 'hm-risk'], [counts.late, 'hm-late']],
+      `${counts.ok} on track, ${counts.risk} at risk, ${counts.late} delayed`),
+  } : {};
+  const week = homeTaskWeek();
+  const taskFigure = week ? {
+    detail: week.overdue ? `${week.overdue} overdue` : 'None overdue', tone: week.overdue ? 'warn' : '',
+    visual: homeSegs([[week.overdue, 'hm-late'], [week.soon, 'hm-soon'], [week.later, 'hm-later']],
+      `${week.overdue} overdue, ${week.soon} due in the next 7 days, ${week.later} later`),
+  } : {};
   const featuredKeys = ['approvals', 'site_today', 'site_report_today', 'unmatched_payments'];
   if (!figures.some(w => w.key === 'approvals')) featuredKeys.push('money_waiting');
   const featured = figures.filter(w => featuredKeys.includes(w.key));
   const budget = state.summary && hasFinance() && navCanOpen('budget') && featured.length < 2
-    ? homeMetric({title: 'Budget alerts', value: state.summary.budget_alerts, glyph: 'attention',
-        tone: state.summary.budget_alerts ? 'warn' : '', open: homeOpen('Review budgets', 'data-view="budget"')}) : '';
-  const metrics = homeStudioMetrics() + featured.map(homeWidget).join('') + budget;
-  const extras = figures.filter(w => !featured.includes(w)).map(homeWidget).join('');
-  const claims = d?.owed_to_you_paise ? homeMetric({title: 'Owed to you', value: homeRs(d.owed_to_you_paise),
-    glyph: 'payment', open: navCanOpen('myclaims') ? homeOpen('View claims', 'data-view="myclaims"') : ''}) : '';
-  const lists = widgets.filter(w => w.kind === 'list');
-  const health = lists.find(w => ['project_health', 'projects_at_risk'].includes(w.key));
+    ? [{tone: state.summary.budget_alerts ? 'warn' : '', html: homeMetric({title: 'Budget alerts', value: state.summary.budget_alerts, glyph: 'attention',
+        tone: state.summary.budget_alerts ? 'warn' : '', open: homeOpen('Review budgets', 'data-view="budget"'),
+        visual: homePips(state.summary.budget_alerts, 'budget alerts')})}] : [];
+  const claims = d?.owed_to_you_paise ? [{tone: '', html: homeMetric({title: 'Owed to you', value: homeRs(d.owed_to_you_paise),
+    glyph: 'payment', open: navCanOpen('myclaims') ? homeOpen('View claims', 'data-view="myclaims"') : ''})}] : [];
+  // One strip. What needs a look comes first, then the rest in their usual order.
+  const rank = {critical: 0, warn: 1};
+  const tiles = [...homeStudioMetrics(false, projectFigure, taskFigure), ...figures.map(w => ({tone: w.tone, html: homeWidget(w)})), ...claims, ...budget]
+    .map((tile, i) => ({...tile, i})).sort((a, z) => (rank[a.tone] ?? 2) - (rank[z.tone] ?? 2) || a.i - z.i);
+  const metrics = tiles.map(tile => tile.html).join('');
   const updates = lists.filter(w => w.rows.length && w !== health && !(w.key === 'my_tasks' && state.home.day))
     .map(homeWidget).join('');
-  const portfolio = health?.rows.length ? homeWidget({...health, title: health.key === 'project_health' ? 'Project health' : health.title}) : '';
+  const portfolio = health?.rows.length ? homeHealthPanel(health) : '';
+  const budgetPanel = homeBudgetPanel();
+  const stages = homeStageBars();
   const recent = navCanOpen('activity') && state.activity?.some(a => !ACTIVITY_BOOKKEEPING.has(a.action))
     ? `<section class="panel hub-list"><div class="panel-head"><h2 class="panel-title">Recent activity</h2>
-        ${homeOpen('View all', 'data-view="activity"')}</div><div class="panel-body">${activityList(3, true)}</div></section>` : '';
+        ${homeOpen('View all', 'data-view="activity"')}</div><div class="panel-body">${homeFeed(3)}</div></section>` : '';
   const quiet = lists.filter(w => !w.rows.length);
-  const summary = quiet.length ? `<details class="hub-quiet-summary">
-    <summary>${esc(quiet.map(w => w.empty).join(' '))}</summary>
-    <div class="home-grid">${quiet.map(homeWidget).join('')}</div></details>` : '';
+  const clear = quiet.length ? `<div class="hm-clear" aria-label="Nothing waiting">
+    <span class="hm-clear-label">Nothing waiting:</span>${quiet.map(w => w.screen && navCanOpen(w.screen)
+      ? `<button type="button" class="hm-clear-pill" data-view="${esc(w.screen)}">${icon('done', 14)}<span>${esc(w.empty)}</span></button>`
+      : `<span class="hm-clear-pill">${icon('done', 14)}<span>${esc(w.empty)}</span></span>`).join('')}</div>` : '';
   const priority = ['snags_urgent', 'approvals', 'tasks_overdue', 'my_tasks', 'money_waiting', 'unmatched_payments']
     .map(key => widgets.find(w => w.key === key))
     .find(w => w && navCanOpen(w.screen) && (w.kind === 'metric' ? w.value > 0 : w.rows.length));
   const count = priority?.kind === 'list' ? priority.rows.length + (priority.more || 0) : priority?.value;
-  const next = priority ? homeLink(priority.screen, HOME_WIDGET_LINKS[priority.key], HOME_WIDGET_ICONS[priority.key] || 'task', 'btn-primary')
+  // One next step. When the My work brief is shown, your own tasks are a step into My work (it holds today's tasks too), so
+  // Home never offers "Open Today" and "Open My work" side by side. Something more urgent (approvals, snags, money) still leads.
+  // "Full agenda" still opens Today.
+  const mine = homeBrief && (!priority || priority.key === 'my_tasks');
+  const next = mine ? homeLink('mywork', 'Open My work', 'task', 'btn-primary')
+    : priority ? homeLink(priority.screen, HOME_WIDGET_LINKS[priority.key], HOME_WIDGET_ICONS[priority.key] || 'task', 'btn-primary')
     : homeLink('today', 'Open Today', 'overdue', 'btn-primary');
-  const hour = new Date().getHours();
-  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  const greeting = studioGreeting();   // the Studio's clock, as the My work brief and Ask use
   const first = state.user?.display_name?.trim().split(/\s+/)[0];
   const heading = homeHeading(first ? `${greeting}, ${first}` : greeting, '', '', d?.date);
   const overdue = state.home.day?.items?.filter(item => item.reason === 'overdue').length || 0;
@@ -277,41 +447,77 @@ function homeView() {
     : state.home.day?.items?.length ? 'Your agenda is ready. Choose a task to get started.' : 'Check your agenda and plan your next task.';
   const day = d && studioDay(state.home.day);
   const focus = widgets.filter(w => w.kind === 'metric' && ['critical', 'warn'].includes(w.tone) && w.screen && navCanOpen(w.screen));
-  const attention = focus.filter(w => w !== priority).map(w => `<li><div><strong>${esc(w.title)} · ${esc(w.value)}</strong>
+  const attentionWidgets = focus.filter(w => w !== priority);
+  const attention = attentionWidgets.map(w => `<li class="hm-row hm-rail-${esc(w.tone)}"><span class="hm-ico hm-ico-${esc(w.tone)}">${icon(HOME_WIDGET_ICONS[w.key] || 'attention', 16)}</span><div class="hm-grow"><strong>${esc(w.title)} · ${esc(w.value)}</strong>
     ${w.detail ? `<p class="hub-empty">${esc(w.detail)}</p>` : ''}</div>
     ${homeOpen(HOME_WIDGET_LINKS[w.key] || 'Review', `data-view="${esc(w.screen)}"`)}</li>`).join('');
-  const risks = (health?.rows || []).filter(row => row.tone !== 'good').slice(0, 3).map(row =>
-    `<li><div><strong>${esc(row.title || row.label)}</strong><p class="hub-empty">${esc(row.status)}</p></div>
+  const riskRows = (health?.rows || []).filter(row => row.tone !== 'good').slice(0, 3);
+  const risks = riskRows.map(row =>
+    `<li class="hm-row hm-rail-${esc(row.tone || 'none')}"><span class="hm-ico hm-ico-${esc(row.tone || 'none')}">${icon('projects', 16)}</span><div class="hm-grow"><strong>${esc(row.title || row.label)}</strong><p class="hub-empty">${esc(row.status)}</p></div>
       ${homeOpen('View project', `data-home-project="${Number(row.project_id)}"`)}</li>`).join('');
+  const severity = (() => {   // the same items the lists below show, counted by how urgent they are
+    const tones = [priority && (priority.tone || 'warn'), ...attentionWidgets.map(w => w.tone), ...riskRows.map(r => r.tone)].filter(Boolean);
+    const urgent = tones.filter(t => t === 'critical').length, warn = tones.filter(t => t === 'warn').length;
+    if (!urgent && !warn) return '';
+    return `<div class="hm-severity">${homeSegs([[urgent, 'hm-late'], [warn, 'hm-risk']], `${urgent} urgent, ${warn} to look at`)}
+      <span class="hm-counts">${urgent ? `<span class="hm-count-bad">${urgent} urgent</span>` : ''}${warn ? `<span class="hm-count-warn">${warn} to look at</span>` : ''}</span></div>`;
+  })();
   const status = state.home.failed
     ? '<div class="notice fail" role="alert">Home updates could not be loaded. <button type="button" class="btn btn-secondary btn-sm" data-home="retry">Try again</button></div>'
     : '<div class="loading" role="status">Loading studio updates…</div>';
+  const grid = (budgetPanel || '') + updates;
   return `<div class="studio-home">
     <div class="studio-top">${heading}${homeActionRail()}</div>
-    ${metrics ? `<section class="hub-section hub-home-snapshot" aria-labelledby="home-snapshot">
-      <h2 id="home-snapshot">Studio snapshot</h2><div class="hub-metrics">${metrics}</div></section>` : ''}
+    ${state.user?.role === 'viewer' ? '<p class="hm-note">You can look at projects but not change anything. Ask the owner if you need more access.</p>' : ''}
+    ${studioContinue()}
+    ${metrics ? `<section class="hub-home-snapshot" aria-label="Studio snapshot"><div class="hub-metrics kpi-n${Math.min(tiles.length, 9)}">${metrics}</div></section>` : ''}
+    ${d ? homeWeekRuler(week) : ''}
     ${d ? `<div class="studio-pair">
       <section class="panel hub-list studio-focus">
         <div class="panel-head"><h2 class="panel-title">${priority || focus.length || overdue || risks ? 'Needs attention' : 'Your next step'}</h2>
         <div class="hub-heading-actions">${next}</div></div>
+        ${severity}
         <div class="panel-body">
-          ${priority ? `<p class="studio-lead">${esc(priority.title)} · ${esc(count)}</p>` : !focus.length && !risks ? `<p class="hub-empty">${esc(reminder)}</p>` : ''}
+          ${priority ? `<p class="studio-lead">${esc(priority.title)} · ${esc(count)}</p>` : !focus.length && !risks && !homeBrief ? `<p class="hub-empty">${esc(reminder)}</p>` : ''}
           ${attention || risks ? `<ul>${attention}${risks}</ul>` : ''}
           ${homeBrief}
         </div>
       </section>${day || ''}
     </div>` : status}
-    ${portfolio || recent || lists.length || extras || claims ? `<section class="hub-section hub-home-updates"><h2>Work and updates</h2>
-      ${portfolio || recent ? `<div class="studio-pair">${portfolio}${recent}</div>` : ''}
-      ${updates ? `<div class="home-grid">${updates}</div>` : ''}
-      ${extras || claims ? `<div class="hub-metrics studio-extra">${extras}${claims}</div>` : ''}
-      ${summary}</section>` : ''}
-    ${studioContinue()}
+    ${portfolio || stages ? `<div class="studio-pair">${portfolio}${stages}</div>` : ''}
+    ${recent}
+    ${grid ? `<div class="home-grid">${grid}</div>` : ''}
+    ${clear}
   </div>`;
 }
 
+// Projects counted by stage, from the same project list and stage order the server sends.
+function homeStageBars() {
+  const stages = state.facts?.project_stages || [];
+  const projects = state.projects || [];
+  if (!stages.length || !projects.length || !navCanOpen('projects')) return '';
+  const rows = stages.map(s => [s, projects.filter(p => p.stage === s).length]).filter(([, n]) => n);
+  return `<section class="panel hub-list"><div class="panel-head"><h2 class="panel-title">Projects by stage</h2>
+    ${navCanOpen('projects') ? homeOpen('All projects', 'data-view="projects"') : ''}</div>
+    <div class="panel-body"><ul>${rows.map(([s, n]) => `<li class="hm-bullet"><div class="hm-bullet-top"><span>${esc(s)}</span><strong>${n}</strong></div>
+      <progress class="hm-bar" max="${projects.length}" value="${n}" aria-label="${esc(s)}: ${n} of ${projects.length} projects"></progress></li>`).join('')}</ul></div></section>`;
+}
+
+
 const _homeRender = render;
 render = function () {
+  if (state.view === 'overview') state.view = 'home';   // Overview was folded into Home; old links and saved places land there
+  if (HOME_SECTION_VIEWS.includes(state.view)) {   // the other Home tabs share Home's colours and spacing
+    _homeRender();
+    const main = $('mainContent');
+    if (main && typeof main.querySelector === 'function' && !main.querySelector(':scope > .studio-home')) {   // (the test stand-ins for the page have no real elements)
+      const wrap = document.createElement('div');
+      wrap.className = 'studio-home';
+      while (main.firstChild) wrap.appendChild(main.firstChild);
+      main.appendChild(wrap);
+    }
+    return;
+  }
   if (state.view !== 'home') { _homeRender(); return; }
   document.body.classList.remove('chat-mode');
   updateIdentity();

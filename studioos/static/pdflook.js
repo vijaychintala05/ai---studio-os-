@@ -15,12 +15,12 @@ function plLogo(draft) {
   const mime = draft.logo_mime || 'image/png';
   return raw
     ? `<img class="pl-logo" alt="Your logo" src="data:${esc(mime)};base64,${esc(raw)}">`
-    : '<p class="muted">No logo yet. PDFs show your company name instead.</p>';
+    : '<p class="muted">No logo yet. PDFs show your name instead.</p>';
 }
 
 function plView() {
   const title = 'Document look';
-  const sub = 'The logo, colour and company details on your invoices, bills, purchase orders, vouchers and statements.';
+  const sub = 'The logo, colour and details printed on every PDF.';
   const saved = gkGet('pl:brand', () => api(PL_URL));
   if (!saved || saved.gkError) return head(title, sub) + gkWait(saved);
   const d = plDraft(saved);
@@ -104,7 +104,7 @@ function plSyncColour(input, fromHex) {
   if (fromHex && form.elements.colour) form.elements.colour.value = val;
   if (!fromHex && form.elements.colour_hex) form.elements.colour_hex.value = val;
   const hint = document.getElementById('plColourHex');
-  if (hint) hint.textContent = `${val}. Used for headings, table headers and the top band. Light colours automatically get dark text.`;
+  if (hint) hint.textContent = `${val}. Used for headings and the top band.`;
   plRemember(form);
 }
 
