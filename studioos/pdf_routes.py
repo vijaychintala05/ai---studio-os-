@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from .db import User, add_audit
 from .deps import get_db
-from .pdf_branding import DESIGNS, STYLES, load_brand, save_brand
+from .pdf_branding import DESIGNS, STYLES, draft_brand, load_brand, save_brand
 from .pdf_templates import DOCUMENT_TYPES, sample_pdf
 from .security import FINANCE_WRITE, permit
 
@@ -69,3 +69,15 @@ def preview_pdf(doc: str = Query('sales_invoice', max_length=40), payments: bool
         raise HTTPException(404, str(exc))
     return Response(content=pdf, media_type='application/pdf',
                     headers={'Content-Disposition': f'inline; filename="sample-{doc}.pdf"'})
+
+
+@router.post('/preview.pdf')
+def preview_draft_pdf(v: PdfBrandingIn, doc: str = Query('sales_invoice', max_length=40),
+                      user: User = Depends(permit('admin')), db: Session = Depends(get_db)):
+    """Render one fictional sample without changing the studio's settings."""
+    try:
+        brand = draft_brand(db, v.model_dump(exclude_unset=True))
+        pdf = sample_pdf(doc, brand, with_payments=brand['show_payments_default'])
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    return Response(content=pdf, media_type='application/pdf', headers={'Cache-Control': 'no-store'})

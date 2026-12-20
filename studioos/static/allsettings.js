@@ -111,7 +111,7 @@ function asHistoryHtml() {
 
 function asView() {
   const title = 'All settings';
-  const sub = 'Every setting in one place. Each change is saved with your name.';
+  const sub = 'Browse or search every setting. Settings history shows who changed what.';
   const data = gkGet('as:all', () => api(AS_URL));
   if (!data || data.gkError) return head(title, sub) + gkWait(data);
   const query = state.gk.ui.asQuery || '';
@@ -125,7 +125,7 @@ function asView() {
   } else {
     body = gkSections('asGroup', data.groups.map(g => [g.id, g.title, () => asGroupHtml(g, '')]).concat([['history', 'Changes', asHistoryHtml]]));
   }
-  return head(title, sub) + find + counts + body;
+  return head(title, sub) + `<section class="settings-search">${find}${counts}</section>` + body;
 }
 
 function asSpec(key) {

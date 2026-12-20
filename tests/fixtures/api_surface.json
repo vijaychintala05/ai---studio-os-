@@ -355,6 +355,7 @@
   "GET /api/settings/pdf-branding",
   "PUT /api/settings/pdf-branding",
   "GET /api/settings/pdf-branding/preview.pdf",
+  "POST /api/settings/pdf-branding/preview.pdf",
   "GET /api/settings/all",
   "GET /api/settings/all/history",
   "PUT /api/settings/all/{key}",
@@ -646,7 +647,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 580,
+ "route_count": 581,
  "routes": [
   {
    "dependencies": [],
@@ -5743,6 +5744,19 @@
    "handler": "preview_pdf",
    "methods": [
     "GET"
+   ],
+   "path": "/api/settings/pdf-branding/preview.pdf",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "preview_draft_pdf",
+   "methods": [
+    "POST"
    ],
    "path": "/api/settings/pdf-branding/preview.pdf",
    "status_code": null

@@ -106,8 +106,8 @@ def clean_logo(value: str) -> str:
     return base64.b64encode(out.getvalue()).decode('ascii')
 
 
-def save_brand(db: Session, data: dict) -> dict:
-    """Validate and store the look. Only the keys sent are changed. Returns the stored look."""
+def draft_brand(db: Session, data: dict) -> dict:
+    """Validate edits against the stored look without saving anything."""
     brand = load_brand(db)
     for key, limit in TEXT_LIMITS.items():
         if key in data and data[key] is not None:
@@ -139,6 +139,11 @@ def save_brand(db: Session, data: dict) -> dict:
         brand['bank_details'] = bank
     if data.get('show_payments_default') is not None:
         brand['show_payments_default'] = bool(data['show_payments_default'])
+    return brand
+
+
+def save_brand(db: Session, data: dict) -> dict:
+    brand = draft_brand(db, data)
     row = db.get(Config, BRAND_KEY)
     payload = json.dumps(brand, separators=(',', ':'))
     if row:

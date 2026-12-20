@@ -29,7 +29,7 @@ from .db import (AccountingEntity, ApprovalTicket, ChatMessage, ChatSession, Clo
                  FinanceExpenseLine, GLJournal, GLLine, Party, Project, RegisteredBank, User)
 from .deps import get_db
 from .money_format import inr
-from .operating_totals import company_expense_totals, portfolio_totals
+from .operating_totals import company_expense_totals, monthly_expense_totals, portfolio_totals
 from .project_budget import effective_budget_paise
 from .project_links import CLIENT_KINDS
 from .project_parties import contact_projects
@@ -313,6 +313,7 @@ def ap_ageing(db, entity_id, today=None, as_of=None):
 def books_home(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     today = _today()
     expenses = company_expense_totals(db)
+    months, monthly = monthly_expense_totals(db, today)
     totals, _ = portfolio_totals(db)
     projects = defaultdict(list)
     allowed = visible_project_ids(db, user)          # the same project rule as every other list (BOOKS_PROJECTS_GAPS C2)
@@ -352,6 +353,7 @@ def books_home(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends
         companies.append({'entity_id': ent.id, 'name': ent.name, 'payable_paise': sum(r['owed_paise'] for r in rows), 'open_bills': sum(1 for r in rows if r['owed_paise'] > 0),
                           'available_supplier_credit_paise': available_credit,
                           'receivable_paise': receivable[ent.id][0], 'open_invoices': receivable[ent.id][1],
+                          'monthly_costs': [{'month': month, 'paise': monthly.get((ent.id, month), 0)} for month in months],
                           'posted_expense_paise': expenses.get(ent.id, 0), 'projects': projects[ent.id],
                           'ageing': ageing(rows), 'banks': banks[ent.id], 'cash': cash[ent.id], 'closed_months': list(closed),
                           'unmatched_payments': unmatched_payment_totals(db, ent.id),

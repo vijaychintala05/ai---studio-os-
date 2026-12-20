@@ -413,3 +413,15 @@ def test_classic_invoice_only_asks_for_payment_when_money_is_due():
         assert 'HOW TO PAY' not in settled.upper()
         assert 'Fictional bank payment instructions' not in settled
         assert 'Balance due' in settled
+
+
+def test_preview_of_draft_brand_never_changes_saved_settings(admin):
+    path = '/api/settings/pdf-branding'
+    saved = admin.get(path).json()
+    draft = {'display_name': 'Fictional Preview Studio', 'designs': {'sales_invoice': 'b'},
+             'styles': {'sales_invoice': 'compact'}, 'show_payments_default': True}
+    response = write(admin, 'post', path + '/preview.pdf?doc=sales_invoice', draft)
+    assert response.status_code == 200 and response.content.startswith(b'%PDF')
+    assert b'Fictional Preview Studio' in response.content
+    assert write(admin, 'post', path + '/preview.pdf', {'colour': 'bad'}).status_code == 422
+    assert admin.get(path).json() == saved

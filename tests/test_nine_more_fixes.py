@@ -73,7 +73,9 @@ def test_ai_settings_has_one_name_and_only_ai_on_it():
 
 def test_wordy_screens_fold_their_details():
     pdf = read('pdflook.js')
-    assert '<details class="pl-more">' in pdf and pdf.index('<details class="pl-more">') < pdf.index('pl-designs') < pdf.index('</details>')
+    # The integrated editor keeps per-document choices in a separate, initially hidden tab.
+    assert ('data-pl-panel="templates"${active === \'templates\' ? \'\' : \' hidden\'}' in pdf
+            and "const templates = saved.documents.map" in pdf and "gkSelect('Design'" in pdf)
     alls = read('allsettings.js')
     assert '<details class="as-more"><summary>More</summary>' in alls
     rp = read('reports.js')

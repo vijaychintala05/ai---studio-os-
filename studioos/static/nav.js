@@ -266,12 +266,177 @@ function navFillIcons() {
   document.querySelectorAll('#userMenuPanel [data-theme-set]').forEach(b => { if (!b.firstChild) b.innerHTML = icon(themeIcons[b.dataset.themeSet], 20); });
 }
 
+// Both navigation surfaces use the same role-filtered destinations as Me.
+function directoryGroups(section, role, menu) {
+  const groups = new Map();
+  for (const tab of navTabsFor(section, role, menu)) {
+    const parent = section.tabs.find(t => t.view === tab.inside);
+    const group = tab.group || parent?.group || ({
+      books:'Overview', sales:'Sales', receipts:'Sales', budget:'Purchases', findetail:'Purchases',
+      bankfeed:'Banking', monthend:'Banking', moneyfiles:'Banking', periodclose:'Banking',
+      reports:'Reports and tax', taxrules:'Reports and tax', taxtools:'Reports and tax'
+    })[tab.view] || 'Accountant';
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push(tab);
+  }
+  const order = section.id === 'settings' ? NAV_SETTINGS_GROUPS :
+    ['Overview','Sales','Purchases','Banking','Reports and tax','Accountant'];
+  return order.filter(name => groups.has(name)).map(name => ({name, tabs:groups.get(name)}));
+}
+
+const directoryIcons = {Books:'books', People:'gang', AI:'capture', Documents:'sheet', Records:'boq', System:'settings',
+    Overview:'books', Sales:'payment', Purchases:'bill', Banking:'reconcile', Accountant:'periodlock', 'Reports and tax':'report'};
+
+function sidebarGroups(groups, strip, tabButton) {
+  const previous = new Map([...strip.querySelectorAll('details[data-group]')].map(el => [el.dataset.group, el.open]));
+  const key = state.view === 'allsettings' ? state.view + ':' + state.gk.ui.asGroup : state.view;
+  const samePage = strip.dataset.lastView === key;
+  strip.dataset.lastView = key;
+  return groups.map(group => {
+    const active = group.tabs.some(destinationCurrent);
+    const open = samePage ? previous.get(group.name) ?? active : active;
+    return `<details class="section-group" data-group="${esc(group.name)}"${open ? ' open' : ''}>
+      <summary>${icon(directoryIcons[group.name],18)}${esc(group.name)}</summary>
+      ${group.tabs.map(tabButton).join('')}</details>`;
+  }).join('');
+}
+
+function workspaceGroups(id, section, role, menu) {
+  const groups = directoryGroups(section, role, menu);
+  if (id === 'money') {
+    const sales = groups.find(g => g.name === 'Sales');
+    if (sales?.tabs.some(t => t.view === 'sales')) {
+      sales.tabs = sales.tabs.flatMap(t => t.view !== 'sales' ? [t] : [
+        {...t, label:'Quotes', register:'quotes', words:'estimates proposals'},
+        {register:'invoices', label:'Invoices', words:'tax invoices overdue unpaid'},
+        {register:'credits', label:'Credit notes', words:'client credit'}
+      ]);
+    }
+  }
+  if (id === 'money' && navCanOpen('books')) {
+    groups.find(g => g.name === 'Overview')?.tabs.push(
+      {action:'contacts', label:'Contacts', words:'suppliers clients'}
+    );
+    groups.find(g => g.name === 'Purchases')?.tabs.unshift(
+      {action:'expenses', label:'Expenses', words:'project costs'},
+      {action:'bills', label:'All bills', words:'supplier invoice'},
+      {action:'due', label:'Bills due & Pay', words:'outstanding payments credits'},
+      {action:'paid', label:'Payments made', words:'supplier'}
+    );
+  }
+  if (id === 'settings') {
+    const docs = groups.find(g => g.name === 'Documents');
+    if (docs) docs.tabs = docs.tabs.flatMap(t => t.view !== 'pdflook' ? [t] : [
+      {...t, pdfSection:'brand', words:'logo brand colour letterhead'},
+      {view:t.view, pdfSection:'templates', label:'PDF templates', words:'document look layouts designs invoice bill'},
+      {view:t.view, pdfSection:'payment', label:'PDF payment details', words:'bank history receipts'}
+    ]);
+  }
+  if (id === 'settings' && navCanOpen('allsettings')) {
+    groups.splice(1, 0, {name:'Books', tabs:[
+      {view:'allsettings', shortcut:'money', label:'Books preferences', words:'invoice prefix supplier limits budgets money'},
+      {view:'allsettings', shortcut:'history', label:'Settings history', words:'changes audit'},
+      ...NAV_SECTIONS.find(s => s.id === 'money').tabs.filter(t =>
+        ['chart','taxrules','periodclose'].includes(t.view) && navAllowsFor(navRole(), t, navMenu()))
+    ]});
+  }
+  return groups;
+}
+
+function destinationAttrs(t) {
+  if (t.pdfSection) return `data-view="pdflook" data-pdf-section="${esc(t.pdfSection)}"`;
+  if (t.shortcut) return `data-shortcut="${esc(t.shortcut)}"`;
+  if (t.action) return `data-sense-new="${esc(t.action)}"`;
+  if (t.register && !t.view) return `data-register="${esc(t.register)}"`;
+  return `data-view="${esc(t.view)}"${t.register ? ' data-register="quotes"' : ''}${t.tab ? ` data-tab="${esc(t.tab)}"` : ''}`;
+}
+
+function destinationCurrent(t) {
+  if (t.pdfSection) return state.view === t.view && (state.gk.ui.plSection || 'brand') === t.pdfSection;
+  if (t.register) return state.view === 'sales' && (state.sales?.tab || 'quotes') === t.register;
+  if (t.view === 'allsettings' && state.view === t.view) {
+    const group = state.gk.ui.asQuery ? '' : state.gk.ui.asGroup;
+    return t.shortcut ? t.shortcut === group : !['money','history'].includes(group);
+  }
+  return t.view === state.view;
+}
+
+function openDirectory(id) {
+  const section = NAV_SECTIONS.find(s => s.id === id);
+  const groups = workspaceGroups(id, section, navRole(), navMenu());
+  if (!groups.length) return;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'workspace-directory';
+  dialog.dataset.owner = String(state.session);
+  dialog.setAttribute('aria-labelledby','directoryTitle');
+  dialog.innerHTML = `<header><h2 id="directoryTitle">${id === 'settings' ? 'Settings' : 'Books menu'}</h2>
+    <button type="button" aria-label="Close menu">${icon('close',20)}</button></header>
+    <label>${icon('search',19)}<input type="search" autofocus aria-label="Search destinations" placeholder="Search ${id === 'settings' ? 'settings' : 'Books'}"></label>
+    <div class="directory-grid">${groups.map(g => `<details${window.matchMedia('(min-width: 1024px)').matches || g.tabs.some(destinationCurrent) ? ' open' : ''}><summary>${icon(directoryIcons[g.name],20)}${esc(g.name)}</summary>
+      ${g.tabs.map(t => `<button type="button" ${destinationAttrs(t)}${destinationCurrent(t) ? ' aria-current="page"' : ''} data-keywords="${esc([g.name,t.label,t.words].join(' ').toLowerCase())}">${esc(t.label)}${icon('arrowRight',16)}</button>`).join('')}</details>`).join('')}</div>
+    <p hidden role="status">No matching screens. Try another word.</p>`;
+  const input = dialog.querySelector('input');
+  input.oninput = () => {
+    const terms = input.value.toLowerCase().trim().split(/\s+/);
+    for (const item of dialog.querySelectorAll('[data-keywords]'))
+      item.hidden = !terms.every(term => item.dataset.keywords.includes(term));
+    for (const group of dialog.querySelectorAll('details')) {
+      group.hidden = !group.querySelector('button:not([hidden])');
+      if (input.value.trim()) {
+        group.dataset.wasOpen ??= String(group.open);
+        group.open = !group.hidden;
+      } else if (group.dataset.wasOpen !== undefined) {
+        group.open = group.dataset.wasOpen === 'true';
+        delete group.dataset.wasOpen;
+      }
+    }
+    dialog.querySelector('p').hidden = !!dialog.querySelector('details:not([hidden])');
+  };
+  dialog.onclick = event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    dialog.close();
+  };
+  dialog.onclose = () => dialog.remove();
+  document.body.appendChild(dialog);
+  dialog.showModal();
+}
+
+document.addEventListener('click', event => {
+  const target = event.target.closest('#sectionTabs button, .workspace-directory button');
+  if (target?.dataset.pdfSection) state.gk.ui.plSection = target.dataset.pdfSection;
+  if (target?.dataset.register) {
+    const book = salesBook();
+    Object.assign(book, {tab:target.dataset.register, statusFilter:'all', q:'', form:null, fromBooks:target.dataset.register !== 'quotes'});
+    if (!target.dataset.view) {
+      target.closest('dialog')?.close();
+      switchView('sales');
+      return;
+    }
+  }
+  if (target?.dataset.shortcut || target?.dataset.view === 'allsettings') {
+    state.gk.ui.asQuery = '';
+    state.gk.ui.asGroup = target.dataset.shortcut || '';
+    if (target.dataset.shortcut) {
+      target.closest('dialog')?.close();
+      switchView('allsettings');
+      return;
+    }
+  }
+  const trigger = event.target.closest('[data-directory],#mainNav [data-section="settings"]');
+  if (!trigger || !state.user) return;
+  event.stopImmediatePropagation();
+  openDirectory(trigger.dataset.directory || 'settings');
+}, true);
+
 function navRefresh() {
   const nav = document.getElementById('mainNav');
   if (!nav) return;
   navFillIcons();
   navUserMenuFill();
   const role = navRole(), menu = navMenu();
+  const directory = document.querySelector('.workspace-directory[open]');
+  if (directory && directory.dataset.owner !== String(state.session)) directory.close();
   const active = navSectionOf(state.view, state.ntTab);
   if (state.navOwner !== state.session) {
     state.navOwner = state.session;
@@ -357,7 +522,8 @@ function navRefresh() {
   }
   strip.classList.toggle('hub-tabs', sec?.id === 'home');
   const tabs = sec ? navPrimaryTabsFor(sec, role, menu) : [];
-  const indexed = Boolean(sec && sec.id === 'settings' && tabs.length > 1 && state.view !== 'assistant');
+  strip.parentElement.dataset.workspace = ['money','settings'].includes(sec?.id) ? sec.id : '';
+  const indexed = Boolean(sec && ['settings','money'].includes(sec.id) && tabs.length > 1 && state.view !== 'assistant');
   if (strip.parentElement) strip.parentElement.classList.toggle('has-settings-index', indexed);   // Settings lists its screens down the side
   let subStrip = document.getElementById('sectionSubTabs');
   if (!sec || tabs.length < 2 || state.view === 'assistant' || state.view === 'project') {
@@ -369,14 +535,27 @@ function navRefresh() {
   strip.setAttribute('aria-label', sec.label + ' screens');
   const focusedView = sec.id === 'home' && strip.contains(document.activeElement) ? document.activeElement.dataset.view : '';
   const tabButton = t => {
-    const current = navTabIsCurrent(t, state.view, state.ntTab, sec);
+    const current = indexed ? destinationCurrent(t) : navTabIsCurrent(t, state.view, state.ntTab, sec);
     const inside = navTabsFor(sec, role, menu).filter(c => c.parent === t.view || c.inside === t.view).length;   // screens that open from inside this tab
     const more = inside ? `<span class="tab-more" aria-hidden="true">+${inside}</span>` : '';
-    return `<button type="button" class="section-tab" data-view="${esc(t.view)}"${t.tab ? ` data-tab="${esc(t.tab)}"` : ''}${current ? ' aria-current="page"' : ''}${inside ? ` title="${inside} more ${inside === 1 ? 'screen' : 'screens'} inside"` : ''}>${esc(t.label)}${more}${tabCount(t)}</button>`;
+    return `<button type="button" class="section-tab" ${destinationAttrs(t)}${current ? ' aria-current="page"' : ''}${inside ? ` title="${inside} more ${inside === 1 ? 'screen' : 'screens'} inside"` : ''}>${esc(t.label)}${more}${tabCount(t)}</button>`;
   };
-  strip.innerHTML = indexed
-    ? navGroupTabs(tabs).map(g => `<div class="section-group" role="group" aria-label="${esc(g.name)}"><div class="section-group-name" aria-hidden="true">${esc(g.name)}</div>${g.tabs.map(tabButton).join('')}</div>`).join('')
-    : tabs.map(tabButton).join('');
+  if (indexed) {
+    const groups = workspaceGroups(sec.id, sec, role, menu);
+    const currentTab = groups.flatMap(group => group.tabs).find(destinationCurrent);
+    if (leaf && currentTab?.register) leaf.textContent = 'Sales › ' + currentTab.label;
+    if (leaf && currentTab?.pdfSection) leaf.textContent = currentTab.label;
+    const collapsed = strip.parentElement.classList.contains('index-closed');
+    const title = sec.id === 'money' ? 'Books menu' : 'Settings';
+    strip.innerHTML = `<button type="button" class="directory-trigger" data-directory="${sec.id}" aria-label="${title}">${icon('menu',18)}<span>${title}</span></button>` +
+      `<button type="button" class="index-toggle" aria-expanded="${!collapsed}" aria-label="${collapsed ? 'Expand' : 'Collapse'} sidebar">${icon('chevron',18)}<span>Collapse sidebar</span></button>` +
+      sidebarGroups(groups, strip, tabButton);
+    strip.querySelector('.index-toggle').addEventListener('click', event => {
+      const closed = strip.parentElement.classList.toggle('index-closed');
+      event.currentTarget.setAttribute('aria-expanded', String(!closed));
+      event.currentTarget.setAttribute('aria-label', closed ? 'Expand sidebar' : 'Collapse sidebar');
+    });
+  } else strip.innerHTML = tabs.map(tabButton).join('');
   if (!indexed && tabs.length > 3 && sec.id !== 'home') {
     strip.insertAdjacentHTML('beforeend', `<select class="shell-more" aria-label="More ${esc(sec.label)} screens">
       <option value="">More</option>${tabs.map((tab, index) => `<option value="${index}">${esc(tab.label)}</option>`).join('')}
@@ -394,10 +573,10 @@ function navRefresh() {
   }
   const activeTab = strip.querySelector('[aria-current="page"]');
   if (focusedView) [...strip.querySelectorAll('button')].find(tab => tab.dataset.view === focusedView)?.focus({preventScroll: true});
-  if (activeTab && typeof activeTab.scrollIntoView === 'function') activeTab.scrollIntoView({inline: 'nearest', block: 'nearest'});
+  if (!indexed && activeTab && typeof activeTab.scrollIntoView === 'function') activeTab.scrollIntoView({inline: 'nearest', block: 'nearest'});
   navUpdateTabFade(strip);
   const subs = navSubTabsFor(sec, state.view, role, menu);
-  if (subs.length > 1) {
+  if (!indexed && subs.length > 1) {
     if (!subStrip) {
       subStrip = document.createElement('nav');
       subStrip.id = 'sectionSubTabs';
@@ -445,7 +624,7 @@ function navMeView() {
   const from = state.meFrom || '';
   const sections = navMeSections(navRole(), navMenu()).map(sec => `<details class="panel me-panel me-group" data-me-group="${esc(sec.id)}"${sec.items.some(i => i.view === from) ? ' open' : ''}>` +
     `<summary class="me-group-head"><span class="me-group-name">${esc(sec.label)}</span><span class="me-group-count muted">${sec.items.length}</span></summary>` +
-    `<div class="panel-body me-list">${sec.items.map(i => `<button type="button" class="me-link" data-view="${esc(i.view)}"${i.tab ? ` data-tab="${esc(i.tab)}"` : ''}>${esc(i.label)}</button>`).join('')}</div></details>`).join('');
+    `<div class="panel-body me-list">${sec.id === 'settings' ? '<button class="btn btn-secondary" type="button" data-directory="settings">Settings</button>' : ''}${sec.items.map(i => `<button type="button" class="me-link" data-view="${esc(i.view)}"${i.tab ? ` data-tab="${esc(i.tab)}"` : ''}>${esc(i.label)}</button>`).join('')}</div></details>`).join('');
   const find = `<label class="me-find"><span class="sr-only">Find a screen</span><input class="form-input" type="search" id="meFind" placeholder="Find a screen" autocomplete="off"></label>` +
     `<p class="muted me-find-none" id="meFindNone" hidden>No screen has that name.</p>`;
   return head('Me', 'Your account, the colour theme and every screen you can open.') +
@@ -605,6 +784,7 @@ const navRenderPage = render;
 render = function () {
   if (state.mustSetup2fa) state.view = 'account';
   if (state.view === 'me' && state.user) navPaintMe(); else navRenderPage();
+  if (['sales','receipts'].includes(state.view)) salesLabelRows($('mainContent'));
   addTableSearch();
   if (state.user && !$('refreshBanner') && state.refreshFailed?.length && state.view !== 'assistant') {
     $('mainContent').insertAdjacentHTML('afterbegin', refreshBanner());

@@ -83,6 +83,8 @@ function dpPaint(root, ctx) {
   root.querySelector('[data-dp-status]').textContent = `${dpPartWords(h)}. Still owed ${dpRs(h.owed_paise)}. Payment history on the PDF is ${on ? 'on' : 'off'}.`;
   const link = root.querySelector('[data-dp-pdf]');
   link.href = `${dpBase(ctx.kind, ctx.id)}/pdf?payments=${on ? 'true' : 'false'}`;
+  const download = root.querySelector('[data-dp-download]');
+  if (download) download.href = link.href;
 }
 
 /* Painted once, so typing in the form is not lost when the switch is toggled. */
@@ -244,7 +246,7 @@ async function dpOpen(opener) {
   root.innerHTML = `<div class="dp-backdrop" data-dp-close></div><section class="dp-sheet" role="dialog" aria-modal="true" aria-label="${esc(DP_KINDS[kind].name)} details">` +
     `<header class="dp-head"><h2>${esc(DP_KINDS[kind].name)} ${esc(opener.dataset.dpTitle || '')}</h2><button type="button" class="btn btn-secondary btn-sm" data-dp-close aria-label="Close">Close</button></header>` +
     `<div class="sr-only" role="status" aria-live="polite" data-dp-status></div><div data-dp-body><div class="loading">Loading…</div></div><div data-dp-actions></div>` +
-    `<footer class="dp-foot"><button type="button" class="btn btn-secondary btn-sm" data-dp-copy-new>Copy as new draft</button> <a class="btn btn-primary btn-sm" data-dp-pdf href="#" target="_blank" rel="noopener">Open PDF</a></footer></section>`;
+    `<footer class="dp-foot" hidden><button type="button" class="btn btn-secondary btn-sm" data-dp-copy-new>Copy as new draft</button> <a class="btn btn-secondary btn-sm" data-dp-download download>Download PDF</a> <a class="btn btn-primary btn-sm" data-dp-pdf target="_blank" rel="noopener">Open PDF</a></footer></section>`;
   document.body.appendChild(root);
   root.querySelector('button[data-dp-close]').focus();
   try {
@@ -253,10 +255,37 @@ async function dpOpen(opener) {
     root.dpCtx = ctx;
     dpPaint(root, ctx);
     dpPaintActions(root, ctx);
+    root.querySelector('.dp-foot').hidden = false;
   } catch (err) {
     root.querySelector('[data-dp-body]').innerHTML = `<p class="muted">${esc(err.message)}</p>`;
   }
 }
+
+document.addEventListener('click', async event => {
+  const link = event.target.closest('[data-dp-download]');
+  if (!link) return;
+  event.preventDefault();
+  if (link.hasAttribute('aria-busy')) return;
+  const sheet = link.closest('#dpSheet');
+  const {kind, id} = sheet.dpCtx;
+  const href = link.getAttribute('href');
+  link.setAttribute('aria-busy', 'true');
+  link.textContent = 'Preparing PDF…';
+  try {
+    const blob = await api(href, {responseType:'pdf'});
+    if (!link.isConnected || link.getAttribute('href') !== href) return;
+    const file = document.createElement('a');
+    file.download = sheet.dpOpener.dataset.dpTitle ? kind + '-' + sheet.dpOpener.dataset.dpTitle + '.pdf' : kind + '-' + id + '.pdf';
+    file.href = URL.createObjectURL(blob);
+    file.click();
+    setTimeout(() => URL.revokeObjectURL(file.href), 60000);
+  } catch (error) {
+    if (link.isConnected) notify(error.message, true);
+  } finally {
+    link.removeAttribute('aria-busy');
+    link.textContent = 'Download PDF';
+  }
+});
 
 document.addEventListener('click', e => {
   const revBtn = e.target.closest('[data-dp-reverse-invoice]');
