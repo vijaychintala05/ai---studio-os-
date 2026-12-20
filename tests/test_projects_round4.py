@@ -88,7 +88,8 @@ def test_a_timesheet_to_fix_reads_its_day_as_words(admin):
 def test_a_working_time_limit_out_of_range_is_named_as_the_screen_names_it(admin):
     r = write(admin, 'post', '/api/time/propose', {'kind': 'time_setting', 'data': {'key': 'time_daily_limit_minutes', 'value': 5}})
     assert r.status_code == 400
-    assert r.json()['detail'] == 'The most time a day (in minutes) must be a whole number from 60 to 1440.'
+    # The Working time screen asks in hours now (it used to ask in minutes), so the message says hours as the screen does.
+    assert r.json()['detail'] == 'The most time a day must be from 1 to 24 hours.'
 
 
 def test_too_many_days_off_is_said_in_plain_words(admin):
@@ -178,7 +179,7 @@ def test_timesheets_let_the_owner_decide_on_their_own_time_and_show_totals():
     sheets = _fn(TW, 'function twSheetsView', '\n}\n')
     assert "e.user_id === state.user.id && state.user.role !== 'admin'" in sheets
     assert 'Nobody approves their own' not in sheets
-    assert 'twOn(e)' in sheets and 'esc(dayText(e.work_date))' in sheets and 'totals[e.user_id]' in sheets
+    assert 'twOn(e)' in sheets and 'esc(dayText(e.work_date))' in sheets and 'totals[e.user_id]' in sheets and 'gkDecisionCards' in sheets
 
 
 # --- My work (screen) ----------------------------------------------------------------------------------------------

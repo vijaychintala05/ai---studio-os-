@@ -11,6 +11,7 @@ function hasFinance(){return roleIn('MONEY_READ_ROLES');}
 function isApprover(){return roleIn('APPROVER_ROLES');}
 function isAdmin(){return state.user?.role==='admin';}
 function studioZone(){return (state&&state.facts&&state.facts.time_zone)||'Asia/Kolkata';}   // the Studio time zone setting, served by /api/studio-facts
+function studioGreeting(){const h=Number(new Intl.DateTimeFormat('en-GB',{timeZone:studioZone(),hour:'2-digit',hourCycle:'h23'}).format(new Date()));return h<12?'Good morning':h<17?'Good afternoon':'Good evening';}   // the one greeting, by the Studio's clock (the server's My work brief uses the same zone), never the device's
 function localTodayIso(){try{return new Intl.DateTimeFormat('en-CA',{timeZone:studioZone(),year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}catch(e){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}}   // the studio's day, the same day the server's books use, wherever the browser is
 function dayText(iso){const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso??'').trim());if(!m)return String(iso??'');return new Date(Date.UTC(+m[1],+m[2]-1,+m[3])).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});}   // 2026-11-10 -> 10 Nov 2026, for reading; forms and files keep the ISO date
 function localMonthIso(){return localTodayIso().slice(0,7);}
@@ -47,7 +48,9 @@ async function api(path,opts={}){
  return data;
 }
 const VIEW_DATA={documents:['documents'],agents:['agents']};   // loaded only when that screen is open, so every refresh is lighter
-function ticketPageKey(){const f=state.ticketFilter;const q=f==='pending'?'&waiting=true':(f==='approved'||f==='rejected')?`&status=${encodeURIComponent(f)}`:'';return `tickets?limit=100&offset=${state.ticketPageOffset||0}${q}`;}
+// Approvals asks the server for what is waiting (200 a page), so a request older than the newest 100 of all requests still shows.
+const TICKET_PAGE=100,DECISION_PAGE=200;
+function ticketPageKey(){if(state.view==='approvals')return `tickets?limit=${DECISION_PAGE}&offset=${state.ticketPageOffset||0}&waiting=true`;const f=state.ticketFilter;const q=f==='pending'?'&waiting=true':(f==='approved'||f==='rejected')?`&status=${encodeURIComponent(f)}`:'';return `tickets?limit=${TICKET_PAGE}&offset=${state.ticketPageOffset||0}${q}`;}
 function refreshKeys(){if(state.mustSetup2fa)return ['auth/2fa'];return ['auth/2fa','studio-facts','projects',...(roleIn('APPROVER_ROLES')?['projects/form-options']:[]),'summary','tasks','settings','site-reports','work-queue',ticketPageKey(),'new-types/inbox',...(hasFinance()?['budgets','activity']:[]),...(isAdmin()?['users','system/data-safety']:[]),...(VIEW_DATA[state.view]||[]).filter(k=>k!=='agents'||isApprover()),...(state.view==='documents'&&isApprover()?['documents/categories']:[])];}
 let _refreshSeq=0;
 async function refresh(){
@@ -70,10 +73,21 @@ async function refresh(){
  render();
  await restoreTyping();
 }
-function notify(message,error=false,pendingTicket=null){if(!message||!state.user)return;const node=document.createElement('div');node.className='toast'+(error?' error':'');node.setAttribute('role',error?'alert':'status');const text=document.createElement('span');text.textContent=plainChangeCopy(message);node.appendChild(text);
+function notify(message,error=false,pendingTicket=null,action=null){if(!message||!state.user)return;const node=document.createElement('div');node.className='toast'+(error?' error':'');node.setAttribute('role',error?'alert':'status');const text=document.createElement('span');text.textContent=plainChangeCopy(message);node.appendChild(text);
  if(error){const close=document.createElement('button');close.type='button';close.className='toast-close';close.setAttribute('aria-label','Close this message');close.textContent='×';close.addEventListener('click',()=>node.remove());node.appendChild(close);}   // an error stays until the person closes it
+ // A message that names a change request ("change request #12 ...") gets a Review button that opens it, for people who can open change requests.
+ if(!action&&!error&&!pendingTicket){const named=/(?:change request|ticket)\s*#(\d+)/i.exec(String(message));const working=document.querySelector('dialog[open]')||(typeof SENSE_DRAWER!=='undefined'&&SENSE_DRAWER.open);   // never put a button over a panel someone is working in
+  if(named&&!working&&typeof navCanOpen==='function'&&navCanOpen('tickets')){const id=Number(named[1]);action={label:'Review',run:()=>openTicketReview(id)};}}
+ // An optional next step, e.g. {label:'Review', run:()=>...}: a real button inside the message (uikit.js keeps the message while you point at it)
+ if(action&&action.label&&typeof action.run==='function'){const go=document.createElement('button');go.type='button';go.className='toast-action';go.textContent=action.label;go.addEventListener('click',()=>{if(typeof uiToastLeave==='function')uiToastLeave(node);else node.remove();action.run();});node.insertBefore(go,node.children[1]||null);}
  if(pendingTicket)node.dataset.pendingTicket=String(pendingTicket);
- $('toasts').appendChild(node);if(!error)setTimeout(()=>node.remove(),4200);}
+ const host=$('toasts');
+ try{if(host.showPopover){if(host.matches(':popover-open'))host.hidePopover();host.showPopover();}}catch{}   // re-shown each time so it sits above an open dialog (a modal dialog hides ordinary page content, errors included)
+ if(typeof uiToastAdd==='function'){uiToastAdd(node);return;}   // the stack, timer and swipe live in uikit.js
+ host.appendChild(node);if(!error)setTimeout(()=>node.remove(),4200);
+}
+// Open one change request for review from anywhere (used by a message's Review button).
+async function openTicketReview(id){const gen=state.session;await switchView('tickets');if(gen!==state.session||state.view!=='tickets')return;try{state.ticketDetail=await api('/api/tickets/'+Number(id));if(gen!==state.session)return;render();document.getElementById('ticketReview')?.scrollIntoView();}catch(err){notify(err.message,true);}}
 const TYPING_KEY='studioos-kept-typing';
 function typingToKeep(username,chatText,dialogType,dialogValues,requestKey,chatContext){const hasValues=dialogValues&&Object.values(dialogValues).some(v=>String(v||'').trim());const chat=String(chatText||'').trim()?String(chatText):'';const filePending=chatContext?.attachmentPending===true;if(!chat&&!hasValues&&!filePending)return null;return {user:username,chat,chatContext:chat||filePending?chatContext:null,dialogType:hasValues?dialogType:'',dialogValues:hasValues?dialogValues:{},requestKey:hasValues?requestKey:''};}
 function keepTyping(){try{if(!state.user)return;const form=$('entryForm'),d=$('entryDialog');const open=d&&d.open&&form&&['project','task','cost','payment','site','siteexpense'].includes(d.dataset.type);const chatContext=typeof cxComposerContext==='function'?cxComposerContext():null;if(chatContext)chatContext.attachmentPending=!!(state.attachments?.length||state.cxPendingFileReminder);const kept=typingToKeep(state.user.username,$('chatInput')?.value,open?d.dataset.type:'',open?Object.fromEntries(new FormData(form).entries()):{},open?d.dataset.requestKey:'',chatContext);if(kept){if((kept.chat||kept.chatContext?.attachmentPending)&&typeof cxStoreComposer==='function')cxStoreComposer();sessionStorage.setItem(TYPING_KEY,JSON.stringify(kept));}}catch(e){}}   // so sign-out recovery is limited to this person, tab, conversation and project
@@ -115,7 +129,11 @@ async function restoreTyping(){
   if(restored)notify('Welcome back. What you were typing has been kept.');
  }catch(e){}
 }
-function head(title,subtitle,buttonLabel='',action=''){if(action==='project'&&!roleIn('APPROVER_ROLES'))buttonLabel='';if(action==='cost'&&!hasFinance())buttonLabel='';if(action==='site'&&!roleIn('SITE_EXPENSE_ROLES'))buttonLabel='';if(action==='task'&&!roleIn('VIEW_PROPOSER_ROLES'))buttonLabel='';if(action==='index-nas'&&!isApprover())buttonLabel='';return `<div class="headline"><div><h1>${esc(title)}</h1><div class="subhead">${esc(subtitle)}</div></div>${buttonLabel?`<button class="btn btn-primary" data-action="${esc(action)}">+ &nbsp;${esc(buttonLabel)}</button>`:''}</div>`;}
+function head(title,subtitle,buttonLabel='',action=''){if(action==='project'&&!roleIn('APPROVER_ROLES'))buttonLabel='';if(action==='cost'&&!hasFinance())buttonLabel='';if(action==='site'&&!roleIn('SITE_EXPENSE_ROLES'))buttonLabel='';if(action==='task'&&!roleIn('VIEW_PROPOSER_ROLES'))buttonLabel='';if(action==='index-nas'&&!isApprover())buttonLabel='';
+ const mode = action === 'project' ? 'projects' : action === 'task' ? 'tasks' : '';
+ const shortcut = mode && typeof automationShortcut === 'function' ? automationShortcut(mode) : '';
+ const primary = buttonLabel ? `<button class="btn btn-primary" data-action="${esc(action)}">+ &nbsp;${esc(buttonLabel)}</button>` : '';
+ return `<div class="headline"><div><h1>${esc(title)}</h1><div class="subhead">${esc(subtitle)}</div></div>${shortcut ? `<div class="ops-actions">${shortcut}${primary}</div>` : primary}</div>`;}
 function statusWords(status){return ({pending:'Waiting for approval',draft:'Draft',approved:'Approved',rejected:'Rejected',replaced:'Replaced by a newer submission',returned:'Returned for correction',committed:'Saved',reversed:'Undone',in_review:'In review',approved_design_only:'Design approved',done:'Done',open:'Open'})[status]||String(status||'').replaceAll('_',' ');}   // plain words for a status
 // F21: a request that has not been decided is waiting for approval, whatever its stored draft state is called.
 function ticketStatusWords(status){return statusWords(status==='draft'||status==='in_review'?'pending':status);}
@@ -127,9 +145,9 @@ function financial(){const s=state.summary||{costs:{actual:0,commitments:0,known
 function projectRows(limit=0) {
  const rows = limit ? state.budgets.slice(0,limit) : state.budgets;
  if (!rows.length) return empty('▤','No projects yet','Create a project to get started.');
- return '<div class="table-wrap"><table class="data-table"><thead><tr><th>Project</th><th>Stage</th><th>Approved budget</th><th>Expenses and orders</th><th>Headroom</th></tr></thead><tbody>'+rows.map(p=>
-  '<tr><td><strong>'+esc(p.name)+'</strong><div class="muted">'+esc(p.client||'No client')+'</div></td><td>'+pill(p.stage,'gray')+
-  '</td><td>'+(p.budget_undecided?'<span class="muted">Not decided</span>':inr(p.budget))+'</td><td>'+inr(p.known_costs)+'</td><td>'+(p.budget_undecided?pill('Budget not decided','gray'):pill(inr(p.remaining),p.remaining<0?'critical':'good'))+'</td></tr>'
+ return '<div class="table-wrap"><table class="data-table"><thead><tr><th>Project</th><th>Stage</th><th>Approved budget</th><th>Expenses and orders</th><th>Budget used</th><th>Headroom</th></tr></thead><tbody>'+rows.map(p=>
+  '<tr><td><strong>'+esc(p.name)+'</strong><div class="muted">'+esc(p.client||'No client')+'</div></td><td>'+(typeof homeStage==='function'?'<div class="hm-stage-cell">'+homeStage(p.stage)+'</div>':pill(p.stage,'gray'))+
+  '</td><td>'+(p.budget_undecided?'<span class="muted">Not decided</span>':inr(p.budget))+'</td><td>'+inr(p.known_costs)+'</td><td>'+(p.budget_undecided||!(Number(p.budget)>0)?'<span class="muted">—</span>':(pct=>'<div class="hm-spend"><strong class="'+(pct>=100?'hm-over':pct>=85?'hm-near':'')+'">'+pct+'%</strong><progress class="hm-bar'+(pct>=100?' hm-over':pct>=85?' hm-near':'')+'" max="100" value="'+Math.min(pct,100)+'" aria-label="Budget used"></progress></div>')(Math.round(Number(p.known_costs)/Number(p.budget)*100)))+'</td><td>'+(p.budget_undecided?pill('Budget not decided','gray'):pill(inr(p.remaining),p.remaining<0?'critical':'good'))+'</td></tr>'
  ).join('')+'</tbody></table></div>';
 }
 const ACTIVITY_BOOKKEEPING=new Set(['ticket_content_fingerprint','commit_ticket','approve_ticket_item']);   // integrity lines: kept in the Activity Log, left off Home
@@ -185,7 +203,7 @@ function budgets() {
    rows.map(([type,ref,amount])=>'<tr><td>'+esc(type)+'</td><td>'+esc(ref)+'</td><td class="num">'+inr(amount/100)+'</td></tr>').join('')+
   '</tbody></table></div>' : '<p class="panel-body muted">No Books entries for this project.</p>') : '';
  const options=(state.projects||[]).map(p=>'<option value="'+Number(p.id)+'"'+(p.id===report?.project_id?' selected':'')+'>'+esc(p.name)+'</option>').join('');
- return head('Budgets & Costs','Posted expenses, supplier bill costs and approved purchase orders from Books.')+financial()+
+ return head('Budgets and costs','Posted expenses, supplier bill costs and approved purchase orders from Books.')+financial()+
   '<section class="panel"><div class="panel-head"><div class="panel-title">Project financial position</div></div>'+projectRows()+'</section>'+
   '<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Books entries</div></div>'+
   '<div class="panel-body"><div class="money-toolbar"><div class="money-toolbar-group"><button type="button" class="btn btn-primary" data-action="books-expense">+ Record expense</button>'+
@@ -270,13 +288,9 @@ function settings(){
   ].filter(Boolean).join(' ');
   return `<div class="provider-row"><div><div class="provider-title"><span class="status-dot ${p.configured?'on':''}"></span>${esc(p.label||p.id)}</div><div class="provider-desc">${esc(modelText)}</div>${testBanner}${formHtml}</div><div class="row-actions">${actions}</div></div>`;
  }).join('');
- return head('AI Provider Settings','Connect OpenAI, Claude, Gemini, or Groq directly here and verify the connection in one click. Your business records stay unchanged when you switch.')+
-  `<div class="mb-18"><a class="btn btn-secondary" href="/api/export" download="studioos-export.json">↓ Export business records</a></div>`+
-  `<div class="grid-2"><section class="panel"><div class="panel-head"><div><div class="panel-title">Connect &amp; test your AI</div><div class="panel-sub">API keys are stored on the server and never sent back to the browser.</div></div></div><div class="panel-body">${rows}</div></section>`+
-  `<section class="panel"><details class="tech-details"><summary class="panel-head"><div><div class="panel-title">How StudioOS is built</div><div class="panel-sub">Technical background — open only if you are curious</div></div></summary><div class="panel-body"><div class="info-card"><h3>Permanent</h3><p>PostgreSQL (or SQLite during local development), projects, costs, tasks, staff inputs and audit history.</p></div><div class="info-card"><h3>Replaceable</h3><p>OpenAI, Claude and Gemini adapters; prompts and model settings; document intelligence.</p></div><div class="info-card"><h3>Safe by design</h3><p>Switching AI providers never touches your database, and every AI suggestion still waits for human approval.</p></div></div></details></section></div>`+
-  (isAdmin()?aiExperiencePanel():'')+
-  (typeof projectControlsPanelHtml==='function'?projectControlsPanelHtml():'')+
-  (typeof taskControlsPanelHtml==='function'?taskControlsPanelHtml():'');
+ return head('AI settings','Which AI answers questions and reads messages, and its key. Switching never changes your records.')+
+  `<section class="panel"><div class="panel-head"><div><div class="panel-title">Connect and test your AI</div><div class="panel-sub">Keys stay on the server and are never shown again. To change how chat messages become drafts, open <button type="button" class="link-btn" data-view="aireader">AI reader</button>.</div></div></div><div class="panel-body">${rows}</div></section>`+
+  (isAdmin()?aiExperiencePanel():'');   // the project and task rules that sat here moved to Rules and working time
 }
 function friendlyValue(k,value,itemType){   // names and rupees in review, not raw ids or paise
  const num=Number(value);const ok=value!==null&&value!==''&&Number.isInteger(num);
@@ -416,7 +430,7 @@ function changeRequestSummary(text){
  const cleaned=message.replace(/\s*\{"[\s\S]*$/,'').replace(/\s*\{[^{}]{20,}\}\s*/g,' ').replace(/\s*\[[^\[\]]{20,}\]\s*/g,' ').replace(/\s+/g,' ').trim();
  return plainChangeCopy(cleaned||message);
 }
-function tickets(){let rows=state.tickets||[];const offset=state.ticketPageOffset||0;const rawLen=state.ticketPageRawCount!==undefined?state.ticketPageRawCount:rows.length;const rangeText=rows.length?`Showing ${offset+1}–${offset+rows.length}`:'Showing 0';const seg=state.ticketInboxSeg;const emptyBlock=seg==='needs'?empty('✓','All caught up','Nothing needs your review right now.'):seg==='sent'?empty('◇','Nothing waiting on others','Change requests you send for approval appear here.'):seg==='updates'?empty('◇','No completed requests yet','Approved and undone change requests appear here.'):empty('◇','No change requests yet','Send a business update in chat to create a change request.');return head('Change requests','Review proposed changes and save the ones you approve.')+`<section class="panel"><div class="panel-head"><div><div class="panel-title">Proposed changes</div></div></div>${rows.length?rows.map(t=>`<div class="approval-card ticket-list-row"><div><strong>Change request #${t.id}</strong> ${pill(statusWords(t.review_status||t.status),t.review_status==='rejected'?'critical':t.status==='committed'?'good':'warn')}<p>${esc(changeRequestSummary(t.summary))}</p><small>${t.items.length} item(s) · ${time(t.created_at)}</small></div><button class="btn btn-primary" data-action="open-ticket" data-id="${t.id}">Review change</button></div>`).join(''):emptyBlock}</section><div class="g-actions ticket-pager"><button class="btn btn-secondary" data-action="ticket-page" data-offset="${Math.max(0,offset-100)}" ${offset===0?'disabled':''}>Newer requests</button><span class="muted">${rangeText}</span><button class="btn btn-secondary" data-action="ticket-page" data-offset="${offset+100}" ${rawLen<100?'disabled':''}>Older requests</button></div>${state.ticketDetail?ticketDetail(state.ticketDetail):''}`;}
+function tickets(){let rows=state.tickets||[];const offset=state.ticketPageOffset||0;const rawLen=state.ticketPageRawCount!==undefined?state.ticketPageRawCount:rows.length;const rangeText=rows.length?`Showing ${offset+1}–${offset+rows.length}`:'Showing 0';const seg=state.ticketInboxSeg;const emptyBlock=seg==='needs'?empty('✓','All caught up','Nothing needs your review right now.'):seg==='sent'?empty('◇','Nothing waiting on others','Change requests you send for approval appear here.'):seg==='updates'?empty('◇','No completed requests yet','Approved and undone change requests appear here.'):empty('◇','No change requests yet','Send a business update in chat to create a change request.');return head('Change requests','Review proposed changes and save the ones you approve.')+`<section class="panel"><div class="panel-head"><div><div class="panel-title">Proposed changes</div></div></div>${rows.length?rows.map(t=>`<div class="approval-card ticket-list-row"><div><strong>Change request #${t.id}</strong> ${pill(statusWords(t.review_status||t.status),t.review_status==='rejected'?'critical':t.status==='committed'?'good':'warn')}<p>${esc(changeRequestSummary(t.summary))}</p><small>${t.items.length} ${t.items.length===1?'item':'items'} · ${time(t.created_at)}</small></div><button class="btn btn-primary" data-action="open-ticket" data-id="${t.id}">Review change</button></div>`).join(''):emptyBlock}</section><div class="g-actions ticket-pager"><button class="btn btn-secondary" data-action="ticket-page" data-offset="${Math.max(0,offset-100)}" ${offset===0?'disabled':''}>Newer requests</button><span class="muted">${rangeText}</span><button class="btn btn-secondary" data-action="ticket-page" data-offset="${offset+100}" ${rawLen<100?'disabled':''}>Older requests</button></div>${state.ticketDetail?ticketDetail(state.ticketDetail):''}`;}
 function bankBatchReview(t){
  if(['committed','reversed'].includes(t.status)||!t.items?.length||t.items.some(i=>!['finance_reconcile_bank','finance_bank_match'].includes(i.item_type)||!['pending','approved'].includes(i.status))||!hasFinance())return '';
  if(t.can_approve!==true&&t.can_commit!==true)return '<p class="muted">An authorized reviewer must review and save these bank matches.</p>';
@@ -618,12 +632,14 @@ function twoFactorBody(){const t=state.twoFactor||{},setup=state.twoFactorSetup,
   <details class="account-more"><summary>Moving to a new phone</summary><p class="muted">Confirm with your current app or a recovery code. Then enter a code from the new phone to finish.</p><form id="twoFactorSetupForm" class="form-grid">${accountField('tfr','Confirm your password','password','password','current-password')}${codeField('tfr')}<button class="btn btn-secondary" type="submit">Set up on a new phone</button></form></details>
   <details class="account-more"><summary>Get new recovery codes</summary><form id="twoFactorCodesForm" class="form-grid">${accountField('tfc','Your password','password','password','current-password')}${codeField('tfc')}<button class="btn btn-secondary" type="submit">Replace my recovery codes</button></form></details>
   ${t.required?'':`<details class="account-more"><summary>Turn off two-factor login</summary><form id="twoFactorDisableForm" class="form-grid">${accountField('tfd','Your password','password','password','current-password')}${codeField('tfd')}<button class="btn btn-secondary" type="submit">Turn off</button></form></details>`}`;}
+// A full copy of the business records as one file (Admin only). It lived on the AI settings page, which had nothing to do with it.
+const safetyExportPanel=()=>`<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Copy of your records</div><div class="panel-sub">Download every project, cost, task and money record as one file.</div></div><a class="btn btn-secondary" href="/api/export" download="studioos-export.json">Download records</a></div></section>`;
 function safetyView(){const s=state.safety;const label={ok:['All good','good'],warn:['Check soon','warn'],fail:['Action needed','critical']};
- if(!s)return head('Data safety','Backups, the off-site safety copy and restore checks.')+empty('⛨','No status yet','The backup service has not reported yet.');
+ if(!s)return head('Data safety','Backups, the off-site safety copy and restore checks.')+empty('⛨','No status yet','The backup service has not reported yet.')+safetyExportPanel();
  const [word,variant]=label[s.overall]||label.fail;
  return head('Data safety','Backups, the off-site safety copy and restore checks. Checked automatically.')+
  `<section class="panel"><div class="panel-head"><div><div class="panel-title">Overall</div><div class="panel-sub">${s.environment==='production'?'Live data':s.environment==='test'?'Test copy (not live data)':'Development'} · updated ${esc(time(s.updated_at)||'never')}</div></div>${pill(word,variant)}</div><div class="panel-body"><div class="safety-list">${s.checks.map(c=>`<div class="safety-row ${esc(c.level)}"><span class="safety-icon">${c.level==='ok'?'✓':c.level==='warn'?'!':'✕'}</span><div><div class="safety-title">${esc(c.title)}</div><div class="muted">${esc(c.detail)}</div></div></div>`).join('')}</div></div></section>
- <section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">If something goes wrong</div><div class="panel-sub">Step-by-step recovery instructions are included with your StudioOS operations guide.</div></div></div><div class="panel-body"><ol class="steps"><li>Nothing is lost while backups show green: the newest verified backup and its off-site copy can always be restored.</li><li>You can inspect an older backup as a separate copy without touching live records.</li><li>Rolling back keeps the current database renamed and safe — nothing is deleted.</li></ol></div></section>`;}
+ <section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">If something goes wrong</div><div class="panel-sub">Step-by-step recovery instructions are included with your StudioOS operations guide.</div></div></div><div class="panel-body"><ol class="steps"><li>Nothing is lost while backups show green: the newest verified backup and its off-site copy can always be restored.</li><li>You can inspect an older backup as a separate copy without touching live records.</li><li>Rolling back keeps the current database renamed and safe — nothing is deleted.</li></ol></div></section>`+safetyExportPanel();}
 function account(){const t=state.twoFactor||{};return head('My account','Your password and two-factor login.')+
  (state.mustSetup2fa?`<div class="notice warn">Two-factor login is required for the Admin account. Finish the setup below to unlock StudioOS.</div>`:'')+
  `<div class="grid-2"><section class="panel"><div class="panel-head"><div><div class="panel-title">Two-factor login</div><div class="panel-sub">A code from your phone as well as your password.</div></div>${pill(t.enabled?'On':'Off',t.enabled?'good':'warn')}</div><div class="panel-body">${twoFactorBody()}</div></section>
@@ -633,7 +649,9 @@ function account(){const t=state.twoFactor||{};return head('My account','Your pa
 function agents(){const a=state.agents||{agents:[],hooks:[],write_events:0,chat_messages:0,context_summaries:0};return head('Specialist agents & hooks','Editable Markdown roles. Enforced safety checks remain in the backend.')+`<div class="stats"><div class="stat"><div class="stat-top">Defined specialist agents</div><div class="stat-value">${a.agents?.length||0}</div></div><div class="stat"><div class="stat-top">Enabled lifecycle hooks</div><div class="stat-value">${a.hooks?.filter(h=>h.status==='enabled').length||0}</div></div><div class="stat"><div class="stat-top">Journalled business changes</div><div class="stat-value">${a.write_events||0}</div></div><div class="stat"><div class="stat-top">Retained chat messages</div><div class="stat-value">${a.chat_messages||0}</div></div></div><div class="grid-2"><section class="panel"><div class="panel-head"><div><div class="panel-title">Specialist agents</div><div class="panel-sub">The checks that run automatically and what each may do</div></div></div><div class="panel-body">${(a.agents||[]).map(x=>`<div class="provider-row"><div><div class="provider-title">${esc(x.name)}</div><div class="provider-desc" title="${esc(x.definition_file)}">${esc(x.permissions)}</div></div>${pill(x.defined?'Defined':'Missing',x.defined?'good':'critical')}</div>`).join('')}</div></section><section class="panel"><div class="panel-head"><div><div class="panel-title">Automatic lifecycle hooks</div><div class="panel-sub">Safe allowlisted handlers; no arbitrary scripts</div></div></div><div class="panel-body">${(a.hooks||[]).map(x=>`<div class="provider-row"><div><div class="provider-title" title="${esc(x.handler)}">${esc(x.event.replaceAll('_',' '))}</div></div>${pill(x.status,'good')}</div>`).join('')}<div class="info-card"><h3>Lossless conversation history</h3><p>Context summaries: ${a.context_summaries||0}. Original messages are always retained and chat write events point to the original instruction.</p></div><div class="info-card"><h3>Upgrade safety guard</h3><p>Every upgrade involving existing records must create a verified database backup before database changes begin. The upgrade stops if backup fails.</p></div></div></section></div><section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Schema reviewer — try an idea</div><div class="panel-sub">Advisory review only. Never applies migrations.</div></div></div><div class="panel-body"><form id="agentReviewForm" class="chat-form"><textarea id="agentReviewInput" class="chat-input" rows="2" placeholder="e.g. Add supplier GSTIN field and track subcontractor advances" required></textarea><button class="btn btn-primary" type="submit">Review</button></form><div id="agentReviewResult" class="muted mt-12">No proposed change has been reviewed in this session.</div></div></section>`;}
 
 document.addEventListener('DOMContentLoaded',()=>{try{window.__pristineState=JSON.parse(JSON.stringify(state));}catch(e){}});   // every screen's starting values, taken once all scripts have loaded
-function clearSessionData(){state.chatController?.abort();if(typeof cxCancelVoice==='function')cxCancelVoice();const keep=new Set(['sessionId','session']);for(const k of Object.keys(state)){if(!keep.has(k))delete state[k];}
+function clearSessionData(){
+ if(typeof clearOfflinePhotos==='function')clearOfflinePhotos(state.user?.id).catch(()=>{});
+ state.chatController?.abort();if(typeof cxCancelVoice==='function')cxCancelVoice();const keep=new Set(['sessionId','session']);for(const k of Object.keys(state)){if(!keep.has(k))delete state[k];}
  if(window.__pristineState)Object.assign(state,JSON.parse(JSON.stringify(window.__pristineState)));
  if(typeof clearUniversalSession==='function')clearUniversalSession();
  if(typeof chatOffer!=='undefined')chatOffer=null;
@@ -732,8 +750,10 @@ $('logoutBtn').addEventListener('click',signOut);
 window.addEventListener('popstate',()=>{
  if(!state.user&&$('loginLayer').classList.contains('hidden'))showLogin();
 });
-function render(){try{updateIdentity();const views={overview,assistant,tickets,newtypes:newTypesView,universal:universalView,ledger:ledgerView,projects,tasks,budget:budgets,site,documents,activity,settings,approvals,team,agents,account,safety:safetyView};if(state.mustSetup2fa)state.view='account';$('mainContent').innerHTML=(views[state.view]||overview)();$('breadcrumb').textContent=({overview:'Overview',assistant:'Chat',tickets:'Change requests',newtypes:'New Data Inbox',universal:'Universal Types',ledger:'Accounting Ledger',projects:'Projects',tasks:'Tasks',budget:'Budgets & Costs',site:'Site reports',documents:'Documents',activity:'Activity Log',settings:'AI Providers',approvals:'Approvals',team:'Team & Roles',agents:'Agents & Hooks',account:'My account',safety:'Data safety'})[state.view];document.querySelectorAll('.nav-link').forEach(b=>b.classList.toggle('active',b.dataset.view===state.view));if(state.view==='assistant'){const m=$('chatMessages');if(m)m.scrollTop=m.scrollHeight;}}catch(err){console.error('StudioOS render error',err);const mc=$('mainContent');if(mc)mc.innerHTML=`<section class="panel v-pad"><strong>This screen ran into a problem.</strong><p class="muted">${esc(err?.message||'Unexpected error')}</p><button type="button" class="btn btn-primary" data-view="home">Go to Home</button></section>`;}}
-function switchView(v){state.view=v;document.body.classList.toggle('chat-mode',v==='assistant');render();$('sidebar').classList.remove('open');window.scrollTo(0,0);if(VIEW_DATA[v]&&state.user)return refresh();if((v==='tickets'||v==='tasks')&&state.user)return refresh();}
+function render(){try{updateIdentity();const views={overview,assistant,tickets,newtypes:newTypesView,universal:universalView,ledger:ledgerView,projects,tasks,budget:budgets,site,documents,activity,settings,approvals,team,agents,account,safety:safetyView};if(state.mustSetup2fa)state.view='account';$('mainContent').innerHTML=(views[state.view]||overview)();$('breadcrumb').textContent=({overview:'Overview',assistant:'Ask StudioOS',tickets:'Change requests',newtypes:'New Data Inbox',universal:'Universal Types',ledger:'Accounting records',projects:'Projects',tasks:'Tasks',budget:'Budgets and costs',site:'Site reports',documents:'Documents',activity:'Activity log',settings:'AI settings',approvals:'Approvals',team:'Team & Roles',agents:'Agents & Hooks',account:'My account',safety:'Data safety'})[state.view];document.querySelectorAll('.nav-link').forEach(b=>b.classList.toggle('active',b.dataset.view===state.view));if(state.view==='assistant'){const m=$('chatMessages');if(m)m.scrollTop=m.scrollHeight;}}catch(err){console.error('StudioOS render error',err);const mc=$('mainContent');if(mc)mc.innerHTML=`<section class="panel v-pad"><strong>This screen ran into a problem.</strong><p class="muted">${esc(err?.message||'Unexpected error')}</p><button type="button" class="btn btn-primary" data-view="home">Go to Home</button></section>`;}}
+function switchView(v){
+ if(state.view==='automations' && v!=='automations') state.opsMode='tasks';
+ if(v==='me'&&state.view!=='me')state.meFrom=state.view;if((v==='approvals')!==(state.view==='approvals')){state.ticketPageOffset=0;state.ticketDetail=null;}state.view=v;document.body.classList.toggle('chat-mode',v==='assistant');render();$('sidebar').classList.remove('open');window.scrollTo(0,0);if(VIEW_DATA[v]&&state.user)return refresh();if((v==='tickets'||v==='tasks'||v==='approvals')&&state.user)return refresh();}
 function optionsHtml(){return state.projects.length?state.projects.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join(''):'<option disabled>No projects — create one first</option>';}
 function amountEcho(text){const t=String(text||'').trim().replace(/^(?:₹|rs\.?|inr)\s*/i,'');if(!/^[0-9][0-9,]*(\.[0-9]{1,2})?$/.test(t))return '';const whole=t.split('.')[0];if(whole.includes(',')&&!/^(?:[0-9]{1,2}(?:,[0-9]{2})*,[0-9]{3}|[0-9]{1,3}(?:,[0-9]{3})+)$/.test(whole))return 'Check the commas, e.g. 1,25,000';const n=Number(t.replace(/,/g,''));if(!isFinite(n)||n<=0)return '';const words=n>=1e7?' ('+(n/1e7).toLocaleString('en-IN',{maximumFractionDigits:2})+' crore)':n>=1e5?' ('+(n/1e5).toLocaleString('en-IN',{maximumFractionDigits:2})+' lakh)':'';return inr(n)+words;}   // says the amount back as you type
 const field=(label,name,type='text',placeholder='',required=true)=>`<div class="field"><label for="f-${name}">${label}</label><${type==='textarea'?'textarea':'input'} class="form-input" id="f-${name}" name="${name}" ${type==='amount'?'type="text" inputmode="decimal" autocomplete="off"':type!=='textarea'?`type="${type}"`:''} ${required?'required':''} placeholder="${esc(placeholder)}" ${type==='number'?'step="0.01" min="0"':''}>${type==='textarea'?'</textarea>':''}${type==='amount'?`<small class="muted amount-echo" data-amount-for="${name}" aria-live="polite"></small>`:''}</div>`;
@@ -776,7 +796,8 @@ function formMarkup(type){const projectSelect=`<div class="field"><label for="f-
 async function peopleModal(projectId){const r=await api('/api/projects/'+Number(projectId)+'/members');const members=new Set(r.members.map(m=>m.user_id));
  const staff=(state.users||[]).filter(u=>!u.sees_all_projects&&u.active);const project=(state.projects||[]).find(p=>p.id===Number(projectId));
  const d=$('entryDialog');d.dataset.type='members';d.dataset.target=String(Number(projectId));$('modalTitle').textContent='People on '+(project?.name||'project');
- $('modalFields').innerHTML=`<p class="muted">${esc(r.note)}</p>`+(staff.length?`<div class="checkbox-list">${staff.map(u=>`<label class="checkbox-row"><input type="checkbox" name="user_ids" value="${Number(u.id)}" ${members.has(u.id)?'checked':''}> <span><strong>${esc(u.display_name)}</strong> · ${esc(u.role.replaceAll('_',' '))}</span></label>`).join('')}</div>`:'<p>No staff accounts need assigning yet. Add architects or site engineers in Team &amp; Roles.</p>');
+ $('modalFields').innerHTML=`<p class="muted">${esc(r.note)}</p>`+(staff.length?`<div class="checkbox-list">${staff.map(u=>`<label class="checkbox-row"><input type="checkbox" name="user_ids" value="${Number(u.id)}" ${members.has(u.id)?'checked':''}> <span><strong>${esc(u.display_name)}</strong> · ${esc(u.role.replaceAll('_',' '))}</span></label>`).join('')}</div>`:`<p>Nobody needs assigning yet: only architects, site engineers and viewers are picked project by project.</p>${isAdmin()?'<p><button type="button" class="btn btn-primary" id="peopleAddPerson">Add a person</button></p>':'<p class="muted">Ask the owner to add architects or site engineers in Team &amp; Roles.</p>'}`);
+ const addPerson=$('peopleAddPerson');if(addPerson)addPerson.onclick=()=>{d.close();modal('user');};   // the empty list is a dead end without a way to add someone
  $('saveEntry').textContent='Save people';d.showModal();}
 function resetPasswordModal(userId){const u=(state.users||[]).find(x=>x.id===Number(userId));const d=$('entryDialog');d.dataset.type='reset-password';d.dataset.target=String(Number(userId));
  $('modalTitle').textContent='Reset password for '+(u?.display_name||'employee');
@@ -1096,6 +1117,7 @@ async function modal(type, opts={}){
  }
 }
 async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d.dataset.type,form=$('entryForm');
+ if(typeof checkEntryForm==='function'&&type!=='task'&&!checkEntryForm(form))return;   // say what is missing instead of doing nothing
  if(type==='task'&&typeof tpBuildPayload==='function'){
   let payload;
   try{payload=tpBuildPayload();}catch(err){notify(err.message,true);return;}
@@ -1149,7 +1171,7 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
   values.personal_payment=values.site_payment==='personal';delete values.site_payment;
   values.vendor_id=Number(values.vendor_id)||null;values.receipt_id=Number(values.receipt_id)||null;
  }
- if(type==='ticket-item'){const btn=$('saveEntry');if(btn.disabled)return;const edit=state.itemEdit;const error=$('ticketEditError');error.hidden=true;try{const after=collectItemEdit(edit.plan,values);btn.disabled=true;await api('/api/tickets/items/'+Number(edit.id),{method:'PATCH',body:JSON.stringify({after,note:'Edited in ticket review'})});d.close();state.ticketDetail=await api('/api/tickets/'+Number(edit.ticketId));await refresh();notify('Item updated. It needs approving again.');}catch(err){error.textContent=err.message;error.hidden=false;error.focus();}finally{btn.disabled=false;}return;}
+ if(type==='ticket-item'){const btn=$('saveEntry');if(btn.disabled)return;const edit=state.itemEdit;const error=$('ticketEditError');error.hidden=true;try{const after=collectItemEdit(edit.plan,values);btn.disabled=true;await api('/api/tickets/items/'+Number(edit.id),{method:'PATCH',body:JSON.stringify({after,note:'Edited in change request review'})});d.close();state.ticketDetail=await api('/api/tickets/'+Number(edit.ticketId));await refresh();notify('Item updated. It needs approving again.');}catch(err){error.textContent=err.message;error.hidden=false;error.focus();}finally{btn.disabled=false;}return;}
  if(type==='members'||type==='reset-password'){try{
    if(type==='members'){const ids=new FormData(form).getAll('user_ids').map(Number);await api('/api/projects/'+Number(d.dataset.target)+'/members',{method:'PUT',body:JSON.stringify({user_ids:ids})});notify('Project people updated.');}
    else{await api('/api/users/'+Number(d.dataset.target)+'/reset-password',{method:'POST',body:JSON.stringify({new_password:values.new_password})});notify('Password reset. They have been signed out everywhere.');}
@@ -1299,7 +1321,7 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
         if(state.ticketDetail?.id===id)state.ticketDetail=saved;
       }
       invalidateMoneyCaches();
-      await refresh();if(session===state.session)notify('Change saved.');
+      await refresh();if(session===state.session){notify('Change saved.');if(typeof senseAfterDecision==='function')senseAfterDecision(id);}
     }finally{b.disabled=false;}
     return;
    }
@@ -1309,7 +1331,7 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
     await withBusyButton(b,'Saving…',async()=>{
      const review_fingerprints=Object.fromEntries(state.ticketDetail.items.map(item=>[item.id,item.review_fingerprint]));
      await api('/api/tickets/'+b.dataset.id+'/approve-and-save',{method:'POST',body:JSON.stringify({confirmed:[],review_fingerprints,note:'Reviewed every proposed bank match against the independent statement'})});
-     state.ticketDetail=await api('/api/tickets/'+b.dataset.id);await refresh();notify('Reviewed bank matches saved.');
+     state.ticketDetail=await api('/api/tickets/'+b.dataset.id);await refresh();notify('Reviewed bank matches saved.');if(typeof senseAfterDecision==='function')senseAfterDecision(Number(b.dataset.id));
     });
     return;
    }
@@ -1341,7 +1363,7 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
     if(!b.dataset.flowGo&&!await askConfirm(allRejected?'Record this review?':'Save all approved changes?'))return;
     await api('/api/tickets/'+b.dataset.id+'/commit',{method:'POST'});
     notify(allRejected?'Review recorded. No changes were saved.':'Approved changes saved.');
-    state.ticketDetail=await api('/api/tickets/'+b.dataset.id);await refresh();return;
+    state.ticketDetail=await api('/api/tickets/'+b.dataset.id);await refresh();if(typeof senseAfterDecision==='function')senseAfterDecision(Number(b.dataset.id));return;
    }
    let itemId=b.dataset.id;
    if(a==='edit-ticket-item'){
@@ -1354,7 +1376,7 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
     const raw=await askText('Edit proposed values. The change will need approval again.',JSON.stringify(item?.after||{},null,2),'Save changes');
     if(raw===null)return;
     let after=JSON.parse(raw);
-    await api('/api/tickets/items/'+itemId,{method:'PATCH',body:JSON.stringify({after,note:'Edited in ticket review'})});
+    await api('/api/tickets/items/'+itemId,{method:'PATCH',body:JSON.stringify({after,note:'Edited in change request review'})});
    } else {
     const op=a==='approve-ticket-item'?'approve':a==='return-item'?'return':a==='resubmit-item'?'resubmit':'reject';
     const note=(op==='resubmit'||(op==='approve'&&b.dataset.flowGo==='1'))?'':await askText(op==='return'?'What needs correcting?':op==='reject'?'Reason for rejection (optional)':'Reviewer note (optional)','',op==='return'?'Return for correction':op==='reject'?'Reject change':'Approve item');
@@ -1362,7 +1384,7 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
     const review_fingerprint=op==='approve'?state.ticketDetail.items.find(item=>String(item.id)===itemId)?.review_fingerprint:undefined;
     await api('/api/tickets/items/'+itemId+'/'+op,{method:'POST',body:JSON.stringify({note,review_fingerprint})});
    }
-   state.ticketDetail=await api('/api/tickets/'+state.ticketDetail.id);await refresh();notify('Review recorded.');
+   state.ticketDetail=await api('/api/tickets/'+state.ticketDetail.id);await refresh();notify('Review recorded.');if(typeof senseAfterDecision==='function')senseAfterDecision(state.ticketDetail.id);
   }catch(err){notify(err.message,true);}return;
  }
  if (['project','task','site','siteexpense','user','index-nas'].includes(a)) {

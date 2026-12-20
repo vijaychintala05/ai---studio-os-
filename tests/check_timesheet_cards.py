@@ -55,12 +55,10 @@ def test_manager_timesheet_and_own_entries_are_cards(admin, browser, width):  # 
             page = screen.page
             screen.open_view('timesheets')
             page.wait_for_timeout(800)
-            expect(page.locator('.w-table-stack tbody tr')).to_have_count(1)
-            result = page.evaluate(LINES)
-            assert result['stacked'] == 'block'
-            for label in ('Person', 'Date', 'Time'):
-                assert result['labels'][label] == [1], result
-            assert result['docWidth'] <= width
+            # Design change: the manager's queue is one decision card at a time, not a stacked table.
+            expect(page.locator('.gk-dcard')).to_have_count(1)
+            expect(page.locator('.gk-dcard-facts')).to_contain_text('Time')
+            assert page.evaluate('document.documentElement.scrollWidth') <= width
             for name in ('Approve', 'Send back', 'Reject'):
                 box = page.get_by_role('button', name=name).first.bounding_box()
                 assert box['height'] >= 36 and box['x'] >= 0 and box['x'] + box['width'] <= width

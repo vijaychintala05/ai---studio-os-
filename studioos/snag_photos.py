@@ -49,6 +49,7 @@ class SnagPhoto(Base):
 
 
 class PhotoIn(BaseModel):
+    expected_project_id: int | None = None
     filename: str = Field(default='photo.jpg', max_length=120)
     base64: str = Field(min_length=8, max_length=12_000_000)
     slot: str = ''
@@ -80,6 +81,10 @@ def list_photos(record_id: int, user: User = Depends(current_user), db: Session 
 @router.post('/api/snags/{record_id}/photos')
 def add_photo(record_id: int, v: PhotoIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     r = _snag_or_404(db, user, record_id)
+    if v.expected_project_id is not None:
+        db.refresh(r,with_for_update=True)
+        if r.project_id != v.expected_project_id or r.deleted_at or r.record_type!='work_issue':
+            raise HTTPException(409,'The snag changed project. Check the original report before uploading.')
     if v.slot not in SLOTS:
         raise HTTPException(422, 'The slot is before or after')
     try:
@@ -92,6 +97,12 @@ def add_photo(record_id: int, v: PhotoIn, user: User = Depends(current_user), db
         raise HTTPException(422, str(e))
     if info['media_type'] not in IMAGE_TYPES:
         raise HTTPException(422, 'Only JPEG and PNG photos are accepted')
+    if v.expected_project_id is not None:
+        previous = db.scalar(select(SnagPhoto).where(SnagPhoto.record_id==record_id,
+            SnagPhoto.user_id==user.id,SnagPhoto.project_id==r.project_id,
+            SnagPhoto.slot==v.slot,SnagPhoto.sha256==info['sha256']))
+        if previous:
+            return _out(previous)
     if db.scalar(select(func.count(SnagPhoto.id)).where(SnagPhoto.record_id == record_id)) >= PER_SNAG:
         raise HTTPException(409, f'A snag can hold {PER_SNAG} photos')
     since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=1)

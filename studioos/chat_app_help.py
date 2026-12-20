@@ -40,8 +40,8 @@ def report_location(message, user):
     data = CAPABILITIES[(action, fields['report'])]
     if getattr(user, 'role', None) not in data['roles']:
         return {'text': 'Ask the Admin or accounts for help with this report.', 'links': []}
-    labels = {'chart': 'Chart of accounts', 'ledger': 'Accounting & setup',
-              'projects': 'Projects', 'books': 'Books & cash', 'reports': 'Reports & tax'}
+    labels = {'chart': 'Chart of accounts', 'ledger': 'Accounting and setup',
+              'projects': 'Projects', 'books': 'Books and cash', 'reports': 'Reports and tax'}
     view = data['view']
     if view == 'books' and getattr(user, 'role', None) not in BOOKS_ROLES:
         return {'text': 'Ask the Admin or accounts for help with this report.', 'links': []}
@@ -82,5 +82,5 @@ def action_location(topic, user):
 def vendor_reply(user):
     if getattr(user, 'role', None) not in BOOKS_ROLES:
         return {'text': 'Ask the Admin or accounts to add the supplier in Books.', 'links': []}
-    return {'text': 'Open Books & cash and choose New supplier. The change is reviewed before it is saved.',
-            'links': [{'label': 'Open Books & cash', 'view': 'books', 'kind': 'screen'}]}
+    return {'text': 'Open Books and cash and choose New supplier. The change is reviewed before it is saved.',
+            'links': [{'label': 'Open Books and cash', 'view': 'books', 'kind': 'screen'}]}

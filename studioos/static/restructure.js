@@ -48,7 +48,7 @@ function rsDraftPanel() {
     ${rows ? `<ul class="rs-impact">${rows}</ul>` : ''}
     ${d.blockers.length ? `<div class="notice fail"><div><strong>Cannot be approved yet</strong><ul class="rs-blockers">${d.blockers.map(b => `<li>${esc(b)}</li>`).join('')}</ul></div></div>` : ''}
     ${d.unconvertible_total ? `<details class="rs-bad"><summary>${Number(d.unconvertible_total)} record(s) that cannot be converted</summary><ul>${d.unconvertible.map(u => `<li>Record #${Number(u.record_id)}: “${esc(u.value)}”</li>`).join('')}</ul></details>` : ''}
-    <p class="muted">A backup is taken just before the change is applied. It can be undone later with another ticket.</p>
+    <p class="muted">A backup is taken just before the change is applied. It can be undone later with another change request.</p>
     <button class="btn btn-primary btn-sm" data-rs="propose" ${d.blockers.length ? 'disabled' : ''}>Propose this change</button></div></section>`;
 }
 
@@ -57,7 +57,7 @@ function rsView() {
   if (!state.rs.history) { rsLoad().then(render).catch(err => notify(err.message, true)); return head('Change a type', 'Loading…') + '<div class="loading">Loading…</div>'; }
   const h = state.rs.history;
   const packs = state.rs.packs || [];
-  return head('Change a type', 'Rename, retype, hide, merge or split fields and kinds of record, with every report, rule and layout updated in the same ticket.') +
+  return head('Change a type', 'Rename, retype, hide, merge or split fields and kinds of record, with every report, rule and layout updated in the same change request.') +
     `<section class="panel v-pad"><form id="rsForm" class="v-ask"><input class="form-input" name="text" id="rsText" maxlength="300" value="${esc(state.rs.text)}"
       placeholder="e.g. rename field severity to priority in work issue" aria-label="The change in words"><button class="btn btn-primary" type="submit">Preview</button></form>
       <p class="muted">Also: “remove resolution from work issue”, “make hours in timesheet entry a whole number”, “rename type work issue to Snag”.</p></section>` +
@@ -66,7 +66,7 @@ function rsView() {
       `<div class="rs-pack"><span>${esc(p.title)}: version ${Number(p.installed_version)} → ${Number(p.version)}</span> <button class="btn btn-secondary btn-sm" data-rs="upgrade" data-key="${esc(p.key)}">Review upgrade</button></div>`).join('')}
       ${state.rs.upgrade ? `<ul class="rs-impact">${state.rs.upgrade.items.map(i => `<li>${esc(i.kind)}: ${esc(i.data.type_key || i.data.key || '')}${i.data.op ? ' (' + esc(i.data.op) + ')' : ''}</li>`).join('')}</ul>
         <button class="btn btn-primary btn-sm" data-rs="propose-upgrade">Propose the upgrade</button>` : ''}</div></section>` : '') +
-    `<section class="panel"><div class="panel-head"><div><div class="panel-title">Changes made</div><div class="panel-sub">Newest first. Undo opens a ticket that puts everything back exactly.</div></div></div>
+    `<section class="panel"><div class="panel-head"><div><div class="panel-title">Changes made</div><div class="panel-sub">Newest first. Undo opens a change request that puts everything back exactly.</div></div></div>
     ${h.length ? `<ul class="rs-history">${h.map(c => `<li><span><strong>${esc(RS_OPS[c.op] || c.op)}</strong> · ${esc(c.type_key)} · ticket #${Number(c.ticket_id)}${c.undone ? ' · <em>undone</em>' : ''}</span>
       ${!c.undone && !c.undo_of ? `<button class="btn btn-secondary btn-sm" data-rs="undo" data-id="${Number(c.id)}">Undo</button>` : ''}</li>`).join('')}</ul>` : '<p class="muted v-pad">No changes yet.</p>'}</section>`;
 }

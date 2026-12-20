@@ -38,3 +38,14 @@
 .delivery-form [role=status] {grid-column:1/-1;margin:0}
 .ops-body details>summary {cursor:pointer;min-height:44px;padding-block:10px}
 .ops-body details[open]>.ops-row {margin-left:8px}
+.pin-window {max-width:100%;overflow:auto}
+.ops-drawing canvas.zoom-in {width:200%;max-width:none}
+.ops-drawing .row-actions {flex-wrap:wrap}
+
+.ops-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.headline:has(.ops-actions) { flex-wrap: wrap; gap: 12px; }
+.pp-top > [data-ops-automations] { margin-inline-start: 16px; }
+@media (max-width: 740px) {
+  .ops-actions { width: 100%; }
+  .ops-actions .btn { flex: 1; }
+}

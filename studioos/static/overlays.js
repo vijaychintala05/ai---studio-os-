@@ -67,7 +67,8 @@ function ovBody(kind) {
     const groups = o.results ? Object.entries(o.results.groups).map(([g, rows]) => `<div class="w-sub">${esc(g)}</div>` + rows.map(x =>
       `<button type="button" class="ov-row" data-ov="peek" data-group="${esc(g)}" data-i="${rows.indexOf(x)}"><strong>${esc(x.title)}</strong><span class="muted">${esc(x.detail || '')}</span></button>`).join('')).join('') : '';
     const screens = typeof ovScreenRows === 'function' ? ovScreenRows(o.q) : '';          // screens that match, from the menu map (nav.js)
-    const shortcuts = !qTrim ? OV_NEW.filter(item => item.roles.includes(state.user?.role)).map(item =>
+    // "New ..." actions can be searched too ("new task", "pay", "rpt"), so the sheet doubles as a command menu.
+    const shortcuts = qTrim.length !== 1 ? OV_NEW.filter(item => item.roles.includes(state.user?.role) && ovDoMatches(item.label, qTrim)).map(item =>
       `<button type="button" class="ov-row" data-ov="new" data-action="${item.action}"><strong>${esc(item.label)}</strong><span class="muted">${icon('plus', 16)} Create</span></button>`
     ).join('') : '';
     const hint = qTrim.length === 1 ? '<p class="muted">Type at least 2 characters to search.</p>' : '';
@@ -75,7 +76,8 @@ function ovBody(kind) {
     const none = !o.searching && !screens && o.results && !o.results.total ? `<p class="muted">Nothing found${state.scope ? ' in ' + esc(state.scope.name) : ''}.</p>` : '';
     return `<label class="ov-field"><span class="muted">${state.scope ? 'Searching in ' + esc(state.scope.name) : 'Searching everything you can see'}</span>` +
       `<input class="form-input" id="ovQuery" type="search" inputmode="search" autocomplete="off" maxlength="80" placeholder="A screen, project, task, snag, file or contact" aria-label="Search" value="${esc(o.q || '')}"></label>` +
-      `<div id="ovResults">${hint}${screens}${loading}${groups}${none}${shortcuts ? '<div class="w-sub">New</div>' + shortcuts : ''}</div>`;
+      `<div id="ovResults">${hint}${screens}${loading}${groups}${none}${shortcuts ? '<div class="w-sub">New</div>' + shortcuts : ''}</div>` +
+      `<p class="ov-keys muted" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd> move <kbd>Enter</kbd> open <kbd>Esc</kbd> close</p>`;
   }
   if (kind === 'scope') {
     const list = ovProjects().map(p => `<button type="button" class="ov-row${state.scope && state.scope.project_id === p.id ? ' current' : ''}" data-ov="pick-scope" data-id="${Number(p.id)}"><strong>${esc(p.name)}</strong><span class="muted">${esc(p.stage || '')}</span></button>`).join('');
@@ -113,13 +115,20 @@ function ovBody(kind) {
   return '';
 }
 
+// True when every typed word fits a "New" action, spelled out or shortened (navFuzzy in nav.js). "new" and "add" always fit.
+function ovDoMatches(label, q) {
+  const words = String(q || '').toLowerCase().split(/\s+/).filter(w => w && !['new', 'add', 'create', 'a'].includes(w));
+  const name = String(label).toLowerCase();
+  return words.every(w => name.includes(w) || (typeof navFuzzy === 'function' && navFuzzy(name, w) >= NAV_FUZZY_MIN));
+}
+
 function ovDraw() {
   const r = ovRoot();
   if (!state.ov) { r.hidden = true; r.innerHTML = ''; return; }
   const k = state.ov.kind;
   r.hidden = false;
-  r.innerHTML = `<div class="ov-backdrop" data-ov="close"></div><section class="ov-sheet" role="dialog" aria-modal="true" aria-label="${esc(OV_TITLES[k])}">` +
-    `<div class="ov-handle" aria-hidden="true"></div><div class="ov-head"><h2>${esc(OV_TITLES[k])}</h2><button type="button" class="icon-btn" data-ov="close" aria-label="Close" title="Close">${icon('close', 24)}</button></div>` +
+  r.innerHTML = `<div class="ov-backdrop" data-ov="close"></div><section class="ov-sheet${state.ov.full ? ' is-full' : ''}" role="dialog" aria-modal="true" aria-label="${esc(OV_TITLES[k])}">` +
+    `<button type="button" class="ov-handle" aria-label="${state.ov.full ? 'Make the panel smaller' : 'Make the panel full height'}"></button><div class="ov-head"><h2>${esc(OV_TITLES[k])}</h2><button type="button" class="icon-btn" data-ov="close" aria-label="Close" title="Close">${icon('close', 24)}</button></div>` +
     `<div class="ov-body">${ovBody(k)}</div></section>`;
   const q = document.getElementById('ovQuery');
   if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
@@ -164,10 +173,32 @@ document.addEventListener('keydown', e => {
   } else if (e.key === 'Escape') ovClose();
   else if (e.key === '/' && !state.ov && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') && state.user) { e.preventDefault(); ovOpen('search'); }
 });
-(function swipeDown() {
+/* The sheet has two resting heights (the Base UI drawer idea of snap points): its natural height, and full height. Drag the handle
+   up to make it full; drag down from full to go back, and down again to close. A tap on the handle switches between the two. */
+function ovSetFull(on) {
+  if (!state.ov) return;
+  state.ov.full = on;
+  ovRoot().querySelector('.ov-sheet')?.classList.toggle('is-full', on);
+  const handle = ovRoot().querySelector('.ov-handle');
+  if (handle) handle.setAttribute('aria-label', on ? 'Make the panel smaller' : 'Make the panel full height');
+}
+(function sheetGestures() {
   let y0 = null;
   document.addEventListener('touchstart', e => { y0 = e.target.closest('.ov-head,.ov-handle') ? e.touches[0].clientY : null; }, {passive: true});
-  document.addEventListener('touchend', e => { if (y0 !== null && e.changedTouches[0].clientY - y0 > 90) ovClose(); y0 = null; }, {passive: true});
+  document.addEventListener('touchend', e => {
+    if (y0 === null || !state.ov) { y0 = null; return; }
+    const dy = e.changedTouches[0].clientY - y0;
+    y0 = null;
+    if (dy < -60 && !state.ov.full) ovSetFull(true);
+    else if (dy > 90) { if (state.ov.full) ovSetFull(false); else ovClose(); }
+  }, {passive: true});
+  document.addEventListener('click', e => { if (e.target.closest('.ov-handle') && state.ov) ovSetFull(!state.ov.full); });
+  // The phone keyboard: keep the field you are typing in visible above it once the keyboard has opened.
+  document.addEventListener('focusin', e => {
+    const field = e.target.closest?.('.ov-sheet input,.ov-sheet textarea,.ov-sheet select,.sense-drawer input,.sense-drawer textarea');
+    if (!field || !window.visualViewport) return;
+    setTimeout(() => { if (document.activeElement === field && window.visualViewport.height < window.innerHeight * 0.85) field.scrollIntoView({block: 'nearest'}); }, 320);
+  });
 }());
 
 // ------------------------------------------------------------------ search
@@ -294,7 +325,7 @@ function ovChrome() {
   }
   if (strip) {
     strip.hidden = !state.scope || state.view === 'project';          // the project page has its own strip
-    strip.innerHTML = state.scope ? `<span>Narrowed to <strong>${esc(state.scope.name)}</strong>${['tasks', 'site', 'workmgmt'].includes(state.view) ? '' : state.view === 'books' ? ' (project table only)' : ' <span class="muted">(this screen shows every project)</span>'}</span><button type="button" class="btn btn-secondary btn-sm" data-ov="widen">All projects</button>` : '';
+    strip.innerHTML = state.scope ? `<span>Narrowed to <strong>${esc(state.scope.name)}</strong>${(['tasks', 'site', 'workmgmt'].includes(state.view) || (state.view === 'automations' && ['runs', 'rules'].includes(state.opsMode))) ? '' : state.view === 'books' ? ' (project table only)' : ' <span class="muted">(this screen shows every project)</span>'}</span><button type="button" class="btn btn-secondary btn-sm" data-ov="widen">All projects</button>` : '';
   }
   const tr = document.querySelector('.top-right');
   if (tr && !document.getElementById('ovButtons')) {

@@ -107,22 +107,29 @@ def test_money_has_five_primary_tabs_and_preserves_subtabs_and_role_gates():
     mgr_tabs = run_node("navPrimaryTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'manager', undefined).map(t => t.view)")
     assert mgr_tabs == ['sales', 'budget', 'ledger']
     assert run_node("navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'receipts', 'manager', undefined).map(t => t.view)") == ['sales', 'receipts']
-    # The screens added by PR 121 sit inside the five tabs: Tax rules under Reports & tax, Banking and controls under Accounting & setup.
+    # The screens added by PR 121 sit inside the five tabs: Tax rules under Reports and tax, Banking and controls under Accounting and setup.
     assert run_node("navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'taxtools', 'accounts', ROLE_MENU.accounts).map(t => t.view)") == ['reports', 'taxtools', 'taxrules']
-    assert run_node("navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'chart', 'admin', undefined).map(t => t.view)") == ['ledger', 'chart', 'activity', 'bankfeed']
+    # Banking and controls is a hub: its screens sit in the same row, so nothing is three rows of tabs deep.
+    assert run_node("navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'chart', 'admin', undefined).map(t => t.view)") == ['ledger', 'chart', 'activity', 'bankfeed', 'monthend', 'moneyfiles', 'periodclose', 'findetail']
     # Banking and controls needs the books permission: a manager, who has the ledger but not the books, does not get it.
     assert run_node("navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'chart', 'manager', undefined).map(t => t.view)") == ['ledger', 'chart', 'activity']
 
 
 @needs_node
-def test_hub_screens_inside_a_money_tab_keep_that_tab_lit_and_show_their_own_bar():
-    # Attachments, Period close and Stock and purchases share the Banking and controls hub, which sits under Accounting & setup.
+def test_hub_screens_inside_a_money_tab_keep_that_tab_lit_and_sit_in_one_row():
+    # Attachments, Period close and Stock and purchases share the Banking and controls hub, which sits under Accounting and setup.
     for view in ('bankfeed', 'moneyfiles', 'periodclose', 'findetail'):
         lit = run_node(f"navPrimaryTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'admin', undefined).filter(t => navTabIsCurrent(t, {json.dumps(view)}, '', NAV_SECTIONS.find(s => s.id === 'money'))).map(t => t.view)")
         assert lit == ['ledger'], (view, lit)
-        assert run_node(f"navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), {json.dumps(view)}, 'admin', undefined).map(t => t.view)") == ['ledger', 'chart', 'activity', 'bankfeed']
-    assert run_node("navHubBar('moneyfiles', 'admin', undefined).match(/data-view=\"([a-z]+)\"/g).map(x => x.slice(11, -1))") == ['bankfeed', 'monthend', 'moneyfiles', 'periodclose', 'findetail']
-    # Tax rules is a sub-tab of Reports & tax and lights that tab.
+        assert run_node(f"navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), {json.dumps(view)}, 'admin', undefined).map(t => t.view)") == ['ledger', 'chart', 'activity', 'bankfeed', 'monthend', 'moneyfiles', 'periodclose', 'findetail']
+    # Before, these screens also had a third row (the hub bar). Now the sub-tab row holds them and the extra bar is gone.
+    assert run_node("navHubBar('moneyfiles', 'admin', undefined)") == ''
+    # Hubs that are a main tab (Settings: Approval rules and Working time) still show their own bar, the only second row there.
+    assert run_node("navHubBar('worktime', 'admin', undefined).match(/data-view=\"([a-z]+)\"/g).map(x => x.slice(11, -1))") == ['approvalrules', 'worktime']
+    # The first sub-tab is named after its own screen (as on its heading), not the main tab's name again.
+    assert run_node("navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'chart', 'admin', undefined).map(navSubLabel)")[0] == 'Accounting records'
+    assert 'Accounting records' in (Path(__file__).resolve().parents[1] / 'studioos' / 'static' / 'universal.js').read_text(encoding='utf-8')
+    # Tax rules is a sub-tab of Reports and tax and lights that tab.
     assert run_node("navPrimaryTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'accounts', undefined).filter(t => navTabIsCurrent(t, 'taxrules', '', NAV_SECTIONS.find(s => s.id === 'money'))).map(t => t.view)") == ['reports']
     # Hubs in the other sections still work as they did.
     assert run_node("navPrimaryTabsFor(NAV_SECTIONS.find(s => s.id === 'settings'), 'admin', undefined).filter(t => navTabIsCurrent(t, 'worktime', '', NAV_SECTIONS.find(s => s.id === 'settings'))).map(t => t.view)") == ['approvalrules']
@@ -168,7 +175,7 @@ def test_the_menu_keeps_the_ids_other_screens_use():
 
 
 def test_plain_menu_words():
-    for new in ('Automatic checks', 'AI settings', 'Other record types', 'System check', 'Change a record type', 'Files to sort', 'Waiting for a place',
+    for new in ('Automatic checks', 'AI settings', 'Custom record types', 'System check', 'Edit a record type', 'Files to sort', 'Waiting for a place',
                 'Templates and recycle bin', 'Budgets and costs'):
         assert f"'{new}'" in NAV, new
     for old in ('Agents &amp; Hooks', 'Agents & Hooks', 'AI Providers', 'Universal Types', 'Self-check'):
@@ -230,3 +237,41 @@ def test_task_panel_colours_come_from_tokens():
 def test_project_panel_colours_come_from_tokens():
     pp_css = (STATIC / 'projectpanel.css').read_text(encoding='utf-8')
     assert re.search(r'#[0-9a-fA-F]{3,8}\b', pp_css) is None, 'projectpanel.css colours come from tokens.css'
+
+
+@needs_node
+def test_automations_in_settings_for_approvers_only():
+    assert run_node("navSectionOf('automations')") == 'settings'
+    for role in ROLES:
+        visible = run_node(f"navTabsFor(NAV_SECTIONS.find(s => s.id === 'settings'), '{role}', ROLE_MENU['{role}']).some(t => t.view === 'automations')")
+        assert visible == (role in ('admin', 'manager'))
+
+
+def test_screens_have_one_name_and_one_job():
+    sense = (STATIC / 'sense_ux.js').read_text(encoding='utf-8')
+    assert "head('Approvals'" in sense and "head('Change requests'" in sense        # two tabs, two different pages
+    assert "'item(s)'" not in sense and '(s) ·' not in sense                          # "1 item", "2 items"
+    labels = NAV
+    for old in ('Books & cash', 'Sales & receipts', 'Reports & tax', 'Accounting & setup'):
+        assert old not in labels                                                     # one way of writing "and" in tab names
+    assert "short: 'Expense claims'" in labels and "short: 'Time and leave'" in labels
+    assert 'tab-more' in labels                                                      # a tab with screens inside it says so
+    assert "'Capture'" not in (STATIC / 'shell.js').read_text(encoding='utf-8')      # the phone tab is called Ask, like the top bar
+
+
+def test_the_inbox_number_says_what_it_counts():
+    assert 'money ${money === 1' in NAV and 'change ${requests === 1' in NAV   # the hover text names what the number holds
+
+
+@needs_node
+def test_search_forgives_shortened_words_but_never_shows_hidden_screens():
+    def top(role, query):
+        return run_node(f"navSearch(navEntriesFor({json.dumps(role)}, ROLE_MENU[{json.dumps(role)}]), {json.dumps(query)}).map(e => e.view)")
+    # Letters in order are enough (the cmdk idea): shortened words still find the screen.
+    assert top('accounts', 'bnk')[:1] == ['bankfeed']
+    assert 'myclaims' in top('architect', 'exp clm') and top('admin', 'acct setup')[:1] == [run_node("navSearch(navEntriesFor('admin', ROLE_MENU['admin']), 'accounting and setup')[0].view")]
+    # A spelled-out word always beats a shortened one, and short scraps never fuzz.
+    assert top('accounts', 'bank')[:2] == ['bankfeed', 'books']
+    assert run_node("navFuzzy('Banking and controls', 'bk')") == 0 and run_node("navFuzzy('Banking and controls', 'zzz')") == 0
+    # Fuzzy matching never reaches a screen the role cannot open.
+    assert top('site_engineer', 'ledger') == [] and top('viewer', 'team') == [] and top('admin', 'zzzz') == []

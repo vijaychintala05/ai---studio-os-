@@ -240,21 +240,23 @@ async function mwLoadBrief(refresh = false) {
 }
 
 // The short version shown on Home. My work itself leads with mwFocus instead.
-function mwBriefCard(brief) {
+function mwBriefCard(brief, opts = {}) {
   if (!brief) return '';
+  // On Home (compact) the page already greets you and has one "next step" button, so the card says neither again.
+  const compact = Boolean(opts.compact);
   // F23: each line already gets a dot from the stylesheet, so a leading bullet in the text would show two.
   const plain = text => String(text ?? '').replace(/^[\s\u2022\u00b7*\-\u2013\u2014]+/, '');
   const lines = (brief.lines || []).map(l =>
     `<li><span>${esc(plain(l.text))}</span>${l.item_id ? `<button type="button" class="cx-link" data-mw-open="${esc(l.item_id)}">Open</button>` : ''}</li>`
   ).join('');
-  const actions = `<button type="button" class="btn btn-primary btn-sm" data-mw-go="mywork">Open My work</button>`;
+  const actions = compact ? '' : `<button type="button" class="btn btn-primary btn-sm" data-mw-go="mywork">Open My work</button>`;
   return `<section class="mw-brief" aria-label="Your daily brief">
     <div class="mw-brief-head">
       <div>
-        <h2 class="mw-brief-title">${esc(brief.greeting || 'Your work briefing')}</h2>
+        ${compact ? '' : `<h2 class="mw-brief-title">${esc(brief.greeting || 'Your work briefing')}</h2>`}
         <p class="mw-brief-headline">${esc(brief.headline || '')}</p>
       </div>
-      <div class="mw-brief-actions">${actions}</div>
+      ${actions ? `<div class="mw-brief-actions">${actions}</div>` : ''}
     </div>
     ${lines ? `<ul class="mw-brief-lines">${lines}</ul>` : ''}
     ${brief.written_by === 'ai' ? '<div class="mw-brief-ai-note">Written by AI from your work list</div>' : ''}
@@ -347,7 +349,7 @@ function mwCycleLinks() {
     <div class="panel-head"><div class="panel-title">Log your day</div><div class="panel-sub">Time you track and your end-of-day status.</div></div>
     <div class="panel-body"><div class="mw-ask-chips">
       <button type="button" class="btn btn-secondary btn-sm" data-mw-nav="mytime">My time &amp; timer</button>
-      <button type="button" class="btn btn-secondary btn-sm" data-mw-nav="today">End-of-day status</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-mw-nav="today">Today’s agenda and end-of-day status</button>
     </div></div>
   </section>`;
 }
@@ -360,6 +362,11 @@ function mwEmptyState(section, filtered) {
 
 function myworkView() {
   const mw = state.mywork;
+  // A role with no My work (a viewer) can still arrive here from a bookmark, Back or a link: say why, and where to go, without asking the server.
+  if (typeof navCanOpen === 'function' && !navCanOpen('mywork')) {
+    return head('My work', 'Work assigned to you appears here.') +
+      empty(icon('task', 22), 'Your role has no assigned work', 'You can look at projects and their tasks. Ask the owner if you need to be given work.', {label: 'Open Projects', view: 'projects'});
+  }
   const alert = message => `<div class="mw-alert" role="alert"><span>${message} ${esc(mw.error)}</span><button type="button" class="btn btn-secondary btn-sm" data-mw="refresh">Try again</button></div>`;
   if (!mw.data && mw.error) {
     return head('My work', 'What you are responsible for and what to do next.') + alert('Could not load your work.');
@@ -632,8 +639,16 @@ document.addEventListener('click', async e => {
   if (doneBtn) {
     await mwDoOnce(doneBtn, async () => {
       // Same call as the task's own "Completed" step: saved now if you may approve it, otherwise sent for approval.
-      const res = await api(`/api/tasks/${Number(doneBtn.dataset.mwDone)}/transition`, {method: 'POST', body: JSON.stringify({status: 'done'})});
-      notify(res.applied ? 'Marked done.' : `Done is waiting for approval in Change requests (change request #${res.ticket_id}).`);
+      // The row ticks itself off at once (the tick draws in, the words strike out) while the save goes through.
+      const row = doneBtn.closest('.mw-row');
+      row?.classList.add('is-completing');
+      const st = row?.querySelector('.mw-st');
+      if (st) st.outerHTML = mwStatusIcon({status: 'done'});
+      try {
+        const res = await api(`/api/tasks/${Number(doneBtn.dataset.mwDone)}/transition`, {method: 'POST', body: JSON.stringify({status: 'done'})});
+        notify(res.applied ? 'Marked done.' : `Done is waiting for approval in Change requests (change request #${res.ticket_id}).`, false, null,
+          res.applied || !res.ticket_id ? null : {label: 'Review', run: () => openTicketReview(res.ticket_id)});
+      } catch (err) { row?.classList.remove('is-completing'); throw err; }
     });
     return;
   }

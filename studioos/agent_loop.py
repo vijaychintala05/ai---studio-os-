@@ -7,8 +7,11 @@ result to the model; it never ends the turn with an exception.
 from __future__ import annotations
 
 import json
+import logging
 
 from .agent_providers import ReplyError
+
+log = logging.getLogger('studioos.agent')
 
 MAX_CALLS_PER_ROUND = 4
 MAX_ROUNDS = 4
@@ -28,6 +31,8 @@ RESERVED_REFUSAL = 'No more lookups are possible. Propose now, or answer the per
 LAST_ROUND_NOTE = ("\n\nThis is your last request for this message: tools are now switched off. Do not call any tool. "
                    "Answer in words from what the tools already returned. If something is still missing, say exactly what "
                    "and ask the person for it.")
+BAD_CALL_NOTE = ('\n\nYour last tool call was refused because a required field was missing or wrong. Call the tool again '
+                 'and give every required field.')
 LIMIT_REPLY = ('I reached the limit of lookups for one question. Try asking about one project, one person or one '
                'month at a time.')
 
@@ -70,20 +75,34 @@ def run(adapter, *, model, system, question, tools, execute, post, key, max_toke
             extra_round_after = None    # a form opened at any earlier round counts: the model may not have proposed yet
         closing = ([t for t in tools if t['name'].startswith(closing_prefix)]
                    if last_round and reserve is None and closing_prefix and getattr(adapter, 'closing_proposals', False) else [])
-        if closing:
-            body = adapter.request(model, system + LAST_ROUND_NOTE.replace('Do not call any tool.', 'Only a propose_ tool may be called.'),
-                                   messages, closing, max_tokens, allow_calls=True)
-        else:
+
+        def build(extra=''):
+            if closing:
+                return adapter.request(model, system + LAST_ROUND_NOTE.replace('Do not call any tool.', 'Only a propose_ tool may be called.') + extra,
+                                       messages, closing, max_tokens, allow_calls=True)
             note = LAST_ROUND_NOTE if last_round else RESERVED_NOTE if reserved_round else ''
-            body = adapter.request(model, system + note, messages, tools, max_tokens, allow_calls=not last_round)
-        try:
-            turn = adapter.parse(post(url, headers, body))
-        except ReplyError as error:
-            raise AgentError(str(error)) from None
-        except RuntimeError as error:
-            if last_round and 'HTTP 400' in str(error):
-                return LIMIT_REPLY      # the model insisted on another lookup after tools were switched off; say so plainly
-            raise
+            return adapter.request(model, system + note + extra, messages, tools, max_tokens, allow_calls=not last_round)
+
+        body = build()
+        retried = False
+        while True:
+            try:
+                turn = adapter.parse(post(url, headers, body))
+                break
+            except ReplyError as error:
+                raise AgentError(str(error)) from None
+            except RuntimeError as error:
+                if 'tool_use_failed' in str(error) and not retried:
+                    # The provider checks the model's tool call against the tool's schema and refuses the whole request when a
+                    # required field is missing. That is the model's slip, not the person's: say so and ask once more.
+                    retried = True
+                    log.warning('provider refused a malformed tool call; retrying once (round %s)', round_number + 1)
+                    body = build(BAD_CALL_NOTE)
+                    continue
+                if last_round and 'HTTP 400' in str(error):
+                    log.warning('last request refused by the provider: %s', str(error)[:200])
+                    return LIMIT_REPLY      # the model insisted on another lookup after tools were switched off; say so plainly
+                raise
         if not turn.calls:
             if not turn.text.strip():
                 raise AgentError('The AI did not return an answer.')
@@ -114,4 +133,5 @@ def _safe(execute, name, args) -> str:
     try:
         return execute(name, args)
     except Exception:       # a tool failure is information for the model, never a crash of the turn
+        log.exception('lookup %s failed', name)     # the person sees only a plain sentence; the server log keeps the cause
         return json.dumps({'error': 'That lookup could not be run.'})

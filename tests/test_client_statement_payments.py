@@ -1,6 +1,6 @@
 """The client statement shows the payments received and marks a reversed invoice (fictional data only).
 
-Before this, the Receipts & retainers screen listed a client's invoices and retainers but never the payments the client
+Before this, the Receipts and retainers screen listed a client's invoices and retainers but never the payments the client
 made, so there was nowhere to see them or open a receipt PDF. A reversed invoice also showed with nothing owed, which
 read as an invoice the client had paid."""
 from __future__ import annotations

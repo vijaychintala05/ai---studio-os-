@@ -42,7 +42,7 @@ function ibTablePanel(it) {
     ${t.sample.length ? `<div class="w-table-wrap"><table class="w-table"><thead><tr>${Object.keys(t.sample[0].values).map(k => `<th>${esc(fieldLabel[k] || k.replace(/_/g, ' '))}</th>`).join('')}</tr></thead><tbody>${t.sample.map(r =>
       `<tr>${Object.keys(t.sample[0].values).map(k => `<td>${esc(typeof r.values[k] === 'object' ? JSON.stringify(r.values[k]) : r.values[k] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : ''}
     ${t.unreadable.length ? `<details class="rs-bad" open><summary>Rows that cannot be read</summary><ul>${t.unreadable.slice(0, 50).map(b => `<li>Row ${Number(b.row)}: ${esc(b.problems.join('; '))}</li>`).join('')}</ul></details>` : ''}
-    <button class="btn btn-primary btn-sm" data-ib="import" ${t.to_import ? '' : 'disabled'}>Import ${Number(t.to_import)} row(s): one ticket</button>`;
+    <button class="btn btn-primary btn-sm" data-ib="import" ${t.to_import ? '' : 'disabled'}>Import ${Number(t.to_import)} row(s): one change request</button>`;
 }
 
 function ibOpenPanel() {
@@ -60,7 +60,7 @@ function ibOpenPanel() {
       <button class="btn btn-primary btn-sm" data-ib="draft">Make a draft</button></div>` : ''}
     ${it.status === 'table' ? ibTablePanel(it) : ''}
     ${it.has_file && !['quarantined','rejected'].includes(it.status) ? ibFileTools(it) : ''}
-    ${it.ticket_id ? `<p class="muted">Ticket #${Number(it.ticket_id)} is waiting for approval.</p>` : ''}</div></section>`;
+    ${it.ticket_id ? `<p class="muted">Change request #${Number(it.ticket_id)} is waiting for approval.</p>` : ''}</div></section>`;
 }
 
 function ibListHtml() {
@@ -79,7 +79,7 @@ function ibView() {
   if (!state.ib.items) { ibLoad().then(render).catch(err => notify(err.message, true)); return head('Inbox', 'Loading…') + '<div class="loading">Loading…</div>'; }
   const filters = [['', 'All'], ['new', 'New'], ['table', 'Spreadsheets'], ['needs_listening', 'Voice notes'], ['quarantined', 'Unknown senders'], ['needs_reading', 'Needs reading']];
   const busy = !!state.ib.uploading;
-  return head('Inbox', 'Photos, PDFs, spreadsheets, WhatsApp and e-mail arrive here first. Nothing is saved until a ticket is approved.') +
+  return head('Inbox', 'Photos, PDFs, spreadsheets, WhatsApp and e-mail arrive here first. Nothing is saved until a change request is approved.') +
     (state.user?.role !== 'viewer' ? `<section class="panel v-pad"><input class="ib-file-input" type="file" id="ibFile" accept="image/jpeg,image/png,application/pdf,.csv,.xlsx,audio/*" ${busy ? 'disabled' : ''}>
       <label class="btn btn-primary${busy ? ' is-busy' : ''}" for="ibFile" aria-disabled="${busy ? 'true' : 'false'}">${busy ? 'Uploading…' : 'Send a photo, PDF or spreadsheet'}</label><p class="muted">Up to 8 MB. Programs, scripts and macros are refused.</p></section>` : '') +
     ((typeof waitingForYou==='function')?waitingForYou():'') +
@@ -126,7 +126,7 @@ document.addEventListener('change', async e => {
   try {
     const b64 = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = bad; r.readAsDataURL(f); });
     state.ib.open = await ibApi('/api/intake/upload', {filename: f.name, base64: b64});
-    state.ib.table = null; state.ib.items = null; notify('Received. Nothing is saved until a ticket is approved.');
+    state.ib.table = null; state.ib.items = null; notify('Received. Nothing is saved until a change request is approved.');
   } catch (err) {
     notify(err.message, true);
   } finally {
@@ -196,7 +196,7 @@ function ibFileTools(it){
   const preview=state.ib.financePreview?.intake_id===it.id?state.ib.financePreview:null;
   const selection=state.ib.financeSelection?.intake_id===it.id?state.ib.financeSelection:(preview?.request||{});
   const modes=table?[['entries','Financial entries'],['bank_statement','Bank statement']]:[['file','Bill / receipt file']];
-  return keep+`<section class="panel section-gap"><div class="panel-body"><div class="panel-title">Money and bank file</div><p class="muted">Check the rows, then review the ticket before posting. Keep and approve a bank statement as a document before importing its lines.</p><div class="ib-actions">
+  return keep+`<section class="panel section-gap"><div class="panel-body"><div class="panel-title">Money and bank file</div><p class="muted">Check the rows, then review the change request before posting. Keep and approve a bank statement as a document before importing its lines.</p><div class="ib-actions">
     <label>Company<select class="form-input" id="ibFinanceCompany">${state.ib.companies.map(c=>`<option value="${Number(c.id)}" ${c.id===state.ib.financeEntity?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label>
     <label>File contains<select class="form-input" id="ibFinanceMode">${modes.map(([value,label])=>`<option value="${value}" ${selection.mode===value?'selected':''}>${label}</option>`).join('')}</select></label>
     <label>Bank (statements only)<select class="form-input" id="ibFinanceBank"><option value="">Choose bank</option>${(state.ib.banks||[]).map(x=>`<option value="${Number(x.id)}" ${selection.bank_id===x.id?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label>

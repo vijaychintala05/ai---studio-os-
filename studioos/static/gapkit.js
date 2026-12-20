@@ -37,7 +37,7 @@ function gkForget(prefix = '') {
 }
 
 function gkWait(value) {
-  if (value === undefined) return '<div class="loading">Loading…</div>';
+  if (value === undefined) return typeof uiLoading === 'function' ? uiLoading(3) : '<div class="loading">Loading…</div>';
   if (value && value.gkError) return `<p class="muted">${esc(value.gkError)}</p>`;
   return '';
 }
@@ -166,3 +166,45 @@ switchView = function (view) {
   if (GK_SCREENS[view]) gkForget();
   return _gkSwitchView(view);
 };
+
+/* ------------------------------------------------------------ decision cards -------------------------- */
+/* One waiting item at a time: the facts, then the choices. Deciding folds the card away and opens the next,
+   so a long queue is worked through without scanning a table. The choices are the same buttons the table
+   had, so every decision still goes through the same change request. items: [{id, title, facts:[[label,
+   html]], note, actions: html}]. done: ids already decided on this screen. */
+function gkDecisionCards(key, items, emptyText) {
+  const ui = (state.gk.ui.dcards = state.gk.ui.dcards || {});
+  const skipped = (ui[key] = ui[key] || {done: [], at: 0});
+  const open = items.filter(i => !skipped.done.includes(String(i.id)));
+  if (!open.length) return `<p class="muted">${esc(items.length ? 'All decided. The changes are waiting for approval.' : emptyText)}</p>`;
+  const at = Math.min(Math.max(skipped.at, 0), open.length - 1);
+  const it = open[at];
+  const facts = (it.facts || []).map(([l, v]) => `<div><dt>${esc(l)}</dt><dd>${v}</dd></div>`).join('');
+  const nav = open.length > 1
+    ? `<button type="button" class="btn btn-secondary btn-sm" data-gk-click="dcPrev" data-key="${esc(key)}" aria-label="Previous">Previous</button>` +
+      `<button type="button" class="btn btn-secondary btn-sm" data-gk-click="dcNext" data-key="${esc(key)}" aria-label="Next">Next</button>` : '';
+  return `<div class="gk-dcard" data-dcard="${esc(key)}" data-dcard-id="${esc(String(it.id))}" tabindex="-1">` +
+    `<div class="gk-dcard-head"><strong>${open.length} need your decision</strong><span class="muted">${at + 1} of ${open.length}</span></div>` +
+    `<div class="gk-dcard-body"><div class="gk-dcard-title">${it.title}</div><dl class="gk-dcard-facts">${facts}</dl>` +
+    (it.note ? `<p class="muted">${esc(it.note)}</p>` : '') + `</div>` +
+    `<div class="gk-dcard-foot">${it.actions || ''}${nav}</div>` +
+    `<p class="muted gk-dcard-keys">J next, K previous</p></div>`;
+}
+function gkDecided(key, id) {
+  const ui = (state.gk.ui.dcards = state.gk.ui.dcards || {});
+  const s = (ui[key] = ui[key] || {done: [], at: 0});
+  s.done.push(String(id));
+}
+if (typeof GK_SCREENS !== 'undefined') {
+  const dcStep = (el, d) => { const s = ((state.gk.ui.dcards = state.gk.ui.dcards || {})[el.dataset.key] = (state.gk.ui.dcards || {})[el.dataset.key] || {done: [], at: 0}); s.at = Math.max(0, s.at + d); };
+  Object.assign(GK_SCREENS._any.click, {dcNext: el => dcStep(el, 1), dcPrev: el => dcStep(el, -1)});
+}
+document.addEventListener('keydown', event => {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  if (event.key !== 'j' && event.key !== 'k') return;
+  if (event.target.closest('input,textarea,select,[contenteditable]')) return;
+  const card = document.querySelector('[data-dcard]');
+  if (!card) return;
+  const btn = card.querySelector(`[data-gk-click="${event.key === 'j' ? 'dcNext' : 'dcPrev'}"]`);
+  if (btn) { event.preventDefault(); btn.click(); }
+});

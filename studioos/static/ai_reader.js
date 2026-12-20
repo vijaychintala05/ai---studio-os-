@@ -4,7 +4,7 @@
    suggestions for other names learnt from corrections. Keys are never typed here.
    Loaded after app.js and graph.js. */
 
-Object.assign(state, {ai: {view: null, calls: null, sugg: null, saving: false}});
+Object.assign(state, {ai: {view: null, calls: null, sugg: null, saving: false, loading: false, failed: ''}});
 
 const aiApi = (path, method, body) => api(path, body ? {method, body: JSON.stringify(body)} : undefined);
 
@@ -12,6 +12,15 @@ async function aiLoad() {
   const a = state.ai;
   [a.view, a.calls, a.sugg] = await Promise.all([aiApi('/api/ai/settings'), aiApi('/api/ai/calls?limit=30'),
     aiApi('/api/ai/alias-suggestions')]);
+}
+
+/* However the screen is opened (menu, search, Back, a reload), it loads itself once. */
+function aiEnsureLoaded() {
+  const a = state.ai;
+  if (a.view || a.loading || a.failed) return;
+  a.loading = true;
+  aiLoad().then(() => { a.loading = false; if (state.view === 'aireader') render(); })
+    .catch(err => { a.loading = false; a.failed = err.message || 'Could not load the AI settings.'; if (state.view === 'aireader') render(); });
 }
 
 const AI_OUTCOME = {
@@ -42,7 +51,9 @@ function aiStatusLine(st) {
 function aiView() {
   const a = state.ai;
   if (!isAdmin()) return head('AI reader', 'Only the Admin can change AI settings.');
-  if (!a.view) return head('AI reader', 'Loading…') + '<div class="loading">Loading…</div>';
+  if (!a.view && a.failed) return head('AI reader', 'Could not load the AI settings.') +
+    `<div class="empty"><strong>${esc(a.failed)}</strong><p>Check the connection, then try again.</p><button class="btn" type="button" data-ai-retry>Try again</button></div>`;
+  if (!a.view) { aiEnsureLoaded(); return head('AI reader', 'Loading…') + '<div class="loading">Loading…</div>'; }
   const s = a.view.settings, st = a.view.status;
   const opt = (v, l, cur) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`;
   const calls = (a.calls?.calls || []);
@@ -71,7 +82,7 @@ function aiView() {
       <p class="muted">Prices come from the provider's official price page. The cap is checked before every call using the worst case; the provider's invoice is what counts.</p>
       <button class="btn btn-primary" type="submit" id="aiSave" ${a.saving ? 'disabled' : ''}>${a.saving ? 'Saving…' : 'Save settings'}</button>
     </form></section>
-  <section class="panel"><div class="panel-head"><div><div class="panel-title">Other names learnt from corrections</div><div class="panel-sub">When people correct the same words to the same choice three times, StudioOS suggests remembering it. Approving opens a ticket.</div></div></div>
+  <section class="panel"><div class="panel-head"><div><div class="panel-title">Other names learnt from corrections</div><div class="panel-sub">When people correct the same words to the same choice three times, StudioOS suggests remembering it. Approving opens a change request.</div></div></div>
     ${sugg.length ? `<ul class="ai-sugg">${sugg.map((x, i) => `<li><span>“${esc(x.data.alias)}” means <strong>${esc(x.data.option || ('#' + x.data.target_id))}</strong> <small>(${esc(x.data.kind)}, corrected ${Number(x.times)} times)</small></span>
       <span><button class="btn btn-secondary btn-sm" data-ai="propose" data-i="${i}">Propose</button> <button class="btn btn-secondary btn-sm" data-ai="dismiss" data-i="${i}">Not this</button></span></li>`).join('')}</ul>`
       : '<p class="muted g-pad">No suggestions yet.</p>'}</section>
@@ -95,9 +106,10 @@ render = function () {
 };
 
 document.addEventListener('click', async e => {
-  if (e.target.closest('[data-view="aireader"]')) {
-    state.ai.view = null;
-    setTimeout(async () => { try { await aiLoad(); render(); } catch (err) { notify(err.message, true); } }, 0);
+  if (e.target.closest('[data-view="aireader"]') || e.target.closest('[data-ai-retry]')) {
+    if (state.ai.loading) return;
+    state.ai.view = null; state.ai.failed = '';    // fresh figures each visit; the screen loads itself when drawn
+    setTimeout(() => { if (state.view === 'aireader') render(); }, 0);
     return;
   }
   const b = e.target.closest('[data-ai]');
@@ -110,7 +122,7 @@ document.addEventListener('click', async e => {
     if (b.dataset.ai === 'propose') {
       const r = await aiApi('/api/universal/proposals', 'POST', {kind: 'metadata_alias', data: x.data,
         evidence: `Corrected ${x.times} times in drafts`});
-      notify(`Ticket #${r.ticket_id} opened. The other name is used once the ticket is approved.`);
+      notify(`Change request #${r.ticket_id} opened. The other name is used once it is approved.`);
     } else {
       await aiApi('/api/ai/alias-suggestions/dismiss', 'POST', {data: x.data});
       notify('StudioOS will not suggest this again.');

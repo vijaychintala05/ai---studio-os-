@@ -102,7 +102,7 @@ def test_home_hub_opens_project_and_covers_home_tabs(admin, browser, width):
         expect(page.get_by_role('region', name='Time summary')).to_be_visible()
         expect(page.get_by_role('button', name='Start timer')).to_be_visible()
         expect(page.get_by_role('tab', name='Add time')).to_be_visible()
-        page.get_by_role('tablist', name='Related screens').get_by_role('tab', name='My claims', exact=True).click()
+        page.get_by_role('tablist', name='Related screens').get_by_role('tab', name='Expense claims', exact=True).click()
         expect(page.get_by_role('heading', name='My claims', exact=True)).to_be_visible()
 
         expect(tabs.get_by_role('button', name='Overview', exact=True)).to_have_count(0)   # Overview was folded into Home
@@ -924,6 +924,10 @@ def test_role_navigation_screens_load(admin, browser, role):
             selector = f'.me-link[data-view="{view}"]'
             if tab:
                 selector += f'[data-tab="{tab}"]'
+            # The Me page folds each place into a group (it was ~3,900px tall); open the group, then click the screen.
+            group = screen.page.locator(f'#mainContent .me-group:has({selector})').first
+            if not group.evaluate('(d) => d.open'):
+                group.locator('> summary').click()
             screen.page.locator(selector).first.click()
             screen.ready()
         if role in {'admin', 'accounts'}:
@@ -1138,6 +1142,8 @@ def test_monthly_budget_can_choose_a_posting_account(admin, browser):
         screen = Screen(context, admin)
         screen.open_view('taxtools')
         page = screen.page
+        # The budget form is folded (Tax and recurring opens on the calculator); open it like a person would.
+        page.locator('details.rp-fold > summary', has_text='Monthly account budget').click()
         form = page.locator('#rpBudgetForm')
         account = form.get_by_label('Account')
         options = account.locator('option:not([value=""])')
@@ -2230,6 +2236,17 @@ def test_books_and_site_reports_follow_current_project(admin, browser):
         assert not screen.errors, sorted(screen.errors)
 
 
+def recent_working_day():
+    """The latest date that is neither in the future nor the weekly day off (Sunday), in the studio's own time zone, so time-entry
+    tests do not depend on which weekday they run on."""
+    import datetime as _dt
+    from studioos.time_routes import studio_today
+    day = studio_today()
+    while day.weekday() == 6:
+        day -= _dt.timedelta(days=1)
+    return day.isoformat()
+
+
 def test_mobile_time_error_leaves_correction_reachable(admin, browser):
     with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as context:
         screen = Screen(context, admin)
@@ -2247,7 +2264,7 @@ def test_mobile_time_error_leaves_correction_reachable(admin, browser):
         page.get_by_role('tab', name='Add time', exact=True).click()
         expect(form.locator('[name=hours]')).to_have_value('1.25')
         expect(form.locator('[name=note]')).to_have_value('Fictional time note')
-        form.locator('[name=work_date]').fill(page.evaluate('localTodayIso()'))
+        form.locator('[name=work_date]').fill(recent_working_day())
         form.get_by_role('button', name='Save time entry').click()
         expect(page.get_by_text('Fictional measure', exact=True)).to_be_visible()
         assert not screen.errors, sorted(screen.errors)
@@ -2405,7 +2422,7 @@ def test_walkthrough_time(walkthrough):
     p = walkthrough.page
     f = p.locator('[data-time-entry]')
     f.locator('[name=activity]').fill('Check wardrobe')
-    f.locator('[name=work_date]').fill(p.evaluate('localTodayIso()'))
+    f.locator('[name=work_date]').fill(recent_working_day())
     f.locator('[name=hours]').fill('1.25')
     f.get_by_role('button', name='Save time entry').dblclick()
     p.wait_for_load_state('networkidle')
@@ -2457,6 +2474,73 @@ def test_walkthrough_sales(admin, browser):
         assert 'Rounding adjustment' in review and '0.43' in review
 
 
+def test_approvals_decision_inbox_toasts_search_and_sheet(admin, browser):
+    """The UI plan (UI_IMPROVEMENT_PLAN.md) in the real page, fictional data: Approvals orders and explains what waits, J opens the
+    first request, a decision confirms and folds away and the next request opens; messages stack; search forgives shortened words;
+    the phone sheet goes full height from its handle. No inline styles and no page errors throughout."""
+    from .test_finance_expense import expense_data
+    from .test_v098_universal_accounting import propose
+    company = finance_setup(admin)
+    project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Atrium', 'budget': '300000', 'stage': 'Execution', 'company_id': company}).json()['id']
+    for i, (amount, note) in enumerate(((120_000, 'Fictional site tea'), (860_000, 'Fictional lighting fixtures'))):
+        propose(admin, 'finance_expense', expense_data(admin, company, project_id=project, note=note, amount_paise=amount,
+                                                      request_key=f'fictional-decision-inbox-{i}-abcdef'))
+    with browser.new_context(viewport={'width': 1280, 'height': 900}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('approvals')
+        rows = page.locator('.di-row')
+        expect(rows).to_have_count(2)
+        expect(page.locator('.di-headline')).to_contain_text('2 need your decision')
+        expect(rows.first).to_contain_text('Ready for you')
+        expect(page.locator('.di-list')).to_contain_text('Fictional lighting fixtures')     # each row says what it is, not only "Expense"
+        page.keyboard.press('j')
+        expect(page.locator('.di-step-count')).to_have_text('Request 1 of 2')
+        page.keyboard.press('j')
+        expect(page.locator('.di-step-count')).to_have_text('Request 2 of 2')
+        page.locator('[data-action="approve-save-change"]').click()
+        page.locator('[data-flow="approve-now"]').click()                                   # the existing hold-then-save step stays
+        expect(page.locator('.di-done')).to_contain_text('Saved')
+        expect(page.locator('.di-headline')).to_contain_text('1 need')
+        expect(page.locator('.di-step-count')).to_have_count(0)
+        expect(page.locator('#ticketReview')).to_contain_text('Waiting for approval')     # the next waiting request opened by itself
+        expect(page.locator('.di-done')).to_have_count(0)
+        assert page.locator('#mainContent [style]:not([style=""])').count() == 0
+
+        # Messages: three show and the rest wait behind; past five the oldest good-news message goes; an error stays in front until closed.
+        page.evaluate("() => { notify('Fictional problem.', true); for (const n of [1, 2, 3, 4, 5, 6]) notify('Fictional note ' + n); }")
+        expect(page.locator('#toasts .toast.error')).to_have_count(1)
+        expect(page.locator('#toasts .toast:not(.is-leaving)')).to_have_count(5)
+        expect(page.locator('#toasts .toast[data-behind="0"]')).to_have_class(re.compile(r'\berror\b'))   # an error is always in front
+        expect(page.locator('#toasts .toast[data-behind="1"]')).to_contain_text('Fictional note 6')
+        expect(page.locator('#toasts .toast[data-behind="hidden"]')).to_have_count(2)
+        page.evaluate("() => notify('Fictional with a button.', false, null, {label: 'Review', run: () => { window.__reviewed = true; }})")
+        page.locator('#toasts .toast.error').hover()                                       # pointing at the stack spreads it
+        expect(page.locator('#toasts.is-open')).to_have_count(1)
+        page.locator('#toasts .toast-action').click()
+        assert page.evaluate('() => window.__reviewed === true')
+
+        # Search: a shortened word finds the screen, and "new" actions are searchable.
+        page.keyboard.press('Control+k')
+        page.locator('#ovQuery').fill('bnk')
+        expect(page.locator('#ovResults')).to_contain_text('Banking and controls')
+        page.locator('#ovQuery').fill('new tsk')
+        expect(page.locator('#ovResults [data-ov="new"]')).to_have_count(1)
+        page.keyboard.press('Escape')
+        assert not screen.errors, sorted(screen.errors)
+
+    with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block', has_touch=True) as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.evaluate("() => ovOpen('search')")
+        handle = page.locator('.ov-handle')
+        expect(handle).to_have_attribute('aria-label', 'Make the panel full height')
+        handle.click()
+        expect(page.locator('.ov-sheet.is-full')).to_have_count(1)
+        handle.click()
+        expect(page.locator('.ov-sheet.is-full')).to_have_count(0)
+
+
 @pytest.mark.parametrize('width', [390, 1366])
 def test_project_operations_walkthrough(admin, browser, width):
     from tests.test_v017_work_rules_app import project_with_tasks, save
@@ -2481,10 +2565,12 @@ def test_project_operations_walkthrough(admin, browser, width):
         page.get_by_role('button', name='Propose verify').click()
         expect(page.locator('[data-ops-propose] [role=status]')).to_contain_text('sent to Inbox')
         page.keyboard.press('Escape')
-        if width < 960:
-            page.locator('.ops-menu > summary').click()
-        page.locator('.ops-nav [data-ops-automations]').click()
-        page.get_by_role('button', name='Monitor', exact=True).click()
+        expect(page.locator('.ops-nav [data-ops-automations]')).to_have_count(0)
+        page.locator('.pp-top [data-ops-automations]').click()
+        expect(page.locator('.ov-chip[data-ops-mode=runs]')).to_have_attribute('aria-pressed', 'true')
+        expect(page.locator('#mainContent h3')).to_contain_text(p['name'])
+        page.locator('[data-ov=widen]').click()
+        expect(page.locator('#mainContent h3')).to_contain_text('All projects')
         expect(page.locator('#mainContent')).to_contain_text('Waiting for approval in Inbox')
         page.get_by_role('button', name='Project automation', exact=True).click()
         page.get_by_text('Create a project automation').click()
@@ -2564,6 +2650,10 @@ def test_operations_place_drawing_pin(admin, browser, tmp_path, monkeypatch):
         expect(dialog).not_to_be_visible()
         page.get_by_text('Show image pin').click()
         expect(page.locator('#mainContent .ops-drawing canvas')).to_be_visible()
+        page.get_by_role('button',name='Rotate 90°').click()
+        page.get_by_role('button',name='Zoom 2×').click()
+        page.get_by_role('button',name='Crop centre').click()
+        expect(page.get_by_role('button',name='Full drawing')).to_be_visible()
         assert not screen.errors, sorted(screen.errors)
 
 
@@ -2571,7 +2661,8 @@ def test_operations_simulate_rework(admin, browser):
     with browser.new_context(viewport={'width': 1366, 'height': 900}, service_workers='block') as context:
         screen = Screen(context, admin, timeout=10000)
         page = screen.page
-        page.locator('#mainNav [data-ops-automations]').click()
+        page.locator('#mainNav [data-section=settings]').click()
+        page.locator('#sectionTabs [data-view=automations]').click()
         page.get_by_role('button', name='Use Site Issue Approval').click()
         page.get_by_role('button', name='Test this flow').click()
         page.get_by_text('Show simulated paths').click()
@@ -2584,7 +2675,9 @@ def test_operations_owner_dashboard_settings(admin, browser):
     with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as context:
         screen = Screen(context, admin, timeout=10000)
         page = screen.page
-        screen.open_view('settings')
+        # Design change (nine screen fixes): project rules and the dashboard layouts moved from All settings to Working time.
+        screen.open_view('worktime')
+        page.get_by_role('tab', name='Project rules').click()
         editor = page.locator('#opsLayoutEditor')
         editor.get_by_label('Dashboard role').select_option('site_engineer')
         expect(editor.get_by_text('Spent so far')).to_have_count(0)
@@ -2677,7 +2770,8 @@ def test_delivery_apply_automation(admin, browser):
     with browser.new_context(viewport={'width': 1366, 'height': 900}, service_workers='block') as context:
         screen = Screen(context, admin, timeout=10000)
         page = screen.page
-        page.locator('#mainNav [data-ops-automations]').click()
+        page.locator('#mainNav [data-section=settings]').click()
+        page.locator('#sectionTabs [data-view=automations]').click()
         page.locator('[data-ops-mode=projects]').click()
         page.get_by_text('Layout review v1', exact=False).first.click()
         expect(page.get_by_text('Review finish', exact=False).first).to_be_visible()
@@ -2709,4 +2803,372 @@ def test_delivery_variation_paise(admin, browser):
         body = request.value.post_data_json['data']
         assert (body['delta_paise'], body['cost_paise']) == (-101, 29)
         expect(form.locator('[role=status]')).to_contain_text('sent to Inbox')
+        assert not screen.errors, sorted(screen.errors)
+
+
+@pytest.mark.parametrize('width',[390,1366])
+def test_rules_project_screen(admin,browser,width):
+    from tests.test_v017_work_rules_app import project_with_tasks,save
+    p,_=project_with_tasks(admin,2,'Mulberry House')
+    save(admin,'work_area',dict(project_id=p['id'],kind='room',name='Kitchen'))
+    with browser.new_context(viewport={'width':width,'height':900},service_workers='block') as context:
+        s=Screen(context,admin,timeout=10000)
+        page=s.page
+        s.open_view('projects')
+        page.get_by_text(p['name'],exact=True).first.click()
+        page.get_by_role('tab',name='Rooms & trades').click()
+        for name,kind in [('Set task weights','weights'),('Assign matching records','bulk'),('Create a rule','rule')]:
+            if kind=='rule':
+                if width<960 and not page.locator('.ops-menu').evaluate('el => el.open'):
+                    page.locator('.ops-menu > summary').click()
+                page.get_by_role('tab',name='Project rules').click()
+            page.get_by_text(name,exact=True).click()
+            form=page.locator(f'[data-delivery=work_{kind}]').first
+            if kind=='weights':
+                form.locator('input').first.fill('100')
+            elif kind=='bulk':
+                form.locator('[name=room_id]').select_option(index=1)
+                form.locator('input').first.check()
+            else:
+                form.locator('[name=tasks]').first.check()
+                form.locator('[name=title]').fill('Measure island')
+            form.get_by_role('button').click()
+            expect(form.locator('[role=status]')).to_contain_text('sent to Inbox')
+        assert not s.errors,sorted(s.errors)
+
+
+def test_rules_photo_queue(admin,browser):
+    from tests.test_snag_photos import snag
+    pid,rid=snag(admin,'Fictional Oak')
+    with browser.new_context(viewport={'width':390,'height':844},service_workers='block') as context:
+        s=Screen(context,admin,timeout=10000)
+        page=s.page
+        s.open_view('projects')
+        page.get_by_text('Fictional Oak',exact=True).first.click()
+        page.locator('.ops-nav [data-tab=site]').click()
+        page.locator('#ppOfflinePhoto').check()
+        path=f'**/api/snags/{rid}/photos'
+        page.route(path,lambda route:route.abort('internetdisconnected'))
+        with page.expect_file_chooser() as choice:
+            page.get_by_role('button',name='Photo before').first.click()
+        choice.value.set_files(dict(name='door.png',mimeType='image/png',buffer=CHAT_PHOTO))
+        expect(page.locator('#outboxChip')).to_contain_text('1 waiting')
+        page.unroute(path)
+        page.get_by_role('button',name='Send now').click()
+        expect(page.locator('#outboxChip')).not_to_be_visible()
+        assert len(admin.get(f'/api/snags/{rid}/photos').json())==1
+        assert page.evaluate('outboxAll()')==[]
+
+
+def test_rules_personal_order(admin,browser):
+    from tests.test_v017_work_rules_app import project_with_tasks
+    p,_=project_with_tasks(admin,1,'Fictional Fern')
+    for width in (1366,390):
+        with browser.new_context(viewport={'width':width,'height':900},service_workers='block') as context:
+            s=Screen(context,admin,timeout=12000)
+            page=s.page
+            s.open_view('projects')
+            page.get_by_text(p['name'],exact=True).first.click()
+            if width==1366:
+                page.get_by_text('My widget order',exact=True).click()
+                inputs=page.locator('[data-widget-order] input')
+                inputs.nth(0).fill('2')
+                inputs.nth(1).fill('1')
+                page.get_by_role('button',name='Save order').click()
+            expect(page.locator('.ops-grid button').first).to_contain_text('Open tasks')
+            assert not s.errors,sorted(s.errors)
+
+
+def test_rules_offline_retention(admin,browser):
+    with browser.new_context(viewport={'width':390,'height':844},service_workers='block') as context:
+        s=Screen(context,admin,timeout=10000)
+        page=s.page
+        s.open_view('projects')
+        assert page.evaluate("""async ()=>{
+            const user=state.user.id;
+            for(const expires of [Date.now()-1,Date.now()+60000])
+                await outboxAdd({photo:true,user,expires,failed:true});
+            await outboxAdd({user,failed:true,label:'Text'});
+            const visible=await outboxFor(user);
+            await clearOfflinePhotos(user);
+            return [visible.length,(await outboxAll()).map(i=>i.label)];
+        }""")==[2,['Text']]
+
+
+@pytest.mark.parametrize('width', [390, 1366])
+def test_automation_location(admin, browser, width):
+    with browser.new_context(viewport={'width': width, 'height': 880}, service_workers='block') as context:
+        screen = Screen(context, admin, timeout=10000)
+        page = screen.page
+        expect(page.locator('#mainNav [data-ops-automations]')).to_have_count(0)
+        if width < 960:
+            page.locator('[data-shell-tab=me]').click()
+            page.locator('[data-me-group=settings] > summary').click()
+            page.locator('.me-link[data-view=automations]').click()
+            expect(page.locator('[data-shell-tab=me]')).to_have_attribute('aria-current', 'page')
+        else:
+            page.locator('#mainNav [data-section=settings]').click()
+            page.locator('#sectionTabs [data-view=automations]').click()
+        expect(page.locator('[data-ops-mode=tasks]')).to_have_attribute('aria-pressed', 'true')
+        for view, mode in [('projects', 'projects'), ('tasks', 'tasks')]:
+            screen.open_view(view)
+            page.locator('.headline [data-ops-automations]').click()
+            expect(page.locator('#sectionTabs [aria-current=page]')).to_have_text('Automations')
+            expect(page.locator(f'[data-ops-mode={mode}]')).to_have_attribute('aria-pressed', 'true')
+            screen.ready()
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        assert not screen.errors, sorted(screen.errors)
+
+
+@pytest.mark.parametrize('width', [390, 1366])
+def test_project_template_picker(admin, browser, width):
+    from tests.test_new_project_plan import publish_plan
+    finance_setup(admin)
+    publish_plan(admin)
+    with browser.new_context(viewport={'width': width, 'height': 900}, service_workers='block') as context:
+        screen = Screen(context, admin, timeout=8000)
+        page = screen.page
+        screen.open_view('projects')
+        page.locator('#mainContent [data-action="project"]').click()
+        form = page.locator('#entryForm')
+        form.get_by_label('Project name').fill('Fictional kitchen')
+        picker = form.get_by_label('Project template', exact=True)
+        picker.select_option('kitchen')
+        preview = form.locator('#ppPlanPreview')
+        expect(preview).to_contain_text('Choose a start date')
+        picker.select_option('')
+        expect(preview).to_be_empty()
+        picker.select_option('kitchen')
+        form.get_by_label('Start date').fill('2026-11-03')
+        expect(preview).to_contain_text('1 stage · 2 tasks · 4 calendar days')
+        preview.locator('summary').click()
+        expect(preview).to_contain_text('After Measure kitchen')
+        preview.locator('[data-plan-owner=measure]').select_option(index=1)
+        form.get_by_label('Start date').fill('2026-11-05')
+        expect(preview.locator('[data-plan-owner=measure]')).not_to_have_value('')
+        assert form.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+        with page.expect_response(lambda r: r.request.method == 'POST' and urlsplit(r.url).path == '/api/projects') as response:
+            form.get_by_role('button', name='Send for approval').click()
+        assert response.value.ok, response.value.text()
+        ticket = admin.get(f'/api/tickets/{response.value.json()["ticket_id"]}').json()
+        item = ticket['items'][0]
+        assert item['after']['project_plan']['owners']['measure']
+        assert '2026-11-08' in item['display_values']['project_plan']
+        review = page.locator('#senseDrawerBody')
+        expect(review).to_contain_text('Kitchen fitout v1')
+        expect(review).to_contain_text('Draw layout')
+        expect(review).not_to_contain_text('template_key')
+        with page.expect_response(lambda r: r.request.method == 'POST' and r.url.endswith('/approve-and-save')) as approval:
+            page.locator('#senseDrawer [data-sense-approve]').click()
+        assert approval.value.ok, approval.value.text()
+        page.reload()
+        screen.open_view('projects')
+        page.get_by_text('Fictional kitchen', exact=True).first.click()
+        if not page.locator('.ops-menu').evaluate('el => el.open'):
+            page.locator('.ops-menu > summary').click()
+        page.locator('.ops-nav [data-tab=tasks]').click()
+        expect(page.locator('.ops-body')).to_contain_text('Measure kitchen')
+        expect(page.locator('.ops-body')).to_contain_text('Draw layout')
+        assert not screen.errors, sorted(screen.errors)
+
+
+def test_eight_screen_fixes_in_the_browser(admin, browser):
+    """The screen-survey fixes in the real page, fictional data: AI reader opened from search loads; Approval rules finds
+    kinds by name and counts unsaved changes; a Banking screen is two rows of tabs, not three; Working time sends one
+    request for the whole form; dropdowns are as tall as text boxes. No inline styles and no page errors."""
+    company = finance_setup(admin)
+    assert company
+    with browser.new_context(viewport={'width': 1280, 'height': 900}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        errors = []
+        page.on('pageerror', lambda e: errors.append(str(e)))
+
+        page.keyboard.press('Control+k')
+        page.keyboard.type('AI reader')
+        page.keyboard.press('Enter')
+        expect(page.locator('#aiStatus')).to_be_visible()                       # it used to stay on "Loading…" from search
+
+        screen.open_view('approvalrules')
+        expect(page.locator('.ar-row').first).to_be_visible()
+        assert page.locator('.ar-row').count() > 50 and page.locator('.ar-group').count() >= 4
+        page.locator('#arFilter').fill('leave')
+        visible = page.locator('.ar-row:visible .ar-name')
+        expect(visible.first).to_be_visible()
+        assert all('leave' in t.lower() for t in visible.all_inner_texts()), visible.all_inner_texts()
+        assert page.locator('#arFilter').evaluate('e => e === document.activeElement')   # typing never loses the box
+        visible.first.locator('xpath=..').locator('.ar-role').first.click()
+        expect(page.locator('.ar-save-count')).to_have_text('1 unsaved change')
+        expect(page.locator('#arFilter')).to_have_value('leave')                        # the filter survives the repaint
+        page.locator('[data-gk-click="discard"]').click()
+        expect(page.locator('.ar-save-count')).to_have_text('No unsaved changes')
+
+        screen.open_view('monthend')
+        expect(page.locator('#sectionSubTabs [data-view="monthend"][aria-current="page"]')).to_be_visible()
+        assert page.locator('#mainContent .sense-tabs[aria-label="Related screens"]').count() == 0   # no third row
+        expect(page.locator('#sectionSubTabs [data-view="ledger"]')).to_have_text('Accounting records')
+
+        screen.open_view('worktime')
+        form = page.locator('form[data-gk-submit="limits"]')
+        expect(form).to_be_visible()
+        form.locator('input[name="work_daily_capacity_minutes"]').fill('7.5')
+        form.locator('.tw-day', has_text='Saturday').click()
+        with page.expect_response(lambda r: r.url.endswith('/api/time/propose-settings')) as sent:
+            form.locator('button[type="submit"]').click()
+        assert sent.value.ok
+        body = json.loads(sent.value.request.post_data)
+        assert body == {'changes': [{'key': 'work_daily_capacity_minutes', 'value': 450},
+                                    {'key': 'work_week_off', 'value': [5, 6]}]}, body
+
+        screen.open_view('taxtools')
+        expect(page.locator('select[name="firm_state"]')).to_be_visible()
+        heights = page.evaluate("""() => [document.querySelector('input[name="taxable"]').getBoundingClientRect().height,
+                                          document.querySelector('select[name="firm_state"]').getBoundingClientRect().height]""")
+        assert abs(heights[0] - heights[1]) <= 2 and min(heights) >= 44, heights
+
+        assert page.locator('#mainContent [style]:not([style=""])').count() == 0
+        assert not errors, errors
+
+
+def test_nine_more_fixes_in_the_browser(admin, browser):
+    """The second survey's follow-ups in the real page, fictional data: a viewer's My work explains itself; the Me page is
+    folded and its find box opens the matching group; AI settings has one name and no export button, which is on Data
+    safety; Approvals asks the server for waiting requests; Tax and recurring opens on the calculator. No inline styles."""
+    add_user(admin, 'fictional.nine.viewer', 'viewer')
+    viewer = client_for('fictional.nine.viewer')
+    try:
+        with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as context:
+            screen = Screen(context, viewer)
+            page = screen.page
+            screen.open_view('mywork')
+            expect(page.get_by_text('Your role has no assigned work')).to_be_visible()
+            expect(page.get_by_role('button', name='Try again')).to_have_count(0)
+            assert not screen.errors, sorted(screen.errors)
+    finally:
+        viewer.close()
+
+    with browser.new_context(viewport={'width': 1280, 'height': 900}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('me')
+        groups = page.locator('#mainContent .me-group')
+        assert groups.count() >= 4
+        assert page.evaluate('document.documentElement.scrollHeight') < 2000          # it was about 3,900px for an admin
+        page.locator('#meFind').fill('document look')
+        visible = page.locator('#mainContent .me-link:visible')
+        expect(visible).to_have_count(1)
+        expect(visible).to_have_text('Document look')
+        page.locator('#meFind').fill('zzzz')
+        expect(page.locator('#meFindNone')).to_be_visible()
+
+        screen.open_view('settings')
+        expect(page.locator('#breadcrumb')).to_have_text('AI settings')
+        expect(page.locator('#mainContent h1')).to_have_text(re.compile('AI settings', re.I))
+        expect(page.locator('#mainContent a[href="/api/export"]')).to_have_count(0)
+        expect(page.get_by_text('How StudioOS is built')).to_have_count(0)
+        expect(page.locator('#ppControlsForm')).to_have_count(0)                      # project rules are not AI
+        screen.open_view('worktime')
+        page.locator('[data-gk-click="section"][data-id="projects"]').click()
+        expect(page.locator('#ppControlsForm input[name="budget_from_invoice_only"]')).to_be_visible()
+        page.locator('[data-gk-click="section"][data-id="tasks"]').click()
+        expect(page.locator('#tcPrefix')).to_be_visible()
+        screen.open_view('safety')
+        expect(page.locator('#mainContent a[href="/api/export"]')).to_have_text('Download records')
+
+        with page.expect_request(lambda r: urlsplit(r.url).path == '/api/tickets' and 'waiting=true' in urlsplit(r.url).query) as asked:
+            screen.open_view('approvals')
+        assert 'limit=200' in urlsplit(asked.value.url).query
+
+        screen.open_view('taxtools')
+        expect(page.locator('#rpTaxCalcForm')).to_be_visible()
+        expect(page.locator('#rpBudgetForm')).to_be_hidden()                          # folded until asked for
+        page.locator('details.rp-fold > summary', has_text='Monthly account budget').click()
+        expect(page.locator('#rpBudgetForm')).to_be_visible()
+
+        screen.open_view('pdflook')
+        expect(page.locator('.pl-designs')).to_be_hidden()
+        page.locator('.pl-more > summary').click()
+        expect(page.locator('.pl-designs')).to_be_visible()
+
+        assert page.locator('#mainContent [style]:not([style=""])').count() == 0
+        assert not screen.errors, sorted(screen.errors)
+
+
+def test_more_ui_pieces_in_the_browser(admin, browser):
+    """Figure tiles keep their real text while using rolling digits; a loading panel is placeholder rows; a long account list
+    can be narrowed by typing and the form still reads the chosen account; a toast naming a change request has a Review button."""
+    _, entity = books(admin)
+    with browser.new_context(viewport={'width': 1280, 'height': 900}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('reports')
+        page.wait_for_timeout(800)                                              # let the screen finish its own redraws first
+        # A panel that draws its own figures (a report tab) is picked up too: add a tile the way a report does, then change it.
+        page.evaluate("""() => { const t = document.createElement('div'); t.className = 'v-tile'; t.id = 'probeTile';
+            t.innerHTML = '<div class="v-tile-value">₹ 1,200.00</div><div class="v-tile-label">Probe</div>'; document.getElementById('mainContent').appendChild(t); }""")
+        tile = page.locator('#probeTile .v-tile-value')
+        expect(tile.locator('.ui-num')).to_have_count(1)
+        assert tile.inner_text().strip() == '₹ 1,200.00'                       # the real text is still there, spaces and all
+        page.evaluate("""() => { document.getElementById('probeTile').innerHTML = '<div class="v-tile-value">₹ 1,300.00</div><div class="v-tile-label">Probe</div>'; }""")   # a panel redraws its tiles
+        expect(tile.locator('.ui-num')).to_have_count(1)
+        assert tile.inner_text().strip() == '₹ 1,300.00'
+        assert page.locator('#mainContent [style]:not([style=""])').count() == 0
+
+        screen.open_view('taxtools')
+        page.locator('details.rp-fold > summary', has_text='Monthly account budget').click()
+        account = page.locator('#rpBudgetForm select[name="account_id"]')
+        expect(account.locator('option:not([value=""])').first).to_be_attached()
+        total = account.locator('option:not([value=""])').count()
+        if total >= 12:
+            finder = page.locator('#rpBudgetForm').locator('xpath=..').locator('input.ui-find')
+            expect(finder).to_be_visible()
+            finder.fill('cash')
+            narrowed = account.locator('option:not([value=""])').count()
+            assert 0 < narrowed < total
+        # A long dropdown marked data-find gets a box that narrows it; the chosen option stays and the field keeps its own name.
+        page.evaluate("""() => { const box = document.createElement('div'); box.id = 'findBox';
+            box.innerHTML = '<label class="g-field"><span>Pick one</span><select name="pick" class="form-input" data-find>' +
+              Array.from({length: 20}, (_, i) => `<option value="${i}">${['Cash in hand', 'Bank', 'Rent', 'Travel', 'Salary'][i % 5]} ${i}</option>`).join('') + '</select></label>';
+            document.getElementById('mainContent').appendChild(box); }""")
+        finder = page.locator('#findBox input.ui-find')
+        expect(finder).to_be_visible()
+        page.locator('#findBox select').select_option('2')
+        finder.fill('cash')
+        expect(page.locator('#findBox select option')).to_have_count(5)                # 4 cash lines, plus the chosen one (Rent 2)
+        assert page.locator('#findBox select').input_value() == '2'
+        assert page.get_by_label('Pick one').count() == 1                             # the box did not take the field's label
+        finder.fill('')
+        expect(page.locator('#findBox select option')).to_have_count(20)
+        page.evaluate("notify('Change request #7 opened. Approve it to continue.')")
+        expect(page.locator('#toasts .toast-action', has_text='Review')).to_be_visible()
+        assert not screen.errors, sorted(screen.errors)
+
+
+def test_decision_cards_and_phone_sheets_in_the_browser(admin, browser):
+    """On a phone the side panel is a bottom sheet: it opens with a handle, a tap on the handle makes it full height and another
+    tap makes it smaller. Timesheets show one decision card at a time."""
+    with browser.new_context(viewport={'width': 390, 'height': 800}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('home')
+        page.wait_for_timeout(500)
+        page.evaluate("() => openSenseDrawer('Sheet check', 'Fictional', '<p>Body</p>', '', 'task')")
+        drawer = page.locator('#senseDrawer')
+        expect(drawer).to_have_class(re.compile(r'\bopen\b'))
+        handle = page.locator('#senseDrawerHandle')
+        expect(handle).to_be_visible()
+        box = drawer.bounding_box()
+        assert box['x'] == 0 and box['width'] >= 389 and box['y'] > 100        # a sheet from the bottom, not the full page
+        handle.click()
+        expect(drawer).to_have_class(re.compile(r'is-full'))
+        assert handle.get_attribute('aria-label') == 'Make the panel smaller'
+        handle.click()
+        assert 'is-full' not in (drawer.get_attribute('class') or '')
+        assert not screen.errors, sorted(screen.errors)
+    with browser.new_context(viewport={'width': 1280, 'height': 800}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('home')
+        page.evaluate("() => openSenseDrawer('Sheet check', 'Fictional', '<p>Body</p>', '', 'task')")
+        expect(page.locator('#senseDrawerHandle')).to_be_hidden()               # desktop keeps the side panel
         assert not screen.errors, sorted(screen.errors)

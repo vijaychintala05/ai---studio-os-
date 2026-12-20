@@ -34,6 +34,7 @@ function ppResetProjectDraft(opts = {}) {
     location: pre.location || '',
     description: pre.description || '',
     manager: pre.manager || '',
+    planKey: '', planOwners: {},
     start_date: pre.start_date || '',
     end_date: pre.end_date || '',
     contract_status: pre.contract_status || 'not_decided',
@@ -104,6 +105,54 @@ function ppBudgetResult(form) {
 function ppOptions(list, value) {
   const all = value && !list.includes(value) ? [value, ...list] : list;
   return all.map(t => `<option value="${esc(t)}"${t === value ? ' selected' : ''}>${esc(t)}</option>`).join('');
+}
+
+function ppSelectedPlan(d) {
+  return ppFormState.options?.templates?.find(t => t.key === d.planKey);
+}
+
+function ppPlanPreview(d, expanded = false) {
+  const template = ppSelectedPlan(d);
+  if (!template) return '';
+  const {tasks, stages, links = []} = template.definition;
+  const owners = ppFormState.options.plan_owners || [];
+  const ownerLabel = u => owners.some(v => v.id !== u.id && v.name === u.name) ? u.name + ' (@' + u.username + ')' : u.name;
+  const titles = new Map(tasks.map(t => [t.key, t.title]));
+  const lastDay = Math.max(...tasks.map(t => (t.offset_days || 0) + (t.duration_days || 0)));
+  const end = addDaysIso(d.start_date, lastDay);
+  const count = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+  const taskRow = task => {
+    const start = addDaysIso(d.start_date, task.offset_days || 0);
+    const due = addDaysIso(start, task.duration_days || 0);
+    const before = links.filter(l => l.succ === task.key).map(l => (l.kind === 'hard' ? 'After ' : 'Preferably after ') + titles.get(l.pred));
+    const details = [
+      start && dayText(start) + (due === start ? '' : ' – ' + dayText(due)),
+      ...before, task.workflow_key && 'Workflow ' + task.workflow_key + ' v' + task.workflow_version,
+      task.followup && 'Follow-up · ' + task.followup.title + ' after ' + task.followup.days + ' days',
+      task.client_visible && 'Visible to client'
+    ].filter(Boolean);
+    return `<div class="pp-plan-row"><div><strong>${esc(task.title)}</strong>
+      <div class="muted">${esc(details.join(' · '))}</div></div>
+      <label class="field">Task owner<select class="form-input" aria-label="Owner for ${esc(task.title)}" data-plan-owner="${esc(task.key)}">
+        <option value="">Assign later</option>${owners.map(u => `<option value="${u.id}"${d.planOwners[task.key] === u.id ? ' selected' : ''}>${esc(ownerLabel(u))}</option>`).join('')}
+      </select></label></div>`;
+  };
+  return `<p><strong>${count(stages.length, 'stage')} · ${count(tasks.length, 'task')} · ${count(lastDay + 1, 'calendar day')}</strong></p>
+    ${end ? `<p>Planned finish · ${esc(dayText(end))}</p>` : '<p role="alert">Choose a start date to schedule this plan.</p>'}
+    ${end && d.end_date && end > d.end_date ? '<p role="alert">The plan finishes after the target completion date.</p>' : ''}
+    <details class="pp-plan" ${expanded ? 'open' : ''}><summary>Preview plan and assign tasks</summary>
+      <p class="muted">Only people who already have access to all projects are listed. Assign other staff after adding them to the project.</p>
+      ${stages.map(s => `<h4>${esc(s.name)}${s.client_visible ? ' · Visible to client' : ''}</h4>${tasks.filter(t => t.stage === s.key).map(taskRow).join('')}`).join('')}
+    </details><p class="muted">The project and plan will be saved together after approval.</p>`;
+}
+
+function ppPlanPicker(d, options) {
+  const templates = options.templates || [];
+  return `<label class="field">Project template<select aria-label="Project template" class="form-input" data-pp-f="planKey">
+    <option value="">Start from scratch</option>${templates.map(t => `<option value="${esc(t.key)}"${d.planKey === t.key ? ' selected' : ''}>${esc(t.name)} · v${t.version}</option>`).join('')}
+    </select></label>
+    ${templates.length ? '' : '<span class="muted">No published templates yet. Create one in Settings → Automations → Project automation.</span>'}
+    <div id="ppPlanPreview">${ppPlanPreview(d)}</div>`;
 }
 
 function ppRenderProjectPanel() {
@@ -189,9 +238,10 @@ function ppRenderProjectPanel() {
       </div>
       <div class="tp-grid-3">
         ${fieldRow('project', 'manager', {id: 'ppManager', maxlength: 150, placeholder: 'Assign later', value: d.manager, attrs: 'list="ppMgrList" data-pp-f="manager"', after: `<datalist id="ppMgrList">${managers.map(m => `<option value="${esc(m.display_name)}">`).join('')}</datalist>`})}
-        ${fieldRow('project', 'start_date', {id: 'ppStart', value: d.start_date, attrs: 'data-pp-f="start_date"'})}
+        ${fieldRow('project', 'start_date', {id: 'ppStart', value: d.start_date, required: Boolean(d.planKey) || fieldMeta('project', 'start_date')?.required, attrs: 'data-pp-f="start_date"'})}
         ${fieldRow('project', 'end_date', {id: 'ppEnd', value: d.end_date, attrs: 'data-pp-f="end_date"'})}
       </div>
+      ${editing ? '' : ppPlanPicker(d, o)}
     </div>
 
     <!-- 03 · Financial setup -->
@@ -320,6 +370,12 @@ function ppBuildProjectPayload() {
     project_code: d.project_code.trim() || null,
     cost_centre: d.cost_centre.trim() || null,
   };
+  if (d.planKey) {
+    const template = ppSelectedPlan(d);
+    if (!template) throw new Error('Select a published template again.');
+    if (!d.start_date) throw new Error('Choose a start date for the project plan.');
+    payload.project_plan = {template_key: template.key, template_version: template.version, owners: d.planOwners};
+  }
   if (d.client_id && d.client_id !== '__new__') {
     payload.client_id = Number(d.client_id);
   } else if (d.client_id === '__new__' && d.client_new.trim()) {
@@ -422,8 +478,21 @@ async function openDeriveBudgetDrawer(projectId) {
 }
 
 /* ---------------- Settings: Project & Invoice Controls Panel ---------------- */
+function ppEnsureControls() {
+  // Working time draws this panel inside a section, so it asks for its own data the first time it is drawn.
+  if (!isAdmin() || ppFormState.controlsLoading || state.projectControls) return;
+  ppFormState.controlsLoading = true;
+  api('/api/projects/controls').then(res => {
+    state.projectControls = res.controls || {};
+    state.widgetOptions = res.widget_options;
+    ppFormState.controlsLoading = false;
+    render();
+  }).catch(() => { ppFormState.controlsLoading = false; });
+}
+
 function projectControlsPanelHtml() {
   if (!isAdmin()) return '';
+  ppEnsureControls();
   const c = state.projectControls || {
     budget_from_invoice_only: true,
     payments_require_invoice: false,
@@ -467,6 +536,20 @@ document.addEventListener('change', e => {
   if (el.dataset.ppF) {
     ppFormState.draft[el.dataset.ppF] = el.value;
     if (el.dataset.ppF === 'client_id') ppSyncProjectPanel();
+    const preview = $('ppPlanPreview');
+    if (preview && ['planKey', 'start_date', 'end_date'].includes(el.dataset.ppF)) {
+      if (el.dataset.ppF === 'planKey') ppFormState.draft.planOwners = {};
+      const start = $('ppStart');
+      start.required = Boolean(ppFormState.draft.planKey || fieldMeta('project', 'start_date')?.required);
+      const label = start.labels[0];
+      if (start.required && !label.querySelector('.req-star')) label.insertAdjacentHTML('beforeend', ' <span class="req-star">*</span>');
+      if (!start.required) label.querySelector('.req-star')?.remove();
+      preview.innerHTML = ppPlanPreview(ppFormState.draft, preview.querySelector('details')?.open);
+    }
+  } else if (el.dataset.planOwner) {
+    const owners = ppFormState.draft.planOwners;
+    if (el.value) owners[el.dataset.planOwner] = Number(el.value);
+    else delete owners[el.dataset.planOwner];
   } else if (String(el.name || '').startsWith('custom.')) ppFormState.draft.custom[el.name.slice('custom.'.length)] = el.value;
 });
 
@@ -557,13 +640,13 @@ document.addEventListener('submit', async e => {
 
 if (typeof onAfterRender === 'function') {
   onAfterRender(() => {
-    if (state.view === 'settings' && isAdmin() && !ppFormState.controlsLoading && !state.projectControls) {
+    if (state.view === 'worktime' && isAdmin() && !ppFormState.controlsLoading && !state.projectControls) {
       ppFormState.controlsLoading = true;
       api('/api/projects/controls').then(res => {
         state.projectControls = res.controls;
         state.widgetOptions = res.widget_options;
         ppFormState.controlsLoading = false;
-        if (state.view === 'settings') render();
+        if (state.view === 'worktime') render();
       }).catch(() => { ppFormState.controlsLoading = false; });
     }
   });

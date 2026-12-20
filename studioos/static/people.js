@@ -57,6 +57,12 @@ function peOrgChart(people) {
   return out || '<p class="muted">Nobody yet.</p>';
 }
 
+/* Two letters for a person's mark: first and last word of the name ("Fictional Owner" -> "FO"). */
+function peInitials(name) {
+  const words = String(name || '').trim().split(/\s+/).filter(Boolean);
+  return ((words[0] || '?')[0] + (words.length > 1 ? words[words.length - 1][0] : '')).toUpperCase();
+}
+
 function pePeopleView() {
   const title = 'People';
   const data = gkGet('pe:directory', () => api('/api/people'));
@@ -66,8 +72,18 @@ function pePeopleView() {
   const shown = people.filter(p => showLeavers || p.status !== 'exited');
   const where = p => [p.work_location, p.work_state_name].filter(Boolean).map(esc).join(', ');
   const status = p => p.status === 'active' ? '' : pill(p.status_label, p.status === 'exited' ? 'critical' : 'warn');
-  const list = gkStackTable(['Name', fieldLabel('person', 'designation'), fieldLabel('person', 'department'), 'Reports to', 'Place of work', ''], shown.map(p => [
-    peOpen(p.id, p.name), esc(p.designation), esc(p.department), esc(p.manager_name), where(p), status(p)]), 'Nobody to show.') +
+  // A column nobody has filled in is left out, and a gap in a filled column says so, instead of a row of blank cells.
+  const columns = [
+    [fieldLabel('person', 'designation'), p => esc(p.designation)], [fieldLabel('person', 'department'), p => esc(p.department)],
+    ['Reports to', p => esc(p.manager_name)], ['Place of work', where],
+  ].filter(([, cell]) => shown.some(p => cell(p)));
+  const gap = '<span class="muted">Not set</span>';
+  const name = p => `<span class="pe-name"><span class="pe-initials" aria-hidden="true">${esc(peInitials(p.name))}</span>${peOpen(p.id, p.name)}</span>`;
+  const missing = shown.filter(p => p.status !== 'exited' && !p.designation).length;
+  const nudge = data.can_edit && missing
+    ? `<p class="pe-nudge">${missing === 1 ? 'One person has' : `${missing} people have`} no job title yet. Open a person to add their job, team and manager.</p>` : '';
+  const list = nudge + gkStackTable(['Name', ...columns.map(c => c[0]), ''], shown.map(p => [
+    name(p), ...columns.map(([, cell]) => cell(p) || gap), status(p)]), 'Nobody to show.') +
     (people.some(p => p.status === 'exited') ? gkButton('leavers', showLeavers ? 'Hide people who left' : 'Show people who left') : '');
   const attention = people.filter(p => p.login_still_on);
   return head(title, 'Everyone in the firm, their job today and who they report to.') +

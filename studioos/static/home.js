@@ -13,7 +13,7 @@ function homeDate(iso, options = {weekday: 'long', day: 'numeric', month: 'long'
 }
 
 const HOME_TABS = ['home'];   // screens that read /api/home
-const HOME_SECTION_VIEWS = ['today', 'insights', 'mytime', 'myclaims'];   // the other Home tabs, drawn in the same style
+const HOME_SECTION_VIEWS = ['today', 'insights', 'mytime', 'myclaims', 'budget', 'tickets', 'approvals', 'inbox'];   // the other Home tabs, drawn in the same style
 
 function homeLoad() {
   const session = state.session;
@@ -71,7 +71,7 @@ function homeMetric({title, value, detail = '', glyph = '', tone = '', open = ''
   const badge = HOME_BADGE[tone] ? `<span class="sr-only">${HOME_BADGE[tone]}</span>` : '';   // the coloured edge and squares show it; this is for screen readers
   return `<section class="panel hub-metric kpi-tile${tone ? ` hub-tone-${esc(tone)}` : ''}">
     <div class="kpi-top"><div class="kpi-label">${glyph ? icon(glyph, 14) : ''}<h3>${esc(title)}</h3></div>${badge}</div>
-    <div class="kpi-main"><div class="kpi-val"><strong class="hub-number">${esc(value)}</strong>
+    <div class="kpi-main"><div class="kpi-val"><strong class="hub-number">${typeof uiDigits === 'function' ? uiDigits(value, 'kpi:' + title) : esc(value)}</strong>
     ${detail ? `<p class="kpi-sub">${esc(detail)}</p>` : ''}</div>${visual}</div>${open}</section>`;
 }
 
@@ -432,10 +432,14 @@ function homeView() {
     .map(key => widgets.find(w => w.key === key))
     .find(w => w && navCanOpen(w.screen) && (w.kind === 'metric' ? w.value > 0 : w.rows.length));
   const count = priority?.kind === 'list' ? priority.rows.length + (priority.more || 0) : priority?.value;
-  const next = priority ? homeLink(priority.screen, HOME_WIDGET_LINKS[priority.key], HOME_WIDGET_ICONS[priority.key] || 'task', 'btn-primary')
+  // One next step. When the My work brief is shown, your own tasks are a step into My work (it holds today's tasks too), so
+  // Home never offers "Open Today" and "Open My work" side by side. Something more urgent (approvals, snags, money) still leads.
+  // "Full agenda" still opens Today.
+  const mine = homeBrief && (!priority || priority.key === 'my_tasks');
+  const next = mine ? homeLink('mywork', 'Open My work', 'task', 'btn-primary')
+    : priority ? homeLink(priority.screen, HOME_WIDGET_LINKS[priority.key], HOME_WIDGET_ICONS[priority.key] || 'task', 'btn-primary')
     : homeLink('today', 'Open Today', 'overdue', 'btn-primary');
-  const hour = new Date().getHours();
-  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  const greeting = studioGreeting();   // the Studio's clock, as the My work brief and Ask use
   const first = state.user?.display_name?.trim().split(/\s+/)[0];
   const heading = homeHeading(first ? `${greeting}, ${first}` : greeting, '', '', d?.date);
   const overdue = state.home.day?.items?.filter(item => item.reason === 'overdue').length || 0;
@@ -464,6 +468,7 @@ function homeView() {
   const grid = (budgetPanel || '') + updates;
   return `<div class="studio-home">
     <div class="studio-top">${heading}${homeActionRail()}</div>
+    ${state.user?.role === 'viewer' ? '<p class="hm-note">You can look at projects but not change anything. Ask the owner if you need more access.</p>' : ''}
     ${studioContinue()}
     ${metrics ? `<section class="hub-home-snapshot" aria-label="Studio snapshot"><div class="hub-metrics kpi-n${Math.min(tiles.length, 9)}">${metrics}</div></section>` : ''}
     ${d ? homeWeekRuler(week) : ''}
@@ -473,7 +478,7 @@ function homeView() {
         <div class="hub-heading-actions">${next}</div></div>
         ${severity}
         <div class="panel-body">
-          ${priority ? `<p class="studio-lead">${esc(priority.title)} · ${esc(count)}</p>` : !focus.length && !risks ? `<p class="hub-empty">${esc(reminder)}</p>` : ''}
+          ${priority ? `<p class="studio-lead">${esc(priority.title)} · ${esc(count)}</p>` : !focus.length && !risks && !homeBrief ? `<p class="hub-empty">${esc(reminder)}</p>` : ''}
           ${attention || risks ? `<ul>${attention}${risks}</ul>` : ''}
           ${homeBrief}
         </div>
