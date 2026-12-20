@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 198" width="1040" height="198" role="img" aria-labelledby="title">
+<title id="title">Choose a project, then open one of five groups allowed for your role. Plan, Design and files, Site, Costs, or People and client.</title>
+<g font-family="Arial, sans-serif" text-anchor="middle">
+<rect x="0" y="0" width="1040" height="198" rx="13" fill="#F2F6F9" stroke="none" stroke-width="2"/>
+<rect x="15" y="12" width="1010" height="52" rx="13" fill="#16374F" stroke="none" stroke-width="2"/>
+<text x="520" y="46" font-size="23" font-weight="700" fill="white">All projects   →   Selected project   /   Overview and Project details</text>
+<path d="M520 64 V83 H110 V94 M520 83 H930 V94 M315 83 V94 M725 83 V94 M520 83 V94" stroke="#5A7484" stroke-width="3" fill="none" stroke-linejoin="round"/>
+<path d="M103 91 l7 10 7 -10 Z" fill="#5A7484"/>
+<rect x="15" y="103" width="190" height="86" rx="13" fill="#FFFFFF" stroke="#C3D3DE" stroke-width="2"/>
+<text x="110" y="129" font-size="21" font-weight="700" fill="#086956">Plan</text>
+<text x="110" y="154" font-size="19" font-weight="400" fill="#19364D">Tasks</text>
+<text x="110" y="177" font-size="19" font-weight="400" fill="#19364D">Schedule</text>
+<path d="M308 91 l7 10 7 -10 Z" fill="#5A7484"/>
+<rect x="220" y="103" width="190" height="86" rx="13" fill="#FFFFFF" stroke="#C3D3DE" stroke-width="2"/>
+<text x="315" y="129" font-size="21" font-weight="700" fill="#086956">Design &amp; files</text>
+<text x="315" y="154" font-size="19" font-weight="400" fill="#19364D">Drawings · Files</text>
+<text x="315" y="177" font-size="19" font-weight="400" fill="#19364D">Questions</text>
+<path d="M513 91 l7 10 7 -10 Z" fill="#5A7484"/>
+<rect x="425" y="103" width="190" height="86" rx="13" fill="#FFFFFF" stroke="#C3D3DE" stroke-width="2"/>
+<text x="520" y="129" font-size="21" font-weight="700" fill="#086956">Site</text>
+<text x="520" y="154" font-size="19" font-weight="400" fill="#19364D">Reports · Snags</text>
+<text x="520" y="177" font-size="19" font-weight="400" fill="#19364D">Quantities</text>
+<path d="M718 91 l7 10 7 -10 Z" fill="#5A7484"/>
+<rect x="630" y="103" width="190" height="86" rx="13" fill="#FFFFFF" stroke="#C3D3DE" stroke-width="2"/>
+<text x="725" y="129" font-size="21" font-weight="700" fill="#086956">Costs</text>
+<text x="725" y="154" font-size="19" font-weight="400" fill="#19364D">Budget · Orders</text>
+<text x="725" y="177" font-size="19" font-weight="400" fill="#19364D">Invoices · Cash</text>
+<path d="M923 91 l7 10 7 -10 Z" fill="#5A7484"/>
+<rect x="835" y="103" width="190" height="86" rx="13" fill="#FFFFFF" stroke="#C3D3DE" stroke-width="2"/>
+<text x="930" y="129" font-size="21" font-weight="700" fill="#086956">People &amp; client</text>
+<text x="930" y="154" font-size="19" font-weight="400" fill="#19364D">Team · Chat</text>
+<text x="930" y="177" font-size="19" font-weight="400" fill="#19364D">Client portal</text>
+</g>
+</svg>
