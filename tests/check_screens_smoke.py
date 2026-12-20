@@ -2846,12 +2846,19 @@ def test_operations_place_drawing_pin(admin, browser, tmp_path, monkeypatch):
         assert not screen.errors, sorted(screen.errors)
 
 
+def open_automations_from_settings(page):
+    page.locator('#mainNav [data-section=settings]').click()
+    settings = page.get_by_role('dialog', name='Settings', exact=True)
+    settings.get_by_role('button', name='Automations', exact=True).click()
+    expect(settings).to_have_count(0)
+    expect(page.locator('#sectionTabs [data-view=automations][aria-current=page]')).to_have_count(1)
+
+
 def test_operations_simulate_rework(admin, browser):
     with browser.new_context(viewport={'width': 1366, 'height': 900}, service_workers='block') as context:
         screen = Screen(context, admin, timeout=10000)
         page = screen.page
-        page.locator('#mainNav [data-section=settings]').click()
-        page.locator('#sectionTabs [data-view=automations]').click()
+        open_automations_from_settings(page)
         page.get_by_role('button', name='Use Site Issue Approval').click()
         page.get_by_role('button', name='Test this flow').click()
         page.get_by_text('Show simulated paths').click()
@@ -2959,8 +2966,7 @@ def test_delivery_apply_automation(admin, browser):
     with browser.new_context(viewport={'width': 1366, 'height': 900}, service_workers='block') as context:
         screen = Screen(context, admin, timeout=10000)
         page = screen.page
-        page.locator('#mainNav [data-section=settings]').click()
-        page.locator('#sectionTabs [data-view=automations]').click()
+        open_automations_from_settings(page)
         page.locator('[data-ops-mode=projects]').click()
         page.get_by_text('Layout review v1', exact=False).first.click()
         expect(page.get_by_text('Review finish', exact=False).first).to_be_visible()
@@ -3058,6 +3064,8 @@ def test_rules_personal_order(admin,browser):
             page=s.page
             s.open_view('projects')
             page.get_by_text(p['name'],exact=True).first.click()
+            # The project also loads accounting and chat; wait for its final render.
+            page.wait_for_function("() => state.view === 'project' && Boolean(state.pp.data) && !state.pp.load")
             if width==1366:
                 page.get_by_text('My widget order',exact=True).click()
                 inputs=page.locator('[data-widget-order] input')
@@ -3096,8 +3104,7 @@ def test_automation_location(admin, browser, width):
             page.locator('.me-link[data-view=automations]').click()
             expect(page.locator('[data-shell-tab=me]')).to_have_attribute('aria-current', 'page')
         else:
-            page.locator('#mainNav [data-section=settings]').click()
-            page.locator('#sectionTabs [data-view=automations]').click()
+            open_automations_from_settings(page)
         expect(page.locator('[data-ops-mode=tasks]')).to_have_attribute('aria-pressed', 'true')
         for view, mode in [('projects', 'projects'), ('tasks', 'tasks')]:
             screen.open_view(view)
