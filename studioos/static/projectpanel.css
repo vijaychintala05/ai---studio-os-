@@ -189,3 +189,12 @@
   background: var(--card);
   border: 1px solid var(--line);
 }
+
+#ppPlanPreview:empty { display: none; }
+.pp-plan { padding: 12px; background: var(--subtle); border-radius: 10px; overflow-wrap: anywhere; }
+.pp-plan summary { cursor: pointer; font-weight: 600; color: var(--link); }
+.pp-plan-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 42%); gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.pp-plan-row .field { min-width: 0; }
+@media (max-width: 620px) {
+  .pp-plan-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+}

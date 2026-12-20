@@ -136,7 +136,7 @@ OPTIONS = {'companies': [{'id': 2, 'name': 'Fictional Studio'}], 'clients': [{'i
 def _project_script():
     return ''.join(_fn('projectpanel.js', n) for n in (
         'ppResetProjectDraft', 'ppBudgetTyped', 'ppExtraFields', 'ppExtraFieldsHtml', 'ppCustomValues',
-        'ppCheckRequiredExtras', 'ppRupees', 'ppOptions', 'ppRenderProjectPanel', 'ppRupeesToPaise', 'ppBuildProjectUpdate'))
+        'ppCheckRequiredExtras', 'ppRupees', 'ppOptions', 'ppSelectedPlan', 'ppPlanPreview', 'ppPlanPicker', 'ppRenderProjectPanel', 'ppRupeesToPaise', 'ppBuildProjectUpdate'))
 
 
 @needs_node

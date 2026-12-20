@@ -34,6 +34,9 @@ function deliveryDirectory(d) {
       <details><summary>Rename, archive or restore</summary>${areas.map(a =>
         `<details class="ops-row"><summary>${esc(deliveryName(a))} · ${a.kind}</summary>${deliveryAreaForm(a)}</details>`).join('') || 'No entries yet.'}</details>` : ''}
     <div class="delivery-form" data-delivery-filter>
+      <label>Find records<input class="form-input" name="search" type="search"></label>
+      <label>Floor or zone<select class="form-input" name="zone"><option value="">All floors</option>
+        ${Array.from(new Set(areas.map(a=>a.zone).filter(Boolean))).map(z=>`<option>${esc(z)}</option>`).join('')}</select></label>
       <label>Room<select class="form-input" name="room"><option value="">All rooms</option><option value="whole">Whole project</option>
         <option value="none">Not assigned</option>${opts('room')}</select></label>
       <label>Trade<select class="form-input" name="trade"><option value="">All trades</option><option value="none">Not assigned</option>${opts('trade')}</select></label>
@@ -46,15 +49,17 @@ function deliveryDirectory(d) {
 function deliveryRows(d, filters) {
   const {areas, sources} = d.data.tasks;
   const rows = sources.filter(s =>
+    (!filters.zone || areas.some(a=>a.zone===filters.zone && s.rooms.includes(a.id))) &&
+    (!filters.search || s.label.toLowerCase().includes(filters.search.trim().toLowerCase())) &&
     (!filters.source || filters.source === s.source) && (!filters.unresolved || s.unresolved) &&
     (!filters.trade || (filters.trade === 'none' ? !s.trade_id : s.trade_id === Number(filters.trade))) &&
     (!filters.room || (filters.room === 'whole' ? s.whole_project :
       filters.room === 'none' ? !s.rooms.length && !s.whole_project : s.rooms.includes(Number(filters.room)))));
   const names = new Map(areas.map(a => [a.id, deliveryName(a)]));
-  return `<p role="status">${rows.length} matching records · ${rows.filter(s => s.unresolved).length} open</p>` +
+  return bulkPanel(d,rows)+`<button type="button" class="btn btn-secondary" data-directory-export>Export filtered list</button><p role="status">${rows.length} matching records · ${rows.filter(s => s.unresolved).length} open</p>` +
     rows.map(s => {
       const tag = [s.whole_project ? 'Whole project' : s.rooms.map(i => names.get(i)).join(', '), names.get(s.trade_id)].filter(Boolean);
-      return `<details class="ops-row"><summary>${esc(s.label)} · ${s.source}${s.unresolved ? ' · Open' : ''}
+      return `<details class="ops-row"><summary data-directory-row>${esc(s.label)} · ${s.source}${s.unresolved ? ' · Open' : ''}
           <span class="muted">${esc(tag.join(' · ') || 'Not assigned')}</span></summary>
         ${s.source === 'task' ? `<button type="button" class="pp-back" data-ops-task="${s.id}">Open task</button>` : ''}
         ${deliveryWriteAllowed(d) ? `<div data-classify="${s.source}:${s.id}"></div>` : ''}</details>`;
@@ -95,6 +100,7 @@ function deliveryPack(d) {
     ${packs.map(pack => `<details class="ops-row"><summary>Handover manifest v${pack.version}</summary>
       <ol>${pack.documents.map(file => `<li>${esc(file.title)} · ${esc(file.kind)} · v${file.version}
         ${released[file.reference] ? '' : ' · Check current release'}</li>`).join('')}</ol>
+      ${pack===packs[0]?acceptancePanel(pack,'handover',pack.documents.map(v=>v.reference),released):''}
       <button type="button" class="btn btn-secondary" data-manifest="${pack.version}">Download manifest</button></details>`).join('')}` : ''}`;
 }
 
@@ -106,7 +112,9 @@ function deliveryVariation(d, t) {
     <p>Current contract · ${amount(d.project.contract_value_paise)}. For review only. No billing or contract change.</p>
     ${history.map(v => `<p>v${v.version} · Difference ${amount(v.delta_paise)} · Proposed total ${amount(v.proposed_paise)}
       · Estimated cost ${amount(v.cost_paise)}</p>`).join('')}
-    ${deliveryForm('work_variation', `<label>Signed difference (₹)<input class="form-input" name="delta" type="number" step=".01" required></label>
+    ${history[0]?.reference?acceptancePanel(history[0],'variation',[history[0].reference],d.data.tasks.released):''}
+    ${deliveryForm('work_variation', `<label>Client document for this exact estimate<select class="form-input" name="reference"><option value="">Internal estimate only</option>
+      ${Object.entries(d.data.tasks.released||{}).map(([key,v])=>`<option value="${esc(key)}">${esc(v.title)} v${v.version}</option>`).join('')}</select></label><label>Signed difference (₹)<input class="form-input" name="delta" type="number" step=".01" required></label>
        <label>Private estimated cost (₹)<input class="form-input" name="cost" type="number" step=".01" min="0" required></label>`,
        'Propose estimate', `data-task-id="${t.id}" data-revision="${history[0]?.version || 0}"`)}</details>`;
 }
@@ -117,13 +125,27 @@ function deliveryState(d, t) {
   if (t.task_type === 'selection' && f.release_key && d.data.tasks.released) {
     const r = d.data.tasks.released[f.release_key], decision = r?.decision;
     if (!r) return '<p>File version changed or was withdrawn. Recheck the selection before ordering.</p>';
-    return `<p>${esc(r.title)} · v${r.version} · ${esc((decision?.state || 'No decision requested').replaceAll('_',' '))}</p>
+    return `${materialMatch(d,t,r)}<p>${esc(r.title)} · v${r.version} · ${esc((decision?.state || 'No decision requested').replaceAll('_',' '))}</p>
       <p>${esc([decision?.by, decision?.comment].filter(Boolean).join(' · '))}</p>
       ${decision?.state === 'approved' && deliveryWriteAllowed(d) ? `<button type="button" class="btn btn-secondary" data-procure="${t.id}">Prepare procurement task</button>` : ''}`;
   }
-  if (t.task_type === 'drawing_pin' && f.issue) {
+  if (t.task_type === 'drawing_pin') {
+    const origin=f.original_pin?`<button class="pp-back" data-ops-task="${Number(f.original_pin)}">Original pin</button>`:'';
+    const revise=!d.as_role && roleIn('TASK_CREATE_ROLES')?`<button class="btn btn-secondary" data-repin="${t.id}">Place on later revision</button>`:'';
+    if(!f.issue)return origin+revise;
     const issue = d.data.tasks.sources.find(s => s.source + ':' + s.id === f.issue);
-    return issue ? `<p>${esc(issue.label)} · ${issue.unresolved ? 'Open' : 'Resolved'}</p>` : '<p>Linked record unavailable</p>';
+    return origin+revise+(issue ? `<p>${esc(issue.label)} · ${issue.unresolved ? 'Open' : 'Resolved'}</p>` : '<p>Linked record unavailable</p>');
+  }
+  if(t.task_type==='service_case' && deliveryWriteAllowed(d)){
+    const {steps,history}=d.data.tasks.service, events=history[t.id]||[], last=events.at(-1);
+    const stage=last?.stage||'received';
+    return `<details><summary>Service · ${esc(statusWords(stage))}</summary>
+      <p>Service is tracked separately from task completion and warranty coverage.</p>
+      ${events.map(event=>`<p>${esc(time(event.at))} · ${esc(statusWords(event.stage))} · ${esc(event.note)} · Ticket #${event.ticket}</p>`).join('')}
+      ${deliveryForm('work_service',`<label>Next service step<select class="form-input" name="stage">
+        ${steps[stage].map(s=>`<option value="${esc(s)}">${esc(statusWords(s))}</option>`).join('')}</select></label>
+        <label>Reason, visit note or confirmation reference<textarea class="form-input" name="note" minlength="3" maxlength="500" required></textarea></label>`,
+        'Propose service update',`data-task-id="${t.id}" data-revision="${last?.revision||0}"`)}</details>`;
   }
   if (t.task_type !== 'warranty') return '';
   const cases = d.data.tasks.register.filter(x => x.task_type === 'service_case' && x.fields.warranty_id === String(t.id));
@@ -140,10 +162,13 @@ function coverageLabel(today, fields) {
 }
 
 document.addEventListener('click', e => {
-  const b = e.target.closest('[data-service],[data-manifest],[data-procure]');
+  const b = e.target.closest('[data-service],[data-manifest],[data-procure],[data-repin]');
   if (!b) return;
   const d = state.pp.data;
-  if (b.dataset.procure) {
+  if(b.dataset.repin){
+    const task=d.data.tasks.register.find(r=>r.id===Number(b.dataset.repin));
+    openTaskPanel({projectId:d.project.id,prefill:{title:task.title,task_type:'drawing_pin',type_fields:{original_pin:b.dataset.repin}}});
+  } else if (b.dataset.procure) {
     const t = d.data.tasks.register.find(row => row.id === Number(b.dataset.procure));
     const release = d.data.tasks.released[t.fields.release_key];
     openTaskPanel({projectId: d.project.id, prefill:{task_type:'procurement',
@@ -197,7 +222,28 @@ document.addEventListener('submit', async e => {
   try {
     const f = new FormData(form), entry = form.dataset, project = state.pp.data.project;
     const data = {project_id:project.id, revision:Number(entry.revision || 0)};
-    if (kind === 'work_area') {
+    if(kind==='work_service'){
+      Object.assign(data,{task_id:Number(entry.taskId),stage:f.get('stage'),note:f.get('note')});
+    } else if (kind === 'work_match') {
+      Object.assign(data,{task_id:Number(entry.taskId),line:Number(f.get('line')),reference:entry.reference});
+    } else if (kind === 'work_accept') {
+      delete data.revision;
+      Object.assign(data,{kind:entry.kind,anchor:Number(entry.anchor),version:Number(entry.version),references:f.getAll('references')});
+    } else if (kind === 'work_bulk') {
+      delete data.revision;
+      data.records=f.getAll('records').map(v=>{const [source,id,rev]=v.split(':');return {source,source_id:Number(id),revision:Number(rev)};});
+      for(const field of ['room_id','trade_id'])if(f.get(field))data[field]=Number(f.get(field));
+    } else if (kind === 'work_weights') {
+      data.weights=Object.fromEntries(Array.from(f).filter(([,v])=>v).map(([id,v])=>[id,exactPaise(v)]));
+    } else if (kind === 'work_rule') {
+      data.action=entry.command;
+      if(entry.rule)data.id=Number(entry.rule);
+      else {
+        data.automatic=f.has('automatic');data.title=f.get('title');data.days=Number(f.get('days'));
+        for(const key of ['tasks','milestones','drawings'])data[key]=f.getAll(key).map(Number);
+        data.decisions=f.getAll('decisions');
+      }
+    } else if (kind === 'work_area') {
       data.kind = form.elements.kind.value;
       Object.assign(data, {name:f.get('name'), zone:data.kind === 'room' ? f.get('zone') : '', archived:f.has('archived')});
       if (entry.areaId) data.id = Number(entry.areaId);
@@ -206,6 +252,7 @@ document.addEventListener('submit', async e => {
       Object.assign(data, {source:entry.source, source_id:Number(entry.sourceId), trade_id:Number(f.get('trade')) || null,
         rooms:rooms.filter(x => x !== 'whole').map(Number), whole_project:rooms.includes('whole')});
     } else if (kind === 'work_variation') {
+      if(f.get('reference'))data.reference=f.get('reference');
       Object.assign(data, {task_id:Number(entry.taskId), base_paise:project.contract_value_paise,
         delta_paise:exactPaise(f.get('delta')), cost_paise:exactPaise(f.get('cost'))});
     } else data.documents = f.getAll('documents');
@@ -213,3 +260,118 @@ document.addEventListener('submit', async e => {
     message.textContent = result.queued ? 'Saved on this device. Waiting to send.' : `Ticket #${result.ticket_id} sent to Inbox for approval.`;
   } catch (err) { message.textContent = err.message; submit.disabled = false; }
 });
+
+function projectRulePanel(d) {
+  const t=d.data.tasks;
+  if (!deliveryWriteAllowed(d) || !t.conditions) return '';
+  const labels={tasks:'Completed tasks',drawings:'Issued drawings',milestones:'Completed milestones',decisions:'Approved client files'};
+  return `<section class="panel panel-body"><h3>Project rules</h3>
+    <p>All selected conditions must hold when Inbox approves the new task. Each rule runs once.</p>
+    <details><summary>Create a rule</summary>${deliveryForm('work_rule',
+      Object.entries(t.conditions).map(([kind,rows])=>Object.keys(rows).length?`<fieldset><legend>${labels[kind]}</legend>
+      ${Object.entries(rows).map(([id,[name,met]])=>`<label><input type="checkbox" name="${kind}" value="${esc(id)}"> ${esc(name)} · ${met?'Ready':'Waiting'}</label>`).join('')}</fieldset>`:'').join('')+
+      '<label><input type="checkbox" name="automatic"> Create automatically when an approved workflow completion clears the last condition. Other events require a reviewed run.</label><label>Task to create<input class="form-input" name="title" required maxlength="200"></label><label>Days until due<input class="form-input" type="number" min="0" max="365" value="1" required name="days"></label>',
+      'Propose rule','data-command="create"')}</details>
+    ${t.rules.map(r=>`<article class="ops-row"><strong>${esc(r.title)}</strong> · ${r.automatic?'On approved task completion':'Manual run'}
+      <p>${r.child?`<button class="pp-back" data-ops-task="${r.child}">Open task #${r.child}</button>`:r.state==='paused'?'Paused':r.waiting.length?'Waiting':'Ready for review'}
+      ${r.waiting.length?(r.child?' · Recheck handoff · ':' · ')+esc(r.waiting.join(', ')):''}</p>
+      <details><summary>Run history</summary>${r.history.map(h=>`<p>${esc(time(h.at))} · ${esc(h.state)} · Ticket #${h.ticket}</p>`).join('')}</details>
+      ${(r.child?[]:r.state==='paused'?['resume']:r.waiting.length?['pause']:['run','pause']).map(action=>deliveryForm('work_rule','',action==='run'?'Propose task':statusWords(action),
+        `data-command="${action}" data-rule="${r.id}" data-revision="${r.revision}"`)).join('')}</article>`).join('')}</section>`;
+}
+
+function projectWeights(d) {
+  const t=d.data.tasks, plan=t.weighted;
+  const score=plan ? `<p>Baseline v${plan.revision} · ${plan.percent==null?'Source unavailable. Review the baseline.':plan.percent+'% complete'}</p>`:'';
+  return `<section class="panel panel-body"><h3>Weighted progress</h3>${score}
+    ${deliveryWriteAllowed(d)?`<details><summary>Set task weights</summary><p>Leave excluded tasks blank. Selected tasks must total 100%.</p>
+    ${deliveryForm('work_weights',t.all_items.filter(a=>a.status!=='cancelled').map(a=>
+      `<label>${esc(a.title)} (%)<input type="number" class="form-input" min=".01" max="100" step=".01" name="${a.id}" value="${plan?.weights[a.id]?plan.weights[a.id]/100:''}"></label>`).join('')+
+      '<output data-total>Check the total before submitting</output>','Propose baseline',`data-revision="${plan?.revision||0}"`)}</details>`:''}</section>`;
+}
+
+function bulkPanel(d,rows) {
+  if(!deliveryWriteAllowed(d)||!rows.length)return '';
+  return `<details><summary>Assign matching records</summary>
+    ${deliveryForm('work_bulk',['room','trade'].map(kind=>`<label>${statusWords(kind)}<select name="${kind}_id" class="form-input"><option value="">Keep existing</option>
+    ${d.data.tasks.areas.filter(a=>a.kind===kind&&!a.archived).map(a=>`<option value="${a.id}">${esc(deliveryName(a))}</option>`).join('')}</select></label>`).join('')+
+    rows.map(s=>`<label><input type="checkbox" name="records" value="${s.source}:${s.id}:${s.revision}"> ${esc(s.label)} · ${s.source}</label>`).join('')+
+    '<output data-total>0 selected</output>','Propose assignment')}</details>`;
+}
+
+document.addEventListener('input',e=>{
+  const form=e.target.form;
+  if(!form?.dataset.delivery)return;
+  const out=form.querySelector('[data-total]');
+  if(!out)return;
+  const f=new FormData(form);
+  out.textContent=form.dataset.delivery==='work_bulk'?f.getAll('records').length+' selected':
+    (Array.from(f.values()).reduce((sum,v)=>sum+Number(v),0)).toFixed(2)+'% of 100%';
+});
+
+document.addEventListener('click',e=>{
+  const button=e.target.closest('[data-directory-export]');
+  if(!button)return;
+  const rows=Array.from(button.parentElement.querySelectorAll('[data-directory-row]'),el=>el.innerText);
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([rows.join('\n')],{type:'text/plain;charset=utf-8'}));
+  a.download='project-'+state.pp.id+'-directory.txt';
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+});
+
+function personalDashboard(d) {
+  if(d.as_role || d.widgets.length<2)return '';
+  return `<details><summary>My widget order</summary><p>Applies to all my projects on every device.</p>
+    <form data-widget-order>${d.widgets.map((w,i)=>`<label>${esc(projectWidgetTitles[w.key])}
+    <input class="form-input" name="${esc(w.key)}" type="number" min="1" max="${d.widgets.length}" required value="${i+1}"></label>`).join('')}
+    <button class="btn btn-primary">Save order</button><button class="btn btn-secondary" value="reset">Use studio order</button>
+    <p role="status"></p></form></details>`;
+}
+
+document.addEventListener('submit',async e=>{
+  const form=e.target;
+  if(!form.matches('[data-widget-order]'))return;
+  e.preventDefault();
+  const values=Array.from(new FormData(form)).sort((a,b)=>Number(a[1])-Number(b[1]));
+  const keys=e.submitter?.value==='reset'?[]:values.map(v=>v[0]);
+  const status=form.querySelector('[role=status]');
+  if(keys.length && new Set(values.map(v=>Number(v[1]))).size!==keys.length){
+    status.textContent='Give each widget a different position.';return;
+  }
+  try {
+    await api('/api/projects/preferences/widget-order',{method:'PUT',body:JSON.stringify(keys)});
+    if(form.isConnected && await ppLoad(state.pp.id)){render();notify('Widget order saved.');}
+  } catch(err){status.textContent=err.message;}
+});
+
+function acceptancePanel(row,kind,refs,files) {
+  const a=row.acceptance;
+  if(a?.current)return `<p>Client evidence confirmed · Ticket #${a.ticket} · ${esc(Object.values(a.evidence).map(v=>v.by).join(', '))}</p>`;
+  const warning=a?'<p>Client evidence changed. Recheck before proceeding.</p>':'';
+  if(!refs.length || refs.some(k=>files[k]?.decision?.state!=='approved'))return warning+'<p>Current client approval required for every linked file.</p>';
+  return warning+deliveryForm('work_accept',refs.map(ref=>`<p>${esc(files[ref].title)} v${files[ref].version} · ${esc(files[ref].decision.by)}</p><input type="hidden" name="references" value="${esc(ref)}">`).join(''),
+    'Record client evidence',`data-anchor="${row.task_id||0}" data-version="${row.version}" data-kind="${kind}"`);
+}
+
+function compareMaterials(rows) {
+  if(rows.length<2)return '';
+  return `<details><summary>Compare options</summary><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Option</th>
+    ${rows.map(r=>`<th>${esc(r.title)}</th>`).join('')}</tr></thead><tbody>
+    ${['material','manufacturer','model','shade','dimensions','reference'].map(key=>`<tr><th>${esc(statusWords(key))}</th>
+    ${rows.map(r=>`<td>${esc(r.fields[key]||'—')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>`;
+}
+
+function materialMatch(d,t,r) {
+  const {orders,matches}=d.data.tasks;
+  if(!orders || !deliveryWriteAllowed(d))return '';
+  const m=matches[t.id], order=orders[m?.line];
+  const stateText=m && (m.reference!==t.fields.release_key || m.decision.at!==r.decision?.at || order?.status!=='approved')?
+    '<p>Recheck this match. The client decision or order changed.</p>':'';
+  const options=Object.entries(orders).filter(([,o])=>o.status==='approved');
+  return stateText+(order?`<p>${esc(order.number)} · ${esc(order.item)} · ${order.qty} ordered · ${order.receipts} receipts for this order</p>`:'')+
+    (options.length && r.decision?.state==='approved'?deliveryForm('work_match',
+      `<label>Verify approved option against order line<select required name="line" class="form-input"><option value="">Select order</option>
+      ${options.map(([id,o])=>`<option value="${Number(id)}">${esc(o.number)} · ${esc(o.item)} · ${o.qty}</option>`).join('')}</select></label>`,
+      'Propose match',`data-task-id="${t.id}" data-revision="${m?.revision||0}" data-reference="${esc(t.fields.release_key)}"`):'');
+}

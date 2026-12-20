@@ -325,7 +325,7 @@ function ovChrome() {
   }
   if (strip) {
     strip.hidden = !state.scope || state.view === 'project';          // the project page has its own strip
-    strip.innerHTML = state.scope ? `<span>Narrowed to <strong>${esc(state.scope.name)}</strong>${['tasks', 'site', 'workmgmt'].includes(state.view) ? '' : state.view === 'books' ? ' (project table only)' : ' <span class="muted">(this screen shows every project)</span>'}</span><button type="button" class="btn btn-secondary btn-sm" data-ov="widen">All projects</button>` : '';
+    strip.innerHTML = state.scope ? `<span>Narrowed to <strong>${esc(state.scope.name)}</strong>${(['tasks', 'site', 'workmgmt'].includes(state.view) || (state.view === 'automations' && ['runs', 'rules'].includes(state.opsMode))) ? '' : state.view === 'books' ? ' (project table only)' : ' <span class="muted">(this screen shows every project)</span>'}</span><button type="button" class="btn btn-secondary btn-sm" data-ov="widen">All projects</button>` : '';
   }
   const tr = document.querySelector('.top-right');
   if (tr && !document.getElementById('ovButtons')) {

@@ -59,6 +59,7 @@ const NAV_SECTIONS = [
   ]},
   {id: 'settings', label: 'Settings', icon: 'settings', tabs: [
     {view: 'team', group: 'People', label: 'Team and roles', need: 'admin', words: 'users people permissions'},
+    {view: 'automations', group: 'Work', label: 'Automations', need: 'approver', words: 'task project automation templates workflows rules monitor execution history'},
     {view: 'settings', group: 'AI', label: 'AI settings', need: 'admin', words: 'provider model keys'},
     {view: 'pdflook', group: 'Documents', label: 'Document look', need: 'admin', words: 'pdf logo brand colour invoice bill template letterhead payment history'},
     {view: 'aireader', group: 'AI', label: 'AI reader', need: 'admin', words: 'fields extraction'},
@@ -78,7 +79,7 @@ const NAV_SECTIONS = [
 ];
 
 // The headings of the Settings list, in the order they are shown.
-const NAV_SETTINGS_GROUPS = ['People', 'AI', 'Records', 'Documents', 'System'];
+const NAV_SETTINGS_GROUPS = ['People', 'Work', 'AI', 'Records', 'Documents', 'System'];
 function navGroupTabs(tabs) {
   return NAV_SETTINGS_GROUPS.map(name => ({name, tabs: tabs.filter(t => t.group === name)})).filter(g => g.tabs.length);
 }
@@ -295,11 +296,6 @@ function navRefresh() {
     btn.classList.toggle('active', sec.id === active);
     if (sec.id === active) btn.setAttribute('aria-current', 'page'); else btn.removeAttribute('aria-current');
   });
-  const automations = nav.querySelector('[data-ops-automations]');
-  if (automations) {
-    automations.hidden = !roleIn('APPROVER_ROLES') || !navCanOpen('work');
-    automations.classList.toggle('active', state.view === 'work' && state.g?.tab === 'workflows');
-  }
   const divider = nav.querySelector('.nav-divider');
   const settingsShown = nav.querySelector('[data-section="settings"]') && !nav.querySelector('[data-section="settings"]').hidden;
   if (divider) divider.hidden = !settingsShown;

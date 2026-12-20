@@ -163,6 +163,7 @@ from .finance_helpers import ASK_MONEY_KIND, BOOKS_BILL_PAYMENT_KINDS, BOOKS_ENT
 
 
 class ProjectIn(BaseModel):
+    project_plan: dict | None = None
     name: str = Field(min_length=2,max_length=200)
     client: str = Field(default="",max_length=200)
     company_id: int | None = Field(default=None, strict=True)
@@ -707,7 +708,16 @@ def project_form_options(user: User = Depends(permit('admin', 'manager')), db: S
 
 @app.get('/api/projects/progressive-options')
 def project_progressive_options(user: User = Depends(permit('admin', 'manager')), db: Session = Depends(get_db)):
+    from .work_routes import templates
+    from .access import sees_all_projects
+    from .roles import WORK_ROLES
     base = project_form_options(user=user, db=db)
+    base['templates'] = templates(user=user, db=db)
+    base['plan_owners'] = [
+        {'id': u.id, 'name': u.display_name or u.username, 'username': u.username}
+        for u in db.scalars(select(User).where(User.active.is_(True)).order_by(User.username))
+        if u.role in WORK_ROLES and sees_all_projects(u)
+    ]
     managers = [
         {'id': u.id, 'username': u.username, 'display_name': u.display_name or u.username, 'role': u.role}
         for u in db.scalars(select(User).where(User.active.is_(True), User.role != 'viewer').order_by(User.display_name, User.username))
@@ -794,6 +804,8 @@ def post_project(v:ProjectIn,user:User=Depends(permit('admin','manager')),db:Ses
         data = v.model_dump(include={'name', 'client', 'stage', 'location', 'client_phone'})
         data.update(v.model_dump(include={'company_id', 'client_id'}, exclude_unset=True))
         data.update(form_fields.details(v.model_dump(), form_fields.PROJECT_FIELDS))
+        if v.project_plan is not None:
+            data['project_plan'] = v.project_plan
         if v.service_type:
             data['service_type'] = v.service_type.strip()[:60]
         if v.cost_centre:
