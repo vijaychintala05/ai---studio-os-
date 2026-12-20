@@ -2451,7 +2451,7 @@ def test_walkthrough_sales(admin, browser):
         sc.open_view('sales')
         p.get_by_role('button', name=re.compile('New quote')).first.click()
         f = p.locator('[data-sales-form=quote]')
-        f.get_by_role('combobox', name='Client', exact=True).select_option(index=1)
+        f.get_by_role('combobox', name=re.compile(r'^Client\b')).select_option(index=1)   # required fields now carry a star in their name
         f.locator('[name=description]').fill('Test wardrobe')
         rate = f.locator('[name=rate]')
         send = f.get_by_role('button', name='Send for approval')
@@ -2779,7 +2779,7 @@ def test_delivery_apply_automation(admin, browser):
         form.locator('[name=project_id]').select_option(str(p['id']))
         form.locator('[data-owner=check]').select_option(index=1)
         form.locator('[name=start_date]').fill('2026-08-01')
-        form.get_by_role('button').click()
+        form.get_by_role('button', name='Propose plan').click()   # date fields now have a Today button too
         expect(form.locator('[role=status]')).to_contain_text('sent to Inbox')
         assert not screen.errors, sorted(screen.errors)
 
