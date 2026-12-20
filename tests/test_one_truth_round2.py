@@ -239,7 +239,10 @@ def test_the_workload_check_uses_the_persons_own_working_day_from_people(admin, 
     _, pid, _ = _setup_with_chart(admin)
     people_save(admin, admin, 'person_job_change', {'user_id': team['site_id'], 'effective_from': '2020-01-01',
                                                    'daily_minutes': 240, 'reason': 'Fictional half days'})
-    due = (dt.date.today() + dt.timedelta(days=14)).isoformat()
+    due_day = dt.date.today() + dt.timedelta(days=14)
+    while due_day.weekday() == 6:
+        due_day += dt.timedelta(days=1)
+    due = due_day.isoformat()
     name = 'Site.Fict'
     r = admin.get('/api/time/workload', params={'assignee': name, 'due_date': due, 'start_date': due, 'estimate_minutes': 300})
     assert r.status_code == 200, r.text
