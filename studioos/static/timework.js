@@ -199,11 +199,12 @@ function twSheetsView() {
     rows.forEach(e => { totals[e.user_id] = (totals[e.user_id] || 0) + (Number(e.minutes) || 0); });
     const summary = Object.keys(totals).length > 1
       ? `<p class="muted">${Object.entries(totals).map(([uid, m]) => `${esc(twPerson(Number(uid)))}: ${esc(twMins(m))}`).join(' · ')}</p>` : '';
-    list = summary + gkStackTable(['Person', 'Date', 'On', 'Time', 'Note', ''], rows.map(e => [esc(twPerson(e.user_id)), esc(dayText(e.work_date)),
-      twOn(e), esc(twMins(e.minutes)), esc(e.note || ''),
-      ownBlocked(e) ? '<span class="muted">Your own time</span>'
-        : `${gkButton('approve', 'Approve', `data-id="${Number(e.id)}"`, true)} ${gkButton('back', 'Send back', `data-id="${Number(e.id)}"`)} ${gkButton('reject', 'Reject', `data-id="${Number(e.id)}"`)}`]),
-    'No time is waiting for you.');
+    list = summary + gkDecisionCards('tw:sheets', rows.map(e => ({
+      id: e.id, title: esc(twPerson(e.user_id)) + ' on ' + twOn(e),
+      facts: [['Date', esc(dayText(e.work_date))], ['Time', esc(twMins(e.minutes))], ['Note', esc(e.note || 'No note')]],
+      note: ownBlocked(e) ? 'Your own time. Someone else decides on it.' : '',
+      actions: ownBlocked(e) ? '' : `${gkButton('approve', 'Approve', `data-id="${Number(e.id)}"`, true)} ${gkButton('back', 'Send back', `data-id="${Number(e.id)}"`)} ${gkButton('reject', 'Reject', `data-id="${Number(e.id)}"`)}`,
+    })), 'No time is waiting for you.');
   }
   return head(title, state.user?.role === 'admin' ? 'Submitted time waiting for a decision.' : 'Submitted time waiting for a decision. Someone else decides on your own time.') + gkPanel('Waiting', '', list);
 }
@@ -216,6 +217,7 @@ async function twDecide(kind, id, question) {
     data.reason = String(reason).trim();
   }
   await twPropose(kind, data);
+  gkDecided('tw:sheets', id);
 }
 
 gkScreen('timesheets', {

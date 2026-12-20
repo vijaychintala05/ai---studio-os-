@@ -71,7 +71,7 @@ def test_request_changes_feedback(admin, browser, width):
         feedback = drawer.get_by_text(note, exact=True)
         expect(feedback).to_be_visible()
         expect(drawer.get_by_text('Changes requested', exact=True)).to_be_visible()
-        drawer.locator('.sense-drawer-body').evaluate('(body, y) => body.scrollTop += y', feedback.bounding_box()['y'] - 400)
+        feedback.scroll_into_view_if_needed()   # the panel is a bottom sheet on phones now, so scroll to the note instead of a fixed distance
         expect(feedback).to_be_in_viewport(ratio=1)
         box = feedback.bounding_box()
         assert box and 0 <= box['x'] and box['x'] + box['width'] <= width + 1
