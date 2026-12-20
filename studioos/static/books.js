@@ -508,21 +508,24 @@ function bkBillFormHtml() {
   const due = bkAddDays(today, 30);
   if (state.bk.billCopy && !state.bk.billCopy.applied) setTimeout(bkApplyBillCopy, 0);
   return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">New supplier bill</div><div class="panel-sub">Enter a supplier's bill with its GST and TDS. Pick a purchase order to bill part of it. Sends a draft for approval.</div></div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">` +
-    `<form id="bkBillForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
+    `<form id="bkBillForm" data-request-key="${esc(formRequestKey())}"><fieldset class="form-section"><legend>Who it is from</legend><div class="form-section-body">` +
     `<label class="g-field"><span>Company *</span><select name="entity_id" class="form-input" required>${compOpts}</select><small class="muted" data-bk-company-source hidden>From the project</small></label>` +
     `<label class="g-field"><span>Supplier *</span><select name="supplier_id" class="form-input" required>${vendOpts}</select></label>` +
     `<label class="g-field"><span>Purchase order (optional)</span><select name="po_id" class="form-input">${poOpts}</select></label>` +
+    `</div></fieldset><fieldset class="form-section"><legend>Bill details</legend><div class="form-section-body">` +
     `<label class="g-field"><span>Invoice number *</span><input name="invoice_number" class="form-input" maxlength="120" required placeholder="INV-2026-001"></label>` +
     `<label class="g-field"><span>Bill date *</span><input type="date" name="bill_date" class="form-input" required value="${esc(today)}" max="${esc(today)}"></label>` +
     `<label class="g-field"><span>Payment terms (days) *</span><input type="number" name="payment_terms_days" class="form-input" min="0" max="365" required value="${(typeof defaultTermsDays === 'function' ? defaultTermsDays() : 30)}"></label>` +
     `<label class="g-field"><span>Due date *</span><input type="date" name="due_date" class="form-input" required value="${esc(due)}"></label>` +
+    `</div></fieldset><fieldset class="form-section"><legend>Tax</legend><div class="form-section-body">` +
     `<label class="g-field"><span>Supply type</span><select name="supply_type" class="form-input"><option value="intra">Intra-state (CGST + SGST)</option><option value="inter">Inter-state (IGST)</option></select></label>` +
     `<label class="g-field"><span>Reverse charge (optional)</span><select name="rcm_kind" class="form-input"><option value="">Not under reverse charge</option><option value="gta_unregistered">Goods transport agency (5%)</option><option value="legal_advocate">Legal services from an advocate (18%)</option><option value="import_of_services">Import of services (18%)</option><option value="commercial_rent_unreg">Commercial rent from an unregistered landlord (18%)</option></select><small class="muted" id="bkGstNote"></small></label>` +
     `<label class="g-field"><span>TDS section (optional)</span><select name="tds_section" class="form-input">${tdsSectionOptions('', true)}</select></label>` +
     `<label class="g-field"><span>TDS deducted (₹)</span><input name="tds_amount" class="form-input" inputmode="decimal" value="0.00"></label>` +
+    `</div></fieldset><fieldset class="form-section"><legend>Extras</legend><div class="form-section-body">` +
     `<label class="g-field"><span>Attachment (optional)</span><select name="attachment_id" class="form-input">${docOpts}</select></label>` +
     `<label class="g-field"><span>Note (optional)</span><input name="note" class="form-input" maxlength="500" placeholder="Reference or delivery note"></label>` +
-    `</div><div class="field files-field"><label for="bkBillFiles">Photos or PDF of the bill (optional)</label><input type="file" class="form-input" id="bkBillFiles" data-upload-files accept="image/jpeg,image/png,application/pdf" multiple>` +
+    `</div></fieldset><div class="field files-field"><label for="bkBillFiles">Photos or PDF of the bill (optional)</label><input type="file" class="form-input" id="bkBillFiles" data-upload-files accept="image/jpeg,image/png,application/pdf" multiple>` +
     `<div class="file-previews" aria-live="polite">${typeof filePreviewsHtml === 'function' ? filePreviewsHtml() : ''}</div><small class="muted">Up to 5 photos (JPG or PNG) or PDFs, 8 MB each.</small></div>` +
     `<div class="w-sub">Bill lines</div><div id="bkBillLines">${bkBillLineRow(opts, entId)}</div>` +
     `<details class="bk-new-item"><summary>Item not on the list? Add it</summary><div class="g-form">` +
@@ -694,15 +697,16 @@ function bkTransferFormHtml() {
   const sameBlocked = bankCash.length < 2;
   return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">Move money</div><div class="panel-sub">Transfer between two bank or cash accounts. Sends a draft for approval.</div></div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">` +
     (sameBlocked ? '<p class="notice warn">Add at least two bank or cash accounts for this company before moving money between accounts.</p>' : '') +
-    `<form id="bkTransferForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
+    `<form id="bkTransferForm" data-request-key="${esc(formRequestKey())}"><fieldset class="form-section"><legend>Accounts</legend><div class="form-section-body">` +
     `<label class="g-field"><span>Company</span><select name="entity_id" class="form-input" required>${compOpts}</select></label>` +
     `<label class="g-field"><span>From account</span><select name="from_account_id" class="form-input" required>${fromOpts}</select></label>` +
     `<label class="g-field"><span>To account</span><select name="to_account_id" class="form-input" required>${toOpts}</select></label>` +
+    `</div></fieldset><fieldset class="form-section"><legend>Amount and details</legend><div class="form-section-body">` +
     `<label class="g-field"><span>Amount (₹)</span><input name="amount" class="form-input" inputmode="decimal" required placeholder="0.00"></label>` +
     `<label class="g-field"><span>Date</span><input type="date" name="transfer_date" class="form-input" required value="${esc(opts.today || '')}" max="${esc(opts.today || '')}"></label>` +
     `<label class="g-field"><span>Reference</span><input name="reference" class="form-input" maxlength="120" placeholder="UTR / slip no."></label>` +
     `<label class="g-field"><span>Note</span><input name="note" class="form-input" maxlength="400" placeholder="Optional note"></label>` +
-    `</div><div class="money-form-actions"><button type="submit" class="btn btn-primary"${sameBlocked ? ' disabled' : ''}>Send for approval</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
+    `</div></fieldset><div class="money-form-actions"><button type="submit" class="btn btn-primary"${sameBlocked ? ' disabled' : ''}>Send for approval</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
 }
 
 // Accounts Payable and Receivable are kept by bills and invoices, so a journal offers them only for opening balances.
@@ -996,22 +1000,25 @@ function bkExpenseEditHtml(x) {
   const projects = (o.projects || []).filter(pr => Number(pr.company_id) === Number(x.entity_id));
   const knownProject = !x.project_id || projects.some(pr => Number(pr.id) === Number(x.project_id));
   const field = (label, control) => `<label class="g-field"><span>${label}</span>${control}</label>`;
-  return head + `<form id="bkExpenseEditForm" data-id="${Number(x.id)}"><div class="g-form">` +
+  return head + `<form id="bkExpenseEditForm" data-id="${Number(x.id)}"><fieldset class="form-section"><legend>What was spent</legend><div class="form-section-body">` +
     field('Date *', `<input type="date" name="date" class="form-input" required value="${esc(x.date)}">`) +
     field('Expense Account *', `<select name="expense_account_id" class="form-input" required>${accounts}</select>`) +
     field('Amount *', `<input name="amount" class="form-input" required inputmode="decimal" value="${(Number(x.amount_paise) / 100).toFixed(2)}">`) +
     bkExpenseTaxField(x, r) +
+    `</div></fieldset><fieldset class="form-section"><legend>Who was paid and how</legend><div class="form-section-body">` +
     field('Paid Through *', `<select name="paid_through_id" class="form-input"${staffClaim ? ' disabled' : ' required'}>${paid}</select>`) +
     field('Supplier *', `<select name="vendor_id" class="form-input" required>${vendors}</select>`) +
     field('Who was paid? (only for No supplier)', `<input name="no_vendor_name" class="form-input" maxlength="120" value="${esc(x.no_vendor_name || '')}">`) +
     field('Invoice#', `<input name="reference_number" class="form-input" maxlength="80" value="${esc(x.reference_number || '')}">`) +
+    `</div></fieldset><fieldset class="form-section"><legend>Billing and project</legend><div class="form-section-body">` +
     field('Customer Name', `<select name="customer_id" class="form-input">${customers}</select>`) +
     // A tick box, as on Record expense; it is sent only with a customer chosen.
     `<label class="zx-inline"><input type="checkbox" name="billable" value="true"${x.billable_flag ? ' checked' : ''}> <span>Billable</span></label>` +
     field('Project', `<select name="project_id" class="form-input"><option value="">Office / common costs</option>${knownProject ? '' : opt(x.project_id, x.project || 'Its project', x.project_id)}${projects.map(pr => opt(pr.id, pr.name, x.project_id)).join('')}</select>`) +
+    `</div></fieldset><fieldset class="form-section"><legend>Notes and reason</legend><div class="form-section-body">` +
     field('Notes', `<textarea name="note" class="form-input" rows="3" maxlength="400">${esc(x.note || '')}</textarea>`) +
     field('Why *', '<input name="reason" class="form-input" required maxlength="400">') +
-    '</div><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send change for approval</button>' +
+    '</div></fieldset><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send change for approval</button>' +
     '<button type="button" class="btn btn-secondary" data-bk-exp-edit-cancel>Cancel</button></div></form></div></section>';
 }
 

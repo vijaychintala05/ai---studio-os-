@@ -493,15 +493,15 @@ function rpTaxToolsView() {
 
   return head('Tax and recurring', 'Work out GST and TDS, repeat entries and set budgets.') +
     `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">GST and TDS calculator</div><div class="panel-sub">A preview only; nothing is saved.</div></div></div><div class="panel-body">` +
-    `<form id="rpTaxCalcForm"><div class="g-form">` +
+    `<form id="rpTaxCalcForm"><fieldset class="form-section"><legend>Amount</legend><div class="form-section-body">` +
     `<label class="g-field"><span>Amount before tax (₹)</span><input name="taxable" class="form-input" inputmode="decimal" required value="100000.00"></label>` +
     `<label class="g-field"><span>Service or goods code (SAC or HSN)</span><input name="sac_hsn" class="form-input" value="998391"></label>` +
-    `<label class="g-field"><span>Your firm's state</span><select name="firm_state" class="form-input">${rpStateOptions(defaultState)}</select></label>` +
+    `</div></fieldset><fieldset class="form-section"><legend>Place of supply</legend><div class="form-section-body"><label class="g-field"><span>Your firm's state</span><select name="firm_state" class="form-input">${rpStateOptions(defaultState)}</select></label>` +
     `<label class="g-field"><span>State where the work is</span><select name="site_state" class="form-input">${rpStateOptions(defaultState)}</select></label>` +
     `<label class="g-field"><span>GST rate</span><select name="gst_bps" class="form-input">${gstRateOptions(defaultGstRateBps())}</select></label>` +
-    `<label class="g-field"><span>Kind of TDS (optional)</span><select name="tds_sec" class="form-input">${tdsSectionOptions('', true)}</select></label>` +
+    `</div></fieldset><fieldset class="form-section"><legend>Tax rules</legend><div class="form-section-body"><label class="g-field"><span>Kind of TDS (optional)</span><select name="tds_sec" class="form-input">${tdsSectionOptions('', true)}</select></label>` +
     `<label class="g-field"><span>Supplier type (contractor TDS)</span><select name="vendor_entity_type" class="form-input"><option value="company">Company / Firm (2%)</option><option value="individual">Individual / HUF (1%)</option></select></label>` +
-    `</div><div class="section-gap"><button type="submit" class="btn btn-primary">Calculate</button></div></form><div class="section-gap">${tpHtml}</div></div></section>` +
+    `</div></fieldset><div class="section-gap"><button type="submit" class="btn btn-primary">Calculate</button></div></form><div class="section-gap">${tpHtml}</div></div></section>` +
     rpFoldOpen('Company GST and TDS details', 'Set once; changes go for approval.') +
     `<form id="rpTaxSettingForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
     `<label class="g-field"><span>Company</span><select name="entity_id" class="form-input" required>${compOpts}</select></label>` +
@@ -512,25 +512,25 @@ function rpTaxToolsView() {
     `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Repeating entries</div><div class="panel-sub">Each becomes a draft for approval on its date.</div></div></div><div class="panel-body">` +
     (recRows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Title</th><th>Type</th><th>How often</th><th>Next run</th><th>Action</th></tr></thead><tbody>${recRows}</tbody></table></div>` : '<p class="muted">No repeating entries yet.</p>') +
     `<details class="rp-more money-form-divider"${recRows ? '' : ' open'}><summary>New repeating entry</summary>` +
-    `<form id="rpRecurringForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
+    `<form id="rpRecurringForm" data-request-key="${esc(formRequestKey())}"><fieldset class="form-section"><legend>What to repeat</legend><div class="form-section-body">` +
     `<label class="g-field"><span>Company</span><select name="entity_id" class="form-input" required>${compOpts}</select></label>` +
     `<label class="g-field"><span>Title</span><input name="title" class="form-input" required minlength="2" maxlength="120" placeholder="e.g. Monthly office rent"></label>` +
     `<label class="g-field"><span>Entry type</span><select name="entry_kind" class="form-input" required><option value="direct_bill">Supplier bill</option><option value="sales_invoice">Client invoice</option><option value="manual_journal">Manual journal</option></select></label>` +
-    `<label class="g-field"><span>How often</span><select name="cadence" class="form-input" required><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="yearly">Yearly</option></select></label>` +
+    `</div></fieldset><fieldset class="form-section"><legend>When</legend><div class="form-section-body"><label class="g-field"><span>How often</span><select name="cadence" class="form-input" required><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="yearly">Yearly</option></select></label>` +
     `<label class="g-field"><span>First draft date</span><input type="date" name="next_run_date" class="form-input" required value="${esc(localTodayIso())}"></label>` +
     `<label class="g-field"><span>Repeat this saved entry</span><select name="copy_from_id" class="form-input" data-find required><option value="">Loading…</option></select></label>` +
-    `</div><p class="muted">Each draft copies that entry's lines and tax.</p>` +
+    `</div></fieldset><p class="muted">Each draft copies that entry's lines and tax.</p>` +
     `<div class="section-gap"><button type="submit" class="btn btn-primary">Send repeating entry for approval</button></div></form></details>` +
     `</div></section>` +
     rpFoldOpen('Monthly account budget', 'A spending target for one account in one month.') +
-    `<form id="rpBudgetForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
+    `<form id="rpBudgetForm" data-request-key="${esc(formRequestKey())}"><fieldset class="form-section"><legend>Which account</legend><div class="form-section-body">` +
     `<label class="g-field"><span>Company</span><select name="entity_id" class="form-input" required>${compOpts}</select></label>` +
     `<label class="g-field"><span>Account</span><select name="account_id" class="form-input" data-find required disabled><option value="">Loading accounts…</option></select></label>` +
-    `<label class="g-field"><span>Financial year</span><input name="fiscal_year" class="form-input" required value="${esc(defaultFy)}"></label>` +
+    `</div></fieldset><fieldset class="form-section"><legend>Budget</legend><div class="form-section-body"><label class="g-field"><span>Financial year</span><input name="fiscal_year" class="form-input" required value="${esc(defaultFy)}"></label>` +
     `<label class="g-field"><span>Month</span><input type="month" name="year_month" class="form-input" required value="${esc(state.rp.month)}"></label>` +
     `<label class="g-field"><span>Monthly budget (₹)</span><input name="budget" class="form-input" inputmode="decimal" required placeholder="50000.00"></label>` +
     `<label class="g-field"><span>Note</span><input name="note" class="form-input" maxlength="250" placeholder="Optional note"></label>` +
-    `</div><div class="section-gap"><button type="submit" class="btn btn-primary" disabled>Send budget for approval</button></div></form></div></details>`;
+    `</div></fieldset><div class="section-gap"><button type="submit" class="btn btn-primary" disabled>Send budget for approval</button></div></form></div></details>`;
 }
 
 const rpBudgetRequests = new WeakMap();
