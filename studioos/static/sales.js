@@ -513,9 +513,9 @@ function salesForm(book) {
     fields = client(chosenClientId, locked) + project(quote?.project_id ?? cloneQuote?.project_id ?? copy?.project_id, locked) +
       salesInput('number', invoice ? 'Invoice number' : 'Quote number', defaultNumber, 'text',
         ' required maxlength="80"' + (type === 'revise' ? ' readonly' : '')) +
-      // An invoice from a quote can't be dated before the client accepted it (the server refuses it too).
+      // An invoice from a quote can't predate its acceptance, or its quote date when it is still open.
       salesInput('date', invoice ? 'Invoice date' : 'Quote date', book.form.kept?.date ?? (revising ? (quote.quote_date || today) : today), 'date',
-        ' required' + (linked && quote.accepted_date ? ` min="${esc(quote.accepted_date)}"` : '')) +
+        ' required' + (linked ? ` min="${esc(quote.accepted_date || quote.quote_date || '')}"` : '')) +
       termsSelect +
       salesInput('until', invoice ? 'Due date' : 'Valid until', book.form.kept?.until ?? defaultDue, 'date');
     if (invoice) {

@@ -181,11 +181,20 @@ def test_quote_to_invoice_submit_validation_retry_and_totals(admin, browser, mon
             open_form = page.locator('[data-sales-form="invoice"]')
             expect(open_form).to_be_visible()
             expect(open_form.locator('[data-sales-accept-note]')).to_be_visible()
+            open_posts_before = len(invoice_posts)
+            open_min = page.locator('[name="date"]').get_attribute('min')
+            assert open_min == open_quote['quote_date']
+            assert _assert_inline_native_error(
+                page, open_form, 'date',
+                (date.fromisoformat(open_min) - timedelta(days=1)).isoformat(), 'Invoice date')['message']
+            assert len(invoice_posts) == open_posts_before
+            page.locator('[name="date"]').fill(open_min)
             assert page.locator('[name="site_state"]').input_value() == '29'
             assert page.locator('[name="line_income_account_id"]').input_value() == str(accounts['rev_id'])
             expect(open_form.locator('[data-sales-total]')).to_contain_text('Total ₹1,482.00')
             open_form.get_by_role('button', name='Send for approval').click()
             expect(page.locator('[data-sales-form="invoice"]')).to_have_count(0)
+            assert len(invoice_posts) == open_posts_before + 1
             assert screen.errors <= {'503 POST /api/sales/invoices'}, sorted(screen.errors)
 
     with SessionLocal() as db:
