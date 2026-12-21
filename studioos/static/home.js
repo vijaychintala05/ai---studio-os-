@@ -139,13 +139,28 @@ function homeWidget(w) {
     ${w.more ? `<p class="muted">${Number(w.more)} more in the full list</p>` : ''}${open}</div></section>`;
 }
 
+function currentHomePhoto() {
+  const pending = state.home.photo;
+  return pending?.session === state.session ? pending : null;
+}
+
+function homePhotoControls() {
+  const pending = currentHomePhoto(), busy = pending?.busy;
+  if (busy) return '<span role="status">Uploading photo…</span>';
+  if (pending?.error) return `<span role="alert">${esc(pending.error)}</span>
+    <button type="button" class="btn btn-secondary" data-home="retry-photo">Retry photo</button>
+    <button type="button" class="btn btn-secondary" data-home="photo-inbox">Check Inbox</button>
+    <button type="button" class="btn btn-secondary" data-home="discard-photo">Discard selection</button>`;
+  return '';
+}
+
 function siteQuickActions() {
   if (state.user?.role !== 'site_engineer') return '';
   if (!(state.projects || []).length) return '<p class="notice">Ask your manager to assign you to a project before logging site work.</p>';
   return `<section class="site-quick-actions" aria-label="Site actions">
     <button type="button" class="btn btn-primary" data-action="site">Log site report</button>
     <button type="button" class="btn btn-secondary" data-action="siteexpense">Record expense</button>
-    <button type="button" class="btn btn-secondary" data-home="photo">Take photo</button>
+    ${currentHomePhoto() ? '' : '<button type="button" class="btn btn-secondary" data-home="photo">Take photo</button>'}
     <input type="file" id="homeCamera" accept="image/*" capture="environment" aria-label="Take photo" hidden>
   </section>`;
 }
@@ -373,6 +388,7 @@ function homeBudgetPanel() {
 function homeView() {
   if (state.home.owner !== state.session) {
     state.home.owner = state.session;
+    state.home.photo = null;
     state.home.recent = [];
     state.home.pins = [];
     state.home.day = null;
@@ -468,6 +484,7 @@ function homeView() {
   const grid = (budgetPanel || '') + updates;
   return `<div class="studio-home">
     <div class="studio-top">${heading}${homeActionRail()}</div>
+    ${currentHomePhoto() ? `<section class="site-quick-actions" aria-label="Photo upload">${homePhotoControls()}</section>` : ''}
     ${state.user?.role === 'viewer' ? '<p class="hm-note">You can look at projects but not change anything. Ask the owner if you need more access.</p>' : ''}
     ${studioContinue()}
     ${metrics ? `<section class="hub-home-snapshot" aria-label="Studio snapshot"><div class="hub-metrics kpi-n${Math.min(tiles.length, 9)}">${metrics}</div></section>` : ''}
@@ -546,6 +563,15 @@ document.addEventListener('click', e => {
   if (e.target.closest('[data-home="retry"]')) { homeLoad(); render(); return; }
   if (e.target.closest('[data-home="ask"]')) { senseOpenAskDrawer(); return; }
   if (e.target.closest('[data-home="photo"]')) { $('homeCamera')?.click(); return; }
+  if (e.target.closest('[data-home="retry-photo"]')) { void sendHomePhoto(currentHomePhoto()); return; }
+  if (e.target.closest('[data-home="discard-photo"]')) { state.home.photo = null; render(); return; }
+  if (e.target.closest('[data-home="photo-inbox"]')) {
+    state.ib.open = null;
+    state.ib.items = null;
+    state.ib.table = null;
+    switchView('inbox');
+    return;
+  }
   const portal = e.target.closest('[data-home="portal"]');
   if (portal) { paFocus(Number(portal.dataset.id), portal.dataset.tab); return; }      // opens that project's page, at its Client portal
   const project = e.target.closest('[data-home-project]');
@@ -557,31 +583,47 @@ document.addEventListener('click', e => {
   }
 });
 
-document.addEventListener('change', async event => {
-  const input = event.target;
-  if (input.id !== 'homeCamera' || !input.files.length) return;
-  const photo = input.files[0];
-  const session = state.session;
-  const btn = document.querySelector('[data-home="photo"]');
-  const prevText = btn ? btn.textContent : '';
-  if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); btn.textContent = 'Uploading photo…'; }
+async function sendHomePhoto(pending) {
+  if (!pending || pending.busy || pending !== currentHomePhoto()) return;
+  pending.busy = true;
+  if (HOME_TABS.includes(state.view)) render();
   try {
-    const compressed = await ppShrink(photo);
-    const filename = photo.name.replace(/\.[^.]+$/, '') + '.jpg';
-    const base64 = await ppBase64(compressed);
-    if (session !== state.session) return;
-    const saved = await api('/api/intake/upload', {method: 'POST', body: JSON.stringify({filename, base64})});
-    if (session !== state.session) return;
-    state.ib.open = saved;
+    if (!pending.body) {
+      const compressed = await ppShrink(pending.photo);
+      const filename = pending.photo.name.replace(/\.[^.]+$/, '') + '.jpg';
+      const base64 = await ppBase64(compressed);
+      if (pending !== currentHomePhoto()) return;
+      pending.body = JSON.stringify({filename, base64, request_id: pending.requestId});
+      pending.photo = null;
+    }
+    const saved = await api('/api/intake/upload', {method: 'POST', body: pending.body});
+    if (pending !== currentHomePhoto()) return;
+    if (!saved?.id) throw new Error('No upload confirmation was returned.');
+    state.home.photo = null;
     state.ib.items = null;
-    state.ib.table = null;
-    switchView('inbox');
+    if (HOME_TABS.includes(state.view)) {
+      state.ib.open = saved;
+      state.ib.table = null;
+      switchView('inbox');
+    }
     notify('Photo added to your inbox.');
-  } catch (error) { if (session === state.session) notify(error.message, true); }
-  finally {
-    input.value = '';
-    if (btn && btn.isConnected) { btn.disabled = false; btn.removeAttribute('aria-busy'); btn.textContent = prevText; }
+  } catch (error) {
+    if (pending !== currentHomePhoto()) return;
+    pending.error = pending.body && (!error.status || error.status >= 500)
+      ? 'The photo may already be in Inbox. Check Inbox, or retry this same upload.'
+      : error.message || 'The photo could not be prepared.';
+  } finally {
+    pending.busy = false;
+    if (pending === currentHomePhoto() && HOME_TABS.includes(state.view)) render();
   }
+}
+
+document.addEventListener('change', event => {
+  const input = event.target;
+  if (input.id !== 'homeCamera' || !input.files.length || currentHomePhoto()) return;
+  state.home.photo = {session: state.session, requestId: formRequestKey(), photo: input.files[0]};
+  input.value = '';
+  void sendHomePhoto(state.home.photo);
 });
 
 document.addEventListener('input', event => {
