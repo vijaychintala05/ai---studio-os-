@@ -620,6 +620,10 @@ function salesForm(book) {
     const vendor = book.form.vendor;
     const saved = book.form.saved || {};
     const parties = vendor ? options.vendors : options.clients;
+    const supplierId = vendor ? Number(saved.party_id) || null : null;
+    const supplierUnavailable = supplierId !== null && !parties.some(row => Number(row.id) === supplierId);
+    const partyId = supplierUnavailable ? '' : supplierId ?? '';
+    const chooseParty = supplierUnavailable ? 'Selected supplier is unavailable. Choose a supplier.' : 'Choose a contact';
     const taxAccounts = vendor ? company.input_tax_accounts : company.output_tax_accounts;
     const creditInvoices = (book.invoices || []).filter(inv => !inv.reversed);
     const againstInvoice = vendor ? '' : salesSelect('invoice_id', 'Against invoice (optional)',
@@ -627,7 +631,7 @@ function salesForm(book) {
       creditInvoices.map(inv => salesOption(inv.id, `${inv.invoice_number} · ${inv.client_name} · ${salesMoney(inv.total_paise)}`, saved.invoice_id || '')).join(''), false);
     fields = salesSelect('credit_kind', 'Credit for', salesOption('client', 'Client', vendor ? 'vendor' : 'client') +
       salesOption('vendor', 'Supplier', vendor ? 'vendor' : 'client')) +
-      salesSelect('party_id', vendor ? 'Supplier' : 'Client', salesOption('', 'Choose a contact', null) + salesOptions(parties)) +
+      salesSelect('party_id', vendor ? 'Supplier' : 'Client', salesOption('', chooseParty, partyId) + salesOptions(parties, partyId)) +
       againstInvoice +
       project(saved.project_id || null) + salesInput('number', 'Credit note number', saved.number || nextNums.credit_note || '', 'text', ' required maxlength="80"') +
       salesInput('date', 'Credit note date', saved.date || today, 'date') + salesAmount('amount', 'Taxable amount (₹)', saved.amount || '') +
@@ -1283,6 +1287,8 @@ document.addEventListener('change', async event => {
       const computed = salesAddDays(invDate.value, terms.value);
       if (computed) dueInput.value = computed;
     }
+  } else if (field.name === 'party_id' && form?.dataset.salesForm === 'credit' && book.form?.vendor) {
+    (book.form.saved ||= {}).party_id = Number(field.value) || null;
   } else if (field.name === 'credit_kind' && form) {
     const fd = new FormData(form);
     book.form.saved = {

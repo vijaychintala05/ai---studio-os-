@@ -1849,7 +1849,8 @@ document.addEventListener('click', e => {
   if (vcBtn && typeof salesBook === 'function') {
     const sb = salesBook();
     sb.tab = 'credits';
-    sb.form = {type: 'credit', vendor: true, id: null, key: formRequestKey(), saved: {}};
+    sb.form = {type: 'credit', vendor: true, id: null, key: formRequestKey(),
+      saved: {party_id: Number(vcBtn.dataset.vendor) || null}};
     switchView('sales');
     return;
   }
