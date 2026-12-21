@@ -942,7 +942,7 @@ function salesDraft(form, book) {
     if (linkedQuote) Object.assign(shared, {client_id: linkedQuote.client_id, project_id: linkedQuote.project_id});
     const site = value('site_state');
     const supply = site === company.state_code ? 'intra' : 'inter';
-    const expenseIds = [...form.querySelectorAll('[name="bill_expense"]:checked')].map(box => Number(box.value));
+    const expenseIds = [...form.querySelectorAll('[data-sales-line][data-expense-id]')].map(row => Number(row.dataset.expenseId));
     const lines = salesReadLines(form).map(line => ({...line, income_account_id: salesNeedAccount(
       line.income_account_id ||
       (line.sac_hsn.startsWith('9954') ? accounts.turnkey_income : line.sac_hsn === '998391' ? accounts.design_income : null) ||
@@ -1151,7 +1151,12 @@ document.addEventListener('click', event => {
       salesRenumberLines(form);
       box.lastElementChild.querySelector('input').focus();
     } else if (action === 'remove-line' && box.children.length > 1) {
-      button.closest('[data-sales-line]').remove();
+      const row = button.closest('[data-sales-line]');
+      if (row.dataset.expenseId) {
+        const checkbox = [...form.querySelectorAll('[name="bill_expense"]')].find(box => box.value === row.dataset.expenseId);
+        if (checkbox) checkbox.checked = false;
+      }
+      row.remove();
       salesRenumberLines(form);
       form.querySelector('[data-sales-action="add-line"]').focus();
     }
