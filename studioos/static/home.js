@@ -296,8 +296,8 @@ function homeTaskWeek() {
 function homeRulerColumn(label, sub, count, cls, aria) {
   const shown = Math.min(count, 6);
   const squares = shown ? `${'<i></i>'.repeat(shown)}${count > shown ? `<b>+${count - shown}</b>` : ''}` : '';
-  return `<button type="button" class="hm-day ${cls}" data-view="tasks" aria-label="${esc(aria)}">
-    <span class="hm-day-stack">${squares}</span><span class="hm-day-label">${esc(label)}</span>${sub ? `<span class="hm-day-sub">${esc(sub)}</span>` : ''}</button>`;
+  return `<div class="hm-day ${cls}" role="img" aria-label="${esc(aria)}">
+    <span class="hm-day-stack">${squares}</span><span class="hm-day-label">${esc(label)}</span>${sub ? `<span class="hm-day-sub">${esc(sub)}</span>` : ''}</div>`;
 }
 
 // The week ruler: the page's one memorable picture. A scale bar of days with a square for every task due.
