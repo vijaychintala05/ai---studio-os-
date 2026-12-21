@@ -70,6 +70,38 @@ function salesForgetQuote(form) {
   try { sessionStorage.removeItem(salesQuoteDraftKey()); } catch (_) {}
 }
 
+// A statement response belongs to the latest read for this visit and exact filter scope.
+function salesStatementRead(book) {
+  const token = book.statementRead = {};
+  const client = book.clientId, company = book.companyId;
+  const from = book.stmtFrom, to = book.stmtTo;
+  return {
+    url: client ? salesStatementUrl(book, client) : null,
+    invalid: Boolean(from && to && from > to),
+    current: () => book.statementRead === token && salesCurrent(book, 'receipts')
+      && book.companyId === company && book.clientId === client && book.stmtFrom === from && book.stmtTo === to,
+  };
+}
+
+async function salesReadStatementPanel(book, {rerender = true} = {}) {
+  const read = salesStatementRead(book);
+  book.statementLoading = Boolean(read.url && !read.invalid);
+  book.statementError = read.invalid ? 'The From date must be on or before the To date.' : null;
+  if (rerender) render();
+  if (!book.statementLoading) return;
+  try {
+    const statement = await api(read.url);
+    if (read.current()) book.statement = statement;
+  } catch (error) {
+    if (read.current()) book.statementError = error.message;
+  } finally {
+    if (read.current()) {
+      book.statementLoading = false;
+      if (rerender) render();
+    }
+  }
+}
+
 async function salesLoad(book, view) {
   const request = {};
   book.request = request;
@@ -96,11 +128,10 @@ async function salesLoad(book, view) {
       Object.assign(book, {quotes: quotes.quotes, invoices: invoices.invoices, summary});
     } else {
       // Every payment and retainer the company received, so one can be found without first picking the client.
-      const [received, statement] = await Promise.all([api('/api/sales/payments-received' + entity),
-        book.clientId ? api(salesStatementUrl(book, book.clientId)) : null]);
+      const [received] = await Promise.all([api('/api/sales/payments-received' + entity),
+        salesReadStatementPanel(book, {rerender: false})]);
       if (!current()) return;
       book.received = received;
-      if (statement) book.statement = statement;
     }
   } catch (error) {
     if (current()) book.error = error.message;
@@ -1088,13 +1119,13 @@ render = function () {
 const salesPreviousSwitchView = switchView;
 switchView = function (view) {
   if (SALES_VIEWS[state.view] && view !== state.view && state.sales) {
-    Object.assign(state.sales, {loaded: false, request: null, form: null, error: null, statement: null});
+    Object.assign(state.sales, {loaded: false, request: null, form: null, error: null, statement: null, statementRead: null, statementLoading: false, statementError: null});
   }
   return salesPreviousSwitchView(view);
 };
 const salesPreviousRefresh = refresh;
 refresh = async function () {
-  if (state.sales) Object.assign(state.sales, {options: null, loaded: false, request: null, error: null});
+  if (state.sales) Object.assign(state.sales, {options: null, loaded: false, request: null, error: null, statementRead: null, statementLoading: false});
   return salesPreviousRefresh();
 };
 
@@ -1225,23 +1256,7 @@ document.addEventListener('change', async event => {
   const form = field.closest('[data-sales-form]');
   if (field.name === 'stmt_from' || field.name === 'stmt_to') {
     book[field.name === 'stmt_from' ? 'stmtFrom' : 'stmtTo'] = field.value;
-    if (book.stmtFrom && book.stmtTo && book.stmtFrom > book.stmtTo) {
-      book.statementError = 'The From date must be on or before the To date.';
-      render();
-      return;
-    }
-    if (!book.clientId) { render(); return; }
-    const clientId = book.clientId;
-    book.statementError = null;
-    book.statementLoading = true;
-    render();
-    try {
-      const statement = await api(salesStatementUrl(book, clientId));
-      if (salesCurrent(book, 'receipts') && book.clientId === clientId) Object.assign(book, {statement, statementLoading: false});
-    } catch (error) {
-      if (salesCurrent(book, 'receipts') && book.clientId === clientId) Object.assign(book, {statementError: error.message, statementLoading: false});
-    }
-    render();
+    await salesReadStatementPanel(book);
     return;
   }
   if (field.name === 'project_id' && form) {
@@ -1250,7 +1265,7 @@ document.addEventListener('change', async event => {
     salesPreview(form, book);
   } else if (field.name === 'sales_company') {
     book.companyId = Number(field.value) || null;
-    Object.assign(book, {statement: null, statementLoading: false, statementError: null, form: null, loaded: false, request: null, error: null});
+    Object.assign(book, {statement: null, statementRead: null, statementLoading: false, statementError: null, form: null, loaded: false, request: null, error: null});
     render();
   } else if (field.name === 'statement_client') {
     const clientId = Number(field.value) || null;
@@ -1258,25 +1273,8 @@ document.addEventListener('change', async event => {
     if (closedApply) book.form = null;
     book.clientId = clientId;
     book.statement = null;
-    book.statementError = null;
-    book.statementLoading = Boolean(clientId);
-    render();
     if (closedApply) notify('Retainer form closed. Check Inbox for any application you sent.');
-    if (!clientId) return;
-    try {
-      const statement = await api(salesStatementUrl(book, clientId));
-      if (salesCurrent(book, 'receipts') && book.clientId === clientId) {
-        book.statement = statement;
-        book.statementLoading = false;
-        render();
-      }
-    } catch (error) {
-      if (salesCurrent(book, 'receipts') && book.clientId === clientId) {
-        book.statementError = error.message;
-        book.statementLoading = false;
-        render();
-      }
-    }
+    await salesReadStatementPanel(book);
   } else if ((field.name === 'date' || field.name === 'payment_terms_days') && form?.dataset.salesForm === 'invoice') {
     const terms = form.querySelector('[name="payment_terms_days"]');
     const invDate = form.querySelector('[name="date"]');
@@ -1336,10 +1334,17 @@ document.addEventListener('change', async event => {
     const submitBtn = form.querySelector('[type="submit"]');
     if (submitBtn) submitBtn.disabled = true;
     picker.textContent = clientId ? 'Loading invoices…' : 'Choose a client to see unpaid invoices.';
+    const read = salesStatementRead(book);
+    book.statementLoading = false;
+    book.statementError = null;
     if (!clientId) return;
-    const active = () => salesCurrent(book, 'receipts') && book.clientId === clientId && form.isConnected;
+    if (read.invalid) {
+      picker.textContent = 'The From date must be on or before the To date.';
+      return;
+    }
+    const active = () => read.current() && form.isConnected;
     try {
-      const statement = await api(salesStatementUrl(book, clientId));
+      const statement = await api(read.url);
       if (!active()) return;
       book.statement = statement;
       const rows = statement.invoices.filter(row => row.owed_paise > 0);
