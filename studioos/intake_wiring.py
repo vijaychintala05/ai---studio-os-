@@ -131,13 +131,31 @@ def receive_text(db: Session, text: str, source: str, sender: str, sender_match,
     return item
 
 
-def upload(db: Session, user, filename: str, b64: str, note: str = '') -> IntakeItem:
+def _upload_bytes(b64: str) -> bytes:
     try:
-        data = base64.b64decode(b64, validate=True)
+        return base64.b64decode(b64, validate=True)
     except Exception:
         raise ValueError('The file did not arrive whole') from None
+
+
+def upload_replay(db: Session, user, filename: str, b64: str, note: str, request_id: str) -> IntakeItem | None:
+    external_id = f'local-upload:{user.id}:{request_id}'
+    item = db.scalar(select(IntakeItem).where(IntakeItem.external_id == external_id,
+                                             IntakeItem.source == 'upload', IntakeItem.uploaded_by == user.id))
+    if item:
+        meta = I.check_file(_upload_bytes(b64), filename)
+        if (item.sha256, item.filename, item.note) != (meta['sha256'], meta['filename'], note):
+            raise ValueError('This upload was already used for a different file. Choose the photo again.')
+    return item
+
+
+def upload(db: Session, user, filename: str, b64: str, note: str = '', request_id: str | None = None) -> IntakeItem:
+    if request_id and (existing := upload_replay(db, user, filename, b64, note, request_id)):
+        return existing
+    data = _upload_bytes(b64)
     item = receive_file(db, data, filename, 'upload', sender=user.username, sender_match={'kind': 'staff', 'id': user.id},
-                        uploaded_by=user.id, note=note)
+                        uploaded_by=user.id, note=note,
+                        external_id=f'local-upload:{user.id}:{request_id}' if request_id else None)
     add_audit(db, 'intake_received', 'intake_item', item.id, f'File received ({item.media_type}, {item.size_bytes} bytes)', actor=user.username)
     return item
 

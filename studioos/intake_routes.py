@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import intake_core as I
@@ -31,6 +32,7 @@ class UploadIn(BaseModel):
     filename: str = Field(min_length=1, max_length=200)
     base64: str = Field(min_length=4, max_length=12_000_000)
     note: str = Field(default='', max_length=500)
+    request_id: str | None = Field(default=None, pattern=r'^form-[0-9a-f]{32}$')
 
 
 class DraftIn(BaseModel):
@@ -61,10 +63,17 @@ def upload(v: UploadIn, user: User = Depends(current_user), db: Session = Depend
     if user.role == 'viewer':
         raise HTTPException(403, 'Viewers cannot send files')
     try:
-        it = W.upload(db, user, v.filename, v.base64, v.note)
+        try:
+            it = W.upload(db, user, v.filename, v.base64, v.note, v.request_id)
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            # receive_file flushes before commit; handle concurrent replays at either boundary.
+            it = W.upload_replay(db, user, v.filename, v.base64, v.note, v.request_id) if v.request_id else None
+            if it is None:
+                raise
     except (I.IntakeError, ValueError) as ex:
         raise HTTPException(422, str(ex))
-    db.commit()
     return W.item_view(db, it, full=True)
 
 
