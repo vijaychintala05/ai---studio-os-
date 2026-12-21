@@ -1007,7 +1007,7 @@ async function loadSiteExpenseOptions(initial=false){
  if(!fields||dialog.dataset.type!=='siteexpense')return;
  if(initial)delete dialog.dataset.siteBooks;
  const seq=++siteExpenseOptionsRequest,project=Number(form.elements.project_id.value);
- const current=()=>seq===siteExpenseOptionsRequest&&dialog.open&&fields.isConnected;
+ const current=()=>seq===siteExpenseOptionsRequest&&dialog.open&&fields.isConnected&&Number(form.elements.project_id.value)===project;
  submit.disabled=true;
  try{
   const options=await api('/api/site-expenses/options?project_id='+project);
@@ -1033,7 +1033,7 @@ async function loadSiteExpenseOptions(initial=false){
     <input type="hidden" name="receipt_intake_id"><small id="se-photo-status" aria-live="polite"></small>
     <button type="button" class="btn btn-secondary btn-sm" id="se-remove-photo" hidden>Remove photo</button></div>
     ${select('receipt_id','Or choose a filed receipt',[['','No filed receipt'],...options.receipts.map(r=>[r.id,r.name])])}`;
-  restoreEntryDraft(dialog);
+  restoreEntryDraft(dialog,'project_id');
   syncSiteVendorChoice(form);
   showSitePhotoState(form);
   submit.disabled=false;
@@ -1109,10 +1109,11 @@ async function modal(type, opts={}){
  if(type==='task'&&typeof openTaskPanel==='function'){await openTaskPanel(opts);return;}
  if(type==='project'&&typeof openProjectPanel==='function'){await openProjectPanel(opts);return;}
  if(type==='index-nas'){scanNas(opts.button);return;}if(!['project','task','site','user','siteexpense'].includes(type))return;if(type==='project'&&!state.projectFormOptions){notify('Company and client choices are unavailable. Refresh and try again.',true);return;}if(type==='project'&&!state.projectFormOptions.companies.length){notify(isAdmin()?'Set up your company first.':'Ask the owner to set up the company first.',true);if(isAdmin()){switchView('ledger');document.querySelector('[data-u="setup-finance"]')?.click();}return;}if(!['project','user','task'].includes(type)&&!state.projects.length){notify('Create a project first.',true);switchView('projects');return;}const d=$('entryDialog');d.classList.remove('tp-dialog','pp-dialog');d.dataset.type=type;d.dataset.requestKey=formRequestKey();$('saveEntry').disabled=false;$('modalTitle').textContent=({project:'New project',task:'New task',site:'New site report',siteexpense:'Site expense',user:'Add person'})[type];$('modalFields').innerHTML=`<div class="form-grid">${formMarkup(type)}</div>`;if(typeof applyCreateRequirements==='function')applyCreateRequirements(type,$('entryForm'));$('saveEntry').textContent=type==='site'?'Save site report':(type==='user'?'Save entry':'Send for approval');d.showModal();const restored=restoreEntryDraft(d);if(restored)showDraftRestoredBar();if(type==='site'){let draft=readSiteDraft(window.localStorage,state.user?.username);if(draft&&opts&&opts.projectId&&draft.project_id&&String(draft.project_id)!==String(opts.projectId)){draft=null;notify('You have an unsent site report for another project. Writing one here will replace that draft.');}if(draft){for(const [k,v] of Object.entries(draft)){const el=$('entryForm').elements[k];if(el&&el.type!=='file')el.value=v;}showDraftRestoredBar();notify('Your unsent site report draft was restored.');}}
+ if(type==='siteexpense')d.dataset.expenseDefaultProject=String(opts.projectId||'');
  if(opts&&opts.projectId){
   const sel=document.querySelector('#modalFields select[name="project_id"], #modalFields select[name="project"]');
   if(sel&&[...sel.options].some(o=>o.value===String(opts.projectId))){
-   sel.value=String(opts.projectId);
+   if(type!=='siteexpense'||!restored||!sel.value)sel.value=String(opts.projectId);
    if(type==='site'||type==='siteexpense')sel.dataset.initialValue=sel.value;
   }
  }
@@ -1225,7 +1226,13 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
   $('entryForm')?.reset();
   if(t==='site'||t==='siteexpense')delete $('entryForm').elements.project_id.dataset.initialValue;
   $('entryDraftBar')?.remove();
-  if(t==='siteexpense')loadSiteExpenseOptions(true);
+  if(t==='siteexpense'){
+   const project=$('entryForm').elements.project_id;
+   if([...project.options].some(option=>option.value===d.dataset.expenseDefaultProject))project.value=d.dataset.expenseDefaultProject;
+   project.dataset.initialValue=project.value;
+   d.dataset.requestKey=formRequestKey();
+   loadSiteExpenseOptions(true);
+  }
   return;
  }
  if(['diagnose-new-type','dashboard-new-type'].includes(a)){

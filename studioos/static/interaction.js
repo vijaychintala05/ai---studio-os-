@@ -154,7 +154,7 @@ function rememberEntryDraft(event) {
   } catch (_) { /* The current form remains available if storage is full or disabled. */ }
 }
 
-function restoreEntryDraft(dialog) {
+function restoreEntryDraft(dialog, skipField) {
   const type = dialog.dataset.type;
   if (!state.user || !ENTRY_DRAFT_TYPES.has(type)) return false;
   try {
@@ -162,6 +162,7 @@ function restoreEntryDraft(dialog) {
     if (!draft) return false;
     let restored = false;
     for (const [name, value] of Object.entries(draft.values)) {
+      if (name === skipField) continue;
       const field = document.getElementById('entryForm').elements[name];
       if (field && (field.tagName !== 'SELECT' || [...field.options].some(option => option.value === value))) {
         field.value = value;
