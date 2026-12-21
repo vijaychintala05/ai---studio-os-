@@ -1,5 +1,7 @@
 'use strict';
 
+const deliveryPendingRequests = new WeakMap();
+
 function deliveryWriteAllowed(d) {
   return !d.as_role && roleIn('APPROVER_ROLES');
 }
@@ -256,7 +258,16 @@ document.addEventListener('submit', async e => {
       Object.assign(data, {task_id:Number(entry.taskId), base_paise:project.contract_value_paise,
         delta_paise:exactPaise(f.get('delta')), cost_paise:exactPaise(f.get('cost'))});
     } else data.documents = f.getAll('documents');
-    const result = await api('/api/work/propose', {method:'POST', body:JSON.stringify({kind, data, request_key:formRequestKey()})});
+    const intent = kind === 'work_variation' ? JSON.stringify({kind, data}) : null;
+    let pending = intent === null ? null : deliveryPendingRequests.get(form);
+    if (intent !== null && pending?.intent !== intent) {
+      pending = {intent, key: formRequestKey()};
+      deliveryPendingRequests.set(form, pending);
+    }
+    const result = await api('/api/work/propose', {method: 'POST', body: JSON.stringify({
+      kind, data, request_key: pending?.key || formRequestKey()
+    })});
+    if (intent !== null) deliveryPendingRequests.delete(form);
     message.textContent = result.queued ? 'Saved on this device. Waiting to send.' : `Ticket #${result.ticket_id} sent to Inbox for approval.`;
   } catch (err) { message.textContent = err.message; submit.disabled = false; }
 });
