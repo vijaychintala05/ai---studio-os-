@@ -670,15 +670,16 @@ function cxCard(card, asks, review = null) {
   else if (rejected) actions = `<div class="cx-actions"><button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
   else if (reversed) actions = '';
   else if (card.items.some(item => item.revision)) {
-    actions = `<div class="cx-actions"><button class="btn btn-primary" data-action="open-ticket" data-id="${Number(card.id)}">Open change request</button></div>`;
+    const project = !review && card.items.find(item => item.item_type === 'create_project' && item.status === 'pending' && item.revision?.status === 'open');
+    const projectForm = project ? `<button type="button" class="btn btn-secondary" data-action="cx-edit-project-draft" data-card="${Number(card.id)}" data-item="${Number(project.id)}">Open project draft form</button>` : '';
+    actions = `<div class="cx-actions">${projectForm}<button class="btn btn-primary" data-action="open-ticket" data-id="${Number(card.id)}">Open change request</button></div>`;
   }
   else if (card.can_approve === true) {
     const hasPending = card.items.some(x => x.status === 'pending');
     const taskItem = card.items.find(x => x.item_type === 'create_task' && x.status === 'pending');
     const projItem = card.items.find(x => x.item_type === 'create_project' && x.status === 'pending');
     const fullTaskBtn = taskItem ? `<button type="button" class="btn btn-secondary" data-action="cx-open-task-panel" data-prefill="${esc(JSON.stringify(taskItem.after || {}))}">Open full task form</button>` : '';
-    const fullProjBtn = projItem ? `<button type="button" class="btn btn-secondary" data-action="cx-open-project-panel" data-prefill="${esc(JSON.stringify(projItem.after || {}))}">Open full project form</button>` : '';
-    actions = `<div class="cx-legend"><span class="ok">✓</span> from you <span class="guess">?</span> AI guess, check <span class="miss">!</span> missing · tap a value to change it</div><div class="cx-actions"><button class="btn btn-primary" data-action="cx-approve" data-id="${Number(card.id)}" data-review="${esc(JSON.stringify(Object.fromEntries(card.items.map(item => [item.id, item.review_fingerprint]))))}" ${review ? `data-card-token="${esc(review.token)}" data-card-id="${Number(review.card_id)}"` : ''}>Approve and save</button>${fullTaskBtn}${fullProjBtn}${hasPending && !review ? `<button class="btn btn-secondary" data-action="cx-discard-draft" data-id="${Number(card.id)}">Discard</button>` : ''}<button class="btn btn-secondary" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div><div class="cx-fine">Saving records your approval.</div>`;
+    actions = `<div class="cx-legend"><span class="ok">✓</span> from you <span class="guess">?</span> AI guess, check <span class="miss">!</span> missing · tap a value to change it</div><div class="cx-actions"><button class="btn btn-primary" data-action="cx-approve" data-id="${Number(card.id)}" data-review="${esc(JSON.stringify(Object.fromEntries(card.items.map(item => [item.id, item.review_fingerprint]))))}" ${review ? `data-card-token="${esc(review.token)}" data-card-id="${Number(review.card_id)}"` : ''}>Approve and save</button>${fullTaskBtn}${hasPending && !review ? `<button class="btn btn-secondary" data-action="cx-discard-draft" data-id="${Number(card.id)}">Discard</button>` : ''}<button class="btn btn-secondary" data-action="open-ticket" data-id="${Number(card.id)}">${projItem && !review ? 'Edit project in change request' : 'Details'}</button></div><div class="cx-fine">Saving records your approval.</div>`;
   } else actions = `<div class="cx-waiting">${esc(card.reason || 'Waiting for approval.')}</div><div class="cx-actions"><button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
   return `<section class="cx-card" aria-label="Draft to review"><div class="cx-card-head">${head}<span class="muted">Change request #${Number(card.id)}</span></div>${items}${review ? '' : cxMissingForm(card, asks)}${actions}</section>`;
 }
@@ -798,6 +799,102 @@ async function cxReviewEdit(item, after) {
     };
     save.focus();
   } catch (error) { errorState(error); }
+}
+
+// This editor only changes the original versioned project proposal. It never calls the new-project form.
+async function cxOpenProjectDraftForm(cardId, itemId) {
+  const card = cxOpenDraft();
+  const item = card?.id === cardId && card.items.find(row => row.id === itemId && row.item_type === 'create_project'
+    && row.status === 'pending' && row.revision?.status === 'open');
+  if (!item || state.thinking) return;
+  const session = state.session, thread = state.sessionId;
+  const url = '/api/ai/drafts/' + encodeURIComponent(item.revision.id);
+  const dialog = cxDialog('Edit project draft');
+  const section = dialog.querySelector('section');
+  const current = () => session === state.session && thread === state.sessionId;
+  const active = () => dialog.open && current();
+  section.textContent = 'Checking draft…';
+  try {
+    const draft = await api(url);
+    if (!active()) return;
+    if (!draft.can_edit || draft.kind !== 'create_project' || draft.ticket_id !== cardId ||
+        draft.ticket_item_id !== itemId || draft.version !== item.revision.version) {
+      throw new Error('This draft changed or is no longer editable. Open the change request to review the latest details.');
+    }
+    const safe = new Set(['name', 'location', 'client_id', 'service_type', 'start_date', 'end_date',
+      'project_type', 'stage', 'manager', 'description']);
+    const fields = (item.fields || []).filter(field => safe.has(field.key) && !field.locked);
+    const company = (item.fields || []).find(field => field.key === 'company_id');
+    if (!company?.locked) {
+      let choices = company?.choices;
+      if (!choices?.length) {
+        const options = await api('/api/projects/form-options').catch(() => null);
+        choices = (options?.companies || []).map(row => ({value: row.id, label: row.name}));
+      }
+      if (!active()) return;
+      choices = (choices || []).map(choice => ({value:Number(choice.value), label:choice.label}))
+        .filter(choice => Number.isSafeInteger(choice.value) && choice.value > 0 && choice.label);
+      const companyId = Number(item.after?.company_id);
+      if (choices.length) fields.push({key:'company_id', label:company?.label || 'Company', choices,
+        raw:choices.some(choice => choice.value === companyId) ? companyId : null, type:'record_id'});
+    }
+    if (!fields.length) throw new Error('Open the change request to edit its available fields.');
+    section.innerHTML = `<p>Update this draft. The project is created only after approval.</p>
+      <form><div class="form-grid">${fields.map((field, index) => {
+        const id = 'cx-project-draft-field-' + index;
+        return `<div class="field"><label for="${id}">${esc(field.label)}</label>${
+          cxFieldInput(item, field, id).replace('name="value"', `name="${esc(field.key)}"`)
+        }</div>`;
+      }).join('')}</div><p role="alert" hidden></p><button type="submit" class="btn btn-primary">Update draft</button></form>`;
+    const form = section.querySelector('form'), save = form.querySelector('[type="submit"]');
+    const errorBox = form.querySelector('[role="alert"]'), initial = new FormData(form);
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!active() || save.disabled) return;
+      errorBox.hidden = true;
+      const changes = {};
+      for (const [key, raw] of new FormData(form)) {
+        if (raw === initial.get(key)) continue;
+        const parsed = cxCoerce({...item, fields}, key, raw);
+        if (parsed.error) {
+          errorBox.textContent = parsed.error;
+          errorBox.hidden = false;
+          form.elements.namedItem(key)?.focus();
+          return;
+        }
+        changes[key] = parsed.value;
+      }
+      if (!Object.keys(changes).length) {
+        errorBox.textContent = 'No changes to save.';
+        errorBox.hidden = false;
+        return;
+      }
+      save.disabled = true;
+      try {
+        await api(url + '/edit', {method:'POST', body:JSON.stringify({expected_version:draft.version, changes})});
+      } catch (error) {
+        if (!active()) return;
+        errorBox.textContent = error.message;
+        errorBox.hidden = false;
+        save.disabled = false;
+        return;
+      }
+      if (!current()) return;
+      if (dialog.open) dialog.close();
+      try {
+        await reloadCard();
+        if (!current()) return;
+        state.editing = null;
+        state.keepScroll = true;
+        render();
+        notify('Project draft updated. Review it before approval.');
+      } catch (_) {
+        if (current()) notify('Project draft updated. Reopen this conversation to see the latest version.');
+      }
+    });
+  } catch (error) {
+    if (active()) section.textContent = error.message;
+  }
 }
 
 function cxEditForm(item, f) {
@@ -2214,6 +2311,10 @@ document.addEventListener('click', async e => {
         render(); refresh();
         notify('Draft discarded.');
       } catch (err) { b.disabled = false; notify(err.message, true); }
+      return;
+    }
+    if (a === 'cx-edit-project-draft') {
+      await cxOpenProjectDraftForm(Number(b.dataset.card), Number(b.dataset.item));
       return;
     }
     if (a === 'cx-balance-company') {
