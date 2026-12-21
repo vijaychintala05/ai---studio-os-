@@ -1,5 +1,8 @@
 'use strict';
 
+const opsApplyPendingRequests = new WeakMap();
+const opsTemplateTeamRequests = new WeakMap();
+
 const operationNames = {
   selection: 'Material selections', drawing_pin: 'Drawing pins', scope_change: 'Scope changes',
   handover: 'Handover', warranty: 'Warranties', service_case: 'Service cases'
@@ -219,7 +222,7 @@ function operationsHub() {
           ${state.projects.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label>
         <div data-owners></div>
         <label>Start date<input type="date" class="form-input" required name="start_date"></label>
-        <div data-template-dates></div><button class="btn btn-primary">Propose plan</button><p role="status"></p>
+        <div data-template-dates></div><button type="submit" class="btn btn-primary" data-template-submit>Propose plan</button><p role="status"></p>
       </form></details>`).join('') || '<p>No published templates yet.</p>'}</section>`;
 }
 
@@ -293,7 +296,8 @@ document.addEventListener('submit', async e => {
   const kind = form.dataset.opsPropose;
   if (!kind) return;
   e.preventDefault();
-  const submit = form.querySelector('button'), message = form.querySelector('[role=status]');
+  const submit = form.querySelector(kind === 'work_apply_template' ? '[data-template-submit]' : 'button');
+  const message = form.querySelector('[role=status]');
   if (submit.disabled) return;
   submit.disabled = true;
   try {
@@ -314,7 +318,16 @@ document.addEventListener('submit', async e => {
         .map(el => [el.dataset.owner, Number(el.value)]));
       data = {template_key, start_date, owners, project_id:Number(project_id), template_version:Number(template_version)};
     }
-    const result = await api('/api/work/propose', {method: 'POST', body: JSON.stringify({kind, data, request_key: formRequestKey()})});
+    const intent = kind === 'work_apply_template' ? JSON.stringify({kind, data}) : null;
+    let pending = intent === null ? null : opsApplyPendingRequests.get(form);
+    if (intent !== null && pending?.intent !== intent) {
+      pending = {intent, key: formRequestKey()};
+      opsApplyPendingRequests.set(form, pending);
+    }
+    const result = await api('/api/work/propose', {method: 'POST', body: JSON.stringify({
+      kind, data, request_key: pending?.key || formRequestKey()
+    })});
+    if (intent !== null) opsApplyPendingRequests.delete(form);
     if (kind === 'work_transition') {
       form.parentElement.querySelectorAll('button').forEach(button => { button.disabled = true; });
       const task = state.tasks?.find(row => row.id === data.target_id);
@@ -495,17 +508,20 @@ document.addEventListener('submit', async e => {
   } catch (err) { message.textContent = err.message; button.disabled = false; }
 });
 
-document.addEventListener('change', async e => {
-  if (!e.target.matches('[data-ops-propose=work_apply_template] select[name=project_id]')) return;
-  const form = e.target.form, pid = e.target.value, mount = form.querySelector('[data-owners]');
-  const button = form.querySelector('button');
+async function loadTemplateProjectTeam(form) {
+  const project = form.elements.project_id;
+  const pid = project.value, mount = form.querySelector('[data-owners]');
+  const button = form.querySelector('[data-template-submit]');
+  const request = {};
+  opsTemplateTeamRequests.set(form, request);
   button.disabled = true;
   form.querySelector('[data-template-dates]').replaceChildren();
   mount.textContent = pid ? 'Loading team…' : '';
   if (!pid) return;
+  const current = () => opsTemplateTeamRequests.get(form) === request && project.value === pid && mount.isConnected;
   try {
     const data = await api('/api/tasks/form-options?project_id=' + encodeURIComponent(pid));
-    if (e.target.value !== pid || !mount.isConnected) return;
+    if (!current()) return;
     const tpl = state.opsTemplates.rows.find(t => t.key === form.elements.template_key.value);
     const choices = data.project_context.members.map(u =>
       `<option value="${u.id}">${esc(u.display_name)} (@${esc(u.username)})</option>`).join('');
@@ -514,11 +530,21 @@ document.addEventListener('change', async e => {
     templateDates(form);
     button.disabled = false;
   } catch (err) {
-    if (e.target.value === pid) mount.textContent = err.message + ' Select the project again to retry.';
+    if (current()) mount.innerHTML = `<p role="alert">${esc(err.message)}</p>
+      <button type="button" class="btn btn-secondary btn-sm" data-template-team-retry>Retry</button>`;
   }
+}
+
+document.addEventListener('change', e => {
+  if (e.target.matches('[data-ops-propose=work_apply_template] select[name=project_id]')) loadTemplateProjectTeam(e.target.form);
 });
 
 document.addEventListener('click',e=>{
+  const retry = e.target.closest('[data-template-team-retry]');
+  if (retry) {
+    loadTemplateProjectTeam(retry.closest('[data-ops-propose=work_apply_template]'));
+    return;
+  }
   const project=e.target.closest('[data-project-rules]');
   if(project)openProject(Number(project.dataset.projectRules),'rules');
 });
