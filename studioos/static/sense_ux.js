@@ -791,7 +791,7 @@ async function diOpen(id) {
   } catch (err) { notify(err.message, true); }
 }
 function diWaitingRows() {
-  return diOrder((state.tickets || []).filter(t => !['committed', 'rejected', 'reversed'].includes(t.review_status || t.status)));
+  return diOrder((state.tickets || []).filter(t => !['committed', 'rejected', 'replaced', 'reversed'].includes(t.review_status || t.status)));
 }
 function diMove(step) {
   const rows = diWaitingRows();
@@ -839,9 +839,9 @@ if (typeof tickets === 'function') {
     const approvalsPage = state.view === 'approvals';   // Approvals shows only what waits for a decision; Change requests keeps the whole history
     const filtered = allRows.filter(t => {
       const status = t.review_status || t.status;
-      if (approvalsPage) return !['committed', 'rejected', 'reversed'].includes(status);
+      if (approvalsPage) return !['committed', 'rejected', 'replaced', 'reversed'].includes(status);
       if (filter === 'approved') return status === 'committed';
-      if (filter === 'rejected') return ['rejected', 'reversed'].includes(status);
+      if (filter === 'rejected') return ['rejected', 'replaced', 'reversed'].includes(status);
       return true;
     });
     const activeId = state.ticketDetail?.id;

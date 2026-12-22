@@ -808,6 +808,27 @@ def _screen_reply(db, user, message) -> dict | None:
     return None
 
 
+INVOICE_ONLY = re.compile(r'^\s*(?:(?:it\'?s|it is|for)\s+)?(?:(?:the\s+)?invoice\s+)?' + NUMBER + REF + r'\s*\.?\s*$', re.I)
+RECEIPT_SAID = ('amount_paise', 'amount_rupees', 'deposit_account', 'reference', 'receipt_date')
+
+
+def _receipt_said(fields: dict) -> dict:
+    """What a receipt conversation has been told so far, short enough to keep on the conversation."""
+    return {key: (value[:300] if isinstance(value, str) else value) for key, value in fields.items()
+            if key in RECEIPT_SAID and isinstance(value, (str, int)) and value != ''}
+
+
+def receipt_from_number(db, user, said: dict, message: str, source_id: int):
+    """The reply to "Which invoice?" when it is only an invoice number; None for anything else."""
+    found = INVOICE_ONLY.match(message)
+    if not found or not _may(user, 'record_client_receipt'):
+        return None
+    ref = found.group('ref')
+    if not re.search(r'[A-Za-z]', ref) and _find(db, user, 'sales_invoice', ref)[1]:
+        return None     # a bare number that is no invoice may be the amount: leave it to the ordinary reading
+    return _validate_and_build_receipt_draft(db, user, {**said, 'invoice_number': ref}, source_id)
+
+
 def _validate_and_build_receipt_draft(db, user, fields: dict, source_id: int):
     """Generic draft-and-ask validator for record_client_receipt using SalesReceiptIn.
 
@@ -838,7 +859,7 @@ def _validate_and_build_receipt_draft(db, user, fields: dict, source_id: int):
     elif ref:
         inv, err = _find(db, user, 'sales_invoice', ref)
         if err:
-            return err
+            return {**err, 'clarify_receipt': _receipt_said(fields)}
 
     amount = fields.get('amount_paise')
     if amount is None and fields.get('amount_rupees') is not None:
@@ -886,8 +907,11 @@ def _validate_and_build_receipt_draft(db, user, fields: dict, source_id: int):
         missing_keys.append('reference')
     if asks:
         ex_ref = ref or 'INV-12'
-        return _reply(' '.join(asks) + f' Example: "received 5000 on invoice {ex_ref} ref UTR123 into <account>".',
-                      questions=missing_keys)
+        result = _reply(' '.join(asks) + f' Example: "received 5000 on invoice {ex_ref} ref UTR123 into <account>".',
+                        questions=missing_keys)
+        if inv is None:   # #216: remember what was said, so a reply of just the invoice number carries it on
+            result['clarify_receipt'] = _receipt_said(fields)
+        return result
 
     try:
         validated = SalesReceiptIn.model_validate({

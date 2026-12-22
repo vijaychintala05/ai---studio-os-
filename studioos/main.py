@@ -2666,6 +2666,11 @@ def _action_reply(db, session, action):
             session.pending = {'intent': 'chat_ops_read', 'action': key, 'missing': missing, 'fields': saved,
                                'expires': (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()}
             db.commit()
+    said = action.get('clarify_receipt')
+    if isinstance(said, dict):
+        session.pending = {'intent': 'chat_receipt', 'fields': said,
+                           'expires': (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()}
+        db.commit()
     report = action.get('clarify_company')
     if action.get('clarify_project') is True:
         session.pending = {'intent': 'chat_ledger_project',
@@ -2800,10 +2805,32 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     from .chat_actions import is_action_message
     if (isinstance(pending_read, dict) and pending_read.get('intent') in {
             'chat_books_company', 'chat_ledger_company', 'chat_ledger_party', 'chat_ledger_project',
-            'chat_ledger_account', 'chat_ledger_bank', 'chat_ops_read'} and is_action_message(msg)):
+            'chat_ledger_account', 'chat_ledger_bank', 'chat_ops_read', 'chat_receipt'} and is_action_message(msg)):
         session.pending = None
         db.commit()
         pending_read = None
+    if pending_read and pending_read.get('intent') == 'chat_receipt':
+        from .chat_actions import receipt_from_number
+        try:
+            active_receipt = datetime.fromisoformat(pending_read['expires']) > datetime.now(timezone.utc)
+        except (KeyError, ValueError, TypeError):
+            active_receipt = False
+        session.pending = None
+        db.commit()
+        reply = receipt_from_number(db, user, pending_read.get('fields') or {}, v.message.strip(), original.id) if active_receipt else None
+        if isinstance(reply, dict):
+            return _action_reply(db, session, reply)
+        if reply is not None:
+            kind, data, questions, said = reply
+            authorize_intent(user, kind)
+            check_proposal_access(db, user, kind, data)
+            try:
+                _, item = add_proposal(db, session, kind, data, original.id, provider='rules')
+            except ValueError as error:
+                db.rollback()
+                return _preview_reply(db, session, str(error))
+            db.commit()
+            return _preview_reply(db, session, said, item=item)
     if pending_read and pending_read.get('intent') == 'chat_books_company':
         from .chat_actions import run_ai_action
         from .chat_capabilities import parse_report_request
@@ -3842,6 +3869,12 @@ def chat_sessions(user:User=Depends(current_user),db:Session=Depends(get_db)):
     first,last=aliased(msg),aliased(msg)
     ticket_items = select(ApprovalTicketItem.id).where(ApprovalTicketItem.ticket_id == ApprovalTicket.id)
     review_status = case((
+        (ApprovalTicket.status != 'reversed')
+        & ticket_items.exists()
+        & ~ticket_items.where((ApprovalTicketItem.status != 'rejected')
+                              | (func.coalesce(ApprovalTicketItem.review_note, '') != SUPERSEDED_REVIEW_NOTE)).exists(),
+        'replaced',   # F7: every item was set aside by a newer submission
+    ), (
         (ApprovalTicket.status != 'reversed')
         & ticket_items.exists()
         & ~ticket_items.where(ApprovalTicketItem.status != 'rejected').exists(),
