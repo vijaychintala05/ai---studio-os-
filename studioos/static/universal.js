@@ -363,8 +363,8 @@ async function showPurchaseOrderForm() {
    picker('project_id','Project',choices)+'<label class="field"><span>Company · From the project</span><input class="form-input" name="company" readonly></label>'+
    picker('supplier_id','Supplier',options.vendors)+'</div></fieldset><fieldset class="form-section"><legend>Order details</legend><div class="form-section-body"><label class="field"><span>Purchase order number</span><input class="form-input" name="po_number" required maxlength="120"></label>'+
    '<label class="field"><span>Amount (₹)</span><input class="form-input" name="amount" inputmode="decimal" required></label></div></fieldset>'+
-   '<fieldset class="form-section" data-po-boq hidden><legend>BOQ items (optional)</legend><div class="form-section-body"><p class="muted span-all" data-po-boq-note></p><div class="form-grid span-all" data-po-lines></div>'+
-   '<div class="row-actions span-all"><button class="btn btn-secondary btn-sm" type="button" data-po-add>Add a BOQ item</button></div></div></fieldset>'+
+   '<div data-po-boq hidden><fieldset class="form-section"><legend>BOQ items (optional)</legend><div class="form-section-body"><p class="muted span-all" data-po-boq-note></p><div class="form-grid span-all" data-po-lines></div>'+
+   '<div class="row-actions span-all"><button class="btn btn-secondary btn-sm" type="button" data-po-add>Add a BOQ item</button></div></div></fieldset></div>'+
    '<div class="row-actions form-actions"><button class="btn btn-primary" type="submit">Send for approval</button></div></form>';
  const form = output.querySelector('#uPurchaseOrderForm');
  const project = () => choices.find(row => row.id === Number(form.elements.project_id.value));
