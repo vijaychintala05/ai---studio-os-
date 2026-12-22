@@ -14,7 +14,7 @@ function shellTabs(role, menu) {
     {key: 'capture', label: 'Ask', icon: 'capture', top: 'assistant', views: ['assistant']},
   ];
   if (role === 'accounts') {
-    tabs.push({key: 'books', label: 'Books', icon: 'books', top: 'books', views: ['books', 'sales', 'receipts', 'reports', 'taxtools', 'party', 'ledger', 'chart', 'budget', 'activity', 'bankfeed', 'monthend', 'moneyfiles', 'periodclose', 'findetail', 'taxrules']});
+    tabs.push({key: 'books', label: 'Books', icon: 'books', top: 'books', views: ['books', 'sales', 'receipts', 'reports', 'taxtools', 'party', 'expenses', 'bills', 'paid', 'contacts', 'ledger', 'chart', 'budget', 'activity', 'bankfeed', 'monthend', 'moneyfiles', 'periodclose', 'findetail', 'taxrules']});
   } else {
     tabs.push({key: 'projects', label: 'Projects', icon: 'projects', top: 'projects', views: ['projects', 'project', 'planbudget', 'tasks', 'work', 'site', 'documents', 'recycle', 'savedviews', 'projectstatus', 'workmgmt']});
   }

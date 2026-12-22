@@ -183,7 +183,7 @@ function coaEntriesHtml(entries) {
 }
 
 document.addEventListener('click', async e => {
-  if (e.target.closest('[data-view="chart"]')) { state.coa = null; state.coaLedger = null; state.coaError = null; return; }   // fresh figures each visit
+  if (e.target.closest('[data-view="chart"]')) { state.moneyEntry = null; state.moneyReturn = null; state.coa = null; state.coaLedger = null; state.coaError = null; return; }   // fresh figures each visit
   const b = e.target.closest('[data-action^="coa-"]:not([data-action="coa-new-entry"])');
   if (!b) return;
   e.stopImmediatePropagation();

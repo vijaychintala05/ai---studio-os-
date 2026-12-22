@@ -280,9 +280,9 @@ function bkDueGroupHtml(title, rows) {
     return `<tr><td><input type="checkbox" name="due_pick" value="${esc(r.kind + ':' + r.bill_id)}" data-entity="${Number(r.entity_id)}" data-owed="${available}" data-available="${available}" aria-label="Select ${esc(label)}"${disabled}></td>` +
       `<td><strong>${esc(r.supplier_name || 'Supplier')}</strong> · ${esc(r.invoice_number)}<div class="muted">${due}${late}</div>${approvalFiles(r)}${creditAction}</td>` +
       `<td class="num">${esc(bkRs(r.owed_paise))}${pending}</td>` +
-      `<td><input type="text" class="form-input" name="due_amt_${esc(r.kind + '_' + r.bill_id)}" inputmode="decimal" value="${esc((available / 100).toFixed(2))}" aria-label="Amount to pay in rupees for ${esc(label)}"${disabled}></td></tr>`;
+      `<td class="bk-due-pay"><input type="text" class="form-input" name="due_amt_${esc(r.kind + '_' + r.bill_id)}" inputmode="decimal" value="${esc((available / 100).toFixed(2))}" aria-label="Amount to pay in rupees for ${esc(label)}"${disabled}></td></tr>`;
   }).join('');
-  return `<div class="w-sub">${esc(title)}</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th></th><th>Bill</th><th class="num">Owed</th><th>Pay now (₹)</th></tr></thead><tbody>${trs}</tbody></table></div>`;
+  return `<div class="w-sub">${esc(title)}</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th></th><th>Bill</th><th class="num">Owed</th><th class="bk-due-pay">Pay now (₹)</th></tr></thead><tbody>${trs}</tbody></table></div>`;
 }
 
 function bkUpdateDueSummary(form) {
@@ -1169,6 +1169,7 @@ document.addEventListener('click', e => {
 
 // The expenses list lives in a drawer that render() does not draw, so it is drawn again in place.
 function bkRedrawExpenses() {
+  if (state.view === 'expenses') { render(); return; }
   const box = document.querySelector('[data-bk-exp-list]')?.parentElement;
   if (box && state.bk.expenses) box.innerHTML = bkExpensesHtml(state.bk.expenses);
 }

@@ -69,6 +69,22 @@ function dpRows(h, kind) {
     (h.reversed_count ? '<p class="muted">Reversed entries stay on the record and are not counted in the totals.</p>' : '');
 }
 
+/* What the bill or invoice is for: who, when, which project, its lines, GST and TDS. Before, only the totals showed here. */
+function dpDetailsHtml(d) {
+  if (!d) return '';
+  const fact = (label, value, html) => (value ? `<div><dt>${esc(label)}</dt><dd>${html || esc(value)}</dd></div>` : '');
+  const rs = p => (Number(p) ? dpRs(p) : '');
+  const facts = fact(d.party_label, d.party_name, `<button type="button" class="link-btn" data-dp-party="${Number(d.party_id)}">${esc(d.party_name)}</button>`) +
+    fact('GSTIN', d.gstin) + fact('Date', d.date && dayText(d.date)) + fact('Due', d.due_date && dayText(d.due_date)) +
+    fact('Project', (d.projects || []).join(', ')) + fact('Company', d.company) + fact('Note', d.note);
+  const lines = (d.lines || []).map(l => `<tr><td>${esc(l.description || l.account || 'Item')}${[l.description ? l.account : '', l.project].filter(Boolean).map(t => `<div class="muted">${esc(t)}</div>`).join('')}</td>` +
+    `<td class="num">${l.quantity ? `${esc(l.quantity)}${l.rate_paise ? ` × ${esc(dpRs(l.rate_paise))}` : ''}` : ''}</td><td class="num">${l.tax_bps ? `${Number(l.tax_bps) / 100}%` : '—'}</td><td class="num">${esc(dpRs(l.amount_paise))}</td></tr>`).join('');
+  const sums = fact('Before GST', rs(d.subtotal_paise)) + fact('CGST', rs(d.cgst_paise)) + fact('SGST', rs(d.sgst_paise)) + fact('IGST', rs(d.igst_paise)) +
+    fact('GST you pay (reverse charge)', rs(d.rcm_paise)) + fact(`TDS${d.tds_section ? ` (${d.tds_section})` : ''}`, rs(d.tds_paise));
+  return `<dl class="dp-info">${facts}</dl>` + (lines ? `<h3 class="w-sub">Items</h3><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Item</th><th class="num">Quantity</th><th class="num">GST</th><th class="num">Before GST</th></tr></thead><tbody>${lines}</tbody></table></div>` : '') +
+    (sums ? `<dl class="dp-info">${sums}</dl>` : '');
+}
+
 function dpPaint(root, ctx) {
   const h = ctx.history;
   const on = ctx.showPayments;
@@ -76,7 +92,7 @@ function dpPaint(root, ctx) {
     `<div class="dp-chips">${pill(dpPartWords(h), Number(h.part_payment_count) ? 'warn' : 'good')}</div>` +
     `<progress class="dp-progress" max="${Number(h.total_paise) || 1}" value="${Number(h.settled_paise) || 0}" aria-label="Amount settled"></progress>` +
     `<dl class="dp-facts"><div><dt>Total</dt><dd>${esc(dpRs(h.total_paise))}</dd></div><div><dt>Settled</dt><dd>${esc(dpRs(h.settled_paise))}</dd></div>` +
-    `<div><dt>Still owed</dt><dd>${esc(dpRs(h.owed_paise))}</dd></div></dl>` +
+    `<div><dt>Still owed</dt><dd>${esc(dpRs(h.owed_paise))}</dd></div></dl>` + dpDetailsHtml(h.details) +
     `<h3 class="w-sub">Payments and credits</h3>` + dpRows(h, ctx.kind) +
     `<label class="dp-switch"><input type="checkbox" role="switch" data-dp-toggle${on ? ' checked' : ''}><span class="dp-track" aria-hidden="true"></span>` +
     `<span>Show payment history on the PDF</span></label>`;
@@ -366,6 +382,8 @@ document.addEventListener('submit', e => {
 });
 
 document.addEventListener('click', e => {
+  const party = e.target.closest('[data-dp-party]');
+  if (party) { dpClose(); openParty(party.dataset.dpParty); return; }
   const copy = e.target.closest('[data-dp-copy]');
   const root = copy && copy.closest('#dpSheet');
   if (!root || !root.dpCtx) return;

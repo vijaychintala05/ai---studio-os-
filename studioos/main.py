@@ -10,12 +10,13 @@ from pathlib import Path
 from decimal import Decimal
 from functools import lru_cache
 from typing import Literal
-from fastapi import FastAPI, HTTPException, Depends, Request, Response
+import anyio.to_thread
+from fastapi import FastAPI, HTTPException, Depends, Query, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, Field, StrictInt, field_validator
-from sqlalchemy import case, select, func, text, delete
+from sqlalchemy import case, select, func, or_, text, delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 from .db import (SessionLocal, init_db, Project, Task, Cost, Payment, SiteReport,
@@ -373,6 +374,18 @@ class ProviderConfigIn(BaseModel):
 CONTENT_SECURITY_POLICY=("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
     "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
+def _signed_in_user(request):
+    """Who is asking. It reads the database, so it never runs on the event loop: when every database connection was
+    busy, waiting for one there stopped the whole server, including the requests that would have freed a connection."""
+    with SessionLocal() as db:
+        user,_=session_from_request(request,db)
+        db.expunge(user)
+        return user
+
+
+# Its own few threads, so people waiting to be checked never take the threads that finish the work already started.
+SIGN_IN_THREADS=anyio.CapacityLimiter(6)
+
 # CSRF-protected, session-authenticated APIs; public resources are the HTML shell,
 # login, health, and static CSS/JS only. Never put secrets into JavaScript.
 @app.middleware('http')
@@ -397,10 +410,7 @@ async def secure_api(request:Request, call_next):
     # v0.14.0: the WhatsApp webhook signs its calls instead of signing in (checked in intake_routes).
     if response is None and request.url.path.startswith('/api/') and request.url.path not in ('/api/auth/login','/api/auth/setup','/api/auth/forgot-password','/api/intake/whatsapp','/api/auth/passkey/status','/api/auth/passkey/login/options','/api/auth/passkey/login/verify','/api/auth/enrol/info','/api/auth/enrol/options','/api/auth/enrol/verify'):
         try:
-            with SessionLocal() as db:
-                user,_=session_from_request(request,db)
-                db.expunge(user)
-                request.state.authenticated_user=user
+            request.state.authenticated_user=await anyio.to_thread.run_sync(_signed_in_user,request,limiter=SIGN_IN_THREADS)
         except HTTPException as error:
             response=JSONResponse(status_code=error.status_code,content={'detail':error.detail})
     if response is None:
@@ -1554,15 +1564,53 @@ def _plain_audit(x):
         m=re.fullmatch(r'Owner approved their own money entry \(ticket #\d+, ([a-z ]+)\)',x.description or '')
         kind=m.group(1).replace(' ','_') if m else ''
         return f'Owner approved their own entry: {ITEM_TITLES[kind]}' if kind in ITEM_TITLES else None
+    m=re.fullmatch(r'Approved ticket #(\d+); ([a-z_]+); journal via deterministic engine',x.description or '')
+    if m:
+        name=ITEM_TITLES.get(m.group(2)) or m.group(2).removeprefix('finance_').replace('_',' ').capitalize()
+        return f'Saved to the books: {name} (request #{m.group(1)})'
     m=re.fullmatch(r'Ticket #\d+, item #\d+: ([a-z_]+)',x.description or '') if x.action=='ticket_commit' else None
     return f'Saved: {ITEM_TITLES[m.group(1)]}' if m and m.group(1) in ITEM_TITLES else None
 
-def audit_rows(db):
-    return [{'id':x.id,'action':x.action,'entity_type':x.entity_type,'entity_id':x.entity_id,'description':x.description,'plain':_plain_audit(x),'actor':x.actor,'created_at':x.created_at.isoformat()} for x in db.scalars(select(Audit).order_by(Audit.id.desc()).limit(80)).all()]
+# Sign-ins and the integrity lines behind each approval. They stay in the log, but they are not what people look for.
+SIGN_IN_ACTIONS=('login','logout','passkey_added','recovery_code_used','change_password','reset_password','forgot_password_reset','portal_sign_in')
+BOOKKEEPING_ACTIONS=('ticket_content_fingerprint','commit_ticket','approve_ticket_item')
+ACTIVITY_PAGE=80
+
+def _activity_query(kind='all',actor=None,q=None,day_from=None,day_to=None):
+    """The audit log, newest first, narrowed to what was asked for. Reading only: the log itself never changes."""
+    query=select(Audit).order_by(Audit.id.desc())
+    if kind=='sign_in':query=query.where(Audit.action.in_(SIGN_IN_ACTIONS))
+    elif kind=='changes':query=query.where(Audit.action.not_in(SIGN_IN_ACTIONS+BOOKKEEPING_ACTIONS))
+    elif kind=='money':query=query.where(Audit.action.not_in(SIGN_IN_ACTIONS+BOOKKEEPING_ACTIONS),or_(
+        Audit.action.like('finance%'),Audit.action.like('sales%'),Audit.entity_type.in_(('cost','payment')),
+        Audit.description.like('%: finance%'),Audit.description.like('%: sales%'),Audit.action=='owner_self_approval'))
+    if actor:query=query.where(Audit.actor==actor)
+    words=(q or '').strip().replace('%','').replace('_','\\_')
+    if words:query=query.where(or_(Audit.description.ilike(f'%{words}%',escape='\\'),Audit.actor.ilike(f'%{words}%',escape='\\')))
+    if day_from:query=query.where(Audit.created_at>=_studio_day_start(day_from))
+    if day_to:query=query.where(Audit.created_at<_studio_day_start(day_to)+timedelta(days=1))
+    return query
+
+def _studio_day_start(day):
+    """Midnight at the studio on that day, as the UTC time the log keeps."""
+    from .time_rules import studio_zone
+    try:return datetime.strptime(day,'%Y-%m-%d').replace(tzinfo=studio_zone()).astimezone(timezone.utc)
+    except ValueError:raise HTTPException(422,'Choose a real date.') from None
+
+def audit_rows(db,query=None,limit=ACTIVITY_PAGE):
+    query=query if query is not None else _activity_query()
+    return [{'id':x.id,'action':x.action,'entity_type':x.entity_type,'entity_id':x.entity_id,'description':x.description,'plain':_plain_audit(x),'actor':x.actor,'created_at':x.created_at.isoformat()} for x in db.scalars(query.limit(limit)).all()]
 
 @app.get('/api/activity')
-def activity(user:User=Depends(permit(*FINANCE_READ)),db:Session=Depends(get_db)):
-    return audit_rows(db)
+def activity(kind:Literal['all','changes','money','sign_in']='all',actor:str|None=Query(None,max_length=100),q:str|None=Query(None,max_length=80),
+             day_from:str|None=Query(None,max_length=10),day_to:str|None=Query(None,max_length=10),limit:int=Query(ACTIVITY_PAGE,ge=1,le=500),
+             user:User=Depends(permit(*FINANCE_READ)),db:Session=Depends(get_db)):
+    return audit_rows(db,_activity_query(kind,actor,q,day_from,day_to),limit)
+
+@app.get('/api/activity/people')
+def activity_people(user:User=Depends(permit(*FINANCE_READ)),db:Session=Depends(get_db)):
+    """The names that appear in the log, for its Person filter."""
+    return sorted(x for x in db.scalars(select(Audit.actor).distinct()) if x)
 
 @app.get('/api/summary')
 def summary(user:User=Depends(current_user),db:Session=Depends(get_db)):

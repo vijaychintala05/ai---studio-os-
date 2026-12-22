@@ -46,24 +46,51 @@ function flowInboxSplit(rows) {
 
 function flowSave() {
   if (!state.user || state.mustSetup2fa) return;
-  try { localStorage.setItem(FLOW_LAST + ':' + state.user.username, JSON.stringify({view: state.view, projectTab: state.view === 'project' ? state.pp.tab : null, ts: Date.now(), pid: state.view === 'project' ? state.pp.id : null, ticket: state.view === 'tickets' ? state.ticketDetail?.id || state.flow.restoringTicket : null})); } catch (e) { /* not kept */ }
+  try { localStorage.setItem(FLOW_LAST + ':' + state.user.username, JSON.stringify({view: state.view, projectTab: state.view === 'project' ? state.pp.tab : null, ts: Date.now(), pid: flowPlace(state.view), ticket: state.view === 'tickets' ? state.ticketDetail?.id || state.flow.restoringTicket : null})); } catch (e) { /* not kept */ }
 }
 function flowLoad() {
   try { return JSON.parse(localStorage.getItem(FLOW_LAST + ':' + state.user.username) || 'null'); } catch (e) { return null; }
 }
 const flowViews = saved => navEntriesFor(navRole(), navMenu()).map(entry => entry.view).concat(
-  navCanOpen('projects') && state.projects.some(project => project.id === saved?.pid) ? ['project'] : []
+  navCanOpen('projects') && state.projects.some(project => project.id === saved?.pid) ? ['project'] : [],
+  navCanOpen('books') ? ['expenses', 'bills', 'paid', 'contacts'] : [],
+  navCanOpen('books') && Number(saved?.pid) ? ['party'] : []
 );
+
+// Where a screen is open at: a project, a contact, one expense, or a page of the sales register.
+function flowPlace(view) {
+  if (view === 'project') return state.pp.id || null;
+  if (view === 'party') return state.bk?.partyId || null;
+  if (view === 'expenses') return state.ml?.lists.expenses?.open || null;
+  return view === 'sales' ? state.sales?.tab || null : null;
+}
+function flowGoTo(entry) {
+  if (entry.v === 'project') { ppSelect(entry.pid); state.pp.tab = entry.projectTab || 'overview'; }
+  if (entry.v === 'party') Object.assign(state.bk, {partyId: Number(entry.pid), party: null, loading: null});
+  if (entry.v === 'expenses') mlState('expenses').open = Number(entry.pid) || null;
+  if (entry.v === 'sales' && ['quotes', 'invoices', 'credits'].includes(entry.pid) && state.sales) state.sales.tab = entry.pid;
+}
+// The web address of a screen, so it can be bookmarked or sent to a colleague: #/expenses/84. It says where, never what is there.
+const flowAddress = entry => '#/' + entry.v + (entry.pid ? '/' + encodeURIComponent(entry.pid) : '');
+function flowFromAddress(hash) {
+  const m = /^#\/([a-z]+)(?:\/([A-Za-z0-9_-]{1,40}))?$/.exec(String(hash || ''));
+  return m ? {v: m[1], pid: m[2] ? (/^\d+$/.test(m[2]) ? Number(m[2]) : m[2]) : null} : null;
+}
+const flowEntry = v => ({v, projectTab: v === 'project' ? state.pp.tab : null, owner: state.user.username, pid: flowPlace(v)});
+function flowNote() {
+  const entry = flowEntry(state.view);
+  try { history.pushState(entry, '', flowAddress(entry)); } catch (e) { /* history blocked */ }
+}
 
 // history -------------------------------------------------------------------------------------------
 const _flowSwitch = switchView;
 switchView = function (v) {
   const fromOverlay = !state.ov && Boolean(history.state?.ov);
-  if (state.user && !state.flow.pop && (state.view !== v || fromOverlay || (v === 'project' && history.state?.pid !== state.pp.id))) {
-    const entry = {v, projectTab: v === 'project' ? state.pp.tab : null, owner: state.user.username, pid: v === 'project' ? state.pp.id : null};
+  if (state.user && !state.flow.pop && (state.view !== v || fromOverlay || (['project', 'party'].includes(v) && history.state?.pid !== flowPlace(v)))) {
+    const entry = flowEntry(v);
     try {
-      if (fromOverlay) history.replaceState(entry, '');
-      else history.pushState(entry, '');
+      if (fromOverlay) history.replaceState(entry, '', flowAddress(entry));
+      else history.pushState(entry, '', flowAddress(entry));
     } catch (e) { /* history blocked */ }
   }
   _flowSwitch(v);
@@ -71,10 +98,11 @@ switchView = function (v) {
 };
 window.addEventListener('popstate', e => {
   if (state.ov || state.flow.ovPop) { state.flow.ovPop = false; return; }       // that Back closed an overlay
-  if (state.user && e.state?.owner === state.user.username && flowViews(e.state).includes(e.state.v)) {
+  const entry = e.state || (state.user && flowFromAddress(location.hash));      // no state: somebody typed or pasted an address
+  if (state.user && entry && (!e.state || entry.owner === state.user.username) && flowViews(entry).includes(entry.v)) {
     state.flow.pop = true;
-    if (e.state.v === 'project') { ppSelect(e.state.pid); state.pp.tab = e.state.projectTab || 'overview'; }
-    try { _flowSwitch(e.state.v); flowSave(); } finally { state.flow.pop = false; }
+    flowGoTo(entry);
+    try { _flowSwitch(entry.v); flowSave(); } finally { state.flow.pop = false; }
   }
 });
 
@@ -84,9 +112,10 @@ render = function () {
   if (state.user && !state.mustSetup2fa && !state.flow.started) {
     state.flow.started = true;
     ovLoadScope();
-    const saved = flowLoad();
+    const asked = flowFromAddress(typeof location === 'undefined' ? '' : location.hash);
+    const saved = asked && flowViews(asked).includes(asked.v) ? {...asked, view: asked.v, ts: Date.now()} : flowLoad();
     const start = flowChooseStart(saved, Date.now(), flowViews(saved), homeViewFor(state.user.role));
-    if (start === 'project' && saved && Number.isInteger(saved.pid)) { ppSelect(saved.pid); state.pp.tab = saved.projectTab || 'overview'; }
+    if (saved && start === saved.view && saved.pid) flowGoTo({...saved, v: start});
     if (start !== state.view) state.view = start;
     if (start === 'tickets' && Number.isSafeInteger(saved?.ticket)) {
       const id = saved.ticket, session = state.session;
@@ -99,7 +128,7 @@ render = function () {
         render();
       });
     }
-    try { history.replaceState({v: state.view, owner: state.user.username, pid: start === 'project' ? saved.pid : null}, ''); } catch (e) { /* ignore */ }
+    try { history.replaceState(flowEntry(state.view), '', flowAddress(flowEntry(state.view))); } catch (e) { /* ignore */ }
   }
   _flowRender();
   flowSave();

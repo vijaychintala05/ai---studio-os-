@@ -475,6 +475,7 @@ def sales_invoice_pdf(invoice_id: int, payments: bool | None = Query(None),
 def sales_invoice_payment_history(invoice_id: int, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     """Every receipt, advance, TDS deduction and credit note applied to one invoice, with how many part-payments came in."""
     from .bookkeeping_share import compose_message, share_block
+    from .document_details import invoice_details
     from .pdf_branding import invoice_payment_history, load_brand
     inv = db.get(SalesInvoice, invoice_id)
     if not inv:
@@ -493,6 +494,7 @@ def sales_invoice_payment_history(invoice_id: int, user: User = Depends(permit(*
     return {**hist, 'show_by_default': load_brand(db)['show_payments_default'], 'entity_id': inv.entity_id,
             'expense_accounts': [{'id': a.id, 'name': a.name} for a in expense],
             'accounts': accounts, 'today': _today().isoformat(), 'share': share_block(client, subject, body),
+            'details': invoice_details(db, inv),
             'doc_date': inv.invoice_date}   # the receipt form's earliest date: a receipt can't predate its invoice
 
 

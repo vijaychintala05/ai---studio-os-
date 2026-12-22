@@ -100,6 +100,14 @@ function openSenseDrawer(title, subtitle, bodyHtml, footHtml = '', kind = null) 
   });
 }
 
+/* Close, Escape and a tap outside ask first when something was typed; a form that was sent closes without asking. */
+function senseLeaveDrawer() {
+  const form = document.querySelector('#senseDrawer form[data-edited]');
+  if (SENSE_DRAWER.open && form && !confirm(form.id === 'bkBillForm' ? 'Discard your unsaved supplier bill?' : 'Discard what you typed?')) return false;
+  if (SENSE_DRAWER.open) closeSenseDrawer();
+  return true;
+}
+
 function closeSenseDrawer() {
   const drawer = $('senseDrawer');
   const scrim = $('senseDrawerScrim');
@@ -149,8 +157,9 @@ async function senseOpenAction(actionId) {
     if (entryType === 'siteexpense' && $('entryDialog').open) await loadSiteExpenseOptions(true);
     return;
   }
-  if (actionId === 'contacts') {
-    await senseOpenContactsDrawer();
+  if (['expenses', 'bills', 'paid', 'contacts'].includes(actionId)) {   // full pages (moneylists.js)
+    if (SENSE_DRAWER.open) closeSenseDrawer();
+    switchView(actionId);
     return;
   }
   if (actionId === 'vendor') {
@@ -187,45 +196,11 @@ async function senseOpenAction(actionId) {
     }
     return;
   }
-  if (actionId === 'bills') {
-    openSenseDrawer('All bills', 'Every supplier bill, paid or not, newest first. Filter by status or search.', '<div class="loading">Loading bills…</div>', '', 'bills');
-    try {
-      const d = await api('/api/books/bills-list');
-      if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'bills') $('senseDrawerBody').innerHTML = bkAllBillsHtml(d);
-    } catch (err) {
-      notify(err.message, true);
-      closeSenseDrawer();
-    }
-    return;
-  }
-  if (actionId === 'paid') {
-    openSenseDrawer('Payments made', 'Every payment to a supplier, newest first. Search by supplier, bill or reference.', '<div class="loading">Loading payments…</div>', '', 'paid');
-    try {
-      const d = await api('/api/books/payments-made');
-      if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'paid') $('senseDrawerBody').innerHTML = bkPaymentsMadeHtml(d);
-    } catch (err) {
-      notify(err.message, true);
-      closeSenseDrawer();
-    }
-    return;
-  }
   if (actionId === 'entries') {
     openSenseDrawer('Past journals & money moves', 'Posted manual journals and transfers. Reverse a wrong one; both entries stay in the ledger.', '<div class="loading">Loading entries…</div>', '', 'entries');
     try {
       const d = await api('/api/books/journals-and-transfers');
       if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'entries') $('senseDrawerBody').innerHTML = bkJournalsTransfersHtml(d);
-    } catch (err) {
-      notify(err.message, true);
-      closeSenseDrawer();
-    }
-    return;
-  }
-  if (actionId === 'expenses') {
-    openSenseDrawer('Expenses', 'Recorded expenses, newest first. Change or reverse a wrong one; both go for approval.', '<div class="loading">Loading expenses…</div>', '', 'expenses');
-    try {
-      const projectId = state.scope?.project_id;
-      const d = await api('/api/books/expenses' + (projectId ? '?project_id=' + Number(projectId) : ''));
-      if (state.scope?.project_id === projectId && SENSE_DRAWER.open && SENSE_DRAWER.kind === 'expenses') $('senseDrawerBody').innerHTML = bkExpensesHtml(d);
     } catch (err) {
       notify(err.message, true);
       closeSenseDrawer();
@@ -390,7 +365,7 @@ document.addEventListener('click', async e => {
   if (!e.target.closest('#senseQuickWrap')) senseCloseQuickMenu();
 
   if (e.target.closest('#senseDrawerClose') || e.target.closest('#senseDrawerScrim') || e.target.closest('[data-sense-close]')) {
-    closeSenseDrawer();
+    senseLeaveDrawer();
     return;
   }
   if (e.target.closest('[data-sense-goto-inbox]')) {
@@ -453,14 +428,13 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'Escape' && !e.defaultPrevented && !$('dpSheet')) {
     senseCloseQuickMenu();
-    const bill = document.querySelector('#senseDrawer #bkBillForm');
-    if (SENSE_DRAWER.open && bill?.dataset.edited && !confirm('Discard your unsaved supplier bill?')) return;
-    if (SENSE_DRAWER.open) closeSenseDrawer();
+    senseLeaveDrawer();
   }
 });
 
 document.addEventListener('input', e => {
-  const form = e.target.closest('#bkBillForm');
+  // Words typed to search or to ask StudioOS are not a form to be saved.
+  const form = SENSE_DRAWER.kind === 'ask' || e.target.type === 'search' ? null : e.target.closest('#senseDrawer form');
   if (form) form.dataset.edited = 'true';
 });
 
