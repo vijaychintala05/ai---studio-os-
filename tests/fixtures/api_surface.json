@@ -492,6 +492,7 @@
   "GET /api/system/integrity",
   "GET /api/chat/sessions",
   "POST /api/chat/answer",
+  "POST /api/chat/quick-form",
   "POST /api/tickets/batch-approve-and-save",
   "POST /api/tickets/{ticket_id}/approve-and-save",
   "POST /api/tickets/proposals",
@@ -647,7 +648,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 581,
+ "route_count": 582,
  "routes": [
   {
    "dependencies": [],
@@ -2866,6 +2867,18 @@
     "GET"
    ],
    "path": "/api/chat/history/{session_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "chat_quick_form",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/chat/quick-form",
    "status_code": null
   },
   {

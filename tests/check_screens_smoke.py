@@ -2566,6 +2566,9 @@ def test_walkthrough_time(walkthrough):
     f.get_by_role('button', name='Save time entry').dblclick()
     p.wait_for_load_state('networkidle')
     p.reload()
+    # The app must know who is signed in before a page is opened; opening it earlier showed "could not load" now and then.
+    p.wait_for_function('() => state.user && state.user.id')
+    expect(p.locator('#mainContent :is(h1, #chatInput)').first).to_be_visible()
     walkthrough.open_view('mytime')
     expect(p.get_by_role('row', name=re.compile('Check wardrobe'))).to_have_count(1)
 
