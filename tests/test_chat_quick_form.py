@@ -76,6 +76,15 @@ def test_ok_makes_one_draft_with_a_clear_line_and_saves_no_expense(admin):
         assert db.scalar(select(func.count()).select_from(FinanceExpense)) == 0
 
 
+def test_a_forms_own_reference_never_blocks_it_or_reaches_the_draft(admin):
+    """PostgreSQL never reuses a rolled-back number, so the reference the empty form carried differs from the real one."""
+    project_id, _ = books(admin)
+    account = choices(expense_form(admin, project_id), 'paid_through_id')[0]['value']
+    r = send_expense(admin, project_id, request_key='ask-expense:999999:0', amount_paise=9000, vendor_id=vendor(admin), paid_through_id=account, note='Tea')
+    assert r.status_code == 200, r.text
+    assert drafted(r.json())['request_key'] != 'ask-expense:999999:0'
+
+
 def test_a_shortcut_refuses_what_a_typed_message_would(admin):
     project_id, _ = books(admin)
     before = counts()

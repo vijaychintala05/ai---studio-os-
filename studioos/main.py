@@ -3976,7 +3976,8 @@ def chat_quick_form(v: QuickFormIn, user: User = Depends(current_user), db: Sess
         if v.after is not None:
             sent = {key: value for key, value in v.after.items() if value != blank.get(key)}
             if kind == 'finance_expense':
-                sent.pop('expense_account_id', None)      # always worked out here, never taken from the browser
+                for key in ('expense_account_id', 'request_key'):     # always worked out here, never taken from the browser
+                    sent.pop(key, None)
             if set(sent) - changeable or (v.kind == 'personal_task' and sent.keys() & {'task_type', 'project'}):
                 raise HTTPException(422, 'Check the details on this form.')
             data.update(sent)
