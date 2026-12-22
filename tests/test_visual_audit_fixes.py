@@ -148,3 +148,10 @@ def test_light_theme_secondary_text_meets_contrast():   # M16
     for name, surface in (('--text-secondary', '#E6E5E0'), ('--warn', '#F1E6D6'), ('--ok', '#E3E5DD')):
         colour = re.search(rf'{name}:\s*(#[0-9A-Fa-f]{{6}})', tokens).group(1)
         assert ratio(colour, surface) >= 4.5, (name, colour, surface)
+
+
+def test_filter_and_button_rows_do_not_leave_one_item_alone():   # L5
+    sense = read('sense.css')
+    for count in (3, 4, 5):
+        assert f'.sense-filter-bar:has(> :nth-child({count}):last-child)' in sense
+    assert '.money-action-bar:has(> :nth-child(6):last-child)' in read('money.css')

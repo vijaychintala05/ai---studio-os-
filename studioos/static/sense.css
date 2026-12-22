@@ -544,3 +544,12 @@ select.form-input{min-height:44px;padding-top:6px;padding-bottom:6px;line-height
 }
 
 @media (max-width:599px){ .sense-tabs{flex-wrap:wrap;overflow-x:visible} }
+
+/* Visual audit L5: on a phone, a row of three, four or five filters never leaves one of them alone on a second line. */
+@media (max-width: 599px) {
+  .sense-filter-bar:has(> :nth-child(3):last-child) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .sense-filter-bar:has(> :nth-child(4):last-child) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sense-filter-bar:has(> :nth-child(5):last-child) { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .sense-filter-bar:has(> :nth-child(5):last-child) > * { grid-column: span 2; }
+  .sense-filter-bar:has(> :nth-child(5):last-child) > :nth-child(n+4) { grid-column: span 3; }
+}
