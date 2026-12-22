@@ -3756,8 +3756,7 @@ def test_manual_time_retry_reuses_the_original_save(admin, browser, width, case)
         assert sorted(e['minutes'] for e in entries()) == ([90, 120] if case == 'changed' else [90, 90])
 
 
-@pytest.mark.parametrize('width', [360, 390])
-def test_long_references_and_large_sales_amounts_stay_readable_on_a_phone(admin, browser, width):
+def test_long_references_and_large_sales_amounts_stay_readable_on_a_phone(admin, browser):
     """M28/M29/M37: nothing with a long invoice number or a large figure runs off a phone or is cut short."""
     from .test_m2_bill_form import _setup_company_and_vendor
     from .test_m3_invoices import _setup_sales_accounts
@@ -3788,11 +3787,12 @@ def test_long_references_and_large_sales_amounts_stay_readable_on_a_phone(admin,
         if (document.documentElement.scrollWidth > width) out.push('page scrolls sideways');
         return out;
     }'''
-    with browser.new_context(viewport={'width': width, 'height': 844}, service_workers='block') as context:
-        screen = Screen(context, admin)
-        screen.open_view('sales')
-        page = screen.page
-        page.get_by_role('tab', name=re.compile(r'^Invoices')).click()
-        expect(page.locator('#mainContent .sales-register tbody').get_by_text(number).first).to_be_visible()
-        assert page.evaluate(fits, width) == []
-        assert not screen.errors, sorted(screen.errors)
+    for width in (360, 390):   # one fixture, both widths: the browser job has little time to spare
+        with browser.new_context(viewport={'width': width, 'height': 844}, service_workers='block') as context:
+            screen = Screen(context, admin)
+            screen.open_view('sales')
+            page = screen.page
+            page.get_by_role('tab', name=re.compile(r'^Invoices')).click()
+            expect(page.locator('#mainContent .sales-register tbody').get_by_text(number).first).to_be_visible()
+            assert page.evaluate(fits, width) == []
+            assert not screen.errors, sorted(screen.errors)

@@ -2839,10 +2839,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     if pending_read and pending_read.get('intent') == 'chat_books_company':
         from .chat_actions import run_ai_action
         from .chat_capabilities import parse_report_request
-        try:
-            active = datetime.fromisoformat(pending_read['expires']) > datetime.now(timezone.utc)
-        except (KeyError, ValueError, TypeError):
-            active = False
+        active = _still_asking(pending_read)
         report = pending_read.get('report')
         session.pending = None
         db.commit()

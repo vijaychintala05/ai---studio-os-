@@ -223,18 +223,16 @@ def test_a_trial_balance_question_is_answered_from_books_when_the_ai_is_down(adm
     assert 'straight from Books' in reply['reply'] and 'Trial balance for' in reply['reply'], reply
 
 
-def test_show_unpaid_invoices_includes_those_not_yet_due(admin):
+def test_show_unpaid_invoices_includes_those_not_yet_due(admin, monkeypatch):
+    from studioos import chat_actions
     from .test_m3_ui_reports import post_example_invoice
-    post_example_invoice(admin)
-    reply = chat(admin, 'show unpaid invoices')['reply']
-    assert 'Unpaid invoices' in reply and 'FICT-EXPORT-1' in reply, reply
-    with SessionLocal() as db:                                     # the same invoice, not yet due
-        from studioos.db import SalesInvoice
-        db.query(SalesInvoice).filter_by(invoice_number='FICT-EXPORT-1').update(
-            {'due_date': (dt.date.today() + dt.timedelta(days=400)).isoformat()})
-        db.commit()
-    assert 'FICT-EXPORT-1' in chat(admin, 'show unpaid invoices')['reply']
+    post_example_invoice(admin)                                    # due 15 Dec 2026
+    monkeypatch.setattr(chat_actions, 'local_today', lambda: dt.date(2026, 11, 20))   # not yet due
+    unpaid = chat(admin, 'show unpaid invoices')['reply']
+    assert 'Unpaid invoices' in unpaid and 'FICT-EXPORT-1' in unpaid, unpaid
     assert 'FICT-EXPORT-1' not in chat(admin, 'show overdue invoices')['reply']
+    monkeypatch.setattr(chat_actions, 'local_today', lambda: dt.date(2027, 1, 20))    # now late
+    assert 'days late' in chat(admin, 'show unpaid invoices')['reply']
 
 
 def test_a_reply_of_just_the_invoice_number_keeps_the_receipt(admin):
