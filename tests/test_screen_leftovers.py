@@ -100,3 +100,10 @@ def test_small_design_points():
     assert '.zx-link' in read('expenseform.css') and '::file-selector-button' in read('forms_ui.css')
     for name, keys in (('overlays.css', '.ov-keys'), ('mywork.css', '.mw-keys'), ('sense.css', '.di-step-keys')):
         assert f'@media (max-width:599px){{{keys}{{display:none}}}}' in read(name), name
+
+
+def test_sales_lists_stack_up_to_tablet_width_and_headings_keep_words_whole():
+    css = read('nav.css')
+    block = css[css.index('@media(max-width:900px) {\n  .page.has-settings-index #mainContent table.sales-register,'):]
+    assert 'content:attr(data-label)' in block[:block.index('\n}\n')]
+    assert re.search(r'^\.w-table th\{[^}]*overflow-wrap:normal', read('styles.css'), re.MULTILINE)
