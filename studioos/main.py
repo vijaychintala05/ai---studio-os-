@@ -2259,6 +2259,14 @@ def agent_drafts_action_keys():
     return ACTION_DRAFTS
 
 
+def _still_asking(pending) -> bool:
+    """A question kept on the conversation is answered only until it runs out."""
+    try:
+        return datetime.fromisoformat(pending['expires']) > datetime.now(timezone.utc)
+    except (KeyError, ValueError, TypeError):
+        return False
+
+
 _TRIAL_BALANCE = re.compile(r'\btrial[\s-]*balance\b', re.I)
 
 
@@ -2811,10 +2819,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         pending_read = None
     if pending_read and pending_read.get('intent') == 'chat_receipt':
         from .chat_actions import receipt_from_number
-        try:
-            active_receipt = datetime.fromisoformat(pending_read['expires']) > datetime.now(timezone.utc)
-        except (KeyError, ValueError, TypeError):
-            active_receipt = False
+        active_receipt = _still_asking(pending_read)
         session.pending = None
         db.commit()
         reply = receipt_from_number(db, user, pending_read.get('fields') or {}, v.message.strip(), original.id) if active_receipt else None
