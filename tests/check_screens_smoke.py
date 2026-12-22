@@ -3754,3 +3754,44 @@ def test_manual_time_retry_reuses_the_original_save(admin, browser, width, case)
         assert third.value.ok and third.value.json()['direct_saved']
         assert third.value.request.post_data_json['request_key'] != calls[0]['request_key']
         assert sorted(e['minutes'] for e in entries()) == ([90, 120] if case == 'changed' else [90, 90])
+
+
+@pytest.mark.parametrize('width', [360, 390])
+def test_long_references_and_large_sales_amounts_stay_readable_on_a_phone(admin, browser, width):
+    """M28/M29/M37: nothing with a long invoice number or a large figure runs off a phone or is cut short."""
+    from .test_m2_bill_form import _setup_company_and_vendor
+    from .test_m3_invoices import _setup_sales_accounts
+
+    entity, _, _, _, project = _setup_company_and_vendor(admin)
+    accounts = _setup_sales_accounts(entity)
+    number = 'FICT-' + 'LONGREFERENCE' * 5 + '-000123'
+    draft = write(admin, 'post', '/api/sales/invoices', {
+        'entity_id': entity, 'client_id': accounts['client_id'], 'project_id': project,
+        'invoice_number': number, 'invoice_date': '2026-11-15', 'due_date': '2026-12-15',
+        'place_of_supply': 'Karnataka (29)', 'supply_type': 'intra',
+        'ar_account_id': accounts['ar_id'], 'cgst_account_id': accounts['cgst_id'], 'sgst_account_id': accounts['sgst_id'],
+        'lines': [{'income_account_id': accounts['rev_id'], 'description': 'Fictional design', 'quantity': 1,
+                   'rate_paise': 987_654_321_000, 'tax_rate_bps': 1800}],
+    })
+    assert draft.status_code == 200, draft.text
+    saved = write(admin, 'post', f"/api/tickets/{draft.json()['ticket_id']}/approve-and-save",
+                  {'confirmed': ['duplicate', 'amount'], 'note': 'Fictional owner review'})
+    assert saved.status_code == 200, saved.text
+    fits = '''(width) => {
+        const out = [];
+        for (const el of document.querySelectorAll('#mainContent .v-tile-value, #mainContent .sales-register tbody :is(th, td)')) {
+            const box = el.getBoundingClientRect();
+            if (!box.width) continue;
+            if (box.left < -1 || box.right > width + 1 || el.scrollWidth > el.clientWidth + 1) out.push(el.textContent.trim().slice(0, 60));
+        }
+        if (document.documentElement.scrollWidth > width) out.push('page scrolls sideways');
+        return out;
+    }'''
+    with browser.new_context(viewport={'width': width, 'height': 844}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        screen.open_view('sales')
+        page = screen.page
+        page.get_by_role('tab', name=re.compile(r'^Invoices')).click()
+        expect(page.locator('#mainContent .sales-register tbody').get_by_text(number).first).to_be_visible()
+        assert page.evaluate(fits, width) == []
+        assert not screen.errors, sorted(screen.errors)
