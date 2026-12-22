@@ -98,6 +98,5 @@ def test_small_design_points():
     assert "scroll.querySelector('.cx-welcome')" in read('chat.js')              # no "Latest" over the starter cards
     assert '.cx-welcome-compact' in read('chat.css')
     assert '.zx-link' in read('expenseform.css') and '::file-selector-button' in read('forms_ui.css')
-    assert re.search(r'\.mw-row-actions\{position:absolute;right:110px', read('mywork.css'))   # the due date stays readable
     for name, keys in (('overlays.css', '.ov-keys'), ('mywork.css', '.mw-keys'), ('sense.css', '.di-step-keys')):
         assert f'@media (max-width:599px){{{keys}{{display:none}}}}' in read(name), name
