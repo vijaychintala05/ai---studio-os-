@@ -1163,6 +1163,7 @@ document.addEventListener('submit', async e => {
 
 document.addEventListener('click', e => {
   if (!e.target.closest?.('[data-bk-exp-edit-cancel]')) return;
+  if (state.view === 'expenses' && !mlLeaveEdit()) return;
   state.bk.expenseEditId = null;
   bkRedrawExpenses();
 });
