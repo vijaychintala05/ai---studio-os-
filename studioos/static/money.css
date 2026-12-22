@@ -240,3 +240,9 @@
 @media print{
   .money-action-bar,.money-utility-actions,.money-filter-row,.sense-books-bar{display:none!important}
 }
+
+/* Visual audit L5: on a tablet the six Books buttons sit as two rows of three, not five and one. */
+@media (min-width:600px) and (max-width:900px){
+  .money-action-bar:has(> :nth-child(6):last-child){display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  .money-action-bar:has(> :nth-child(6):last-child) .money-more summary{width:100%;justify-content:center;text-align:center}
+}
