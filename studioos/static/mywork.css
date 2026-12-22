@@ -103,7 +103,7 @@
 .mw-page.studio-home{gap:0}
 .mw-page .headline{margin-bottom:var(--space-3)}
 @media (hover:hover) and (min-width:901px){
-  .mw-row-actions{position:absolute;right:0;top:0;bottom:0;padding-left:24px;background:linear-gradient(90deg,transparent,var(--sel,var(--subtle)) 24px);opacity:0;pointer-events:none}
+  .mw-row-actions{position:absolute;right:110px;top:0;bottom:0;padding-left:24px;background:linear-gradient(90deg,transparent,var(--sel,var(--subtle)) 24px);opacity:0;pointer-events:none}
   .mw-row:hover .mw-row-actions,.mw-row:focus-within .mw-row-actions{opacity:1;pointer-events:auto}
 }
 @media (max-width:700px){
@@ -205,3 +205,4 @@
 .mw-row.is-completing .mw-st-tick{stroke-dasharray:10;stroke-dashoffset:10;animation:mw-tick var(--dur-micro) var(--ease-snappy) forwards}
 @keyframes mw-tick{to{stroke-dashoffset:0}}
 @media (prefers-reduced-motion:reduce){.mw-row.is-completing .mw-st-tick{animation:none;stroke-dashoffset:0}}
+@media (max-width:599px){.mw-keys{display:none}}   /* no keyboard on a phone */

@@ -146,7 +146,6 @@ async function senseOpenAction(actionId) {
   if (entryType) {
     if (!senseQuickItemsForRole(state.user?.role).some(group => group.items.some(item => item.id === actionId))) return;
     await modal(entryType, {projectId: state.scope?.project_id});
-    if (entryType === 'siteexpense' && $('entryDialog').open) await loadSiteExpenseOptions(true);
     return;
   }
   if (actionId === 'contacts') {
@@ -762,7 +761,7 @@ function senseDecisionInbox(rows, {loading, loadFailed, activeId}) {
     : ordered.length || state.diDone ? diDoneRow() + ordered.map(t => diRow(t, activeId)).join('')
     : empty('✓', 'Nothing is waiting for you', 'Requests that need your decision appear here.');
   const detail = state.ticketDetail ? diStepper(ordered, state.ticketDetail.id) + ticketDetail(state.ticketDetail)
-    : ordered.length ? `<section class="panel di-pick"><div class="panel-body">${empty('◇', 'Open the first request', 'Choose a request on the left, or press J to start with the first one.')}</div></section>` : '';
+    : ordered.length ? `<section class="panel di-pick"><div class="panel-body">${empty('◇', 'Open the first request', 'Choose a request from the list, or press J to start with the first one.')}</div></section>` : '';
   return head('Approvals', 'What needs your decision, and why. Requests you can decide are first.') +
     (loading || loadFailed ? '' : diHead(ordered)) +
     `<div class="sense-split di-split"><div class="sense-split-left di-list">${list}${loading || loadFailed ? '' : diPager(rows.length)}</div><div class="sense-split-right">${detail}</div></div>`;
