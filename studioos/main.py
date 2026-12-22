@@ -2259,6 +2259,26 @@ def agent_drafts_action_keys():
     return ACTION_DRAFTS
 
 
+_TRIAL_BALANCE = re.compile(r'\btrial[\s-]*balance\b', re.I)
+
+
+def _books_without_ai(db, user, session, msg, source_id):
+    """M30: with the AI unreachable, a trial-balance question is still answered by the Books report itself."""
+    if not _TRIAL_BALANCE.search(msg):
+        return None
+    from .chat_actions import run_ai_action
+    from .db import AccountingEntity
+    fields = {'report': 'trial_balance'}
+    named = [name for name in db.scalars(select(AccountingEntity.name)) if name.casefold() in msg.casefold()]
+    if len(named) == 1:
+        fields['company'] = named[0]
+    action = run_ai_action(db, user, 'books_reports', fields, source_id)
+    if not isinstance(action, dict):
+        return None
+    action['text'] = 'The AI is not available right now, so this comes straight from Books.\n' + action['text']
+    return _action_reply(db, session, action)
+
+
 def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=None):
     """Answer with the agent (STUDIOOS_AGENT_CHAT=true). None when no key is set or the agent gave no usable answer, so the caller falls back.
 
@@ -2295,10 +2315,12 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
                                          sink=sink, source_id=f'm{original_id}' if v2 else uuid.uuid4().hex, message_id=original_id,
                                          history=history)
     except AgentError:
-        if v2:
+        if v2 and not _TRIAL_BALANCE.search(msg):
             return ('I could not complete this request. Try a smaller step or open the relevant screen.', [], None, {})
         return None
     except Exception as error:      # the cost cap, a provider error: say so plainly, change nothing
+        if _TRIAL_BALANCE.search(msg):
+            return None             # M30: the Books report answers this one without the AI
         return (f'{friendly_ai_error(error)} No record changed.', [], None, {})
     extra = {}
     if v2:
@@ -3165,6 +3187,9 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         from .chat_gaps import record_gap
         reason = ('ai_off' if error.outcome == 'off' else 'model_refused') if isinstance(error, GatewayRefused) else 'provider_error'
         record_gap(db, {'reason': reason})
+        from_books = _books_without_ai(db, user, session, msg, original.id)
+        if from_books is not None:
+            return from_books
         return _preview_reply(db,session,f'AI provider error: {friendly_ai_error(error)} No business record changed.')
     intent=extracted.get('intent','unknown')
     if intent == 'answer':
@@ -3356,9 +3381,16 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         session.pending={'intent':intent,'data':created[0].after_data,'missing':missing[0],
                          'item_id':created[0].id,'source_message_id':original.id}
     db.commit()
-    if any('possible_duplicate' in f.casefold() for item in created for f in (item.flags or [])):
+    raised = [f.casefold() for item in created for f in (item.flags or [])]
+    # M17: a repeated contact is not a repeated payment. Its buttons sent "Yes, this is a new payment", which
+    # started a payment; the draft card already offers review and Discard.
+    same_contact = any(f.startswith(('possible_duplicate_client', 'possible_duplicate_vendor')) for f in raised)
+    if any('possible_duplicate' in f and not f.startswith(('possible_duplicate_client', 'possible_duplicate_vendor')) for f in raised):
         questions.append('is_this_a_new_payment')
     text = missing[1] if missing else 'Draft preview ready. No business record was saved.'
+    if same_contact and not missing:
+        text = ('This may already be in your contacts. Check the note on the draft below, or press Discard if it is '
+                'the same one. Nothing is saved until you approve it.')
     if new_clients:
         text = (f"{', '.join(new_clients)} is not in your contacts yet, so I drafted the client first. "
                 'Check the client details, then approve the client and the project together. ' + text)
