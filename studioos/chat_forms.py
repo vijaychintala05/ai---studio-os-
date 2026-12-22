@@ -82,6 +82,56 @@ def parse_date(text, today=None):
     return None
 
 
+_SAID_DAY = re.compile(r'\b(today|aaj|tomorrow|yesterday)\b|\b(?:by|on|before|due|this)\s+(' + '|'.join(_DAYS) + r')\b', re.I)
+
+
+def said_day(message, *, planned, today=None):
+    """The one day a message names, as a date. None when it names none, several, or one that could mean two things.
+
+    `planned` is for tasks, where a weekday is the coming one. Money and site notes look back, so only today and yesterday count.
+    """
+    words = {(m[1] or m[2]).lower().replace('aaj', 'today') for m in _SAID_DAY.finditer(str(message or ''))}
+    if len(words) != 1:
+        return None
+    word = words.pop()
+    if word == 'yesterday' if planned else word not in ('today', 'yesterday'):
+        return None
+    if today is None:
+        from .chart_of_accounts import local_today
+        today = local_today()
+    if word in _DAYS and _DAYS.index(word) == today.weekday():
+        return None                                     # said on a Friday, "by Friday" may be today or next week
+    return parse_date(word, today)
+
+
+def keep_what_was_said(intent, extracted, message):
+    """Fill in a day or a site note the person clearly gave but the AI left out, and drop its question about that day."""
+    definitions = extracted.get('items') or []
+    if len(definitions) > 1 or intent not in ('create_task', 'record_cost', 'site_update'):
+        return extracted                                # several entries: it is not clear which one the words belong to
+    if definitions and definitions[0].get('intent', intent) != intent:
+        return extracted
+    data = dict((definitions[0].get('data') if definitions else None) or extracted.get('data') or {})
+    if intent == 'site_update' and not str(data.get('note') or '').strip():
+        # A live model often calls the note something else; unknown names are dropped later, and the words with them.
+        data['note'] = next((str(data[k]).strip() for k in ('description', 'details', 'text', 'update') if data.get(k)), None)
+    if intent == 'site_update' and data.get('note'):
+        # A shortened note that lost a figure ("8 labour") is replaced by the person's own words.
+        said = str(message or '').replace(str(data.get('project') or '\0'), '')
+        if set(re.findall(r'\d+', said)) - set(re.findall(r'\d+', str(data['note']))):
+            data['note'] = str(message).strip()
+    key = 'due_date' if intent == 'create_task' else 'date'
+    if not data.get(key):
+        day = said_day(message, planned=intent == 'create_task')
+        if day and (intent != 'create_task' or data.get('start_date') in (None, '', day)):
+            data[key] = day
+    questions = extracted.get('questions') or []
+    if data.get(key):
+        questions = [q for q in questions if not (isinstance(q, str) and re.search(r'\bdate\b', q, re.I))]
+    return {**extracted, 'data': data, 'questions': questions,
+            **({'items': [{**definitions[0], 'data': data}]} if definitions else {})}
+
+
 def _entity_for(db, after):
     from .db import AccountingEntity, GLAccount
     if type(after.get('entity_id')) is int:

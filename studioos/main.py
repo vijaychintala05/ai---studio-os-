@@ -3234,6 +3234,8 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         reply['holding_item']=result
         reply['questions']=[]
         return reply
+    from .chat_forms import keep_what_was_said
+    extracted=keep_what_was_said(intent,extracted,original.content)
     questions=list(extracted.get('questions') or [])
     data=sanitize_ai_data(intent,extracted.get('data',{}))
     try:
