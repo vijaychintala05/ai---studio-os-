@@ -53,15 +53,15 @@ function rsDraftPanel() {
 }
 
 function rsView() {
-  if (!isAdmin()) return head('Change a type', 'Only the Admin can change kinds of record.');
+  if (!isAdmin()) return head('Edit a record type', 'Only the Admin can change kinds of record.');
   if (!state.rs.history) {
-    if (loadFailed.has('restructure')) return head('Change a type', 'Rename, retype, hide, merge or split fields and kinds of record.') + loadFailedBox();
+    if (loadFailed.has('restructure')) return head('Edit a record type', 'Rename, retype, hide, merge or split fields and kinds of record.') + loadFailedBox();
     rsLoad().then(render).catch(err => loadFailure('restructure', err));
-    return head('Change a type', 'Loading…') + '<div class="loading">Loading…</div>';
+    return head('Edit a record type', 'Loading…') + '<div class="loading">Loading…</div>';
   }
   const h = state.rs.history;
   const packs = state.rs.packs || [];
-  return head('Change a type', 'Rename, retype, hide, merge or split fields and kinds of record, with every report, rule and layout updated in the same change request.') +
+  return head('Edit a record type', 'Rename, retype, hide, merge or split fields and kinds of record, with every report, rule and layout updated in the same change request.') +
     `<section class="panel v-pad"><form id="rsForm" class="v-ask"><input class="form-input" name="text" id="rsText" maxlength="300" value="${esc(state.rs.text)}"
       placeholder="e.g. rename field severity to priority in work issue" aria-label="The change in words"><button class="btn btn-primary" type="submit">Preview</button></form>
       <p class="muted">Also: “remove resolution from work issue”, “make hours in timesheet entry a whole number”, “rename type work issue to Snag”.</p></section>` +
@@ -81,7 +81,7 @@ render = function () {
     document.body.classList.remove('chat-mode');
     updateIdentity();
     $('mainContent').innerHTML = rsView();
-    $('breadcrumb').textContent = 'Change a type';
+    $('breadcrumb').textContent = 'Edit a record type';
     document.querySelectorAll('.nav-link').forEach(b => b.classList.toggle('active', b.dataset.view === state.view));
     return;
   }

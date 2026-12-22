@@ -216,7 +216,7 @@ function nwPlanForms(pid) {
   const succCtrl = tasks.length ? `<select class="form-input" name="succ" aria-label="Task that depends on it" required><option value="">Task that depends on it…</option>${taskOpts}</select>` : `<input class="form-input" name="succ" inputmode="numeric" placeholder="Task that depends on it (number)" aria-label="Successor task number" required>`;
   const moveTaskCtrl = tasks.length ? `<select class="form-input" name="task" aria-label="Task" required><option value="">Choose a task…</option>${taskOpts}</select>` : `<input class="form-input" name="task" inputmode="numeric" placeholder="Task number" aria-label="Task number" required>`;
   const stageCtrl = stages.length ? `<select class="form-input" name="stage" aria-label="Stage" required><option value="">Choose a stage…</option>${stages.map(s => `<option value="${Number(s.id)}">${esc(s.name)}</option>`).join('')}</select>` : `<input class="form-input" name="stage" inputmode="numeric" placeholder="Stage number (see list above)" aria-label="Stage number" required>`;
-  const tplCtrl = templates.length ? `<select class="form-input" name="template" aria-label="Project template" required><option value="">Choose a template…</option>${templates.map(t => `<option value="${esc(t.key)}">${esc(t.name)}</option>`).join('')}</select>` : `<input class="form-input" name="template" maxlength="60" placeholder="Template key (see Recycle and templates)" aria-label="Template key" required>`;
+  const tplCtrl = templates.length ? `<select class="form-input" name="template" aria-label="Project template" required><option value="">Choose a template…</option>${templates.map(t => `<option value="${esc(t.key)}">${esc(t.name)}</option>`).join('')}</select>` : `<input class="form-input" name="template" maxlength="60" placeholder="Template key (see Templates and recycle bin)" aria-label="Template key" required>`;
   return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Propose a change</div><div class="panel-sub">Each opens a change request. Nothing changes until it is approved.</div></div></div><div class="panel-body">` +
     `<form id="nwLinkForm" class="v-ask">${predCtrl}${succCtrl}` +
     `<select class="form-input" name="kind" aria-label="Kind of link"><option value="hard">Hard: must finish first</option><option value="soft">Soft: should finish first</option><option value="related">Related</option><option value="duplicate">Duplicate</option></select>` +
@@ -264,16 +264,16 @@ switchView = function (view) {
 };
 
 function nwRecycleView() {
-  if (!roleIn('MANAGE_ROLES')) return head('Recycle and templates', 'Only the Admin and managers can see this.');
+  if (!roleIn('MANAGE_ROLES')) return head('Templates and recycle bin', 'Only the Admin and managers can see this.');
   if (!state.nw.recycle) {
     nwLoadRecycle().then(render).catch(err => { state.nw.recycle = {recycle: {items: [], restore_days: 0}, templates: [], workflows: []}; notify(err.message, true); render(); });
-    return head('Recycle and templates', 'Deleted tasks, project templates and workflows.') + '<div class="loading">Loading…</div>';
+    return head('Templates and recycle bin', 'Deleted tasks, project templates and workflows.') + '<div class="loading">Loading…</div>';
   }
   const {recycle, templates, workflows} = state.nw.recycle;
   const del = recycle.items.map(i => `<tr><td><strong>${esc(i.title)}</strong><br><small class="muted">${esc(i.project)}</small></td><td>${esc(i.deleted_by)}</td><td>${esc(time(i.deleted_at))}</td><td>${esc(time(i.restore_until))}</td><td>${esc(i.reason || '—')}</td>` +
     `<td><button class="btn btn-secondary btn-sm" data-nw="restore" data-id="${Number(i.task_id)}" data-title="${esc(i.title)}">Propose restore</button></td></tr>`).join('');
   const list = (rows, noun) => rows.length ? `<ul>${rows.map(r => `<li><strong>${esc(r.name)}</strong> <span class="muted">${esc(r.key)} · version ${Number(r.version)}</span></li>`).join('')}</ul>` : `<p class="muted">No ${noun} yet. They are proposed as change requests.</p>`;
-  return head('Recycle and templates', `A deleted task can be restored for ${Number(recycle.restore_days)} days.`) +
+  return head('Templates and recycle bin', `A deleted task can be restored for ${Number(recycle.restore_days)} days.`) +
     `<section class="panel"><div class="panel-head"><div><div class="panel-title">Deleted tasks</div><div class="panel-sub">Restoring opens a change request; the task returns when it is approved.</div></div></div>` +
     (del ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Task</th><th>Deleted by</th><th>When</th><th>Restorable until</th><th>Reason</th><th></th></tr></thead><tbody>${del}</tbody></table></div>`
       : empty('♻', 'Nothing in the recycle list', 'Deleted tasks appear here until the restore window ends.')) + '</section>' +
@@ -316,7 +316,7 @@ function nwViewsView() {
 }
 
 // ------------------------------------------------------------------ wiring
-const NW_VIEWS = {today: ['Today', nwTodayView], mytime: ['My time', nwTimeView], planbudget: ['Plan and budget', nwPlanView], recycle: ['Recycle and templates', nwRecycleView], savedviews: ['Saved views', nwViewsView]};
+const NW_VIEWS = {today: ['Today', nwTodayView], mytime: ['My time', nwTimeView], planbudget: ['Plan and budget', nwPlanView], recycle: ['Templates and recycle bin', nwRecycleView], savedviews: ['Saved views', nwViewsView]};
 const _nwRender = render;
 render = function () {
   const v = NW_VIEWS[state.view];

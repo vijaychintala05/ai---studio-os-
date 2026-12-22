@@ -24,7 +24,10 @@ function shellTabs(role, menu) {
 
 function shellActive(tabs, view) {
   const hit = tabs.find(t => t.views.includes(view));
-  return hit ? hit.key : 'me';
+  if (hit) return hit.key;
+  // Money and People have no tab on most phone bars, so their screens light nothing rather than "Me".
+  const section = typeof navSectionOf === 'function' ? navSectionOf(view) : '';
+  return section === 'money' || section === 'people' ? '' : 'me';
 }
 
 function shellRefresh() {

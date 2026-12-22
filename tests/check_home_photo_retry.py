@@ -63,7 +63,7 @@ def test_home_photo_retries_preserve_one_upload_intent(admin, browser, monkeypat
             controls = page.get_by_role('region', name='Photo upload')
             assert controls.evaluate('(el) => el.scrollWidth <= el.clientWidth + 1')
             page.get_by_role('button', name='Check Inbox', exact=True).click()
-            expect(page.locator('#breadcrumb')).to_have_text('Inbox')
+            expect(page.locator('#breadcrumb')).to_have_text('Files to sort')
             screen.open_view('home')
             expect(retry).to_be_visible()
             assert len(requests) == 2

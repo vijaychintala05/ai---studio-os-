@@ -389,7 +389,6 @@ document.addEventListener('click', async e => {
     ovClose();
     if (typeof modal === 'function') {
       modal(action, projectId ? {projectId} : {});
-      if (action === 'siteexpense' && typeof loadSiteExpenseOptions === 'function') loadSiteExpenseOptions(true);
     }
     return;
   }

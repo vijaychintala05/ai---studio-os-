@@ -3696,6 +3696,8 @@ def test_manual_time_retry_reuses_the_original_save(admin, browser, width, case)
         screen = Screen(context, architect, timeout=20000, wait_until='domcontentloaded')
         page = screen.page
         screen.open_view('mytime')
+        # The leave calendar belongs to a hidden section, so no "Loading" shows for it; its redraw would drop what is being typed.
+        page.wait_for_function('() => Object.values(state.gk.data).every(entry => entry.value !== undefined)')
         form = page.locator('form[data-time-entry]')
 
         def fill(hours='1.5'):

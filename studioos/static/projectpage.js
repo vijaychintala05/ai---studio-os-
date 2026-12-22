@@ -352,7 +352,7 @@ document.addEventListener('click', e => {
   if (b.dataset.pp === 'add-task') { openTaskPanel({projectId: state.pp.id}); return; }
   if (b.dataset.pp === 'all-files') { state.docPick = String(state.pp.id); switchView('documents'); return; }
   if (b.dataset.pp === 'add-report') { modal('site', {projectId: state.pp.id}); return; }
-  if (b.dataset.pp === 'add-expense') { modal('siteexpense', {projectId: state.pp.id}).then(() => loadSiteExpenseOptions(true)); return; }
+  if (b.dataset.pp === 'add-expense') { modal('siteexpense', {projectId: state.pp.id}); return; }
   if (b.dataset.pp === 'jump') { e.preventDefault(); document.getElementById('pp-' + b.dataset.key)?.scrollIntoView({block: 'start'}); }
   if (b.dataset.pp === 'chat-refresh' && state.pp.id) {
     const msgs = state.pp.chat?.messages || [];
