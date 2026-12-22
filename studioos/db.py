@@ -1698,6 +1698,8 @@ class FinanceBankStatementLine(Base):
     signed_amount_paise: Mapped[int] = mapped_column(BigInteger,CheckConstraint('signed_amount_paise <> 0',name='ck_statement_nonzero'))
     booking_date: Mapped[str] = mapped_column(String(10))
     statement_reference: Mapped[str] = mapped_column(String(120))
+    # v107: the bank's own wording for the line (narration), when the file keeps it apart from the reference.
+    description: Mapped[str | None] = mapped_column(String(300), nullable=True)
     evidence_document_id: Mapped[int] = mapped_column(ForeignKey('documents.id'))
     evidence_sha256: Mapped[str] = mapped_column(String(64))
     ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))

@@ -64,11 +64,11 @@ def clean_criteria(raw) -> list[dict]:
 
 
 def rule_hits(rule, line) -> bool:
-    """Does a rule recognise a statement line? Old rules are one 'contains' on the line's wording. A line keeps one piece of
-    wording (its reference), so payee, narration and reference conditions all read that."""
+    """Does a rule recognise a statement line? Old rules are one 'contains' on the line's wording. A line keeps its
+    reference and, when the bank gives one, a description; a condition on wording passes when either of them fits."""
+    words = [w.casefold() for w in (line.statement_reference, getattr(line, 'description', None)) if w]
     if not getattr(rule, 'criteria', None):
-        return rule.match_text.casefold() in line.statement_reference.casefold()
-    text = line.statement_reference.casefold()
+        return any(rule.match_text.casefold() in w for w in words)
     amount = abs(line.signed_amount_paise)
     results = []
     for c in rule.criteria:
@@ -77,7 +77,8 @@ def rule_hits(rule, line) -> bool:
             results.append({'=': amount == v, '>': amount > v, '>=': amount >= v, '<': amount < v, '<=': amount <= v}[c['op']])
         else:
             v = str(c['value']).casefold()
-            results.append({'is': text == v, 'contains': v in text, 'starts with': text.startswith(v), 'is empty': not text}[c['op']])
+            results.append({'is': v in words, 'contains': any(v in w for w in words),
+                            'starts with': any(w.startswith(v) for w in words), 'is empty': not words}[c['op']])
     return all(results) if rule.match_all else any(results)
 
 
@@ -123,6 +124,9 @@ CSV_COLUMNS = {
     'date': ('date', 'booking_date', 'txn date', 'transaction date', 'value date', 'posting date'),
     'reference': ('reference', 'statement_reference', 'utr', 'ref', 'narration', 'description', 'particulars',
                   'transaction remarks', 'remarks', 'chq./ref.no.'),
+    # The bank's wording, when the file also has a column for the reference (or the other way round). It never
+    # decides whether a line was already imported: that stays with 'reference'.
+    'description': ('narration', 'description', 'particulars', 'transaction remarks', 'remarks', 'chq./ref.no.'),
     'amount': ('signed_amount', 'amount'),
     'amount_paise': ('signed_amount_paise',),
     'debit': ('debit', 'withdrawal', 'withdrawal amt.', 'withdrawal amount', 'withdrawals', 'debit amount', 'dr'),
@@ -164,7 +168,7 @@ def _suggest_columns(headers):
         by_name.setdefault(_header_key(value), value)
     result = {}
     for field, aliases in CSV_COLUMNS.items():
-        if match := next((by_name[name] for name in aliases if name in by_name), None):
+        if match := next((by_name[name] for name in aliases if name in by_name and by_name[name] not in result.values()), None):
             result[field] = match
     if 'amount_paise' in result:
         result.pop('amount', None)
@@ -222,7 +226,8 @@ def parse_bank_csv(csv_text: str, columns: dict | None = None) -> list[dict]:
         if not amount:
             raise ValueError(f'Row {row_num}: amount cannot be zero.')
         reference = reference or f'CSV-{iso_date}-{row_num}'
-        rows.append({'booking_date': iso_date, 'statement_reference': reference[:120], 'signed_amount_paise': amount})
+        rows.append({'booking_date': iso_date, 'statement_reference': reference[:120], 'signed_amount_paise': amount,
+                     **({'narration': words[:300]} if (words := pick(row, 'description')) else {})})
     if not rows:
         raise ValueError('No statement rows found in CSV.')
     return rows
@@ -568,7 +573,6 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
 
         rule_hit = None
         direction = 'inflow' if line.signed_amount_paise > 0 else 'outflow'
-        ref_low = line.statement_reference.casefold()
         for r in rules:
             if r.direction in ('any', direction) and rule_hits(r, line):
                 rule_hit = {
@@ -585,6 +589,7 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
             'id': line.id,
             'booking_date': line.booking_date,
             'statement_reference': line.statement_reference,
+            'description': line.description or '',
             'signed_amount_paise': line.signed_amount_paise,
             # Closest amount first, then closest date, so the likely entry is never pushed out of the five shown.
             'match_suggestions': sorted(matches, key=lambda m: (m['diff_paise'], m['day_gap']))[:5],

@@ -144,6 +144,10 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^GET /api/books/journals-and-transfers$', LINK, 'books'),   # past journals and money moves, reversed on the Books screen
     (r'^GET /api/books/bills-list$', LINK, 'books'),   # every supplier bill with its status, on the Books screen
     (r'^GET /api/books/payments-made$', LINK, 'books'),   # every payment to a supplier, on the Books screen
+    (r'^GET /api/books/contacts$', LINK, 'books'),   # suppliers and clients with what is owed, on the Contacts page
+    (r'^GET /api/books/expenses/\{expense_id\}/details$', LINK, 'books'),   # one expense with its receipt, GST and history
+    (r'^GET /api/books/attachments/entries$', NEVER, 'The list behind the Attachments screen.'),
+    (r'^GET /api/activity/people$', NEVER, 'The names in the Activity log filter.'),
     (r'^GET /api/books/expenses$', LINK, 'books'),   # the expenses list: reverse or correct on the Books screen
     (r'^GET /api/finance-ledger/chart/\{entity_id\}$', READY, 'books_ledger_query'),
     (r'^(GET /api/finance-ledger/account/\{entity_id\}/\{account_id\}|GET /api/finance-ledger/watchlist|PUT /api/finance-ledger/account/\{entity_id\}/\{account_id\}/watch)$', LINK, 'books'),   # the account page and Home watch list on the Books screen (chat reads: plan step 12)

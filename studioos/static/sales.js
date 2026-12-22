@@ -13,7 +13,7 @@ const SALES_STATES = {
   '30': 'Goa', '31': 'Lakshadweep', '32': 'Kerala', '33': 'Tamil Nadu', '34': 'Puducherry',
   '35': 'Andaman and Nicobar Islands', '36': 'Telangana', '37': 'Andhra Pradesh', '38': 'Ladakh',
 };
-const salesMoney = paise => paiseText(paise, {fixed: true});
+const salesMoney = paise => paiseText(paise);
 const salesOption = (value, label, selected) =>
   `<option value="${esc(value)}"${String(value) === String(selected) ? ' selected' : ''}>${esc(label)}</option>`;
 const salesOptions = (rows, selected) => rows.map(row => salesOption(row.id, row.name, selected)).join('');
@@ -174,17 +174,44 @@ function salesAccountHtml(book, account) {
 // Mobile cards reuse table headings, including after a live search replaces the rows.
 function salesLabelRows(root) {
   for (const table of root.querySelectorAll('table.sales-register')) {
-    const columns = Array.from(table.tHead.rows[0].cells, th => th.textContent);
+    const columns = Array.from(table.tHead.rows[0].cells, th => th.dataset.label || th.textContent);
     for (const row of table.tBodies[0].rows) {
       Array.from(row.cells).forEach((cell, i) => { cell.dataset.label = columns[i]; });
     }
   }
 }
 
-function salesTable(headings, rows, emptyText) {
+/* What each register column sorts by. A heading with no entry here (Actions) does not sort. */
+const SALES_SORTS = {
+  quotes: {Quote: x => x.quote_number, Client: (x, b) => salesName(b.options.clients, x.client_id), Project: (x, b) => salesName(b.options.projects, x.project_id),
+    'Ver.': x => x.version, 'Valid until': x => x.valid_until, Total: x => x.total_paise,
+    Status: (x, b) => salesQuoteStatus(x, salesQuoteGroups(b.quotes).get(x.quote_number), b.options.today || '').label},
+  invoices: {Invoice: x => x.invoice_number, Client: x => x.client_name, Date: x => x.invoice_date, 'Due date': x => x.due_date,
+    Total: x => x.total_paise, 'Still owed': x => (x.reversed ? 0 : x.owed_paise), Status: (x, b) => salesInvoiceStatus(x, b.options.today || '').label},
+  credits: {'Credit note': x => x.note_number, Client: x => x.client_name, 'Against invoice': x => x.invoice_number, Date: x => x.note_date,
+    Total: x => x.total_paise, Status: x => (x.reversed ? 'Reversed' : 'Posted')},
+};
+function salesSorted(book, list) {
+  const [label, dir] = book.sort?.[book.tab] || [];
+  const by = SALES_SORTS[book.tab]?.[label];
+  if (!by) return list;                                  // nothing chosen: the order the server gave, newest first
+  return list.map((x, i) => [by(x, book) ?? '', x, i]).sort(([a, , i], [b, , j]) =>
+    (typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), 'en', {numeric: true, sensitivity: 'base'})) * dir || i - j).map(e => e[1]);
+}
+function salesHeading(label, book) {
+  const num = SALES_NUM_COLS.has(label) ? ' class="num"' : '';
+  if (!book || !SALES_SORTS[book.tab]?.[label]) return `<th scope="col"${num}>${esc(label)}</th>`;
+  const [on, dir] = book.sort?.[book.tab] || [], mine = on === label;
+  return `<th scope="col"${num} data-label="${esc(label)}" aria-sort="${mine ? (dir > 0 ? 'ascending' : 'descending') : 'none'}"><button type="button" class="ml-sort" data-sales-sort="${esc(label)}">${esc(label)}<span aria-hidden="true">${mine ? (dir > 0 ? ' ▲' : ' ▼') : ''}</span></button></th>`;
+}
+/* The one thing most often done next stays a button; the rest are one tap away. */
+const salesMore = items => (items ? `<details class="money-more money-row-more"><summary class="btn btn-secondary btn-sm">More</summary><div class="money-more-menu">${items}</div></details>` : '');
+const salesInvoiceLink = (id, number) => `<button type="button" class="link-btn" data-dp-open data-dp-kind="invoice" data-dp-id="${Number(id)}" data-dp-title="${esc(number)}">${esc(number)}</button>`;
+
+function salesTable(headings, rows, emptyText, book = null) {
   if (!rows.length) return `<p class="muted">${esc(emptyText)}</p>`;
   return `<div class="w-table-wrap"><table class="w-table sales-register">
-    <thead><tr>${headings.map(label => `<th scope="col"${SALES_NUM_COLS.has(label) ? ' class="num"' : ''}>${esc(label)}</th>`).join('')}</tr></thead>
+    <thead><tr>${headings.map(label => salesHeading(label, book)).join('')}</tr></thead>
     <tbody>${rows.join('')}</tbody></table></div>`;
 }
 
@@ -221,6 +248,9 @@ function salesQuoteStatus(quote, group, today) {
 
 const salesInvoiceIsUnpaid = invoice => !invoice.reversed && invoice.owed_paise > 0;
 
+// Paid in part and still owed, whether or not it is also late.
+const salesInvoiceIsPartPaid = invoice => salesInvoiceIsUnpaid(invoice) && Number(invoice.owed_paise) < Number(invoice.total_paise);
+
 function salesInvoiceStatus(invoice, today) {
   if (invoice.reversed) return {key: 'reversed', label: 'Reversed', tone: ''};
   if (Number(invoice.owed_paise) === 0) return {key: 'paid', label: 'Paid', tone: 'success'};
@@ -235,7 +265,7 @@ function salesRegisterTableHtml(book) {
   const filt = book.statusFilter || 'all';
   if (book.tab === 'quotes') {
     const groups = salesQuoteGroups(book.quotes);
-    const rows = book.quotes.filter(quote => {
+    const rows = salesSorted(book, book.quotes).filter(quote => {
       const group = groups.get(quote.quote_number);
       const st = salesQuoteStatus(quote, group, today);
       if (filt !== 'all' && st.key !== filt) return false;
@@ -250,9 +280,10 @@ function salesRegisterTableHtml(book) {
         ? `<button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="invoice" data-dp-id="${Number(quote.invoice_id)}" data-dp-title="${esc(quote.invoice_number || 'Invoice')}">View invoice</button>`
         : quote.accepted ? `<button type="button" class="btn btn-primary btn-sm" data-sales-action="convert" data-id="${Number(quote.id)}">Turn into invoice</button>` : st.active
         // An open quote can go straight to an invoice: approving the invoice also marks the quote accepted.
-        ? `<button type="button" class="btn btn-primary btn-sm" data-sales-action="convert" data-id="${Number(quote.id)}">Turn into invoice</button><button type="button" class="btn btn-secondary btn-sm" data-sales-action="revise" data-id="${Number(quote.id)}">Revise</button><button type="button" class="btn btn-secondary btn-sm" data-sales-action="accept" data-id="${Number(quote.id)}">Mark accepted</button>` : '') +
+        ? `<button type="button" class="btn btn-primary btn-sm" data-sales-action="convert" data-id="${Number(quote.id)}">Turn into invoice</button>` : '');
+      const more = `<a href="/api/sales/quotes/${Number(quote.id)}/pdf" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">Open PDF</a>` +
+        (st.active && !quote.accepted && !quote.invoice_id ? `<button type="button" class="btn btn-secondary btn-sm" data-sales-action="revise" data-id="${Number(quote.id)}">Revise</button><button type="button" class="btn btn-secondary btn-sm" data-sales-action="accept" data-id="${Number(quote.id)}">Mark accepted</button>` : '') +
         `<button type="button" class="btn btn-secondary btn-sm" data-sales-action="clone-quote" data-id="${Number(quote.id)}">Clone</button>`;
-      const quotePdf = `<a href="/api/sales/quotes/${Number(quote.id)}/pdf" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">Open PDF</a>`;
       const status = quote.invoice_id
         ? `<span class="sales-quote-status-desktop">${pill(st.label, st.tone)}</span><span class="sales-quote-status-mobile"><span>${pill('Invoiced', st.tone)}</span><span class="sales-quote-invoice-ref">${esc(quote.invoice_number || '')}</span></span>`
         : pill(st.label, st.tone);
@@ -263,15 +294,15 @@ function salesRegisterTableHtml(book) {
         <td data-label="Ver.">v${Number(quote.version)}</td><td data-label="Valid until">${esc(salesDay(quote.valid_until))}</td>
         <td class="num sales-quote-total-cell" data-label="Total"><span class="sales-quote-total">${total}</span></td>
         <td class="sales-quote-status-cell" data-label="Status"><span class="sales-quote-status">${status}</span></td>
-        <td data-label="Actions"><div class="money-row-actions">${quotePdf}${actions}</div></td></tr>`;
+        <td data-label="Actions"><div class="money-row-actions">${actions}${salesMore(more)}</div></td></tr>`;
     });
     return `<div class="sales-quote-table">${salesTable(
       ['Quote', 'Client', 'Project', 'Ver.', 'Valid until', 'Total', 'Status', 'Actions'],
-      rows, book.quotes.length ? 'No quotes match your search or filter.' : 'No quotes for this company yet.')}</div>`;
+      rows, book.quotes.length ? 'No quotes match your search or filter.' : 'No quotes for this company yet.', book)}</div>`;
   }
   if (book.tab === 'credits') {
     const notes = book.summary?.credit_notes || [];
-    const rows = notes.filter(n => {
+    const rows = salesSorted(book, notes).filter(n => {
       if (filt === 'posted' && n.reversed) return false;
       if (filt === 'reversed' && !n.reversed) return false;
       if (!q) return true;
@@ -286,26 +317,29 @@ function salesRegisterTableHtml(book) {
     return '<p class="muted">This list shows client credit notes. For a supplier credit, open the supplier in Contacts.</p>' +
       '<button type="button" class="btn btn-secondary btn-sm" data-sense-new="contacts">Open Contacts</button>' + salesTable(
       ['Credit note', 'Client', 'Against invoice', 'Date', 'Total', 'Status', 'Actions'],
-      rows, notes.length ? 'No credit notes match your search or filter.' : 'No posted client credit notes for this company yet.');
+      rows, notes.length ? 'No credit notes match your search or filter.' : 'No posted client credit notes for this company yet.', book);
   }
-  const rows = book.invoices.filter(invoice => {
+  const rows = salesSorted(book, book.invoices).filter(invoice => {
     if (filt === 'unpaid') {
       if (!salesInvoiceIsUnpaid(invoice)) return false;
+    } else if (filt === 'part_paid') {
+      if (!salesInvoiceIsPartPaid(invoice)) return false;
     } else if (filt !== 'all' && salesInvoiceStatus(invoice, today).key !== filt) return false;
     if (!q) return true;
     const projectName = salesName(book.options.projects, invoice.project_id).toLowerCase();
     return String(invoice.invoice_number || '').toLowerCase().includes(q) || String(invoice.client_name || '').toLowerCase().includes(q) || projectName.includes(q);
   }).map(invoice => {
     const st = salesInvoiceStatus(invoice, today);
-    return `<tr><th scope="row">${esc(invoice.invoice_number)}</th>
+    return `<tr><th scope="row">${salesInvoiceLink(invoice.id, invoice.invoice_number)}</th>
       <td>${esc(invoice.client_name)}</td><td>${esc(salesDay(invoice.invoice_date))}</td><td>${esc(salesDay(invoice.due_date))}</td>
       <td class="num">${esc(salesMoney(invoice.total_paise))}</td><td class="num">${esc(salesMoney(invoice.owed_paise))}</td>
-      <td>${pill(st.label, st.tone)}</td>
-      <td><div class="money-row-actions"><button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="invoice" data-dp-id="${Number(invoice.id)}" data-dp-title="${esc(invoice.invoice_number)}">${st.key === 'overdue' ? 'Remind' : 'Details'}</button>${salesInvoiceIsUnpaid(invoice) ? `<button type="button" class="btn btn-primary btn-sm" data-sales-action="pay-invoice" data-id="${Number(invoice.id)}">Record payment</button>` : ''}<a href="/api/sales/invoices/${Number(invoice.id)}/pdf" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">PDF</a></div></td></tr>`;
+      <td>${pill(st.label, st.tone)}${st.key === 'overdue' && salesInvoiceIsPartPaid(invoice) ? ' ' + pill('Part-paid', 'warn') : ''}</td>
+      <td><div class="money-row-actions">${salesInvoiceIsUnpaid(invoice) ? `<button type="button" class="btn btn-primary btn-sm" data-sales-action="pay-invoice" data-id="${Number(invoice.id)}">Record payment</button>` : ''}` +
+      salesMore(`<button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="invoice" data-dp-id="${Number(invoice.id)}" data-dp-title="${esc(invoice.invoice_number)}">${st.key === 'overdue' ? 'Remind' : 'Details'}</button><a href="/api/sales/invoices/${Number(invoice.id)}/pdf" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">PDF</a>`) + `</div></td></tr>`;
   });
   return salesTable(
     ['Invoice', 'Client', 'Date', 'Due date', 'Total', 'Still owed', 'Status', 'Actions'],
-    rows, book.invoices.length ? 'No invoices match your search or filter.' : 'No invoices for this company yet.');
+    rows, book.invoices.length ? 'No invoices match your search or filter.' : 'No invoices for this company yet.', book);
 }
 
 function salesRegister(book) {
@@ -1253,6 +1287,15 @@ document.addEventListener('click', event => {
     salesReverseCreditNote(reverseCredit);
     return;
   }
+  const sortBtn = event.target.closest('[data-sales-sort]');
+  if (sortBtn && state.sales) {
+    const book = state.sales, label = sortBtn.dataset.salesSort, now = book.sort?.[book.tab] || [];
+    const first = SALES_NUM_COLS.has(label) || /date|until/i.test(label) ? -1 : 1;      // biggest and newest first
+    book.sort = {...book.sort, [book.tab]: [label, now[0] === label ? -now[1] : first]};
+    render();
+    document.querySelector(`[data-sales-sort="${label}"]`)?.focus();
+    return;
+  }
   const filterBtn = event.target.closest('[data-sales-filter]');
   if (filterBtn && SALES_VIEWS[state.view] && hasFinance()) {
     const book = salesBook();
@@ -1323,9 +1366,11 @@ document.addEventListener('click', event => {
   if (action === 'retry') {
     Object.assign(book, {error: null, loaded: false});
   } else if (action === 'quotes' || action === 'invoices' || action === 'credits') {
+    const moved = book.tab !== action;
     book.tab = action;
     book.statusFilter = 'all';
     book.form = null;
+    if (moved && state.view === 'sales' && typeof flowNote === 'function') flowNote();
   } else if (action === 'close') {
     salesForgetQuote(form);
     book.form = null;

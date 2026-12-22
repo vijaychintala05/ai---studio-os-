@@ -1,0 +1,370 @@
+'use strict';
+/* Money -> Expenses, All bills, Payments made and Contacts as full pages. One list for all four: search, dates, filters,
+   sort by a column, choose columns, download what is shown. An expense opens beside the list with its receipt, GST,
+   journal entry and history; a bill opens its Details sheet; a contact opens its page. Reading only: Change, Reverse and
+   Copy draft an approval request, as before. Strict CSP: no inline styles or handlers. Loaded after gapkit.js, books.js
+   and docpreview.js. */
+
+Object.assign(state, {ml: {lists: {}}});
+
+const mlRs = paiseText;
+const mlDay = iso => (iso ? dayText(iso) : '');
+const mlCanWrite = () => BK_WRITE_ROLES.includes(state.user?.role);
+const ML_BILLING = {unbilled: 'To bill the client', invoiced: 'Billed to the client'};
+const ML_PERIODS = [['', 'All dates'], ['month', 'This month'], ['last_month', 'Last month'], ['year', 'This financial year'], ['last_year', 'Last financial year'], ['custom', 'Choose dates']];
+
+/* From and to (YYYY-MM-DD) for a named period; today and the April-to-March year follow the studio's clock. */
+function mlPeriod(period, from, to) {
+  const month = localTodayIso().slice(0, 7);
+  const last = (y, m) => new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  const span = (y, m) => [new Date(Date.UTC(y, m - 1, 1)).toISOString().slice(0, 10), last(y, m)];
+  const [y, m] = month.split('-').map(Number);
+  if (period === 'month') return span(y, m);
+  if (period === 'last_month') return span(y, m - 1);
+  const start = m >= 4 ? y : y - 1;
+  if (period === 'year') return [`${start}-04-01`, `${start + 1}-03-31`];
+  if (period === 'last_year') return [`${start - 1}-04-01`, `${start}-03-31`];
+  return period === 'custom' ? [from || '', to || ''] : ['', ''];
+}
+
+/* A column: key, label, html(row), value(row) for sorting and the download. num: a rupee column in whole paise. off: hidden until chosen. */
+const mlCol = (key, label, extra = {}) => ({key, label, value: x => x[key] ?? '', html: x => esc(x[key] || '—'), ...extra});
+const mlDate = (key, label, extra) => mlCol(key, label, {wrap: false, html: x => esc(mlDay(x[key]) || '—'), ...extra});
+const mlMoney = (key, label, extra) => mlCol(key, label, {num: true, value: x => Number(x[key] || 0), html: x => esc(mlRs(x[key])), ...extra});
+const mlChoice = (key, label) => ({key, label, of: x => (x[key] ? [x[key]] : [])});
+
+function mlExpenseState(x) {
+  if (x.reversed) return pill('Reversed', '');
+  return [x.billing ? pill(ML_BILLING[x.billing], x.billing === 'invoiced' ? 'good' : 'warn') : '', x.staff_claim ? pill('Staff claim', '') : '',
+    x.matched ? pill('Matched to bank', 'good') : ''].filter(Boolean).join(' ') || '—';
+}
+
+const mlOpenButton = (kind, x, label) => `<button type="button" class="link-btn ml-open" data-gk-click="mlOpen" data-id="${Number(x.id)}">${esc(label)}</button>`;
+
+const ML_LISTS = {
+  expenses: {
+    main: 'vendor', title: 'Expenses', one: 'expense', many: 'expenses', sub: 'What was spent, on what, and how it was paid. Open one for its receipt, GST and history.',
+    url: ([from, to]) => {
+      const q = new URLSearchParams({include_reversed: 'true', limit: '2000'});
+      if (from) q.set('date_from', from);
+      if (to) q.set('date_to', to);
+      if (state.scope?.project_id) q.set('project_id', String(Number(state.scope.project_id)));
+      return '/api/books/expenses?' + q;
+    },
+    rows: d => d.expenses, more: d => d.truncated, date: 'date', amount: 'amount_paise', sort: ['date', -1],
+    search: x => [x.vendor, x.note, x.project, x.category, x.expense_account, x.reference_number, x.company, x.paid_through, x.customer, x.submitted_by, `#${x.id}`],
+    views: [['', 'All', x => !x.reversed], ['unbilled', 'To bill the client', x => !x.reversed && x.billing === 'unbilled'],
+      ['invoiced', 'Billed', x => !x.reversed && x.billing === 'invoiced'], ['claims', 'Staff claims', x => !x.reversed && x.staff_claim],
+      ['noreceipt', 'No receipt', x => !x.reversed && !x.has_receipt], ['reversed', 'Reversed', x => x.reversed]],
+    filters: [mlChoice('project', 'Project'), mlChoice('vendor', 'Paid to'), mlChoice('expense_account', 'Expense account'),
+      mlChoice('paid_through', 'Paid through'), mlChoice('submitted_by', 'Added by'), mlChoice('company', 'Company')],
+    columns: [mlDate('date', 'Date'),
+      mlCol('vendor', 'Paid to', {html: x => mlOpenButton('expense', x, x.vendor || x.note || 'Expense') + (x.note && x.vendor ? `<div class="muted">${esc(x.note)}</div>` : '')}),
+      mlCol('expense_account', 'Expense account'), mlCol('project', 'Project'), mlCol('paid_through', 'Paid through'),
+      mlCol('has_receipt', 'Receipt', {named: true, value: x => (x.has_receipt ? 'Yes' : 'No'), html: x => (x.has_receipt ? pill('Yes', 'good') : '<span class="muted">No</span>')}),
+      mlCol('billing', 'Status', {value: x => (x.reversed ? 'Reversed' : ML_BILLING[x.billing] || (x.staff_claim ? 'Staff claim' : '')), html: mlExpenseState}),
+      mlMoney('tax_paise', 'GST inside', {off: true}), mlCol('reference_number', 'Invoice#', {off: true}), mlCol('customer', 'Client', {off: true}),
+      mlCol('submitted_by', 'Added by', {off: true}), mlCol('company', 'Company', {off: true}), mlMoney('amount_paise', 'Amount')],
+    actions: () => (mlCanWrite() ? `<button type="button" class="btn btn-primary" data-action="coa-new-entry">+ New expense</button>` +
+      gkButton('mlTools', state.ml.tools ? 'Close expense tools' : 'Split, add several or import', `aria-pressed="${Boolean(state.ml.tools)}"`) : ''),
+    empty: 'No expenses recorded yet.', pane: true,
+  },
+  bills: {
+    main: 'supplier_name', title: 'All bills', one: 'bill', many: 'bills', sub: 'Every supplier bill, paid or not. Open one for its lines, GST and payments.',
+    url: () => '/api/books/bills-list', rows: d => d.bills, more: d => Number(d.total) > d.bills.length, date: 'bill_date', amount: 'amount_paise', sort: ['bill_date', -1],
+    search: x => [x.supplier_name, x.invoice_number, x.project, x.company],
+    views: [['', 'All', () => true], ...['Overdue', 'Open', 'Partly paid', 'Paid', 'Reversed'].map(s => [s, s, x => x.status === s])],
+    filters: [mlChoice('supplier_name', 'Supplier'), {key: 'project', label: 'Project', of: x => String(x.project || '').split(', ').filter(Boolean)}, mlChoice('company', 'Company')],
+    scoped: true,
+    columns: [mlDate('bill_date', 'Bill date'),
+      mlCol('invoice_number', 'Bill', {wrap: false, html: x => (x.kind === 'direct_bill'
+        ? `<button type="button" class="link-btn ml-open" data-dp-open data-dp-kind="bill" data-dp-id="${Number(x.id)}" data-dp-title="${esc(x.invoice_number)}">${esc(x.invoice_number)}</button>`
+        : `${esc(x.invoice_number)}<div class="muted">From a purchase order</div>`)}),
+      mlCol('supplier_name', 'Supplier', {html: x => `<button type="button" class="link-btn" data-sense-open-party="${Number(x.supplier_id)}">${esc(x.supplier_name || 'Supplier')}</button>`}),
+      mlCol('project', 'Project'),
+      mlDate('due_date', 'Due', {named: true, html: x => esc(mlDay(x.due_date) || 'No due date') + (x.status === 'Overdue' ? `<div class="muted">${Number(x.days_overdue)} day${x.days_overdue === 1 ? '' : 's'} late</div>` : '')}),
+      mlCol('status', 'Status', {html: x => pill(x.status, BK_BILL_STATUS_TONE[x.status] || '')}), mlCol('company', 'Company', {off: true}),
+      mlMoney('amount_paise', 'Amount'), mlMoney('owed_paise', 'Still owed')],
+    actions: () => (mlCanWrite() ? '<button type="button" class="btn btn-primary" data-sense-new="bill">+ New bill</button><button type="button" class="btn btn-secondary" data-sense-new="due">Bills due &amp; Pay</button>' : ''),
+    empty: 'No supplier bills posted yet.',
+  },
+  paid: {
+    main: 'supplier_name', title: 'Payments made', one: 'payment made', many: 'payments made', sub: 'Every payment to a supplier. A reversed payment leaves this list and its bill is owed again.',
+    url: () => '/api/books/payments-made', rows: d => d.payments, date: 'payment_date', amount: 'amount_paise', sort: ['payment_date', -1],
+    search: x => [x.supplier_name, x.bill_number, x.reference, x.project, x.company],
+    views: [['', 'All', () => true], ['bank', 'From a bank', x => x.paid_through === 'Bank'], ['cash', 'Cash', x => x.paid_through === 'Cash'],
+      ['unmatched', 'Bank, not matched yet', x => x.paid_through === 'Bank' && !x.matched]],
+    filters: [mlChoice('supplier_name', 'Supplier'), {key: 'project', label: 'Project', of: x => String(x.project || '').split(', ').filter(Boolean)}, mlChoice('company', 'Company')],
+    scoped: true,
+    columns: [mlDate('payment_date', 'Date'),
+      mlCol('supplier_name', 'Paid to', {html: x => (x.supplier_id ? `<button type="button" class="link-btn" data-sense-open-party="${Number(x.supplier_id)}">${esc(x.supplier_name || 'Supplier')}</button>` : esc(x.supplier_name || 'Supplier'))}),
+      mlCol('bill_number', 'For bill', {wrap: false, html: x => (x.direct && x.bill_id
+        ? `<button type="button" class="link-btn" data-dp-open data-dp-kind="bill" data-dp-id="${Number(x.bill_id)}" data-dp-title="${esc(x.bill_number)}">${esc(x.bill_number)}</button>` : esc(x.bill_number || '—'))}),
+      mlCol('reference', 'Reference'), mlCol('project', 'Project', {off: true}),
+      mlCol('paid_through', 'Paid through', {html: x => esc(x.paid_through) + (x.matched ? ` ${pill('Matched to bank', 'good')}` : '')}),
+      mlCol('company', 'Company', {off: true}), mlMoney('amount_paise', 'Amount'),
+      mlCol('actions', 'Actions', {plain: true, html: x => `<details class="money-more"><summary class="btn btn-secondary btn-sm">Actions</summary><div class="money-more-menu money-more-right">${bkPaymentActions(x, state.user?.role)}</div></details>`})],
+    actions: () => (mlCanWrite() ? '<button type="button" class="btn btn-primary" data-sense-new="due">Pay bills</button>' : ''),
+    empty: 'No payments to suppliers posted yet.',
+  },
+  contacts: {
+    main: 'name', title: 'Contacts', one: 'contact', many: 'contacts', sub: 'Suppliers and clients, with what is owed. Open one for its bills, payments and statement.',
+    url: () => '/api/books/contacts', rows: d => d.contacts, sort: ['name', 1],
+    search: x => [x.name, x.gstin, x.phone, x.email, x.trade],
+    views: [['', 'All', () => true], ['vendor', 'Suppliers', x => x.kind === 'vendor' || x.kind === 'both'], ['client', 'Clients', x => x.kind !== 'vendor'],
+      ['weowe', 'We owe', x => x.we_owe_paise > 0], ['owesus', 'Owes us', x => x.owes_us_paise > 0]],
+    filters: [],
+    columns: [mlCol('name', 'Name', {html: x => `<button type="button" class="link-btn ml-open" data-sense-open-party="${Number(x.id)}">${esc(x.name)}</button>` + (x.trade ? `<div class="muted">${esc(x.trade)}</div>` : '')}),
+      mlCol('kind', 'Type', {value: x => mlKind(x), html: x => pill(mlKind(x), '')}), mlCol('phone', 'Phone'), mlCol('email', 'Email', {off: true}),
+      mlCol('gstin', 'GSTIN', {html: x => `<span class="code-mono">${esc(x.gstin || '—')}</span>`}),
+      mlMoney('we_owe_paise', 'We owe'), mlMoney('owes_us_paise', 'Owes us'),
+      mlCol('statement', 'Statement', {plain: true, html: x => `<a class="btn btn-secondary btn-sm" href="${x.kind === 'vendor' ? `/api/books/parties/${Number(x.id)}/statement.pdf` : `/api/sales/clients/${Number(x.id)}/statement.pdf`}" target="_blank" rel="noopener" aria-label="Statement PDF for ${esc(x.name)}">PDF</a>`})],
+    actions: () => (mlCanWrite() ? '<button type="button" class="btn btn-primary" data-sense-new="vendor">+ New supplier</button><button type="button" class="btn btn-secondary" data-sense-new="client">+ New client</button>' : ''),
+    empty: 'No suppliers or clients yet.',
+  },
+};
+const mlKind = x => ({vendor: 'Supplier', both: 'Supplier and client'}[x.kind] || 'Client');
+
+const mlColsKey = kind => `studioos-columns:${state.user?.username || ''}:${kind}`;
+function mlState(kind) {
+  if (state.ml.lists[kind]) return state.ml.lists[kind];
+  const def = ML_LISTS[kind];
+  let cols = null;
+  try { cols = JSON.parse(localStorage.getItem(mlColsKey(kind)) || 'null'); } catch (e) { /* use the usual columns */ }
+  if (!Array.isArray(cols) || !cols.some(k => def.columns.some(c => c.key === k))) cols = def.columns.filter(c => !c.off).map(c => c.key);
+  return (state.ml.lists[kind] = {q: '', view: '', period: '', from: '', to: '', pick: {}, sort: [...def.sort], cols, open: null, editing: false});
+}
+
+/* 1,250.50 and 1250.5 both find Rs 1,250.50. */
+const mlDigits = text => String(text).replace(/[₹,\s]/g, '');
+function mlMatchesWords(def, x, q) {
+  const words = String(q || '').trim().toLowerCase();
+  if (!words) return true;
+  if (def.search(x).filter(Boolean).join(' ').toLowerCase().includes(words)) return true;
+  const amount = mlDigits(words);
+  return Boolean(def.amount && /^\d+(\.\d{0,2})?$/.test(amount) && (Number(x[def.amount]) / 100).toFixed(2).startsWith(amount));
+}
+
+function mlBase(kind, all) {
+  const def = ML_LISTS[kind], st = mlState(kind);
+  const [from, to] = mlPeriod(st.period, st.from, st.to);
+  const scope = Number(state.scope?.project_id) || 0;
+  return all.filter(x => (!def.date || ((!from || String(x[def.date] || '') >= from) && (!to || (x[def.date] && x[def.date] <= to)))) &&
+    (!def.scoped || !scope || (x.project_ids || []).some(id => Number(id) === scope)) &&
+    def.filters.every(f => !st.pick[f.key] || f.of(x).includes(st.pick[f.key])) && mlMatchesWords(def, x, st.q));
+}
+
+function mlSort(def, rows, [key, dir]) {
+  const col = def.columns.find(c => c.key === key) || def.columns[0];
+  return rows.map((x, i) => [x, i]).sort(([a, i], [b, j]) => {
+    const u = col.value(a), v = col.value(b);
+    const order = typeof u === 'number' && typeof v === 'number' ? u - v : String(u).localeCompare(String(v), 'en', {numeric: true, sensitivity: 'base'});
+    return order ? order * dir : i - j;
+  }).map(([x]) => x);
+}
+
+function mlShown(kind, all) {
+  const def = ML_LISTS[kind], st = mlState(kind);
+  const view = def.views.find(v => v[0] === st.view) || def.views[0];
+  return mlSort(def, mlBase(kind, all).filter(view[2]), st.sort);
+}
+
+const mlCount = (def, n) => `${n} ${n === 1 ? def.one : def.many}`;
+
+function mlTable(kind, all) {
+  const def = ML_LISTS[kind], st = mlState(kind), base = mlBase(kind, all), rows = mlShown(kind, all);
+  const pills = `<div class="sense-filter-bar ml-views" role="group" aria-label="Show">` + def.views.map(([key, label, test]) => {
+    const n = base.filter(test).length;
+    return key && !n && st.view !== key ? '' : `<button type="button" class="sense-filter-pill${st.view === key ? ' active' : ''}" data-gk-click="mlView" data-id="${esc(key)}" aria-pressed="${st.view === key}">${esc(label)} (${n})</button>`;
+  }).join('') + '</div>';
+  const total = def.amount ? ` · Total ${mlRs(rows.reduce((sum, x) => sum + Number(x[def.amount] || 0), 0))}` : '';
+  const summary = `<p class="ml-summary" aria-live="polite">${esc(mlCount(def, rows.length) + total)}</p>`;
+  if (!rows.length) return pills + summary + `<div class="ml-none"><p>${esc(all.length ? `No ${def.many} match these filters.` : state.scope?.project_id && kind === 'expenses' ? 'No expenses recorded for this project.' : def.empty)}</p>${all.length ? gkButton('mlClear', 'Clear filters') : ''}</div>`;
+  const cols = def.columns.filter(c => (st.open && def.pane ? ['date', 'vendor', 'amount_paise'].includes(c.key) : st.cols.includes(c.key)));
+  const headCell = c => {
+    if (c.plain) return `<th scope="col">${esc(c.label)}</th>`;
+    const on = st.sort[0] === c.key, up = st.sort[1] > 0;
+    return `<th scope="col"${c.num ? ' class="num"' : ''} aria-sort="${on ? (up ? 'ascending' : 'descending') : 'none'}"><button type="button" class="ml-sort" data-gk-click="mlSort" data-id="${esc(c.key)}">${esc(c.label)}<span aria-hidden="true">${on ? (up ? ' ▲' : ' ▼') : ''}</span></button></th>`;
+  };
+  const main = cols.find(c => c.key === def.main)?.key || cols[0].key, amount = def.amount || '';
+  const body = rows.map(x => `<tr data-ml-row="${Number(x.id)}" class="${[x.reversed ? 'ml-reversed' : '', st.open === x.id ? 'ml-current' : ''].filter(Boolean).join(' ')}">` +
+    cols.map(c => { const html = c.html(x);   // on a phone a row is a card: the name and the amount first, then the rest in small print, empty parts left out
+      const cls = [c.num ? 'num' : '', c.key === main ? 'ml-main' : c.key === amount ? 'ml-amt' : c.num || c.named ? 'ml-named' : '', html === '—' || html === esc(mlRs(0)) ? 'ml-blank' : '', c.wrap === false ? 'ml-one' : ''].filter(Boolean).join(' ');
+      return `<td data-label="${esc(c.label)}"${cls ? ` class="${cls}"` : ''}><div>${html}</div></td>`; }).join('') + '</tr>').join('');
+  return pills + summary + `<div class="w-table-wrap"><table class="w-table ml-table"><thead><tr>${cols.map(headCell).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+function mlControls(kind, all) {
+  const def = ML_LISTS[kind], st = mlState(kind);
+  const choices = def.filters.map(f => {
+    const values = [...new Set(all.flatMap(f.of))].sort((a, b) => a.localeCompare(b, 'en', {numeric: true}));
+    if (values.length < 2 && !st.pick[f.key]) return '';
+    if (st.pick[f.key] && !values.includes(st.pick[f.key])) values.unshift(st.pick[f.key]);
+    return gkSelect(f.label, f.key, [['', 'Any'], ...values.map(v => [v, v])], st.pick[f.key] || '', 'data-gk-change="mlPick"');
+  }).join('');
+  const dates = !def.date ? '' : gkSelect('Dates', 'period', ML_PERIODS, st.period, 'data-gk-change="mlPeriod"') + (st.period === 'custom'
+    ? gkInput('From', 'from', 'data-gk-change="mlDates"', 'date', st.from) + gkInput('To', 'to', 'data-gk-change="mlDates"', 'date', st.to) : '');
+  const used = Object.values(st.pick).filter(Boolean).length + (st.period ? 1 : 0);
+  const cols = def.columns.map(c => `<label class="checkbox-row"><input type="checkbox" data-gk-change="mlCol" data-id="${esc(c.key)}"${st.cols.includes(c.key) ? ' checked' : ''}> <span>${esc(c.label)}</span></label>`).join('');
+  const shut = !st.filtersOpen || (st.open && def.pane);                  // beside an open expense there is no room for them
+  const toggle = choices || dates ? gkButton('mlFilters', `Filters${used ? ` (${used})` : ''}`, `aria-expanded="${!shut}"`) : '';
+  const filters = toggle && !shut ? `<div class="g-form ml-filter-form">${dates}${choices}</div>` : '';
+  return `<div class="ml-bar"><input type="search" class="form-input ml-search" data-ml-search aria-label="Search ${esc(def.many)}" placeholder="${esc(def.amount ? 'Search by name, words or amount' : 'Search by name, phone or GSTIN')}" value="${esc(st.q)}" autocomplete="off">` + toggle +
+    `<details class="money-more ml-cols" data-ml-details="colsOpen"${st.colsOpen ? ' open' : ''}><summary class="btn btn-secondary btn-sm">Columns</summary><div class="money-more-menu money-more-right">${cols}</div></details>` +
+    gkButton('mlExport', 'Download as CSV') + '</div>' + filters;
+}
+
+/* A cell that begins with = + - @ would run as a formula when the file is opened in a spreadsheet, so it is kept as words. */
+function mlCsv(def, st, rows) {
+  const cols = def.columns.filter(c => !c.plain && st.cols.includes(c.key));
+  const cell = v => { const s = typeof v === 'number' ? v.toFixed(2) : String(v ?? ''); return `"${(typeof v !== 'number' && /^[=+\-@\t\r]/.test(s) ? "'" + s : s).replace(/"/g, '""')}"`; };
+  return [cols.map(c => cell(c.num ? `${c.label} (Rs)` : c.label)), ...rows.map(x => cols.map(c => cell(c.num ? Number(c.value(x)) / 100 : c.value(x))))].map(r => r.join(',')).join('\r\n');
+}
+
+const mlKindNow = () => (ML_LISTS[state.view] ? state.view : 'contacts');
+function mlData(kind) {
+  const def = ML_LISTS[kind], st = mlState(kind), url = def.url(mlPeriod(st.period, st.from, st.to));
+  return gkGet('ml:' + url, () => api(url));
+}
+
+/* ------------------------------------------------------------------ one expense */
+const mlFact = (label, html) => (html ? `<div><dt>${esc(label)}</dt><dd>${html}</dd></div>` : '');
+
+function mlExpensePane(id) {
+  const st = mlState('expenses'), d = gkGet(`ml:expense:${id}`, () => api(`/api/books/expenses/${Number(id)}/details`));
+  const back = gkButton('mlClose', 'Close', 'aria-label="Close this expense"');
+  if (!d || d.gkError) return `<section class="panel ml-pane" aria-label="Expense"><div class="panel-head"><div class="panel-title">Expense</div>${back}</div><div class="panel-body">${gkWait(d)}</div></section>`;
+  const x = d.expense, ref = `${x.vendor || x.note || 'expense'} on ${mlDay(x.date)}`;
+  if (state.bk) state.bk.expenses = {expenses: [x]};     // the Change form reads the expense from here
+  if (state.bk?.expenseEditId === x.id && x.can_reverse && mlCanWrite()) return `<div class="ml-pane" data-bk-exp-list>${bkExpenseEditHtml(x)}</div>`;
+  const act = (name, label) => `<button type="button" class="btn btn-secondary btn-sm" data-bk-expense-action="${name}" data-id="${Number(x.id)}" data-paise="${Number(x.amount_paise)}" data-ref="${esc(ref)}">${label}</button>`;
+  const canAttach = typeof navCanOpen === 'function' && navCanOpen('moneyfiles');
+  const actions = !mlCanWrite() ? '' : `<div class="money-row-actions">` + (x.can_reverse ? act('edit', 'Change') : '') +
+    `<button type="button" class="btn btn-secondary btn-sm" data-action="bm-copy-expense" data-id="${Number(x.id)}">Copy to a new date</button>` +
+    (canAttach && !x.reversed ? gkButton('mlAttach', 'Add a receipt', `data-id="${Number(x.id)}" data-entity="${Number(x.entity_id)}"`) : '') + (x.can_reverse ? act('reverse', 'Reverse') : '') + '</div>' +
+    (x.can_reverse || x.reversed ? '' : `<p class="muted">It can't be changed or reversed yet. ${esc(x.blocked_reason)}</p>`);
+  const docs = (d.documents || []).map(a => `<li><a class="cx-link" href="/api/documents/${Number(a.document_id)}/file" target="_blank" rel="noopener">${esc(a.document_name || 'Document #' + a.document_id)}</a>${a.note ? ` <span class="muted">${esc(a.note)}</span>` : ''}</li>`).join('');
+  const proof = approvalFiles({attachments: d.receipts}) + (docs ? `<ul>${docs}</ul>` : '') || '<p class="muted">No receipt kept with this expense.</p>';
+  const lines = d.lines.length > 1 || d.lines.some(l => l.tax_paise) ? '<h3 class="w-sub">Lines and GST</h3>' + gkTable(['Account', 'Before GST', 'GST'], d.lines.map(l => [
+    esc(l.account) + (l.description ? `<div class="muted">${esc(l.description)}</div>` : ''), esc(mlRs(l.net_paise)), l.tax_paise ? `${esc(mlRs(l.tax_paise))} <span class="muted">${Number(l.tax_bps) / 100}%</span>` : '—']), '') : '';
+  const journal = gkTable(['Entry', 'Account', 'Debit', 'Credit'], d.journal.map(j => [`#${Number(j.journal_id)}`, esc(j.account),
+    j.side === 'debit' ? esc(mlRs(j.amount_paise)) : '', j.side === 'credit' ? esc(mlRs(j.amount_paise)) : '']), 'No journal entry.');
+  const history = d.history.map(h => `<li><strong>${esc(h.text)}</strong><div class="muted">${[h.by, h.at ? time(h.at) : '', h.ticket_id ? `Request #${Number(h.ticket_id)}` : ''].filter(Boolean).map(esc).join(' · ')}</div></li>`).join('');
+  return `<section class="panel ml-pane" aria-label="Expense details"><div class="panel-head"><div><h2 class="panel-title" tabindex="-1" data-ml-pane-title>${esc(x.vendor || x.note || 'Expense')}</h2>` +
+    `<div class="panel-sub">Expense #${Number(x.id)} · ${esc(mlDay(x.date))}</div></div>${back}</div><div class="panel-body"><p class="ml-amount">${esc(mlRs(x.amount_paise))}</p><p>${mlExpenseState(x) === '—' ? '' : mlExpenseState(x)}</p>${actions}` +
+    `<dl class="ml-facts">${mlFact('Expense account', esc(x.expense_account))}${mlFact('Paid through', esc(x.paid_through))}${mlFact('Project', esc(x.project || 'Office / common costs'))}` +
+    `${mlFact('Invoice#', esc(x.reference_number))}${mlFact('GST inside the amount', x.tax_paise ? esc(mlRs(x.tax_paise)) : '')}${mlFact('Client', esc(x.customer))}${mlFact('Company', esc(x.company))}${mlFact('Added by', esc(x.submitted_by))}` +
+    `${mlFact('Notes', x.vendor ? esc(x.note) : '')}</dl><h3 class="w-sub">Receipt</h3>${proof}${lines}<h3 class="w-sub">Journal entry</h3>${journal}<h3 class="w-sub">History</h3><ul class="ml-history">${history || '<li class="muted">No history kept.</li>'}</ul></div></section>`;
+}
+
+function mlTools() {
+  if (!state.ml.tools) return '';
+  const companies = state.rp.opts?.companies || [];
+  const picker = companies.length > 1 ? `<div class="g-form">${gkSelect('Company', 'tools_company', companies.map(c => [c.id, c.name]), state.rp.entityId, 'data-gk-change="mlToolsCompany"')}</div>` : '';
+  return picker + bmExpensePanel();
+}
+
+function mlView(kind) {
+  const def = ML_LISTS[kind], st = mlState(kind), data = mlData(kind);
+  const top = head(def.title, def.sub) + `<div class="money-toolbar"><div class="money-toolbar-group">${def.actions()}</div></div>` + (kind === 'expenses' ? mlTools() : '');
+  const rows = data && !data.gkError ? def.rows(data) || [] : null;
+  if (!rows) return top + `<section class="panel section-gap"><div class="panel-body">${gkWait(data)}${data ? gkButton('mlRetry', 'Try again') : ''}</div></section>`;
+  const scope = (def.scoped || kind === 'expenses') && state.scope?.project_id ? '<p class="muted">Showing only the project chosen at the top of the screen.</p>' : '';
+  const more = def.more?.(data) ? `<p class="muted">The newest ${rows.length} are shown.${kind === 'expenses' ? ' Choose dates to find older ones.' : ''}</p>` : '';
+  const list = `<section class="panel ml-list"><div class="panel-body">${mlControls(kind, rows)}${scope}<div data-ml-table>${mlTable(kind, rows)}</div>${more}</div></section>`;
+  return top + `<div class="ml-layout${st.open && def.pane ? ' ml-split' : ''}">${list}${st.open && def.pane ? mlExpensePane(st.open) : ''}</div>`;
+}
+
+/* Only the table is drawn again while typing, so the search box keeps its focus. */
+function mlRedrawTable() {
+  const kind = mlKindNow(), data = mlData(kind), box = document.querySelector('[data-ml-table]');
+  if (box && data && !data.gkError) box.innerHTML = mlTable(kind, ML_LISTS[kind].rows(data) || []);
+}
+
+function mlDownload() {
+  const kind = mlKindNow(), def = ML_LISTS[kind], data = mlData(kind);
+  if (!data || data.gkError) return;
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob(['\ufeff' + mlCsv(def, mlState(kind), mlShown(kind, def.rows(data) || []))], {type: 'text/csv;charset=utf-8'}));
+  link.download = `${kind === 'paid' ? 'payments-made' : kind}-${localTodayIso()}.csv`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+/* Opens one expense from anywhere: the list, a report, a shared address. */
+function mlOpenExpense(id) {
+  const st = mlState('expenses');
+  const changed = st.open !== (Number(id) || null);
+  st.open = Number(id) || null;
+  if (state.bk) state.bk.expenseEditId = null;
+  if (state.view !== 'expenses') switchView('expenses');
+  else if (changed && typeof flowNote === 'function') flowNote();
+}
+function mlFocusPane() { setTimeout(() => { const t = document.querySelector('[data-ml-pane-title]'); t?.focus({preventScroll: true}); const narrow = globalThis.matchMedia?.('(max-width:1099px)').matches; document.querySelector('.ml-pane')?.scrollIntoView?.({block: narrow ? 'start' : 'nearest'}); }, 0); }
+const mlLeaveEdit = () => !document.querySelector('#bkExpenseEditForm[data-edited]') || confirm('Discard what you typed?');
+
+const ML_CLICKS = {
+  mlOpen: el => { if (mlLeaveEdit()) { mlOpenExpense(el.dataset.id); mlFocusPane(); } },
+  mlClose: () => { const id = mlState('expenses').open; mlOpenExpense(null); setTimeout(() => document.querySelector(`[data-ml-row="${id}"] .ml-open`)?.focus(), 0); },
+  mlView: el => { mlState(mlKindNow()).view = el.dataset.id; },
+  mlSort: el => { const st = mlState(mlKindNow()), key = el.dataset.id; st.sort = [key, st.sort[0] === key ? -st.sort[1] : ML_LISTS[mlKindNow()].columns.find(c => c.key === key).num || key.includes('date') ? -1 : 1];
+    setTimeout(() => document.querySelector(`.ml-sort[data-id="${key}"]`)?.focus(), 0); },
+  mlFilters: () => { const st = mlState(mlKindNow()); if (st.open && mlKindNow() === 'expenses') { mlOpenExpense(null); st.filtersOpen = true; } else st.filtersOpen = !st.filtersOpen;
+    setTimeout(() => document.querySelector('[data-gk-click="mlFilters"]')?.focus(), 0); },
+  mlClear: () => { Object.assign(mlState(mlKindNow()), {q: '', view: '', period: '', from: '', to: '', pick: {}}); },
+  mlRetry: () => gkForget('ml:'), mlExport: mlDownload,
+  mlAttach: el => { state.gk.ui.atEntity = Number(el.dataset.entity); state.gk.ui.atPick = {kind: 'expense', id: Number(el.dataset.id)}; switchView('moneyfiles'); },
+  mlTools: async () => {
+    state.ml.tools = !state.ml.tools;
+    if (!state.ml.tools) return;
+    state.bm.exp = null; render();
+    if (!state.rp.opts) await rpInit();
+    await bmLoad('expenses');
+  },
+};
+const ML_CHANGES = {
+  mlPick: el => { mlState(mlKindNow()).pick[el.name] = el.value; },
+  mlPeriod: el => { mlState(mlKindNow()).period = el.value; },
+  mlDates: el => { mlState(mlKindNow())[el.name] = el.value; },
+  mlToolsCompany: async el => { state.rp.entityId = Number(el.value); state.bm.exp = null; await bmLoad('expenses'); },
+  mlCol: el => {
+    const kind = mlKindNow(), st = mlState(kind), key = el.dataset.id;
+    const next = el.checked ? [...st.cols, key] : st.cols.filter(k => k !== key);
+    if (!next.length) { notify('Keep at least one column.', true); return; }
+    st.cols = next;
+    try { localStorage.setItem(mlColsKey(kind), JSON.stringify(next)); } catch (e) { /* not remembered */ }
+  },
+};
+for (const [kind, def] of Object.entries(ML_LISTS)) {
+  gkScreen(kind, {title: def.title, roles: BK_WRITE_ROLES, view: () => mlView(kind), click: ML_CLICKS, change: ML_CHANGES});
+}
+
+document.addEventListener('input', e => {
+  if (e.target.matches?.('[data-ml-search]')) { mlState(mlKindNow()).q = e.target.value; mlRedrawTable(); return; }
+  const form = e.target.closest?.('#bkExpenseEditForm');
+  if (form) form.dataset.edited = 'true';
+});
+document.addEventListener('toggle', e => {
+  const name = e.target.dataset?.mlDetails;
+  if (name && ML_LISTS[state.view]) mlState(state.view)[name] = e.target.open;
+}, true);
+/* A click anywhere on a row opens it; its own buttons and links keep their own meaning. */
+document.addEventListener('click', e => {
+  const row = e.target.closest?.('[data-ml-row]');
+  if (!row || e.target.closest('button, a, summary, details, input, label') || String(globalThis.getSelection?.() || '')) return;
+  row.querySelector('.ml-open')?.click();
+});
+
+/* A background refresh must not empty a Change form somebody is filling in. */
+const _mlRender = render;
+render = function () {
+  const old = state.view === 'expenses' && document.querySelector('#bkExpenseEditForm[data-edited]');
+  const typed = old ? [...old.elements].filter(el => el.name).map(el => [el.name, el.type === 'checkbox' ? el.checked : el.value]) : null;
+  const active = typed && old.contains(document.activeElement) ? document.activeElement.name : '';
+  _mlRender();
+  const form = typed && document.querySelector('#bkExpenseEditForm');
+  if (!form || form.dataset.id !== old.dataset.id) return;
+  for (const [name, value] of typed) { const el = form.elements[name]; if (el) { if (el.type === 'checkbox') el.checked = value; else el.value = value; } }
+  form.dataset.edited = 'true';
+  if (active) form.elements[active]?.focus();
+};

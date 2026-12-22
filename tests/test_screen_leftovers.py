@@ -55,7 +55,7 @@ def test_paise_always_show_as_two_digits_and_whole_rupees_show_none():
 
 
 @pytest.mark.parametrize('script,title', [
-    ('app.js', 'Team and roles'), ('app.js', 'Automatic checks'), ('app.js', 'Activity log'), ('universal.js', 'Custom record types'),
+    ('app.js', 'Team and roles'), ('app.js', 'Automatic checks'), ('activitylog.js', 'Activity log'), ('universal.js', 'Custom record types'),
     ('restructure.js', 'Edit a record type'), ('improve.js', 'System check'), ('newwork.js', 'Templates and recycle bin'),
     ('intake.js', 'Files to sort'), ('reports.js', 'Reports and tax'),
 ])

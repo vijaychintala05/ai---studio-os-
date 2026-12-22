@@ -825,7 +825,7 @@ def statement_lines(bank_id:int,limit:int=Query(default=500,ge=1,le=500),offset:
     from .bank_matching import bank_match_state
     state=bank_match_state(db,bank_id)['lines']
     return {'bank_id':bank_id,'currency':'INR','total':total,'limit':limit,'offset':offset,'has_more':offset+len(rows)<total,'lines':[{
-        'id':r.id,'statement_reference':r.statement_reference,'booking_date':r.booking_date,
+        'id':r.id,'statement_reference':r.statement_reference,'description':r.description or '','booking_date':r.booking_date,
         'signed_amount_paise':r.signed_amount_paise,'evidence_document_id':r.evidence_document_id,
         'ticket_id':r.ticket_id,'matched_journal_id':matches.get(r.id),'matched':r.id in state,'match_id':(state.get(r.id)or{}).get('match_id')} for r in rows],
         'note':'Bank statement records are distinct from internal book entries; matching is not automatic'}
@@ -850,7 +850,7 @@ def bank_reconciliations(bank_id:int,limit:int=Query(default=500,ge=1,le=500),of
         .join(FinanceBankStatementLine,FinanceBankStatementLine.id==FinanceBankReconciliation.statement_line_id)
         .where(FinanceBankStatementLine.bank_id==bank_id))or 0
     matches=[{'id':m.id,'match_id':None,'statement_line_id':r.id,'journal_id':m.journal_id,'journal_ids':[m.journal_id],
-        'signed_amount_paise':r.signed_amount_paise,'statement_reference':r.statement_reference,
+        'signed_amount_paise':r.signed_amount_paise,'statement_reference':r.statement_reference,'description':r.description or '',
         'evidence_document_id':r.evidence_document_id,'ticket_id':m.ticket_id,'booking_date':r.booking_date,
         'what':entry_kind_label(ev),'unmatched':m.id in undone} for m,r,ev in rows]
     # Matches made with bank matching version 2 (the bank screen's Match button) follow the old ones: one row per statement line.
@@ -876,7 +876,7 @@ def _bank_matches_v2(db,bank_id,entry_kind_label):
             if p.statement_line_id is None:continue
             r=db.get(FinanceBankStatementLine,p.statement_line_id)
             out.append({'id':None,'match_id':m.id,'statement_line_id':r.id,'journal_id':journal_ids[0] if journal_ids else None,
-                'journal_ids':journal_ids,'signed_amount_paise':r.signed_amount_paise,'statement_reference':r.statement_reference,
+                'journal_ids':journal_ids,'signed_amount_paise':r.signed_amount_paise,'statement_reference':r.statement_reference,'description':r.description or '',
                 'evidence_document_id':r.evidence_document_id,'ticket_id':m.ticket_id,'booking_date':r.booking_date,
                 'what':what,'unmatched':m.id in undone})
     return out

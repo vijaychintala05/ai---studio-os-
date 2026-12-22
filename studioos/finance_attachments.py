@@ -127,3 +127,67 @@ def list_attachments(db: Session, target_kind: str, target_id: int) -> list[dict
             'ticket_id': r.ticket_id,
         })
     return out
+
+
+# Which posted journal belongs to which kind of money entry: what a file can be attached to, and the name people know it by.
+ENTRY_EVENTS = {
+    'DIRECT_BILL_POSTED': ('direct_bill', 'Bill'),
+    'SUPPLIER_BILL_ACCEPTED': ('supplier_bill', 'Supplier bill'),
+    'SUPPLIER_INVENTORY_BILL': ('supplier_bill', 'Supplier stock bill'),
+    'SUPPLIER_PAYMENT_POSTED': ('payment', 'Supplier payment'),
+    'DIRECT_BILL_PAYMENT_POSTED': ('direct_bill_payment', 'Bill payment'),
+    'INTERNAL_TRANSFER_POSTED': ('transfer', 'Transfer'),
+    'MANUAL_JOURNAL_POSTED': ('manual_journal', 'Manual journal'),
+    'DIRECT_EXPENSE_POSTED': ('expense', 'Expense'),
+    'STAFF_EXPENSE_CLAIMED': ('expense', 'Staff expense claim'),
+}
+ENTRIES_LIMIT = 1000
+# A receipt sent with the draft is filed under these names (expense_images.BOOKS_ITEM_KINDS).
+_RECEIPT_KIND = {'payment': 'supplier_payment'}
+
+
+def entries(db: Session, entity_id: int, allowed: set[int] | None = None) -> dict:
+    """Newest money entries of one company with their date, who they are for, amount and number of files."""
+    from .db import FinanceReversal, GLJournal, GLLine, Party, RecordAttachment
+    from .expense_list import in_parts, pick
+    query = select(GLJournal).where(
+        GLJournal.entity_id == entity_id, GLJournal.source_event.in_(ENTRY_EVENTS),
+        ~select(FinanceReversal.id).where(FinanceReversal.original_journal_id == GLJournal.id).exists())
+    if allowed is not None:
+        on_project = select(GLLine.id).where(GLLine.journal_id == GLJournal.id)
+        query = query.where(on_project.where(GLLine.project_id.in_(allowed)).exists(),
+                            ~on_project.where(GLLine.project_id.is_not(None), GLLine.project_id.not_in(allowed)).exists())
+    journals = list(db.scalars(query.order_by(GLJournal.id.desc()).limit(ENTRIES_LIMIT + 1)))
+    more, journals = len(journals) > ENTRIES_LIMIT, journals[:ENTRIES_LIMIT]
+    totals, party_of, sources = {}, {}, {}
+    for part in in_parts(j.id for j in journals):
+        for line in db.scalars(select(GLLine).where(GLLine.journal_id.in_(part))):
+            if line.side == 'debit':
+                totals[line.journal_id] = totals.get(line.journal_id, 0) + line.amount_paise
+            if line.party_id or line.supplier_id:
+                party_of[line.journal_id] = line.party_id or line.supplier_id
+    for kind in {ENTRY_EVENTS[j.source_event][0] for j in journals}:
+        sources[kind] = pick(db, TARGET_MODELS[kind], (j.source_id for j in journals if ENTRY_EVENTS[j.source_event][0] == kind))
+    files = {}
+    for part in in_parts({j.source_id for j in journals}):
+        for kind, ident in db.execute(select(FinanceAttachment.target_kind, FinanceAttachment.target_id).where(FinanceAttachment.target_id.in_(part))):
+            files[kind, ident] = files.get((kind, ident), 0) + 1
+        for kind, ident in db.execute(select(RecordAttachment.kind, RecordAttachment.record_id).where(RecordAttachment.record_id.in_(part))):
+            files['receipt', kind, ident] = files.get(('receipt', kind, ident), 0) + 1
+    vendors = {j.id: getattr(sources[ENTRY_EVENTS[j.source_event][0]].get(j.source_id), 'vendor_id', None) for j in journals}
+    parties = pick(db, Party, [*party_of.values(), *vendors.values()])
+    out = []
+    for j in journals:
+        kind, label = ENTRY_EVENTS[j.source_event]
+        source = sources[kind].get(j.source_id)
+        party = parties.get(vendors[j.id] or party_of.get(j.id))
+        words = next((str(v) for v in (getattr(source, name, None) for name in
+                      ('invoice_number', 'payment_reference', 'reference_number', 'reference', 'note', 'narration')) if v), '')
+        count = files.get((kind, j.source_id), 0) + files.get(('receipt', _RECEIPT_KIND.get(kind, kind), j.source_id), 0)
+        if not count and (getattr(source, 'attachment_id', None) or getattr(source, 'receipt_id', None)):
+            count = 1
+        out.append({'kind': kind, 'label': label, 'id': j.source_id, 'journal': j.id,
+                    'date': j.entry_date or (j.posted_at.date().isoformat() if j.posted_at else ''),
+                    'who': party.name if party else getattr(source, 'no_vendor_name', None) or '',
+                    'reference': words[:120], 'amount_paise': totals.get(j.id, 0), 'files': count})
+    return {'entries': out, 'truncated': more}

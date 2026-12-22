@@ -30,25 +30,32 @@ const book = {
 
 function rows(statusFilter, q = '') {
   const html = context.salesRegisterTableHtml({...book, statusFilter, q});
-  return Array.from(html.matchAll(/<th scope="row">(INV-\d+)<\/th>[\s\S]*?<span>([^<]+)<\/span>/g),
-    match => [match[1], match[2]]);
+  return Array.from(html.matchAll(/<th scope="row"><button[^>]*>(INV-\d+)<\/button><\/th>([\s\S]*?)<\/tr>/g),
+    match => [match[1], ...Array.from(match[2].matchAll(/<span>([^<]+)<\/span>/g), m => m[1])]);
 }
 
 test('unpaid includes all outstanding rows with their individual badges', () => {
   assert.deepEqual(rows('unpaid'), [
-    ['INV-1', 'Unpaid'], ['INV-2', 'Overdue'], ['INV-3', 'Overdue'], ['INV-4', 'Part-paid'],
+    ['INV-1', 'Unpaid'], ['INV-2', 'Overdue'], ['INV-3', 'Overdue', 'Part-paid'], ['INV-4', 'Part-paid'],
   ]);
 });
 test('summary counts the same four invoices and their remaining balances', () => {
   assert.match(context.salesRegister(book), /₹3,500<\/div>\s*<div class="v-tile-label">Unpaid invoices · 4</);
 });
 test('specific filters retain their existing badge groups', () => {
-  assert.deepEqual(rows('overdue'), [['INV-2', 'Overdue'], ['INV-3', 'Overdue']]);
-  assert.deepEqual(rows('part_paid'), [['INV-4', 'Part-paid']]);
+  assert.deepEqual(rows('overdue'), [['INV-2', 'Overdue'], ['INV-3', 'Overdue', 'Part-paid']]);
+  // An invoice paid in part and also late was missing from Part-paid; it now shows both badges and is found under both.
+  assert.deepEqual(rows('part_paid'), [['INV-3', 'Overdue', 'Part-paid'], ['INV-4', 'Part-paid']]);
   assert.deepEqual(rows('paid'), [['INV-5', 'Paid']]);
   assert.deepEqual(rows('reversed'), [['INV-6', 'Reversed']]);
 });
 test('search intersects the unpaid filter', () => {
-  assert.deepEqual(rows('unpaid', ' inv-3 '), [['INV-3', 'Overdue']]);
+  assert.deepEqual(rows('unpaid', ' inv-3 '), [['INV-3', 'Overdue', 'Part-paid']]);
   assert.deepEqual(rows('unpaid', 'inv-5'), []);
+});
+test('a heading sorts the list and turns round, and the amounts sort as numbers', () => {
+  const order = dir => rowsOf({...book, statusFilter: 'all', q: '', sort: {invoices: ['Still owed', dir]}});
+  const rowsOf = b => Array.from(context.salesRegisterTableHtml(b).matchAll(/>(INV-\d+)<\/button><\/th>/g), m => m[1]);
+  assert.deepEqual(order(1), ['INV-5', 'INV-6', 'INV-3', 'INV-4', 'INV-1', 'INV-2']);   // a reversed one owes nothing
+  assert.deepEqual(order(-1).slice(0, 3), ['INV-1', 'INV-2', 'INV-4']);
 });

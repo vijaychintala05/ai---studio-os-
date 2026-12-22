@@ -16,6 +16,8 @@ const facts = JSON.parse(spawnSync('python', ['-c',
 
 module.exports = function loadFormat(ctx) {
   vm.runInContext(fs.readFileSync(path.join(root, 'studioos/static/format.js'), 'utf8'), ctx);
+  const inr = fs.readFileSync(path.join(root, 'studioos/static/app.js'), 'utf8').match(/^function inr\(n\)\{.*$/m)[0];
+  vm.runInContext(`if (typeof inr === 'undefined') var inr = ${inr.replace('function inr', 'function')}\n;`, ctx);   // the real rupee formatter
   vm.runInContext(fs.readFileSync(path.join(root, 'studioos/static/fields.js'), 'utf8'), ctx);   // fieldRow, fieldControl, peopleChoices
   vm.runInContext(`if (typeof studioProjectTypes === 'undefined') var studioProjectTypes = () => ${JSON.stringify(facts.project_types)};
 if (typeof taskPriorities === 'undefined') var taskPriorities = () => ${JSON.stringify(facts.priorities)};`, ctx);   // app.js serves these from the server's lists

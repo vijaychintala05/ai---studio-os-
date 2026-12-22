@@ -85,7 +85,7 @@ function navGroupTabs(tabs) {
 }
 
 // Screens that have no tab of their own but belong to a section (so the menu still shows where you are).
-const NAV_BELONGS = {party: 'money', project: 'projects', person: 'people'};
+const NAV_BELONGS = {party: 'money', expenses: 'money', bills: 'money', paid: 'money', contacts: 'money', project: 'projects', person: 'people'};
 // Screens reached from the top bar or the account block, not from a section.
 const NAV_EXTRA = [
   {view: 'assistant', label: 'Ask StudioOS', words: 'chat ai question assistant'},
@@ -331,13 +331,13 @@ function workspaceGroups(id, section, role, menu) {
   }
   if (id === 'money' && navCanOpen('books')) {
     groups.find(g => g.name === 'Overview')?.tabs.push(
-      {action:'contacts', label:'Contacts', words:'suppliers clients'}
+      {view:'contacts', label:'Contacts', words:'suppliers clients'}
     );
     groups.find(g => g.name === 'Purchases')?.tabs.unshift(
-      {action:'expenses', label:'Expenses', words:'project costs'},
-      {action:'bills', label:'All bills', words:'supplier invoice'},
+      {view:'expenses', label:'Expenses', words:'project costs receipts'},
+      {view:'bills', label:'All bills', words:'supplier invoice'},
       {action:'due', label:'Bills due & Pay', words:'outstanding payments credits'},
-      {action:'paid', label:'Payments made', words:'supplier'}
+      {view:'paid', label:'Payments made', words:'supplier'}
     );
   }
   if (id === 'settings') {
@@ -369,6 +369,8 @@ function destinationAttrs(t) {
 
 function destinationCurrent(t) {
   if (t.pdfSection) return state.view === t.view && (state.gk.ui.plSection || 'brand') === t.pdfSection;
+  if (t.view === 'chart' && state.moneyEntry) return false;   // New expense opens over the chart; it is not the chart
+  if (t.view === 'expenses' && state.view === 'chart' && state.moneyEntry) return true;
   if (t.register) return state.view === 'sales' && (state.sales?.tab || 'quotes') === t.register;
   if (t.view === 'allsettings' && state.view === t.view) {
     const group = state.gk.ui.asQuery ? '' : state.gk.ui.asGroup;
@@ -552,7 +554,7 @@ function navRefresh() {
   const focusedView = sec.id === 'home' && strip.contains(document.activeElement) ? document.activeElement.dataset.view : '';
   const tabButton = t => {
     const current = indexed ? destinationCurrent(t) : navTabIsCurrent(t, state.view, state.ntTab, sec);
-    const inside = navTabsFor(sec, role, menu).filter(c => c.parent === t.view || c.inside === t.view).length;   // screens that open from inside this tab
+    const inside = !t.view ? 0 : navTabsFor(sec, role, menu).filter(c => c.parent === t.view || c.inside === t.view).length;   // screens that open from inside this tab
     const more = inside ? `<span class="tab-more" aria-hidden="true">+${inside}</span>` : '';
     return `<button type="button" class="section-tab" ${destinationAttrs(t)}${current ? ' aria-current="page"' : ''}${inside ? ` title="${inside} more ${inside === 1 ? 'screen' : 'screens'} inside"` : ''}>${esc(t.label)}${more}${tabCount(t)}</button>`;
   };

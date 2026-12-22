@@ -223,6 +223,7 @@
   "GET /api/books/items/{item_id}/costs",
   "POST /api/books/bills",
   "GET /api/books/bills-due",
+  "GET /api/books/contacts",
   "GET /api/books/bills-list",
   "GET /api/books/payments-made",
   "POST /api/books/pay-selected",
@@ -231,6 +232,7 @@
   "POST /api/books/manual-journals",
   "GET /api/books/journals-and-transfers",
   "GET /api/books/expenses",
+  "GET /api/books/expenses/{expense_id}/details",
   "GET /api/books/parties/{party_id}/statement.pdf",
   "GET /api/books/bank-feed/{bank_id}",
   "POST /api/books/bank-feed/{bank_id}/import-csv",
@@ -252,6 +254,7 @@
   "POST /api/books/bank-matches/undo",
   "POST /api/books/bank-matches/pairs",
   "GET /api/books/attachments",
+  "GET /api/books/attachments/entries",
   "POST /api/books/attachments",
   "GET /api/books/tds-suggest",
   "POST /api/books/tax/preview",
@@ -459,6 +462,7 @@
   "GET /api/petty-cash/mine",
   "POST /api/petty-cash/proposals",
   "GET /api/activity",
+  "GET /api/activity/people",
   "GET /api/summary",
   "GET /api/documents",
   "GET /api/documents/categories",
@@ -648,7 +652,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 582,
+ "route_count": 586,
  "routes": [
   {
    "dependencies": [],
@@ -670,6 +674,19 @@
     "GET"
    ],
    "path": "/api/activity",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "activity_people",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/activity/people",
    "status_code": null
   },
   {
@@ -1391,6 +1408,19 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "attachment_entries",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/attachments/entries",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "bank_access_draft",
    "methods": [
     "POST"
@@ -1740,6 +1770,19 @@
    "dependencies": [
     "current_user",
     "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
+   ],
+   "handler": "contacts_list",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/contacts",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
    "handler": "default_account_draft",
@@ -1864,6 +1907,19 @@
     "POST"
    ],
    "path": "/api/books/expenses/{expense_id}/clone",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
+   ],
+   "handler": "expense_page",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/expenses/{expense_id}/details",
    "status_code": null
   },
   {

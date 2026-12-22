@@ -156,7 +156,7 @@ ALLOWED_FIELDS={
  'finance_goods_receipt':{'po_id','quantity','unit_cost_paise','receipt_reference','idempotency_key'},
  'finance_inventory_bill':{'po_id','invoice_number','amount_paise',*BILL_DATE_FIELDS},
  'finance_material_issue':{'po_id','quantity','issue_reference','idempotency_key'},
- 'finance_bank_statement_line':{'bank_id','booking_date','statement_reference','signed_amount_paise','evidence_document_id'},
+ 'finance_bank_statement_line':{'bank_id','booking_date','statement_reference','description','signed_amount_paise','evidence_document_id'},
  'finance_reconcile_bank':{'statement_line_id','journal_id'}}
 ALLOWED_FIELDS.update(CHART_FIELDS)   # chart item fields: owned by chart_of_accounts.py
 ALLOWED_FIELDS.update(WORK_FIELDS)

@@ -60,21 +60,22 @@ function bmColumnChooser() {
 
 function bmReportsPanel() {
   const b = state.bm;
-  const kinds = BM_KINDS.map(([k, l]) => `<option value="${k}">${bmEsc(l)}</option>`).join('');
-  const presets = BM_PRESETS.map(([k, l]) => `<option value="${k}">${bmEsc(l)}</option>`).join('');
+  const ran = new URLSearchParams(b.query || '');           // the form keeps showing what the report below was run with
+  const kinds = BM_KINDS.map(([k, l]) => `<option value="${k}"${ran.get('kind') === k ? ' selected' : ''}>${bmEsc(l)}</option>`).join('');
+  const presets = BM_PRESETS.map(([k, l]) => `<option value="${k}"${ran.get('preset') === k ? ' selected' : ''}>${bmEsc(l)}</option>`).join('');
   const saved = (b.saved || []).map(s => `<li><button type="button" class="cx-link" data-action="bm-run-saved" data-id="${Number(s.id)}">${bmEsc(s.name)}</button> <button type="button" class="btn btn-secondary btn-sm" data-action="bm-remove-saved" data-id="${Number(s.id)}">Remove</button></li>`).join('');
   const pdf = b.query ? `<a class="btn btn-secondary btn-sm" href="/api/books/reports/run.pdf?${bmEsc(b.query)}" target="_blank" rel="noopener">Download PDF</a>` : '';
   return bmPanel('More reports', 'Every report uses the same periods and can be saved or downloaded as a PDF. Figures come from approved, posted entries only.',
     `<form id="bmReportForm"><fieldset class="form-section"><legend>What to run</legend><div class="form-section-body"><label class="g-field"><span>Report</span><select name="kind" class="form-input">${kinds}</select></label>` +
     `<label class="g-field"><span>Period</span><select name="preset" class="form-input">${presets}</select></label>` +
-    '<label class="g-field"><span>From (custom)</span><input type="date" name="date_from" class="form-input"></label><label class="g-field"><span>To (custom)</span><input type="date" name="date_to" class="form-input"></label>' +
+    '<label class="g-field"><span>From (custom)</span><input type="date" name="date_from" class="form-input" value="' + bmEsc(ran.get('date_from') || '') + '"></label><label class="g-field"><span>To (custom)</span><input type="date" name="date_to" class="form-input" value="' + bmEsc(ran.get('date_to') || '') + '"></label>' +
     '</div></fieldset><fieldset class="form-section"><legend>Narrow it down</legend><p class="form-section-hint">Optional. Leave these as they are to cover everything.</p><div class="form-section-body"><label class="g-field"><span>Tag name (for “by tag”)</span><input name="tag" class="form-input" maxlength="60"></label>' +
     `<label class="g-field"><span>Compare projects (profit and loss, cash flow; pick 2 to 6)</span><select name="projects" class="form-input" multiple size="4">${((state.rp.opts && state.rp.opts.projects) || []).filter(p => Number(p.company_id) === bmEntity()).map(p => `<option value="${Number(p.id)}">${bmEsc(p.name)}</option>`).join('')}</select></label>` +
     `<label class="g-field"><span>Only this account (day book, journals, ledger, expenses)</span><select name="account" class="form-input"><option value="">All accounts</option>${(b.jaccounts || []).map(a => `<option value="${Number(a.id)}">${bmEsc(a.code)} · ${bmEsc(a.name)}</option>`).join('')}</select></label>` +
     `<label class="g-field"><span>Only this supplier or client</span><select name="party" class="form-input"><option value="">Everyone</option>${(b.jparties || []).map(p => `<option value="${Number(p.id)}">${bmEsc(p.name)}</option>`).join('')}</select></label>` +
     '<label class="g-field"><span>Earlier periods to compare</span><input type="number" name="compare" class="form-input" min="0" max="5" value="0"></label></div></fieldset>' +
     `<div class="money-form-actions"><button type="submit" class="btn btn-primary">Run</button> ${pdf}</div></form>` +
-    (b.result ? `<div class="section-gap"><h3>${bmEsc(b.result.report.title)}</h3>${bmColumnChooser()}${bmTables(b.result)}</div>` +
+    (b.result ? `<div class="section-gap" id="bmResult"><h3>${bmEsc(b.result.report.title)}</h3>${bmColumnChooser()}${bmTables(b.result)}</div>` +
       '<form id="bmSaveForm" class="section-gap"><div class="g-form"><label class="g-field"><span>Save this report as</span><input name="name" class="form-input" required minlength="2" maxlength="120"></label></div><div class="money-form-actions"><button type="submit" class="btn btn-secondary">Save</button></div></form>' : '') +
     (saved ? `<h3>Your saved reports</h3><ul class="cx-notes">${saved}</ul>` + bmScheduleForm() : ''));
 }
@@ -294,8 +295,9 @@ document.addEventListener('submit', async e => {
 
 function bmToolbar() {
   const b = (k, l) => `<button type="button" class="btn btn-secondary btn-sm" data-action="bm-tool" data-tool="${k}" aria-pressed="${state.bm.tool === k}">${bmEsc(l)}</button>`;
-  return '<div class="money-filter-row section-gap" role="group" aria-label="More Books tools"><div class="money-toolbar-group">' +
-    b('reports', 'More reports') + b('bank', 'Bank reconciliation') + b('tags', 'Reporting tags') + b('assets', 'Fixed assets') + b('expenses', 'Expense tools') + b('journals', 'Journal tools') + b('budgets', 'Yearly budgets') + b('gstr', 'GSTR-2B check') + b('items', 'Item list') + '</div></div>';
+  return '<h2 class="w-sub section-gap">Other reports</h2><div class="money-filter-row" role="group" aria-label="Other reports"><div class="money-toolbar-group">' +
+    b('reports', 'More reports') + '<button type="button" class="btn btn-secondary btn-sm" data-action="bm-report" data-kind="expenses_by_category">Expenses by category</button>' + '<button type="button" class="btn btn-secondary btn-sm" data-action="bm-report" data-kind="expenses_by_project">Expenses by project</button>' +
+    '</div></div><h2 class="w-sub">Books tools</h2><div class="money-filter-row" role="group" aria-label="More Books tools"><div class="money-toolbar-group">' + b('bank', 'Bank reconciliation') + b('tags', 'Reporting tags') + b('assets', 'Fixed assets') + b('expenses', 'Expense tools') + b('journals', 'Journal tools') + b('budgets', 'Yearly budgets') + b('gstr', 'GSTR-2B check') + b('items', 'Item list') + '</div></div>';
 }
 
 function bmToolPanel() {
@@ -383,7 +385,15 @@ document.addEventListener('click', async e => {
   e.stopImmediatePropagation();
   const a = el.dataset.action, b = state.bm;
   try {
-    if (a === 'bm-tool') { b.tool = el.dataset.tool || null; b.result = null; b.query = null; b.gstr = null; render(); if (b.tool) { await bmLoad(b.tool); render(); } return; }
+    if (a === 'bm-tool') { b.tool = el.dataset.tool || null; if (state.view === 'expenses') state.ml.tools = Boolean(b.tool); b.result = null; b.query = null; b.gstr = null; render(); if (b.tool) { await bmLoad(b.tool); render(); } return; }
+    if (a === 'bm-report') {
+      const p = new URLSearchParams({kind: el.dataset.kind, entity_id: String(bmEntity())});
+      if (state.rp.dateFrom || state.rp.dateTo) { p.set('preset', 'custom'); if (state.rp.dateFrom) p.set('date_from', state.rp.dateFrom); if (state.rp.dateTo) p.set('date_to', state.rp.dateTo); }
+      Object.assign(b, {tool: 'reports', result: null, gstr: null, query: p.toString()});
+      render(); await bmLoad('reports');
+      b.result = await api('/api/books/reports/run?' + b.query); render();
+      document.getElementById('bmResult')?.scrollIntoView({block: 'start'}); return;
+    }
     if (a === 'bm-run-saved') {
       const s = (b.saved || []).find(x => x.id === Number(el.dataset.id));
       if (!s) return;

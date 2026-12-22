@@ -83,7 +83,7 @@ def check(browser, url, password):
     ]:
         page.locator("#senseQuickNewBtn").click()
         page.get_by_text("Contacts directory", exact=True).first.click()
-        page.locator("#senseDrawerBody").get_by_text(name, exact=True).click()
+        page.locator("#mainContent").get_by_text(name, exact=True).click()
         page.get_by_text("Edit details", exact=True).click()
         edit = page.locator("#bkPartyEditForm")
         expect(edit.locator("[name=shipping_address]")).to_have_value(shipping)

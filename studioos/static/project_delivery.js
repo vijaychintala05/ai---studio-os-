@@ -268,6 +268,7 @@ document.addEventListener('submit', async e => {
       kind, data, request_key: pending?.key || formRequestKey()
     })});
     if (intent !== null) deliveryPendingRequests.delete(form);
+    delete form.dataset.edited;   // sent: closing the panel must not ask about it
     message.textContent = result.queued ? 'Saved on this device. Waiting to send.' : `Ticket #${result.ticket_id} sent to Inbox for approval.`;
   } catch (err) { message.textContent = err.message; submit.disabled = false; }
 });
