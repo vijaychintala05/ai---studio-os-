@@ -49,7 +49,7 @@
 .pl-template:last-child {border:0}
 .pl-template h3 {font:600 16px var(--font);margin:0}
 .pl-template p,.pl-template details {margin:4px 0;color:var(--muted);font-size:14px}
-.pl-template summary {cursor:pointer;color:var(--desk-blue)}
+.pl-template summary {cursor:pointer;color:var(--desk-accent)}
 .pl-template a {margin-right:10px}
 .pl-result {grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px}
 .pl-result:empty {display:none}

@@ -114,3 +114,10 @@ def test_my_work_buttons_never_cover_the_project_or_due_date():
     assert '.mw-row:hover .mw-row-actions,.mw-row:focus-within .mw-row-actions{position:static;' in css   # they take their own space
     narrow = css[css.index('@container (max-width:720px){'):]
     assert '.mw-row-main{flex:1 1 100%' in narrow and '.mw-row-context{display:block' in narrow   # a small window keeps the task name readable
+
+
+def test_money_and_settings_use_the_same_warm_colours_as_every_screen():
+    tokens = read('tokens.css')
+    assert 'data-workspace' not in tokens and '#185ab7' not in tokens   # no separate blue theme for these two areas
+    for name in ('tokens.css', 'nav.css', 'docpreview.css'):
+        assert '--desk-blue' not in read(name) and '--books-blue' not in read(name) and '--books-navy' not in read(name), name
