@@ -216,7 +216,7 @@ def test_cost_questions_are_understood(message, thing, project, period):
 
 @pytest.mark.parametrize('message', [
     'How much did we spend on Fictional Villa?', 'How much did we spend on this project?', 'how much did we spend on cement at Unknown Place',
-    'spent 5000 on cement', 'How much did we spend on cement and steel?', 'how much budget is left', 'how much did we spend on cement in March',
+    'spent 5000 on cement', 'how much budget is left', 'how much did we spend on cement since March', 'how much did we spend on cement or steel',
 ])
 def test_other_questions_are_left_to_the_rest_of_chat(message):
     assert read(message, ['Fictional Villa']) is None

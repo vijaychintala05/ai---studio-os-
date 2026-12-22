@@ -2070,6 +2070,8 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
         from .chat_forms import day_asks
         ask+=day_asks(card['items'])
         ask+=graph_card.asks(db,card['items'],user)
+        from .books_chat import payee_asks
+        ask=chat_ux.ask_once(ask+payee_asks(db,user,card['items']))
     def split_links(content):
         text,_,tail=content.partition(LINKS_MARK)
         try:
@@ -3322,8 +3324,9 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
                     known = (item.field_evidence or {}).get('vendor_id') or {'marker': 'missing', 'source_words': None}
                     item.field_evidence = {**(item.field_evidence or {}),
                                            'vendor_id': {**known, 'payee': ' '.join(said_details['vendor'].split())[:120]}}
-            if extracted.get('unsure_day') and (item.after_data or {}).get(extracted['unsure_day']):
-                item.field_evidence = {**(item.field_evidence or {}), extracted['unsure_day']: {'marker': 'guessed', 'source_words': 'kal'}}
+            unsure_day = proposal.get('unsure_day') or extracted.get('unsure_day')
+            if unsure_day and (item.after_data or {}).get(unsure_day):
+                item.field_evidence = {**(item.field_evidence or {}), unsure_day: {'marker': 'guessed', 'source_words': 'kal'}}
             if kind=='generic_record':
                 from . import note_routes
                 warning=note_routes.books_flag(db,details)
@@ -3756,6 +3759,8 @@ def _naturalize(db,user,reply):
     from .chat_forms import day_asks
     reply['ask']+=day_asks(items)
     reply['ask']+=graph_card.asks(db,items,user)
+    from .books_chat import payee_asks
+    reply['ask']=chat_ux.ask_once(reply['ask']+payee_asks(db,user,items))
     reply['ask']+=reply.get('fixed_asks') or []
     original=reply.get('reply','')
     if items and (original in chat_ux.BOILERPLATE or reply.get('pending') or reply.get('natural')):
@@ -3819,10 +3824,20 @@ class AnswerIn(BaseModel):
     field: str = Field(min_length=1,max_length=80)
     value: str | int | float | bool | None
     label: str = Field(default='',max_length=200)
+    also: list[int] = Field(default_factory=list,max_length=20)      # the other drafts from the same message that this one tap answers
 
 @app.post('/api/chat/answer')
 def chat_answer(v:AnswerIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
     """A tapped answer to the AI's question updates the DRAFT only, never business data."""
+    if v.also and v.field not in chat_ux.SHARED_ANSWERS:
+        raise HTTPException(422,'Answer each draft on its own for that detail.')
+    for ident in dict.fromkeys(v.also):
+        if ident!=v.item_id:_answer_draft(v.model_copy(update={'item_id':ident}),user,db,quiet=True)
+    return _answer_draft(v,user,db)
+
+
+def _answer_draft(v,user,db,quiet=False):
+    """One draft's answer. ``quiet``: part of a tap for several drafts, so the conversation shows the answer once."""
     session=db.get(ChatSession,v.session_id)
     if not session or session.user_id!=user.id:raise HTTPException(404,'Conversation not found')
     ticket,item=_item_for_edit(db,v.item_id,user)
@@ -3844,16 +3859,17 @@ def chat_answer(v:AnswerIn,user:User=Depends(current_user),db:Session=Depends(ge
         # v0.9.14: an answer about an entry; the draft is worked out again from its recipe.
         from . import chart_card
         said=(v.label.strip() or str(v.value))[:500]
-        db.add(ChatMessage(session_id=session.id,user_id=user.id,speaker='user',content=said));db.flush()
+        if not quiet:db.add(ChatMessage(session_id=session.id,user_id=user.id,speaker='user',content=said));db.flush()
         try:chart_card.change(db,user,ticket,item,{v.field:v.value},how='answered',said=said)
         except ValueError as ex:db.rollback();raise HTTPException(422,str(ex))
         db.commit()
+        if quiet:return None
         return enrich_chat_reply(db,user,_preview_reply(db,session,chart_card.summary(db,item),item=item))
     if item.item_type=='metadata_record' and (v.field.startswith('values.') or v.field=='project_id'):
         # v0.10.0: an answer about a universal record draft, checked for the field's type.
         from . import graph_card
         said=(v.label.strip() or str(v.value))[:500]
-        db.add(ChatMessage(session_id=session.id,user_id=user.id,speaker='user',content=said));db.flush()
+        if not quiet:db.add(ChatMessage(session_id=session.id,user_id=user.id,speaker='user',content=said));db.flush()
         try:graph_card.change(db,user,ticket,item,{v.field:v.value},how='answered',said=said)
         except ValueError as ex:db.rollback();raise HTTPException(422,str(ex))
         db.commit()
@@ -3874,7 +3890,7 @@ def chat_answer(v:AnswerIn,user:User=Depends(current_user),db:Session=Depends(ge
                 if not resolve_project(db,value):raise HTTPException(422,'Project not found')
                 check_proposal_access(db,user,item.item_type,{'project':value})
         said=v.label.strip() or chat_ux.format_value(v.field,value)
-    db.add(ChatMessage(session_id=session.id,user_id=user.id,speaker='user',content=said));db.flush()
+    if not quiet:db.add(ChatMessage(session_id=session.id,user_id=user.id,speaker='user',content=said));db.flush()
     after=dict(item.after_data or {})
     if v.field.startswith('data.'):
         data=dict(after.get('data') or {});previous=data.get(v.field[5:]);data[v.field[5:]]=value;after['data']=data
@@ -3889,14 +3905,16 @@ def chat_answer(v:AnswerIn,user:User=Depends(current_user),db:Session=Depends(ge
         try:
             actor = submitter(db, item)
             if is_ask_expense(after):
-                from .books_chat import settle_payee
+                from .books_chat import clean_new_supplier, settle_payee
+                if v.field == 'suggested_vendor_name':
+                    after[v.field] = clean_new_supplier(db, user, value)
                 settle_payee(old_after, after)
-                if v.field != 'date':
+                if v.field not in ('date', 'suggested_vendor_name'):
                     set_expense_account(db, actor, after)
             if v.field == 'date' and is_ask_expense(after):
                 from .accounting_kernel import _calendar_date
                 _calendar_date(after.get('date'), 'Expense date')     # one tap for the day, while other details may still be blank
-            else:
+            elif not (v.field == 'suggested_vendor_name' and is_ask_expense(after)):     # checked in full when it is approved
                 validate(db, after, actor)
         except ValueError as ex:
             raise HTTPException(422, str(ex)) from ex
@@ -3917,6 +3935,7 @@ def chat_answer(v:AnswerIn,user:User=Depends(current_user),db:Session=Depends(ge
     if remaining:
         session.pending={'intent':item.item_type,'data':after,'missing':remaining[0],'item_id':item.id,'source_message_id':item.source_message_id}
         db.commit()
+    if quiet:return None
     reply=_preview_reply(db,session,'Draft updated. No business record changed. Review the ticket preview.',item=item,
                          pending=bool(remaining),question=remaining[0] if remaining else None)
     return enrich_chat_reply(db,user,reply)
@@ -4619,7 +4638,9 @@ def _apply_ticket_edit(item_id, v, user, db):
         try:
             actor = submitter(db, item)
             if is_ask_expense(v.after):
-                from .books_chat import settle_payee
+                from .books_chat import clean_new_supplier, settle_payee
+                if v.after.get('suggested_vendor_name') not in (None, '', (item.after_data or {}).get('suggested_vendor_name')):
+                    v.after['suggested_vendor_name'] = clean_new_supplier(db, user, v.after['suggested_vendor_name'])
                 settle_payee(item.after_data, v.after)
                 set_expense_account(db, actor, v.after)
             validate(db, v.after, actor)
