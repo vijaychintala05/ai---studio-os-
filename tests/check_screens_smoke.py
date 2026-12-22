@@ -3680,3 +3680,77 @@ def test_m27_recovery_guidance(admin,browser,width,overall):
         assert 'Check the last successful backup and restore status' in guidance
         assert 'verify that a separate copy of the current data is available' in guidance
         assert page.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')
+
+
+@pytest.mark.parametrize('width', [360, 390])
+@pytest.mark.parametrize('case', ['not_saved', 'saved', 'changed'])
+def test_manual_time_retry_reuses_the_original_save(admin, browser, width, case):
+    """One manual submission is not two time entries after a lost acknowledgement."""
+    add_user(admin, 'fictional.m69.architect', 'architect')
+    name = 'Fictional site preparation'
+    day = recent_working_day()
+    path = '/api/time/propose'
+    with client_for('fictional.m69.architect') as architect, browser.new_context(
+            viewport={'width': width, 'height': 844}, is_mobile=True, has_touch=True, service_workers='block') as context:
+        screen = Screen(context, architect, timeout=20000, wait_until='domcontentloaded')
+        page = screen.page
+        screen.open_view('mytime')
+        form = page.locator('form[data-time-entry]')
+
+        def fill(hours='1.5'):
+            form.locator('[name=activity]').fill(name)
+            form.locator('[name=work_date]').fill(day)
+            form.locator('[name=hours]').fill(hours)
+
+        def entries():
+            return [e for e in architect.get('/api/time/entries').json() if e['activity'] == name]
+
+        calls = []
+        first = []
+        def lose_response(route):
+            if route.request.method != 'POST':
+                return route.fallback()
+            payload = route.request.post_data_json
+            calls.append(payload)
+            if case != 'not_saved':
+                response = write(architect, 'post', path, payload)
+                assert response.status_code == 200, response.text
+                assert response.json()['direct_saved']
+                first.append(response.json()['ticket_id'])
+            route.fulfill(status=504, content_type='application/json', body='{}')
+
+        fill()
+        page.route('**' + path, lose_response)
+        form.get_by_role('button', name='Save time entry').tap()
+        expect(form.get_by_role('alert')).to_contain_text('may already be saved')
+        assert len(calls) == 1 and calls[0]['request_key']
+        assert len(entries()) == int(case != 'not_saved')
+        expect(form.locator('[name=hours]')).to_have_value('1.5')
+        expect(form.locator('[name=activity]')).to_have_value(name)
+        page.unroute('**' + path, lose_response)
+        if case == 'changed':
+            form.locator('[name=hours]').fill('2')
+        with page.expect_response(lambda r: r.url.endswith(path) and r.request.method == 'POST') as second:
+            form.get_by_role('button', name='Save time entry').tap()
+        assert second.value.request.post_data_json['request_key'] == calls[0]['request_key']
+        if case == 'changed':
+            assert second.value.status == 409
+            assert [e['minutes'] for e in entries()] == [90]
+            expect(form.get_by_role('alert')).to_contain_text('already sent with different details')
+            expect(form.locator('[name=hours]')).to_have_value('2')
+            form.get_by_role('button', name='Start new entry with these details').tap()
+            expect(form.locator('[name=hours]')).to_have_value('2')
+            assert len(entries()) == 1
+        else:
+            assert second.value.ok and second.value.json()['direct_saved']
+            if first:
+                assert second.value.json()['ticket_id'] == first[0]
+            assert [e['minutes'] for e in entries()] == [90]
+            expect(form.locator('[name=hours]')).to_have_value('')
+            fill()
+        # Deliberate new intent is a separate entry, even with identical values.
+        with page.expect_response(lambda r: r.url.endswith(path) and r.request.method == 'POST') as third:
+            form.get_by_role('button', name='Save time entry').tap()
+        assert third.value.ok and third.value.json()['direct_saved']
+        assert third.value.request.post_data_json['request_key'] != calls[0]['request_key']
+        assert sorted(e['minutes'] for e in entries()) == ([90, 120] if case == 'changed' else [90, 90])

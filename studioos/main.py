@@ -614,7 +614,7 @@ def _manual_draft(db, user, kind, data, evidence='Typed form reviewed as a draft
     session_id=_form_session_id(user,kind,request_key) if request_key else str(uuid.uuid4())
     def replay():
         result = _first_ticket_for(db, session_id)
-        if result and kind.startswith('work_'):
+        if result and (kind.startswith('work_') or kind == 'time_log'):
             source_text = db.scalar(select(ChatMessage.content).where(
                 ChatMessage.session_id == session_id, ChatMessage.speaker == 'user').order_by(ChatMessage.id))
             if source_text != evidence + '\n' + json.dumps(data, ensure_ascii=False, sort_keys=True):

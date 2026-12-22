@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -28,6 +28,7 @@ router = APIRouter(prefix='/api/time', tags=['Time and workload'])
 class Proposal(BaseModel):
     kind: str
     data: dict
+    request_key: str | None = Field(default=None, max_length=120)
 
 
 def _entry_out(e, show_money):
@@ -122,7 +123,7 @@ def propose(v: Proposal, user: User = Depends(permit('admin', 'manager', 'archit
         raise HTTPException(400, 'Unknown kind of time change')
     from .main import _manual_draft, _maybe_direct_save
     from .tickets import TIME_DECISION_TYPES, TIME_OWN_TYPES
-    request_key = None
+    request_key = v.request_key if v.kind == 'time_log' else None
     if v.kind == 'time_submit' and type(v.data.get('entry_id')) is int:
         entry_id = v.data['entry_id']
         revision = db.scalar(select(TimeEntryLog.id).where(

@@ -4,6 +4,9 @@ from tests.conftest import write
 from tests.gk_harness import assert_wired, needs_node, run
 
 SETUP = r"""
+// The gap-screen harness does not load app.js; provide its per-form key helper.
+let formKeySequence = 0;
+const formRequestKey = () => "form-" + String(++formKeySequence).padStart(32, "0");
 state.users = [{id: 1, display_name: 'Fictional Owner', active: true}, {id: 2, display_name: 'Fictional Architect', active: true}];
 state.tasks = [{id: 5, title: 'Fictional drawing', status: 'open'}];
 replies['/api/time/entries'] = [{id: 30, user_id: 1, task_id: 5, work_date: '2026-10-01', minutes: 90, status: 'draft'}];
@@ -56,6 +59,7 @@ def test_my_time_panels_and_drafts():
 """)
     assert 'data-gk-click="submit"' in got['page'] and 'Fictional drawing' in got['page'] and 'Sick' in got['page']
     assert [d['kind'] for d in got['sent']] == ['time_log', 'task_estimate', 'time_submit', 'time_edit', 'leave_cancel']
+    assert got['sent'][0]['request_key'] == 'form-' + '0' * 31 + '1'
     assert got['sent'][0]['data'] == {'task_id': 5, 'work_date': '2026-10-03', 'minutes': 90, 'note': 'x', 'source': 'manual'}
     assert got['sent'][3]['data'] == {'entry_id': 30, 'minutes': 120}
     assert 'Choose one' in got['both']
