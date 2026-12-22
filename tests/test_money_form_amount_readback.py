@@ -29,7 +29,7 @@ state.moneyEntry = {
 };
 const html = moneyEntryView();
 assert.match(html, /aria-describedby="money-entry-amount-echo"/);
-assert.match(html, /data-amount-for="amount"[^>]*>₹1,25,000\.5 \(1\.25 lakh\)/);
+assert.match(html, /data-amount-for="amount"[^>]*>₹1,25,000\.50 \(1\.25 lakh\)/);
 const output = {textContent: ''};
 const input = {tagName: 'INPUT', name: 'amount', value: '1,250.51', getAttribute: () => 'decimal',
   form: {querySelector(selector) { assert.equal(selector, '[data-amount-for="amount"]'); return output; }}};
