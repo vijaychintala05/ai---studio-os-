@@ -3281,6 +3281,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             if kind == 'record_cost':
                 from .books_chat import purchase_draft
 
+                category_said = bool(details.get('category'))
                 kind, details, missing_purchase = purchase_draft(db, user, details, msg, original.id, position)
                 questions.extend(q for q in missing_purchase if q != 'project' or not any(
                     ' or ' in question for question in questions
@@ -3290,6 +3291,11 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
                 if new_client:
                     new_clients.append(new_client)
             ticket,item=add_proposal(db,session,kind,details,original.id,provider=provider)
+            if proposal.get('intent',intent) == 'record_cost' and kind == 'finance_expense':
+                from .books_chat import suggest_usual
+
+                if 'paid_through_id' in suggest_usual(db, user, item, msg, category_said=category_said):
+                    questions = [q for q in questions if q != 'payment_mode']
             if kind=='generic_record':
                 from . import note_routes
                 warning=note_routes.books_flag(db,details)
@@ -3871,6 +3877,96 @@ def chat_answer(v:AnswerIn,user:User=Depends(current_user),db:Session=Depends(ge
     reply=_preview_reply(db,session,'Draft updated. No business record changed. Review the ticket preview.',item=item,
                          pending=bool(remaining),question=remaining[0] if remaining else None)
     return enrich_chat_reply(db,user,reply)
+
+class QuickFormIn(BaseModel):
+    kind: Literal['expense', 'task', 'personal_task', 'site_update']
+    project_id: int | None = Field(default=None, gt=0)
+    after: dict | None = None        # left out: show the form; sent: the person pressed OK
+    request_key: str = Field(default='', max_length=80)
+
+
+QUICK_FORMS = {'expense': ('finance_expense', 'record_cost', 'Log an expense'), 'task': ('create_task', 'create_task', 'Add a task'),
+               'personal_task': ('create_task', 'create_task', 'Add a personal task'),
+               'site_update': ('site_update', 'site_update', 'Site update')}
+
+
+@app.post('/api/chat/quick-form')
+def chat_quick_form(v: QuickFormIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """A chat shortcut's form. Asking for it saves nothing at all. OK makes one ordinary draft in a new conversation,
+    under the same role, project and checking rules as a typed message, and a person still approves it on its card."""
+    kind, intent, said = QUICK_FORMS[v.kind]
+    if user.role == 'viewer':
+        raise HTTPException(403, 'Viewers can look things up but cannot add records.')
+    authorize_intent(user, intent)
+    allowed = visible_project_ids(db, user)
+    if v.after is not None and len(v.request_key) < 12:
+        raise HTTPException(422, 'Open the form and try again.')
+    project = db.get(Project, v.project_id) if v.project_id else None
+    if v.project_id and (not project or project.deleted_at or not can_access_project(db, user, project.id)):
+        raise HTTPException(404, 'Project not found')
+    session_id = _form_session_id(user, 'quick:' + v.kind, v.request_key) if v.after is not None else str(uuid.uuid4())
+    again = _first_ticket_for(db, session_id) if v.after is not None else None
+    if again:
+        return {'session_id': session_id, **again}
+    session = ChatSession(id=session_id, user_id=user.id, pending=None)
+    db.add(session)
+    try:
+        db.flush()
+        pin_scope(db, session, user, allowed, new=True)
+        source = ChatMessage(session_id=session_id, user_id=user.id, speaker='user', content=said)
+        db.add(source); db.flush()
+        if kind == 'finance_expense':
+            from .books_chat import purchase_draft, set_expense_account, suggest_usual
+            _, data, _ = purchase_draft(db, user, {'project': project.id if project else None}, '', source.id, 0)
+            changeable = set(data) - {'request_key', 'expense_account_id'} | {'category_id'}
+        else:
+            from .chart_of_accounts import local_today
+            data = {'project': project.name if project else None}
+            if kind == 'site_update':
+                data.update(note='', date=local_today().isoformat())
+            else:
+                data.update(title='', assignee='', due_date='')
+                if v.kind == 'personal_task':
+                    data.update(project=None, task_type='personal', tags=['personal'])
+            changeable = set(ALLOWED_FIELDS[kind])
+        blank = dict(data)
+        if v.after is not None:
+            sent = {key: value for key, value in v.after.items() if value != blank.get(key)}
+            if kind == 'finance_expense':
+                sent.pop('expense_account_id', None)      # always worked out here, never taken from the browser
+            if set(sent) - changeable or (v.kind == 'personal_task' and sent.keys() & {'task_type', 'project'}):
+                raise HTTPException(422, 'Check the details on this form.')
+            data.update(sent)
+            check_proposal_access(db, user, kind, data)
+            if kind == 'finance_expense':
+                set_expense_account(db, user, data)
+        _, item = add_proposal(db, session, kind, data, source.id, provider='form')
+        # What the form starts with (today's date, the project in view) and what the person typed are not AI guesses.
+        item.field_evidence = {**(item.field_evidence or {}),
+                               **{key: {'marker': 'answered', 'source_words': None} for key, value in data.items() if value not in (None, '')}}
+        if kind == 'finance_expense':
+            suggest_usual(db, user, item)
+        if v.after is None:
+            db.flush()
+            shown = chat_card(db, user, db.get(ApprovalTicket, item.ticket_id))['items'][0]
+            db.rollback()                                  # only a look at an empty form: nothing is kept
+            return {'item': {**shown, 'id': 0}}
+        validate_item(db, item)
+        return enrich_chat_reply(db, user, _preview_reply(
+            db, session, 'Draft preview ready. No business record was saved.', item=item))
+    except ValueError as error:
+        db.rollback()
+        raise HTTPException(422, str(error)) from error
+    except IntegrityError:
+        db.rollback()
+        again = _first_ticket_for(db, session_id)
+        if not again:
+            raise
+        return {'session_id': session_id, **again}
+    except HTTPException:
+        db.rollback()
+        raise
+
 
 class ApproveSaveIn(BaseModel):
     note: str = Field(default='',max_length=1000)

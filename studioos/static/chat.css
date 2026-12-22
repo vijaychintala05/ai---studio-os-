@@ -597,11 +597,37 @@
   color: var(--ok);
 }
 
+/* The card only reports, so its rows are read, not tapped: short lines, two across when there is room. */
 .cx-card .cx-field {
-  min-height: 44px;
-  padding: 9px 8px;
-  border-radius: var(--radius-chip);
+  grid-template-columns: minmax(84px, 32%) 1fr 18px;
+  padding: 3px 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
 }
+.cx-card .cx-f-label { grid-column: 1; }
+.cx-card .cx-f-value { grid-column: 2; font-size: 14px; }
+.cx-card .cx-f-mark { grid-column: 3; }
+.cx-card .cx-f-mark { width: 18px; height: 18px; font-size: 12px; }
+.cx-card .cx-fields { gap: 0 12px; }
+@media (min-width: 700px) {
+  .cx-card .cx-fields { grid-template-columns: 1fr 1fr; }
+}
+/* Approve stays in view while a long card is read. */
+.cx-card > .cx-decide {
+  position: sticky;
+  bottom: calc(-1 * var(--space-8));
+  z-index: 2;
+  flex-wrap: nowrap;
+  margin-top: var(--space-3);
+  padding-bottom: var(--space-2);
+  background: var(--card);
+}
+.cx-card > .cx-decide .btn-secondary { padding-inline: 12px; }
+@media (max-width: 760px) {
+  .cx-card > .cx-decide { bottom: calc(-1 * var(--space-6)); }
+}
+.cx:has(.cx-decide) .cx-jump { bottom: calc(100% + 84px); }      /* never on top of Approve */
 
 /* Structured Accounting / Procedure Draft Sections */
 .cx-journal {

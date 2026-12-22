@@ -12,6 +12,7 @@ from .db import (
     AccountingPolicy, FinanceDirectBill, FinanceDirectBillLine, FinanceExpense, FinancePurchaseOrder, FinanceReversal,
     FinanceSupplierBill, Party, Project,
 )
+from .expense_categories import categories as active_expense_categories, resolve as resolve_category
 from .expense_entry import ASK_EXPENSE_REQUEST_PREFIX
 from .finance_helpers import parse_amount, project_data, resolve_project
 from .finance_text import read_entry
@@ -100,8 +101,6 @@ def purchase_draft(db, user, data, message, source_id, position):
     category_id = None
     raw_category = data.get('category')
     if entity_id is not None and isinstance(raw_category, str) and raw_category.strip():
-        from .expense_categories import categories as active_expense_categories
-
         wanted = ' '.join(raw_category.split()).casefold()
         matched_cat = next(
             (row for row in active_expense_categories(db, entity_id) if row['name'].casefold() == wanted),
@@ -135,7 +134,53 @@ def expense_card_fields(db, user, data):
         'vendor_id': [{'label': row.name, 'value': row.id}
                       for row in sorted(_visible_vendors(db, user), key=lambda row: (row.name.casefold(), row.id))],
         'paid_through_id': [{'label': row['name'], 'value': row['id']} for row in sources],
+        'category_id': [{'label': row['name'], 'value': row['id']}
+                        for company in sorted(companies) for row in active_expense_categories(db, company)],
     }
+
+
+PAID_BY = (('petty_cash', r'\bpetty\s+cash\b'), ('cash', r'\bcash\b'), ('credit_card', r'\bcard\b'),
+           ('bank', r'\b(?:upi|gpay|phonepe|paytm|neft|rtgs|imps|cheque|bank|transferred)\b'))
+
+
+def usual_answers(db, user, data, message='', *, category_said=False):
+    """What this person chose last time, for the blanks of an expense draft. Only suggestions: the card marks them
+    and a person still checks and approves. Never contradicts how the message says it was paid."""
+    project_id = data.get('project_id')
+    project = db.get(Project, project_id) if type(project_id) is int else None
+    if project is None or project.deleted_at or project.company_id is None or not can_access_project(db, user, project.id):
+        return {}
+    company, vendor_id = project.company_id, data.get('vendor_id')
+    mine = select(FinanceExpense).where(
+        FinanceExpense.entity_id == company, FinanceExpense.submitted_by_id == user.id,
+        ~select(FinanceReversal.id).where(FinanceReversal.original_journal_id == FinanceExpense.journal_id).exists(),
+    ).order_by(FinanceExpense.id.desc()).limit(1)
+    with_vendor = db.scalar(mine.where(FinanceExpense.vendor_id == vendor_id)) if type(vendor_id) is int else None
+    found = {}
+    if data.get('paid_through_id') is None:
+        last = with_vendor or db.scalar(mine)
+        said = next((kind for kind, words in PAID_BY if re.search(words, message, re.I)), None)
+        account = next((row for row in list_accounts(db, company, user, for_expense=True)
+                        if last is not None and row['id'] == last.paid_through_id), None)
+        if account is not None and said in (None, account['kind']):
+            found['paid_through_id'] = account['id']
+    if data.get('category_id') is None and not category_said and with_vendor is not None and with_vendor.category_id:
+        try:
+            category = resolve_category(db, company, with_vendor.category_id)
+        except ValueError:
+            category = None                      # changed or retired since: leave it for the person
+        if category is not None:
+            found.update(category_id=category.id, expense_account_id=category.expense_account_id)
+    return found
+
+
+def suggest_usual(db, user, item, message='', *, category_said=False):
+    found = usual_answers(db, user, item.after_data or {}, message, category_said=category_said)
+    if found:
+        item.after_data = {**(item.after_data or {}), **found}
+        item.field_evidence = {**(item.field_evidence or {}),
+                               **{key: {'marker': 'suggested', 'source_words': None} for key in found}}
+    return found
 
 
 def is_ask_expense(data):
@@ -154,6 +199,12 @@ def set_expense_account(db, actor, data):
     if policy is None:
         raise ValueError('Set up the project company in Books first.')
     data['expense_account_id'] = policy.expense_account_id
+    if data.get('category_id') is not None:
+        # The category decides the account. One that belongs to another company, or was retired, no longer applies.
+        try:
+            data['expense_account_id'] = resolve_category(db, project.company_id, data['category_id']).expense_account_id
+        except ValueError:
+            data['category_id'] = None
 
 
 def _order_by_number(db, user, number, project, supplier):

@@ -560,6 +560,12 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 
 /* Chat card: what is still blank, the button that opens its form, and the pop-up form itself (follows the colour themes) */
 .cx-need{margin:var(--space-3) 0 0;font-size:var(--fs-small);color:var(--ink);overflow-wrap:anywhere}
+.cx-headline{margin:0 0 var(--space-2);font-size:17px;line-height:1.35;font-weight:700;color:var(--ink);overflow-wrap:anywhere}
+.cx .cx-flag.cx-alert{color:var(--bad);background:var(--bad-bg);font-weight:700}
+.cx-fine .cx-details{min-height:44px;padding:0 8px}
+.cx-minor{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin-top:var(--space-2);font-size:13px;color:var(--muted)}
+.cx-attach-bill{position:relative;overflow:hidden;min-height:44px;display:inline-flex;align-items:center;gap:6px}
+.cx-attach-bill:focus-within{outline:2px solid var(--link);outline-offset:2px}
 .cx-open-form{width:100%;min-height:48px;margin-top:var(--space-3);font-size:15px}
 .cx-form-panel .form-input{width:100%;min-height:48px;font-size:16px}
 .cx-form-panel .cx-more{margin-top:var(--space-4)}

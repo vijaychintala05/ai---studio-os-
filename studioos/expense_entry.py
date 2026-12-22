@@ -54,6 +54,9 @@ def display_values(db, data):
         result['paid_through_id'] = 'Paid personally by the staff member'
     if type(data.get('receipt_intake_id')) is int:
         result['receipt_intake_id'] = 'Photo submitted for review'
+    files = data.get('receipt_ids')
+    if isinstance(files, list) and files:
+        result['receipt_ids'] = '1 file attached' if len(files) == 1 else f'{len(files)} files attached'
     return result
 
 

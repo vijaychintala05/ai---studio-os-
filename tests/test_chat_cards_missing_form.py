@@ -164,3 +164,31 @@ def test_the_form_follows_the_colour_themes():
     block = CSS.split('Chat card: what is still blank')[1]
     assert 'var(--ink)' in block and 'min-height:48px' in block
     assert not re.search(r'#[0-9a-fA-F]{3,6}\b', block)
+
+
+@needs_node
+def test_small_reminders_are_kept_apart_from_warnings_that_matter():
+    flags = ['No receipt attached.', 'This payment would take the cash account below zero.',
+             'Reminder: No approved budget is set for Fictional Villa yet. This cost will be tracked.', 'something new']
+    got = run_node(f"cxSplitFlags({json.dumps(flags)})")
+    assert got['major'] == ['This payment would take the cash account below zero.', 'something new']      # anything unknown stays prominent
+    assert len(got['minor']) == 2
+
+
+@needs_node
+def test_the_next_step_after_saving_fits_what_was_saved():
+    projects = [{'id': 4, 'name': 'Fictional Villa'}]
+    def steps(*items):
+        return run_node(f"cxNextSteps({json.dumps(items)}, {json.dumps(projects)})")
+    expense = {'item_type': 'finance_expense', 'status': 'approved', 'after': {'project_id': 4}}
+    assert steps(expense) == [{'form': 'expense', 'label': 'Add another expense', 'project_id': 4}, {'open': 4, 'label': 'Open Fictional Villa'}]
+    personal = {'item_type': 'create_task', 'status': 'approved', 'after': {'task_type': 'personal', 'project': None}}
+    assert steps(personal) == [{'form': 'personal_task', 'label': 'Add another personal task', 'project_id': None}]
+    assert steps(expense, personal) == [] and steps({**expense, 'after': {'project_id': 99}})[1:] == []
+
+
+@needs_node
+def test_a_books_entry_headline_uses_plain_words():
+    entry = {'item_type': 'finance_text_entry', 'line': 'Expense paid · Dr Sand ₹5,000 · Cr Cash ₹5,000', 'fields': [
+        {'key': 'slots.amount', 'raw': 500000, 'display': '₹5,000'}, {'key': 'slots.item', 'raw': 'sand', 'display': 'sand'}]}
+    assert run_node(f"cxHeadline({json.dumps(entry)})") == '₹5,000 · sand'

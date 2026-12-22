@@ -119,9 +119,11 @@ def run():
         checks['journal lines on the card'] = page.locator('.cx-journal tr').count() == 4
         checks['new account marked'] = page.locator('.cx-journal .tag', has_text='new').count() == 1
         checks['why shown'] = page.get_by_text('"cement" → Cement').count() == 1
-        page.locator('[data-action="cx-edit"][data-field="accounts.item"]').click()
-        checks['account picker offers only allowed accounts'] = page.locator('form.cx-edit select option').all_inner_texts() == ['Cement', 'Plywood and Boards']
-        page.locator('[data-action="cx-edit-cancel"]').click()
+        page.locator('[data-action="cx-open-form"]').first.click()
+        picker = page.locator('dialog.cx-form-panel select[name="accounts.item"]')
+        picker.wait_for()
+        checks['account picker offers only allowed accounts'] = picker.locator('option').all_inner_texts() == ['Cement', 'Plywood and Boards']
+        page.locator('dialog.cx-form-panel [data-cx-close]').click()
         checks['no overflow (card)'] = page.evaluate('document.documentElement.scrollWidth<=window.innerWidth')
         checks['injected HTML is shown as text, never run'] = page.evaluate('!window.__xss') and page.locator('.cx-journal img').count() == 0
         shots['card'] = folder / 'v0914-entry-card-mobile.png'

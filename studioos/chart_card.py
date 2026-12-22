@@ -183,6 +183,13 @@ def _direct_expense_chat(db, session, user, original, message, entity_id, slots,
     ).limit(2))) if vendor_name else []
     unregistered = UNREGISTERED_PAYEE.search(message)
     no_vendor = unregistered is not None
+    suggested = False
+    if not source_kind and not explicit and len(vendors) == 1:
+        # Nothing said about how it was paid: offer the account this person used last time, marked for checking.
+        from .books_chat import usual_answers
+        usual = usual_answers(db, user, {'project_id': project_id, 'vendor_id': vendors[0]}, message).get('paid_through_id')
+        paying = [row for row in list_accounts(db, entity_id, user, for_expense=True) if row['id'] == usual]
+        suggested = bool(paying)
     if re.search(r'\bno (?:vendor|supplier)\b', message, re.I) and not no_vendor:
         return {'reply_only': 'Say who was paid at the end, for example: No supplier: Fictional tea stall.'}
     if no_vendor and vendors:
@@ -202,11 +209,15 @@ def _direct_expense_chat(db, session, user, original, message, entity_id, slots,
         data['no_vendor_name'] = unregistered.group('name').strip()
     if category:
         data['category_id'] = category['id']
+    if slots.get('item'):
+        data['note'] = str(slots['item'])[:400].capitalize()
     try:
         validate(db, data, user)
     except ValueError as ex:
         return {'reply_only': str(ex)}
     _, item = add_proposal(db, session, 'finance_expense', data, original.id, provider='rules')
+    if suggested:
+        item.field_evidence = {**(item.field_evidence or {}), 'paid_through_id': {'marker': 'suggested', 'source_words': None}}
     db.commit()
     return {'text': 'I drafted the expense. Review the supplier, paying account and amount before approving.', 'item': item}
 

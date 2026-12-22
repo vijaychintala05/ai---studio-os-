@@ -8,10 +8,10 @@
 Object.assign(state, {view: 'assistant', thinking: false, thinkingText: '', editing: null, attachments: [], historyOpen: false, sessions: [], sessionsLoading: false, historyQuery: '', historyFilter: 'all', draggingFiles: false, cxPendingFileReminder: false});
 
 const CX_SAMPLES = [
-  {label: 'Log an expense', hint: 'Type an amount or attach a bill', icon: 'payment', fill: 'Paid ₹ ', roles: ['admin', 'manager', 'accounts']},
-  {label: 'Add a task', hint: 'Assign a teammate and due date', icon: 'task', fill: 'Add task: ', roles: ['admin', 'manager', 'architect']},
-  {label: 'Personal task', hint: 'Quick reminder just for you', icon: 'task', fill: 'Personal task: ', roles: ['admin', 'manager', 'architect', 'site_engineer', 'accounts']},
-  {label: 'Site update', hint: 'Log progress or attach site photos', icon: 'visit', fill: 'Site update for ', roles: ['admin', 'manager', 'site_engineer']},
+  {label: 'Log an expense', hint: 'Amount, supplier and project', icon: 'payment', form: 'expense', roles: ['admin', 'manager', 'accounts']},
+  {label: 'Add a task', hint: 'Assign a teammate and due date', icon: 'task', form: 'task', roles: ['admin', 'manager', 'architect']},
+  {label: 'Personal task', hint: 'Quick reminder just for you', icon: 'task', form: 'personal_task', roles: ['admin', 'manager', 'architect', 'site_engineer', 'accounts']},
+  {label: 'Site update', hint: 'What happened on site today', icon: 'visit', form: 'site_update', roles: ['admin', 'manager', 'site_engineer']},
   {label: 'Show all projects', hint: 'Browse active studio projects', icon: 'projects', send: 'Show all projects', roles: ['viewer']},
   {label: "What's pending?", hint: 'See open tasks and approvals', icon: 'overdue', send: "What's pending?"},
   {label: 'Budget summary', hint: 'Totals across your projects', icon: 'books', send: 'Show the budget summary', roles: ['admin', 'manager', 'accounts']},
@@ -323,10 +323,13 @@ function cxMessage(m, i, lastCardIndex) {
     ? `<div class="cx-chips cx-follow-ups" aria-label="Suggested questions">${m.suggestions.map((question, index) =>
       `<button type="button" class="cx-chip" data-action="cx-follow-up" data-i="${i}" data-j="${index}">${esc(question)}</button>`
     ).join('')}</div>` : '';
+  const next = !state.thinking && i === state.messages.length - 1 && m.next?.length
+    ? `<div class="cx-chips cx-follow-ups" aria-label="Next steps">${m.next.map((step, index) =>
+      `<button type="button" class="cx-chip" data-action="cx-next" data-i="${i}" data-j="${index}">${esc(step.label)}</button>`).join('')}</div>` : '';
   return `<div class="cx-msg ai${m.error ? ' error' : ''}${m.fresh ? ' cx-msg-new' : ''}"><div class="cx-avatar" aria-hidden="true">${CX_MARK}</div><div class="cx-body">
     <div class="cx-ai-label">StudioOS AI</div>
     <div class="cx-text" data-i="${i}" data-chat-reply="${i}"></div>
-    <div class="cx-after" data-i="${i}">${asks}${card}${hold}${cxFigures(m.figures)}${cxBlocks(m.blocks)}${m.blocksHidden ? '<p class="cx-block-note">The tables and charts that were here are hidden because your access has changed.</p>' : ''}${cxLinks(m.links)}${(m.drafts || []).map(d => `<button class="btn btn-secondary btn-sm" data-action="cx-open-drafts" data-id="${esc(d.session_id)}">Review ${Number(d.drafted)} drafted ${esc(d.title)}</button>`).join(' ')}</div>${meta}${reason}${suggestions}</div></div>`;
+    <div class="cx-after" data-i="${i}">${asks}${card}${hold}${cxFigures(m.figures)}${cxBlocks(m.blocks)}${m.blocksHidden ? '<p class="cx-block-note">The tables and charts that were here are hidden because your access has changed.</p>' : ''}${cxLinks(m.links)}${(m.drafts || []).map(d => `<button class="btn btn-secondary btn-sm" data-action="cx-open-drafts" data-id="${esc(d.session_id)}">Review ${Number(d.drafted)} drafted ${esc(d.title)}</button>`).join(' ')}</div>${meta}${reason}${suggestions}${next}</div></div>`;
 }
 
 function cxRenderCard(card) {
@@ -690,6 +693,34 @@ function cxRedundantMissing(flag, item) {
   if (!m) return false;
   return m[1].split(/[,\s]+/).filter(Boolean).every(key => (item.fields || []).some(f => f.key === key && f.marker === 'missing'));
 }
+// Reminders that never stop an approval. Everything else, including any warning not known here, stays prominent.
+const CX_MINOR_FLAG = /^(No receipt attached|Reminder: No approved budget|date[_ ]interpretation[_ ]shown)/i;
+function cxSplitFlags(flags) {
+  const minor = flags.filter(flag => CX_MINOR_FLAG.test(flag));
+  return {major: flags.filter(flag => !CX_MINOR_FLAG.test(flag)), minor};
+}
+const CX_ALERT_FLAG = /below zero|possible_duplicate|near_match|unusually_high/i;
+// The amount, what for, who and where, on one line: the draft's own summary without its title.
+function cxHeadline(item) {
+  const shown = key => (item.fields || []).find(f => f.key === key && f.raw != null && f.raw !== '')?.display;
+  if (item.item_type === 'finance_text_entry' && shown('slots.amount')) {      // plain words here; the books lines are in their own table
+    return [...new Set(['slots.amount', 'slots.item', 'slots.from_party', 'slots.to_party', 'project_id'].map(shown).filter(Boolean))].join(' · ');
+  }
+  return String(item.line || '').split(' · ').slice(1).join(' · ');
+}
+
+// What usually comes next after saving one entry from the chat.
+const CX_NEXT_FORMS = {finance_expense: ['expense', 'Add another expense'], create_task: ['task', 'Add another task'], site_update: ['site_update', 'Add another site update']};
+function cxNextSteps(items, projects) {
+  const done = (items || []).filter(item => item.status !== 'rejected');
+  if (done.length !== 1) return [];
+  const [item] = done, after = item.after || {}, steps = [];
+  const project = (projects || []).find(p => after.project_id ? p.id === after.project_id : Boolean(after.project) && (p.id === after.project || p.name === after.project));
+  const form = after.task_type === 'personal' ? ['personal_task', 'Add another personal task'] : CX_NEXT_FORMS[item.item_type];
+  if (form) steps.push({form: form[0], label: form[1], project_id: project?.id || null});
+  if (project) steps.push({open: project.id, label: 'Open ' + project.name});
+  return steps;
+}
 // --- end pure card helpers
 
 // The fields the firm's normal form has for this kind of draft: tasks and projects from the shared field list (forms.js),
@@ -721,7 +752,8 @@ function cxFormRow(item, field, index) {
   else if (field.party) input = contactControlHtml(field.party, {[field.key]: field.raw}, id).replace(/name="[^"]*"/, name);
   else input = cxFieldInput(item, field, id).replace(/name="[^"]*"/, name);
   if (field.required && !listed && !/ required[ >]/.test(input)) input = input.replace(name, name + ' required');
-  const check = field.marker === 'guessed' && !field.blank ? '<small class="muted">AI guess, please check</small>' : '';
+  const check = field.marker === 'guessed' && !field.blank ? '<small class="muted">AI guess, please check</small>'
+    : field.marker === 'suggested' && !field.blank ? '<small class="muted">Same as last time, please check</small>' : '';
   return `<div class="field"><label for="${id}">${esc(field.label)}${field.required ? '<span class="req-star" aria-hidden="true">*</span>' : ''}</label>${input}${check}</div>`;
 }
 
@@ -759,62 +791,104 @@ async function cxOpenForm(cardId, itemId) {
       if (choices.length) fields.push({key: 'company_id', label: 'Company', choices, raw: chosen, blank: chosen == null, type: 'record_id'});
     }
     if (!active()) return;
-    if (!fields.length) throw new Error('Open the change request to edit this draft.');
-    const rows = fields.map((field, index) => ({field, html: cxFormRow(item, field, index)}));
-    const later = ({field}) => field.blank && !field.required && !field.asked && (field.more || field.marker === 'empty');
-    const first = rows.filter(row => !later(row)), more = rows.filter(later);
-    section.innerHTML = `<form><div class="form-grid">${first.map(row => row.html).join('')}</div>
-      ${more.length ? `<details class="cx-more"><summary>More details (optional)</summary><div class="form-grid">${more.map(row => row.html).join('')}</div></details>` : ''}
-      <p class="notice fail" role="alert" tabindex="-1" hidden></p>
-      <p class="cx-fine">OK puts these details on the card. Nothing is saved until you approve it there.</p>
-      <div class="cx-actions"><button type="submit" class="btn btn-primary">OK</button><button type="button" class="btn btn-secondary" data-cx-close>Cancel</button></div></form>`;
-    const form = section.querySelector('form'), ok = form.querySelector('[type="submit"]'), problem = form.querySelector('[role="alert"]');
-    const values = () => Object.fromEntries(new FormData(form));
-    const before = values();
-    const fail = (text, key) => {
-      problem.textContent = text;
-      problem.hidden = false;
-      const control = key && form.elements.namedItem(key);
-      if (control) { control.closest('details')?.setAttribute('open', ''); control.focus(); } else problem.focus();
-    };
-    form.querySelector('[data-cx-close]').onclick = () => dialog.close();
-    // A detail folded away under "More details" is opened when it needs correcting, so the person can see why OK did nothing.
-    form.addEventListener('invalid', event => event.target.closest('details')?.setAttribute('open', ''), true);
-    form.addEventListener('submit', async event => {
-      event.preventDefault();
-      event.stopPropagation();
-      if (!active() || ok.disabled) return;
-      problem.hidden = true;
-      const got = cxFormChanges(item, fields, before, values());
-      if (got.error) { fail(got.error, got.key); return; }
+    cxShowForm(dialog, item, fields, active, async got => {
       if (Object.keys(got.changes).length) {
-        ok.disabled = true;
-        try {
-          if (url) await api(url + '/edit', {method: 'POST', body: JSON.stringify({expected_version: version, changes: got.changes})});
-          else await api('/api/tickets/items/' + itemId, {method: 'PATCH', body: JSON.stringify({after: got.after, note: ''})});
-        } catch (error) {
-          ok.disabled = false;
-          if (active()) fail(error.message);
-          return;
-        }
+        if (url) await api(url + '/edit', {method: 'POST', body: JSON.stringify({expected_version: version, changes: got.changes})});
+        else await api('/api/tickets/items/' + itemId, {method: 'PATCH', body: JSON.stringify({after: got.after, note: ''})});
       }
-      dialog.close();
-      if (!current()) return;
-      try { await reloadCard(); }
-      catch (_) { if (current()) notify('The details are on the draft. Reopen this conversation to see the latest card.'); return; }
-      if (!current()) return;
-      state.keepScroll = true;
-      render();
-      document.querySelector(`.cx-card[data-ticket="${cardId}"]`)?.scrollIntoView({block: 'nearest'});
+      return async () => {
+        if (!current()) return;
+        try { await reloadCard(); }
+        catch (_) { if (current()) notify('The details are on the draft. Reopen this conversation to see the latest card.'); return; }
+        if (!current()) return;
+        state.keepScroll = true;
+        render();
+        document.querySelector(`.cx-card[data-ticket="${cardId}"]`)?.scrollIntoView({block: 'nearest'});
+      };
     });
-    form.querySelector('.form-input:not([disabled])')?.focus();
   } catch (error) {
     if (active()) section.textContent = error.message;
   }
 }
 
-const MARK_LABEL = {sourced: 'from your words', answered: 'you answered', edited: 'edited', guessed: 'AI guess, please check', missing: 'missing', invalid: 'check this'};
-const MARK_SYMBOL = {sourced: '✓', answered: '✓', edited: '✓', guessed: '?', missing: '!', invalid: '!'};
+// A shortcut ("Log an expense") opens its form at once. Closing it leaves nothing behind; OK makes the draft and shows its card.
+async function cxOpenQuickForm(kind, projectId = state.scope?.project_id) {
+  if (state.thinking || state.voiceStatus) return;
+  const session = state.session, thread = state.sessionId;
+  const label = CX_SAMPLES.find(sample => sample.form === kind)?.label || 'New entry';
+  const dialog = cxDialog(label, document.body);
+  dialog.classList.add('cx-form-panel');
+  const section = dialog.querySelector('section');
+  const current = () => session === state.session && thread === state.sessionId;
+  const active = () => dialog.open && current();
+  const send = body => api('/api/chat/quick-form', {method: 'POST', body: JSON.stringify({kind, ...(projectId ? {project_id: projectId} : {}), ...body})});
+  const requestKey = cxNewRequestId();
+  section.textContent = 'Opening the form…';
+  try {
+    if (typeof loadCreateFormOptions === 'function') await loadCreateFormOptions().catch(() => null);
+    const {item} = await send({});
+    if (!active()) return;
+    cxShowForm(dialog, item, cxItemForm(item, []), active, async got => {
+      const made = await send({after: got.after, request_key: requestKey});
+      return async () => {
+        if (!current()) return;
+        try { await openSession(made.session_id); }
+        catch (_) { notify('The draft is ready. Open it from Chat history or your Inbox.'); return; }
+        refresh();
+      };
+    });
+  } catch (error) {
+    if (active()) section.textContent = error.message;
+  }
+}
+
+// The form itself. ``save`` sends what the person typed and answers with what to do once the form has closed.
+function cxShowForm(dialog, item, fields, active, save) {
+  const section = dialog.querySelector('section');
+  if (!fields.length) throw new Error('Open the change request to edit this draft.');
+  const rows = fields.map((field, index) => ({field, html: cxFormRow(item, field, index)}));
+  const later = ({field}) => field.blank && !field.required && !field.asked && (field.more || field.marker === 'empty');
+  const first = rows.filter(row => !later(row)), more = rows.filter(later);
+  section.innerHTML = `<form><div class="form-grid">${first.map(row => row.html).join('')}</div>
+    ${more.length ? `<details class="cx-more"><summary>More details (optional)</summary><div class="form-grid">${more.map(row => row.html).join('')}</div></details>` : ''}
+    <p class="notice fail" role="alert" tabindex="-1" hidden></p>
+    <p class="cx-fine">OK puts these details on the card. Nothing is saved until you approve it there.</p>
+    <div class="cx-actions"><button type="submit" class="btn btn-primary">OK</button><button type="button" class="btn btn-secondary" data-cx-close>Cancel</button></div></form>`;
+  const form = section.querySelector('form'), ok = form.querySelector('[type="submit"]'), problem = form.querySelector('[role="alert"]');
+  const values = () => Object.fromEntries(new FormData(form));
+  const before = values();
+  const fail = (text, key) => {
+    problem.textContent = text;
+    problem.hidden = false;
+    const control = key && form.elements.namedItem(key);
+    if (control) { control.closest('details')?.setAttribute('open', ''); control.focus(); } else problem.focus();
+  };
+  form.querySelector('[data-cx-close]').onclick = () => dialog.close();
+  // A detail folded away under "More details" is opened when it needs correcting, so the person can see why OK did nothing.
+  form.addEventListener('invalid', event => event.target.closest('details')?.setAttribute('open', ''), true);
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!active() || ok.disabled) return;
+    problem.hidden = true;
+    const got = cxFormChanges(item, fields, before, values());
+    if (got.error) { fail(got.error, got.key); return; }
+    ok.disabled = true;
+    let done;
+    try { done = await save(got); }
+    catch (error) {
+      ok.disabled = false;
+      if (active()) fail(error.message);
+      return;
+    }
+    dialog.close();
+    await done();
+  });
+  form.querySelector('.form-input:not([disabled])')?.focus();
+}
+
+const MARK_LABEL = {sourced: 'from your words', answered: 'you answered', edited: 'edited', guessed: 'AI guess, please check', suggested: 'same as last time, please check', missing: 'missing', invalid: 'check this'};
+const MARK_SYMBOL = {sourced: '✓', answered: '✓', edited: '✓', guessed: '?', suggested: '?', missing: '!', invalid: '!'};
 function cxCard(card, asks, review = null) {
   const reviewStatus = card.review_status || card.status;
   const saved = reviewStatus === 'committed', reversed = reviewStatus === 'reversed', rejected = reviewStatus === 'rejected';
@@ -836,14 +910,18 @@ function cxCard(card, asks, review = null) {
     needs.must.push(...need.must); needs.other.push(...need.other);
     const formButton = form.length ? `${blanks.length ? `<p class="cx-need"><strong>Still to fill in:</strong> ${blanks.map(esc).join(', ')}</p>` : ''}
       <button type="button" class="btn ${blanks.length ? 'btn-primary' : 'btn-secondary'} cx-open-form" data-action="cx-open-form" data-card="${Number(card.id)}" data-item="${Number(item.id)}">${blanks.length ? 'Open form' : 'Change details'}</button>` : '';
-    const flags = (item.flags || []).filter(fl => !/offline interpreter|requires reapproval/i.test(fl) && !cxRedundantMissing(fl, item) && !(blanks.length && /^missing[_:]/i.test(fl))).map(fl => `<div class="cx-flag">${esc(humanFlag(fl))}</div>`).join('');
+    const shownFlags = cxSplitFlags((item.flags || []).filter(fl => !/offline interpreter|requires reapproval/i.test(fl) && !cxRedundantMissing(fl, item) && !(blanks.length && /^missing[_:]/i.test(fl))));
+    const flags = shownFlags.major.map(fl => `<div class="cx-flag${CX_ALERT_FLAG.test(fl) ? ' cx-alert' : ''}">${esc(humanFlag(fl))}</div>`).join('');
+    const attach = form.length && !blanks.length && item.item_type === 'finance_expense' && !item.revision && shownFlags.minor.some(fl => /^No receipt/i.test(fl))
+      ? `<label class="btn btn-secondary btn-sm cx-attach-bill">${cxIcon('attach', 16, '')}<span>Attach the bill</span><input type="file" class="cx-file-input" data-cx-bill="${Number(item.id)}" data-card="${Number(card.id)}" accept="image/jpeg,image/png,image/webp,application/pdf"></label>` : '';
+    const minor = shownFlags.minor.length || attach ? `<div class="cx-minor">${shownFlags.minor.map(fl => `<span>${esc(humanFlag(fl))}</span>`).join('')}${attach}</div>` : '';
     const confirm = !saved && !reversed && item.status === 'pending' ? (item.needs_confirmation || []).map(c => `<label class="cx-confirm"><input type="checkbox" name="cx-confirm" value="${esc(c)}" data-ticket="${Number(card.id)}"> ${c === 'duplicate' ? "I checked this isn't already entered" : 'I checked this amount is correct'}</label>`).join('') : '';
     const status = item.status === 'approved' && !saved ? '<span class="tag good">Approved</span>'
       : item.revision ? `<span class="tag">v${Number(item.revision.version)} · ${esc(item.revision.status)}</span>` : '';
-    if (saved || reversed) return `<div class="cx-item"><div class="cx-item-head"><span class="cx-kind">${esc(item.title || 'Draft')}</span>${status}</div><div class="cx-done-line">${esc(String(item.line || '').split(' · ').slice(1).join(' · '))}</div></div>`;
+    if (saved || reversed) return `<div class="cx-item"><div class="cx-item-head"><span class="cx-kind">${esc(item.title || 'Draft')}</span>${status}</div><div class="cx-done-line">${esc(cxHeadline(item))}</div></div>`;
     const pendingCount = card.items.filter(x => x.status === 'pending').length;
     const notNow = !review && item.can_reject === true && item.status === 'pending' && pendingCount > 1 ? `<button class="cx-link cx-notnow" data-action="cx-reject-item" data-id="${Number(item.id)}">Reject</button>` : '';
-    return `<div class="cx-item"><div class="cx-item-head"><span class="cx-kind">${esc(item.title || 'Draft')}</span>${status}${notNow}</div>${fields ? `<div class="cx-fields">${fields}</div>` : ''}${cxStructured(item)}${typeof wmPreviewControl === "function" ? wmPreviewControl(item, card.id) : ""}${item.attachments?.length ? approvalFiles(item) : ''}${flags}${formButton}${confirm}</div>`;
+    return `<div class="cx-item"><div class="cx-item-head"><span class="cx-kind">${esc(item.title || 'Draft')}</span>${status}${notNow}</div>${cxHeadline(item) ? `<p class="cx-headline">${esc(cxHeadline(item))}</p>` : ''}${flags}${fields ? `<div class="cx-fields">${fields}</div>` : ''}${cxStructured(item)}${typeof wmPreviewControl === "function" ? wmPreviewControl(item, card.id) : ""}${item.attachments?.length ? approvalFiles(item) : ''}${minor}${formButton}${confirm}</div>`;
   }).join('');
   let actions;
   if (saved) actions = `<div class="cx-actions">${isAdmin() ? `<button class="btn btn-secondary btn-sm" data-action="cx-undo" data-id="${Number(card.id)}">Undo</button>` : ''}<button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
@@ -854,7 +932,8 @@ function cxCard(card, asks, review = null) {
   }
   else if (card.can_approve === true) {
     const hasPending = card.items.some(x => x.status === 'pending');
-    actions = `<div class="cx-legend"><span class="ok">✓</span> from you <span class="guess">?</span> AI guess, check <span class="miss">!</span> check this</div><div class="cx-actions">${needs.must.length ? '' : `<button class="btn ${needs.other.length ? 'btn-secondary' : 'btn-primary'}" data-action="cx-approve" data-id="${Number(card.id)}" data-review="${esc(JSON.stringify(Object.fromEntries(card.items.map(item => [item.id, item.review_fingerprint]))))}" ${review ? `data-card-token="${esc(review.token)}" data-card-id="${Number(review.card_id)}"` : ''}>Approve and save</button>`}${hasPending && !review ? `<button class="btn btn-secondary" data-action="cx-discard-draft" data-id="${Number(card.id)}">Discard</button>` : ''}<button class="btn btn-secondary" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div><div class="cx-fine">${needs.must.length ? 'Fill in the form first, then approve it here.' : 'Saving records your approval.'}</div>`;
+    const unsure = card.items.some(item => (item.fields || []).some(f => ['guessed', 'suggested', 'invalid'].includes(f.marker || 'guessed') && f.raw != null && f.raw !== ''));
+    actions = `${unsure ? '<div class="cx-legend"><span class="guess">?</span> please check <span class="miss">!</span> needs correcting</div>' : ''}<div class="cx-actions cx-decide">${needs.must.length ? '' : `<button class="btn ${needs.other.length ? 'btn-secondary' : 'btn-primary'}" data-action="cx-approve" data-id="${Number(card.id)}" data-review="${esc(JSON.stringify(Object.fromEntries(card.items.map(item => [item.id, item.review_fingerprint]))))}" ${review ? `data-card-token="${esc(review.token)}" data-card-id="${Number(review.card_id)}"` : ''}>Approve and save</button>`}${hasPending && !review ? `<button class="btn btn-secondary" data-action="cx-discard-draft" data-id="${Number(card.id)}">Discard</button>` : ''}</div><div class="cx-fine">${needs.must.length ? 'Fill in the form first, then approve it here.' : 'Saving records your approval.'} <button type="button" class="cx-link cx-details" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
   } else actions = `<div class="cx-waiting">${esc(card.reason || 'Waiting for approval.')}</div><div class="cx-actions"><button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
   return `<section class="cx-card" aria-label="Draft to review" data-ticket="${Number(card.id)}"><div class="cx-card-head">${head}<span class="muted">Change request #${Number(card.id)}</span></div>${items}${actions}</section>`;
 }
@@ -875,6 +954,7 @@ function humanFlag(f) {
   if (/unusually_high_amount/i.test(s)) return 'This amount is unusually high for this kind of entry.';
   if (/invalid_phone/i.test(s)) return 'The phone number does not look like a 10-digit mobile number.';
   if (/^MISSING:/i.test(s)) return 'Missing: ' + s.replace(/^MISSING:\s*/i, '').replace(/_paise\b/g, '').replace(/_/g, ' ');
+  if (/^Reminder: No approved budget/i.test(s)) return s.replace(/^Reminder:\s*/i, '').replace(/ This cost will.*$/i, '');
   if (/date[_ ]interpretation[_ ]shown/i.test(s)) return 'Check the date above.';
   if (/low[_ ]confidence/i.test(s)) return 'The AI is not sure about this one. Check the values.';
   return s.replace(/_/g, ' ');
@@ -1215,7 +1295,7 @@ function afterChatRender() {
     scroll.addEventListener('scroll', cxUpdateJump, {passive: true});
     const last = state.messages.length - 1;
     if (last >= 0 && state.messages[last].role === 'assistant' && !state.thinking && !state.keepScroll) showReply(last);
-    else if (!state.keepScroll) scroll.scrollTop = scroll.scrollHeight;
+    else if (!state.keepScroll) scroll.scrollTo({top: scroll.scrollHeight, behavior: 'instant'});
     cxUpdateJump();
   }
   state.keepScroll = false;
@@ -1226,8 +1306,8 @@ function showReply(i) {
   // Show a new reply from its start if it is taller than the visible chat, like Claude or ChatGPT.
   const scroll = $('chatMessages'); const msg = document.querySelector(`.cx-text[data-i="${i}"]`)?.closest('.cx-msg');
   if (!scroll || !msg) return;
-  if (msg.offsetHeight > scroll.clientHeight * 0.8) scroll.scrollTop = msg.offsetTop - scroll.offsetTop - 8;
-  else scroll.scrollTop = scroll.scrollHeight;
+  if (msg.offsetHeight > scroll.clientHeight * 0.8) scroll.scrollTo({top: msg.offsetTop - scroll.offsetTop - 8, behavior: 'instant'});
+  else scroll.scrollTo({top: scroll.scrollHeight, behavior: 'instant'});
 }
 function sizeInput() { const t = $('chatInput'); if (!t) return; t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 160) + 'px'; }
 
@@ -1770,6 +1850,28 @@ async function cxUploadExpenseReceipt(file) {
   return saved;
 }
 
+// The bill for an expense still waiting on its card. It becomes part of the draft, so the person approves both together.
+async function cxAttachBill(input) {
+  const file = input.files?.[0], cardId = Number(input.dataset.card), itemId = Number(input.dataset.cxBill);
+  input.value = '';
+  if (!file || state.thinking) return;
+  const thread = state.sessionId, label = input.closest('label');
+  const find = () => state.messages.flatMap(m => Number(m.card?.id) === cardId ? m.card.items : []).find(row => row.id === itemId);
+  if (!['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].includes(file.type)) { notify('Attach a JPG, PNG, WebP or PDF.', true); return; }
+  input.disabled = true;
+  if (label) label.querySelector('span').textContent = 'Attaching…';
+  try {
+    const saved = await cxUploadExpenseReceipt(file);
+    const item = find();
+    if (thread !== state.sessionId || !item) return;
+    await api('/api/tickets/items/' + itemId, {method: 'PATCH', body: JSON.stringify({after: {...item.after, receipt_ids: [...(item.after.receipt_ids || []), saved.id]}, note: ''})});
+    if (thread !== state.sessionId) return;
+    await reloadCard();
+    notify('The bill is on the draft. Approve the card to save both.');
+  } catch (error) { notify(error.message, true); }
+  finally { if (thread === state.sessionId) { state.keepScroll = true; render(); } }
+}
+
 async function cxSendProjectAttachment(file) {
   const scope = () => JSON.stringify([state.session, state.user?.username, state.sessionId, state.scope?.project_id]);
   const original = scope();
@@ -2225,7 +2327,7 @@ document.addEventListener('click', async e => {
       return;
     }
     if (a === 'cx-feedback-close') { state.feedbackFor = null; state.keepScroll = true; render(); return; }
-    if (a === 'cx-sample') { const s = CX_SAMPLES[Number(b.dataset.i)]; if (s.send) sendChat(s.send); else { state.draftText = s.fill; render(); const t = $('chatInput'); t?.focus(); t?.setSelectionRange(t.value.length, t.value.length); } return; }
+    if (a === 'cx-sample') { const s = CX_SAMPLES[Number(b.dataset.i)]; if (s.send) sendChat(s.send); else if (s.form) await cxOpenQuickForm(s.form); else { state.draftText = s.fill; render(); const t = $('chatInput'); t?.focus(); t?.setSelectionRange(t.value.length, t.value.length); } return; }
     if (a === 'cx-history') { state.historyOpen = true; state.sessionsLoading = true; render(); try { state.sessions = await api('/api/chat/sessions'); } finally { state.sessionsLoading = false; if (state.historyOpen) render(); } return; }
     if (a === 'cx-history-close') { state.historyOpen = false; render(); document.querySelector('[data-action="cx-history"]')?.focus(); return; }
     if (a === 'cx-forget-memory') {
@@ -2264,6 +2366,12 @@ document.addEventListener('click', async e => {
     if (a === 'cx-unattach') { cxRemoveAttachment(Number(b.dataset.i)); return; }
     if (a === 'cx-reply-hint') { $('chatInput')?.focus(); return; }
     if (a === 'cx-menu') { if (window.matchMedia('(max-width:599px)').matches) { switchView('me'); return; } $('sidebar').classList.toggle('open'); return; }
+    if (a === 'cx-next') {
+      const step = state.messages[Number(b.dataset.i)]?.next?.[Number(b.dataset.j)];
+      if (step?.form) await cxOpenQuickForm(step.form, step.project_id);
+      else if (step?.open) openProject(step.open);
+      return;
+    }
     if (a === 'cx-open-form') { await cxOpenForm(Number(b.dataset.card), Number(b.dataset.item)); return; }
     if (a === 'cx-discard-draft') {
       const card = [...state.messages].reverse().find(m => m.card && Number(m.card.id) === Number(b.dataset.id))?.card;
@@ -2313,8 +2421,10 @@ document.addEventListener('click', async e => {
           }
         } else await reloadCard();
         await cxRefreshCards();
+        const savedCard = [...state.messages].reverse().find(m => Number(m.card?.id) === id)?.card;
+        const next = b.dataset.cardToken ? [] : cxNextSteps(savedCard?.items, state.projects);
         const n = (r.committed_records || []).length;
-        state.messages.push({role: 'assistant', reply: `Saved. ${n === 1 ? 'The record is' : n + ' records are'} now in StudioOS${isAdmin() ? ', and you can undo it from the card' : ''}.`, reveal: !REDUCED_MOTION});
+        state.messages.push({role: 'assistant', reply: `Saved. ${n === 1 ? 'The record is' : n + ' records are'} now in StudioOS${isAdmin() ? ', and you can undo it from the card' : ''}.`, reveal: !REDUCED_MOTION, next});
         render(); refresh();
       } catch (err) {
         b.disabled = false;
@@ -2441,10 +2551,13 @@ document.addEventListener('drop', e => {
 });
 
 // Re-apply chat behaviour after every render; restore the open conversation on start.
+document.addEventListener('change', event => { if (event.target.matches?.('[data-cx-bill]')) cxAttachBill(event.target); });
 const _render = render;
 render = function () {
   document.body.classList.toggle('chat-mode', state.view === 'assistant');
+  const place = $('chatMessages')?.scrollTop;                   // a redraw builds the list again, starting from the top
   _render();
+  if (state.keepScroll && place) $('chatMessages')?.scrollTo({top: place, behavior: 'instant'});
   afterChatRender();
 };
 const _refresh = refresh;

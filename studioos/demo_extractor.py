@@ -33,10 +33,14 @@ def interpret(message, projects, parties=None, *, reference_date=None, costs=Non
     def amount():
         explicit=detect_money(s)
         if explicit is not None:return explicit
-        mm=re.search(r'\b(?:paid|transferred|gave|expense|worth|for|amount|budget|invoice|extra|advance|total spent|roughly)\s*(?:₹|rs\.?\s*)?([\d,]+(?:\.\d+)?\s*(?:k|lakh|lac|cr)?)\b',s,re.I)
+        mm=re.search(r'\b(?:paid|spent|transferred|gave|expense|worth|for|amount|budget|invoice|extra|advance|total spent|roughly)\s*(?:₹|rs\.?\s*)?([\d,]+(?:\.\d+)?\s*(?:k|lakh|lac|cr)?)\b',s,re.I)
         if mm:
             from .providers import parse_money
             return parse_money(mm.group(1))
+        first=re.match(r'\s*(?:rs\.?\s*)?(\d[\d,]*(?:\.\d+)?)\s*(?:rupees|rs\.?)?\s+(?:for|on|to)\s',s,re.I)   # "5000 for cement"
+        if first:
+            from .providers import parse_money
+            return parse_money(first.group(1))
         generic=re.search(r'(?<!\d)(\d{1,3}(?:,\d{3})+(?:\.\d+)?)(?!\d)',s)
         if generic:
             from .providers import parse_money
@@ -239,12 +243,14 @@ def interpret(message, projects, parties=None, *, reference_date=None, costs=Non
         if tags:payload['tags']=tags
         return result('create_task',payload,questions=questions,flags_=['date_interpretation_shown']if (due or start_d) else [])
     # Expenses and vendor payments are deliberately not interchangeable.
-    if re.search(r'\b(?:paid|bought|purchase|purchased|expense|spent|ordered|gave)\b',l) and amt:
+    if re.search(r'\b(?:paid|bought|purchase|purchased|expense|spent|ordered|gave)\b|^\s*(?:₹|rs\.?|inr)?\s*\d[\d,]*(?:\.\d+)?\s*(?:k|lakhs?|rupees|rs\.?)?\s+(?:for|on|to)\s',l) and amt:
         if 'bathroom taps' in l and amt>=20000000:
             return generic('payment',{'amount':amt//100,'vendor':vendor,'payment_mode':mode},flags_=['unusually_high_amount'],questions=['confirm_amount_450000'])
         if 'yesterday' in l and 'carpenter' in l:
             return generic('payment',{'amount':amt//100,'payment_mode':mode,'date':dated,'status':'incomplete'},questions=['which_carpenter','project'])
         title='wiring material' if 'wiring material' in l else 'paint' if 'paint' in l else 'tiles' if 'tiles' in l else 'bathroom taps' if 'taps' in l else s
+        spent_on=re.match(r'\s*(?:(?:(?:i|we)\s+)?spent\s+\S+(?:\s+(?:rupees|rs|k|lakhs?))?\s+on|(?:₹|rs\.?)?\s*\d\S*(?:\s+(?:rupees|rs|k|lakhs?))?\s+for)\s+(.+?)(?=\s+(?:for|at|in|from|to|by|via|through|yesterday|today)\b|[.,]|$)',s,re.I)
+        if title==s and spent_on and spent_on.group(1).casefold()!=str(project or '').casefold():title=spent_on.group(1).strip()
         if not vendor:
             mm=re.search(r'\b(?:from|to)\s+([A-Z][\w ]+?)(?:\s+for|\s+at|\.|,|$)',s)
             if mm:vendor=mm.group(1).strip()

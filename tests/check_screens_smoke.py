@@ -1641,6 +1641,58 @@ def test_chat_draft_is_filled_in_a_pop_up_form_then_approved_on_its_card(admin, 
         assert not screen.errors, sorted(screen.errors)
 
 
+@pytest.mark.parametrize('width', [390, 1280])
+def test_chat_shortcut_opens_a_form_then_card_then_next_step(admin, browser, width):
+    from .test_v098_universal_accounting import vendor
+    books(admin)
+    vendor(admin)
+    with browser.new_context(service_workers='block', viewport={'width': width, 'height': 844}) as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        shortcut = page.locator('.cx-sample-card', has_text='Log an expense')
+        shortcut.click()
+        dialog = page.get_by_role('dialog', name='Log an expense')
+        before = admin.get('/api/chat/sessions').json()
+        expect(dialog.get_by_label('Amount')).to_be_visible()
+        dialog.get_by_role('button', name='Cancel').click()
+        assert admin.get('/api/chat/sessions').json() == before                             # closing the form leaves nothing behind
+        shortcut.click()
+        dialog.get_by_label('Amount').fill('5,000')
+        dialog.get_by_label('Project').select_option('Fictional Project A')
+        dialog.get_by_role('button', name='OK').click()
+        expect(dialog.get_by_role('alert')).to_be_visible()                                 # supplier and account are needed
+        dialog.get_by_label('Vendor').select_option('ABC Fictional Suppliers')
+        dialog.get_by_label('Paid through').select_option('Cash in Hand')
+        dialog.get_by_label('Note').fill('Cement')
+        dialog.get_by_role('button', name='OK').click()
+        card = page.locator('.cx-card')
+        expect(card.locator('.cx-headline')).to_have_text('₹5,000 · Cement · ABC Fictional Suppliers · Fictional Project A · Cash in Hand')
+        expect(card.locator('.cx-alert')).to_contain_text('below zero')
+        expect(card.locator('.cx-minor')).to_contain_text('No receipt attached.')
+        expect(card.get_by_role('button', name='Approve and save')).to_be_in_viewport(ratio=1)
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        if os.environ.get('CX_SHOTS'):
+            page.screenshot(path=f"{os.environ['CX_SHOTS']}/expense-{width}.png")
+        card.locator('[data-cx-bill]').set_input_files({'name': 'fictional-bill.png', 'mimeType': 'image/png', 'buffer': png()})
+        expect(card).to_contain_text('1 file attached')
+        expect(card.get_by_text('No receipt attached.')).to_have_count(0)
+        for box in card.get_by_role('checkbox').all():
+            box.check()
+        card.get_by_role('button', name='Approve and save').click()
+        again = page.get_by_role('button', name='Add another expense')
+        expect(again).to_be_visible()
+        expect(page.get_by_role('button', name='Open Fictional Project A')).to_be_visible()
+        if os.environ.get('CX_SHOTS'):
+            page.screenshot(path=f"{os.environ['CX_SHOTS']}/saved-{width}.png")
+        again.click()
+        expect(dialog.get_by_label('Project').locator('option:checked')).to_have_text('Fictional Project A')
+        expect(dialog.get_by_label('Paid through').locator('option:checked')).to_have_text('Cash in Hand')
+        expect(dialog).to_contain_text('Same as last time, please check')
+        if os.environ.get('CX_SHOTS'):
+            page.screenshot(path=f"{os.environ['CX_SHOTS']}/form-{width}.png")
+        assert not screen.errors, sorted(screen.errors)
+
+
 def test_chat_supplier_form_keeps_the_person_in_the_form_when_the_server_refuses(admin, browser):
     with browser.new_context(service_workers='block', viewport={'width': 390, 'height': 844}) as context:
         screen = Screen(context, admin)
