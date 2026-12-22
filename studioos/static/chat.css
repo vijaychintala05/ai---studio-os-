@@ -1124,6 +1124,8 @@
   border-radius: 16px;
 }
 
+.cx .cx-welcome.cx-welcome-compact { padding-top: var(--space-2); }
+
 @media (max-width: 980px) {
   .cx { --cx-gutter: 22px; }
 }

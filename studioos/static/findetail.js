@@ -63,11 +63,11 @@ function fdView() {
   const title = 'Stock and purchases';
   const companies = gkGet('fd:companies', async () => (await api('/api/books/home')).companies);
   if (!Array.isArray(companies)) return head(title) + gkWait(companies);
-  if (!companies.length) return head(title) + '<p class="muted">Set up a company in Books first.</p>';
+  if (!companies.length) return head(title) + '<section class="panel section-gap"><div class="panel-body">' + empty('₹', 'Set up your company first', 'Then this screen fills in.', {label: 'Open Accounting & setup', view: 'ledger'}) + '</div></section>';
   const ui = state.gk.ui;
   if (!companies.some(c => c.entity_id === ui.fdEntity)) ui.fdEntity = companies[0].entity_id;
   const pick = `<div class="g-form">${gkSelect('Company', 'company', companies.map(c => [c.entity_id, c.name]), ui.fdEntity, 'data-gk-change="company"')}</div>`;
-  return head(title, 'Supplier bills, project costs and materials on purchase orders.') + gkPanel('Company', '', pick) +
+  return head(title, 'Supplier bills, project costs and materials on purchase orders.') + `<section class="panel section-gap"><div class="panel-body">${pick}</div></section>` +
     gkSections('fdSection', [['bills', 'Supplier bills', fdBills], ['stock', 'Stock on orders', fdStock],
       ['costs', 'Project costs', fdProject], ['path', 'Purchase path', fdPath]]);
 }

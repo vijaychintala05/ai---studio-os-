@@ -29,7 +29,7 @@ function atView() {
   const sub = 'Keep the bill, receipt or proof with each money entry.';
   const companies = gkGet('at:companies', atCompanies);
   if (!Array.isArray(companies)) return head(title, sub) + gkWait(companies);
-  if (!companies.length) return head(title, sub) + '<p class="muted">Set up a company in Books first.</p>';
+  if (!companies.length) return head(title, sub) + '<section class="panel section-gap"><div class="panel-body">' + empty('₹', 'Set up your company first', 'Then this screen fills in.', {label: 'Open Accounting & setup', view: 'ledger'}) + '</div></section>';
   const ui = state.gk.ui;
   if (!companies.some(c => c.entity_id === ui.atEntity)) ui.atEntity = companies[0].entity_id;
   const journals = gkGet(`at:journals:${ui.atEntity}`, () => api(`/api/finance-ledger/journals/${Number(ui.atEntity)}`));

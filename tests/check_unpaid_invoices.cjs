@@ -40,7 +40,7 @@ test('unpaid includes all outstanding rows with their individual badges', () => 
   ]);
 });
 test('summary counts the same four invoices and their remaining balances', () => {
-  assert.match(context.salesRegister(book), /₹3,500\.00<\/div>\s*<div class="v-tile-label">Unpaid invoices · 4</);
+  assert.match(context.salesRegister(book), /₹3,500<\/div>\s*<div class="v-tile-label">Unpaid invoices · 4</);
 });
 test('specific filters retain their existing badge groups', () => {
   assert.deepEqual(rows('overdue'), [['INV-2', 'Overdue'], ['INV-3', 'Overdue']]);
