@@ -37,7 +37,8 @@ async function api(path,opts={}){
  let r;
  try{r=await fetch(path,{credentials:'same-origin',...opts,headers,...(ctrl?{signal:ctrl.signal}:{})});}
  catch(error){
-  if(error?.name==='AbortError'&&ctrl?.signal?.aborted)throw new TypeError('The server took too long to respond. Check your connection and try again.',{cause:error});
+  // F18: a save that ran out of time may still have gone through (the same words as a gateway timeout); a read can simply be retried.
+  if(error?.name==='AbortError'&&ctrl?.signal?.aborted)throw new TypeError(['GET','HEAD'].includes(method)||path.startsWith('/api/auth/')?'The server took too long to respond. Check your connection and try again.':'The connection timed out. The change may already be saved, so refresh before you try again.',{cause:error});
   if(!(error instanceof TypeError))throw error;
   throw new TypeError('Check your connection and try again.',{cause:error});
  }finally{if(timer)clearTimeout(timer);}
@@ -454,9 +455,9 @@ function formatProposedLines(lines, names = []){
   const parts=[];
   const references = names[index] || {};
   if(ln.side==='debit'||ln.side==='credit')parts.push(ln.side==='debit'?'Debit':'Credit');
-  if(ln.description||ln.title)parts.push(String(ln.description||ln.title));
-  const rate = ln.rate_paise ?? ln.unit_rate_paise;
-  if(ln.quantity!=null&&rate!=null)parts.push(`${ln.quantity} × ${paiseText(rate,{fixed:true})}`);
+  if(ln.description||ln.title||typeof ln.item==='string')parts.push(String(ln.description||ln.title||ln.item));
+  const rate = ln.rate_paise ?? ln.unit_rate_paise, quantity = ln.quantity ?? ln.qty;
+  if(quantity!=null&&rate!=null)parts.push(`${quantity} × ${paiseText(rate,{fixed:true})}`);
   if(ln.amount_paise!=null)parts.push(paiseText(ln.amount_paise,{fixed:true}));
   if(ln.sac_hsn)parts.push(`SAC/HSN ${ln.sac_hsn}`);
   parts.push(...Object.values(references));
@@ -549,12 +550,17 @@ function changeSaveReview(id){
    ?Object.fromEntries(ticket.items.map(item=>[item.id,item.review_fingerprint])):undefined;
  return {confirmed:checks.map(check=>check.value),review_fingerprints:fingerprints};
 }
+// A link's own name, when it says more than the address or the stock words "Review evidence".
+function linkName(link) {
+  const label = String(link?.label || '').trim();
+  return label && label !== 'Review evidence' && label !== link.url ? label : '';
+}
 function submissionEvidence(entry) {
  const evidence = entry?.evidence;
  if (entry?.action !== 'submitted' || !evidence) return '';
  const items = [...(evidence.links || []), ...(evidence.attachments || [])].map(file => {
   const url = file.url || '';
-  const label = file.name || url;
+  const label = file.name || linkName(file) || url;
   const artifact = /^https?:\/\//i.test(url)
    ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` : esc(label);
   return `<li>${artifact}</li>`;

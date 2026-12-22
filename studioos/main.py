@@ -992,6 +992,11 @@ def _task_evidence_root() -> Path:
     return Path(base) / 'task_evidence'
 
 
+def _legacy_task_evidence_root() -> Path:
+    """Where task files were kept before the files folder was set: next to the program. Read only; new files never go here."""
+    return Path(__file__).resolve().parent.parent / 'uploads' / 'task_evidence'
+
+
 def _evidence_media_type(path: Path) -> str | None:
     if path.suffix:
         return None
@@ -1042,6 +1047,8 @@ def get_task_evidence(task_id: int, filename: str, user: User = Depends(current_
     if '/' in filename or '\\' in filename or '..' in filename:
         raise HTTPException(400, 'Invalid filename')
     path = _task_evidence_root() / str(task_id) / filename
+    if not path.is_file():
+        path = _legacy_task_evidence_root() / str(task_id) / filename   # M39: an older link keeps opening
     if not path.is_file():
         raise HTTPException(404, 'Evidence file not found')
     media_type = _evidence_media_type(path)
@@ -1144,6 +1151,14 @@ def patch_task(task_id: int, v: TaskUpdateIn, user: User = Depends(permit('admin
     except ValueError as e:
         raise HTTPException(400, str(e))
 
+def _review_label(task, evidence) -> str:
+    """F8: the review request names the task and the files chosen for this round, not "Submitted from a form".
+    Earlier rounds' files stay on the task and in its review history."""
+    names = [a.get('name') for a in evidence['attachments'] if a.get('name')]
+    names += [x['label'] for x in evidence['links'] if x.get('label') not in ('', None, 'Review evidence', x.get('url'))]
+    return f'Review submitted for "{task.title}"' + (f' with {", ".join(names[:3])}' if names else '')
+
+
 def _review_evidence(db, task, links, attachments):
     from . import task_controls
     controls = task_controls.get_controls(db)
@@ -1243,9 +1258,7 @@ def submit_task_review(task_id: int, v: TaskReviewSubmitIn, user: User = Depends
         'links': links, 'attachments': attachments,
     }
     _close_replaced_task_submissions(db, t, user)
-    # F8: name the task and its files in the review request, not a generic "Submitted from a form".
-    names = [a.get('name') for a in (attachments or []) if isinstance(a, dict) and a.get('name')]
-    label = f'Review submitted for "{t.title}"' + (f' with {", ".join(names[:3])}' if names else '')
+    label = _review_label(t, evidence)
     try:
         return _manual_draft(db, user, 'update_task', data, evidence=label)
     except ValueError as e:
@@ -1343,10 +1356,7 @@ def transition_task(task_id: int, v: TaskTransitionIn, user: User = Depends(perm
         data.update({'review_stage': next_stage, 'review_history': history, 'links': links, 'attachments': attachments})
     try:
         if target == 'in_review':
-            # F8: name the task and its files in the review request, not a generic "Submitted from a form".
-            names = [a.get('name') for a in (data.get('attachments') or []) if isinstance(a, dict) and a.get('name')]
-            label = f'Review submitted for "{t.title}"' + (f' with {", ".join(names[:3])}' if names else '')
-            drafted = _manual_draft(db, user, 'update_task', data, evidence=label)
+            drafted = _manual_draft(db, user, 'update_task', data, evidence=_review_label(t, evidence))
         else:
             drafted = _manual_draft(db, user, 'update_task', data)
     except ValueError as e:

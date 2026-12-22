@@ -9,6 +9,14 @@ from .po_models import PoLine
 from .work_mgmt_models import BoqItem
 
 
+def boq_ordered(db, boq_item_ids) -> dict[int, int]:
+    """BOQ item id to the quantity already on approved purchase orders."""
+    rows = db.execute(select(PoLine.boq_item_id, func.coalesce(func.sum(PoLine.qty), 0)).join(
+        FinancePurchaseOrder, FinancePurchaseOrder.id == PoLine.po_id).where(
+        PoLine.boq_item_id.in_(list(boq_item_ids)), FinancePurchaseOrder.status == 'approved').group_by(PoLine.boq_item_id))
+    return {item: int(qty) for item, qty in rows}
+
+
 def reasons_for(db, d):
     """Why PO data d (supplier_id, optional lines) needs the owner; empty means a manager may approve it."""
     supplier = d.get('supplier_id')
@@ -32,8 +40,5 @@ def reasons_for(db, d):
         planned = db.scalar(select(BoqItem.planned_qty).where(BoqItem.id == boq_item_id))
         if planned is None:
             return None
-        ordered = db.scalar(select(func.coalesce(func.sum(PoLine.qty), 0)).join(
-            FinancePurchaseOrder, FinancePurchaseOrder.id == PoLine.po_id).where(
-            PoLine.boq_item_id == boq_item_id, FinancePurchaseOrder.status == 'approved'))
-        return float(planned), int(ordered or 0)
+        return float(planned), boq_ordered(db, [boq_item_id]).get(boq_item_id, 0)
     return core.owner_reasons(lines if isinstance(lines, list) else None, prior, last_rate, boq_room)

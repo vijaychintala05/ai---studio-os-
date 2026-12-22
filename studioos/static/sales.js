@@ -1138,19 +1138,24 @@ async function salesLoadBillable(form, book) {
   const box = form.querySelector('[data-sales-billable]');
   if (!box) return;
   form.querySelectorAll('[data-sales-line][data-expense-id]').forEach(row => row.remove());      // lines of a previous client
-  const clientId = Number(form.querySelector('[name="client_id"]')?.value) || null;
+  const clientId = Number(form.querySelector('[name="client_id"]')?.value) || null, companyId = book.companyId;
+  // M14: only the latest request for the client and company still chosen may show its answer or its error.
+  const request = form.billableRequest = {};
+  const stale = () => !form.isConnected || form.billableRequest !== request || book.companyId !== companyId
+    || (Number(form.querySelector('[name="client_id"]')?.value) || null) !== clientId;
+  book.billable = [];
   if (!clientId) { box.innerHTML = ''; return; }
   box.textContent = 'Checking billable expenses…';
   try {
-    const result = await api(`/api/sales/unbilled-expenses?entity_id=${book.companyId}&client_id=${clientId}`);
-    if (!form.isConnected) return;
+    const result = await api(`/api/sales/unbilled-expenses?entity_id=${companyId}&client_id=${clientId}`);
+    if (stale()) return;
     book.billable = result.expenses;
     box.innerHTML = result.expenses.length ? `<fieldset class="sales-billable"><legend>Billable expenses for this client</legend>
       <p class="muted">Tick an expense to add it to this invoice with its mark-up. Each one can be billed once.</p>
       ${result.expenses.map(e => `<label class="checkbox-row"><input type="checkbox" name="bill_expense" value="${Number(e.id)}"> <span>${esc(salesDay(e.date))} · ${esc(e.description)}${e.vendor ? ' · ' + esc(e.vendor) : ''}${e.project ? ' · ' + esc(e.project) : ''} · <strong>${esc(salesMoney(e.billable_paise))}</strong>${e.markup_bps ? ` (cost plus ${e.markup_bps / 100}% mark-up)` : ''}</span></label>`).join('')}
       </fieldset>` : '';
   } catch (error) {
-    if (form.isConnected) {
+    if (!stale()) {
       box.innerHTML = `<div class="notice warn" role="status">Could not load billable expenses (${esc(error.message)}). <button type="button" class="btn btn-secondary btn-sm" data-sales-action="retry-billable">Try again</button></div>`;
     }
   }

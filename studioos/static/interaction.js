@@ -1,7 +1,12 @@
 'use strict';
 
 function plainChangeCopy(value) {
-  return String(value ?? '')
+  // M49: a reference such as FICT-REVERSE-300 is a code somebody typed, not wording. Joined codes are kept exactly.
+  const codes = /([A-Za-z0-9]+(?:[-_\/][A-Za-z0-9]+)+)/;
+  return String(value ?? '').split(codes).map((part, i) => (i % 2 && /\d|[A-Z]{2}/.test(part) ? part : plainWords(part))).join('');
+
+  function plainWords(text) {
+    return text
     .replace(/\btickets\b/gi, 'change requests')
     .replace(/\bticket\b/gi, 'change request')
     .replace(/\bcommitted\b/gi, 'saved')
@@ -16,6 +21,7 @@ function plainChangeCopy(value) {
     .replace(/\bjson\b/gi, 'structured details')
     .replace(/\bportfolio sum\b/gi, 'across all projects')
     .replace(/\bknown costs\b/gi, 'expenses and orders');
+  }
 }
 
 function requestDialog(message, {initial, action = 'Continue', maxLength, type, hint, validate, required} = {}) {
