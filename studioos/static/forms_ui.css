@@ -211,3 +211,7 @@ textarea[aria-invalid="true"] {
 
 .universal-form > .form-more { grid-column: 1 / -1; }
 .form-more > .form-section-body { margin-top: var(--space-3); }
+
+/* The "Choose file" button inside a file box looks like the other secondary buttons. */
+input[type="file"].form-input::file-selector-button { font: inherit; font-weight: 600; margin-right: var(--space-3); padding: var(--space-1) var(--space-3);
+  border: var(--line-width) solid var(--edge); border-radius: var(--radius-control); background: var(--card); color: var(--ink); cursor: pointer; }

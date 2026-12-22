@@ -3638,3 +3638,194 @@ def test_decision_cards_and_phone_sheets_in_the_browser(admin, browser):
         page.evaluate("() => openSenseDrawer('Sheet check', 'Fictional', '<p>Body</p>', '', 'task')")
         expect(page.locator('#senseDrawerHandle')).to_be_hidden()               # desktop keeps the side panel
         assert not screen.errors, sorted(screen.errors)
+
+
+# Fixtures and scripted model for the versioned expense edit recovery regression.
+from .test_chat_v2_pilot_flows import (one_company, world, model, drafts, _lake_house, _call, _expense_args,
+                                       _text, _ask, _login, _counts, _drafts_for)  # noqa: F401
+
+@pytest.mark.parametrize('width',[360,390])
+@pytest.mark.parametrize('case',['accepted','unsaved','concurrent'])
+def test_versioned_chat_draft_recovers_interrupted_edit(admin, one_company, model, drafts, browser, width, case, monkeypatch):
+    monkeypatch.setenv("STUDIOOS_CHAT_V2", "true")
+    replies,_=model
+    project_id,_=_lake_house()
+    site=_login('site.dw')
+    try:
+        replies.append(_call('draft_action',_expense_args(project_id),'a1'))
+        replies.append(_text('Your expense is ready for you to check and approve.'))
+        out=_ask(site,'add an expense of 2,500 for cement at Fictional Lake House, paid from my pocket')
+        sid=out['session_id']
+        assert _drafts_for(sid)[0][1]==1
+        before=_counts()
+        with browser.new_context(viewport={'width':width,'height':844},has_touch=True,is_mobile=True,service_workers='block',reduced_motion='reduce') as ctx:
+            screen=Screen(ctx,site,timeout=20000,wait_until='domcontentloaded')
+            page=screen.page
+            screen.open_view("assistant")
+            page.evaluate('id=>openSession(id)',sid)
+            card=page.locator('.cx-card')
+            expect(card).to_contain_text('2,500')
+
+            card.locator('[data-action="cx-open-form"]').tap()
+            dialog=page.get_by_role('dialog')
+            amount=dialog.get_by_label('Amount',exact=True)
+            expect(amount).to_be_visible()
+
+            amount.fill('2700')
+            hits, edits, failed_checks = [], [], []
+            expect(dialog.get_by_role('button', name='Check latest draft')).to_be_hidden()
+            def interrupt(route):
+                req=route.request
+                path = urlsplit(req.url).path
+                if case == 'accepted' and hits and not failed_checks and req.method == 'GET' and path.endswith('/history/' + sid):
+                    failed_checks.append(path)
+                    return route.fulfill(status=503, json={'detail': 'Fictional check interrupted'})
+                if req.method != 'POST' or not path.endswith('/edit'):
+                    return route.fallback()
+                edits.append(req.post_data_json)
+                if hits:
+                    return route.fallback()
+                if case == 'accepted':
+                    res=write(site,'post',urlsplit(req.url).path,req.post_data_json)
+                    assert res.status_code==200,res.text
+                    hits.append(res.json())
+                elif case == 'concurrent':
+                    res=write(site,'post',urlsplit(req.url).path,{'expected_version':1,'changes':{'amount_paise':280000}})
+                    assert res.status_code==200,res.text
+                    hits.append(res.json())
+                else:
+                    hits.append(None)
+                route.fulfill(status=504,json={'detail':'Fictional connection interrupted'})
+            page.route('**/*',interrupt)
+            dialog.get_by_role('button',name='OK').tap()
+            expect(dialog.get_by_role('alert')).to_be_visible()
+            assert len(hits)==1
+            assert _drafts_for(sid)[0][1]==(1 if case=='unsaved' else 2)
+            expect(amount).to_have_value('2700')
+            check=dialog.get_by_role('button',name='Check latest draft')
+            expect(check).to_be_visible()
+            expect(dialog.get_by_role('button',name='OK')).to_be_disabled()
+            check.tap()
+            if case == 'accepted':
+                expect(dialog.get_by_role('alert')).to_contain_text('Could not check')
+                expect(amount).to_have_value('2700')
+                expect(dialog.get_by_role('button', name='OK')).to_be_disabled()
+                check.tap()
+            if case=='unsaved':
+                expect(dialog.get_by_role('alert')).to_contain_text('did not change')
+                expect(dialog.get_by_role('button',name='OK')).to_be_enabled()
+                dialog.get_by_role('button',name='OK').tap()
+                expect(dialog).to_have_count(0)
+                expect(card).to_contain_text('2,700')
+            else:
+                expect(dialog.get_by_role('button',name='OK')).to_be_disabled()
+                expect(amount).to_have_value('2700')
+                expect(dialog.get_by_role('alert')).to_contain_text('on the latest draft' if case=='accepted' else 'changed elsewhere')
+                dialog.get_by_role('button',name='Close and review').tap()
+                expect(card).to_contain_text('2,700' if case=='accepted' else '2,800')
+            assert _drafts_for(sid)[0][1] == 2
+            assert len(edits) == (2 if case == 'unsaved' else 1)
+            assert all(edit['expected_version'] == 1 for edit in edits)
+            assert _counts() == before
+    finally:
+        site.close()
+
+
+@pytest.mark.parametrize('width,overall',[(360,'ok'),(390,'fail')])
+def test_m27_recovery_guidance(admin,browser,width,overall):
+    class SafetyScreen(Screen):
+        def relay(self,route):
+            if urlsplit(route.request.url).path=='/api/system/data-safety':
+                status={'overall':overall,'environment':'test','updated_at':'2026-12-22T00:00:00Z',
+                        'checks':[{'title':'Backup snapshot','level':'ok','detail':'Fictional snapshot from yesterday'}, {'title':'Restore test','level':overall,'detail':'Fictional restore check '+('passed' if overall=='ok' else 'failed')}]}
+                return route.fulfill(status=200,json=status)
+            return super().relay(route)
+    with browser.new_context(viewport={'width':width,'height':844},is_mobile=True,has_touch=True,service_workers='block') as context:
+        screen=SafetyScreen(context,admin,timeout=20000,wait_until='domcontentloaded')
+        page=screen.page
+        screen.open_view('safety')
+        expect(page.get_by_role('heading',name='Data safety')).to_be_visible()
+        expect(page.get_by_text('All good' if overall=='ok' else 'Action needed',exact=True)).to_be_visible()
+        expect(page.get_by_text('Fictional restore check '+('passed' if overall=='ok' else 'failed'))).to_be_visible()
+        guidance=page.locator('.steps').inner_text()
+        assert 'Nothing is lost' not in guidance and 'can always be restored' not in guidance and 'nothing is deleted' not in guidance
+        assert 'Changes made since that snapshot may be missing.' in guidance
+        assert 'Check the last successful backup and restore status' in guidance
+        assert 'verify that a separate copy of the current data is available' in guidance
+        assert page.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')
+
+
+@pytest.mark.parametrize('width', [360, 390])
+@pytest.mark.parametrize('case', ['not_saved', 'saved', 'changed'])
+def test_manual_time_retry_reuses_the_original_save(admin, browser, width, case):
+    """One manual submission is not two time entries after a lost acknowledgement."""
+    add_user(admin, 'fictional.m69.architect', 'architect')
+    name = 'Fictional site preparation'
+    day = recent_working_day()
+    path = '/api/time/propose'
+    with client_for('fictional.m69.architect') as architect, browser.new_context(
+            viewport={'width': width, 'height': 844}, is_mobile=True, has_touch=True, service_workers='block') as context:
+        screen = Screen(context, architect, timeout=20000, wait_until='domcontentloaded')
+        page = screen.page
+        screen.open_view('mytime')
+        # The leave calendar belongs to a hidden section, so no "Loading" shows for it; its redraw would drop what is being typed.
+        page.wait_for_function('() => Object.values(state.gk.data).every(entry => entry.value !== undefined)')
+        form = page.locator('form[data-time-entry]')
+
+        def fill(hours='1.5'):
+            form.locator('[name=activity]').fill(name)
+            form.locator('[name=work_date]').fill(day)
+            form.locator('[name=hours]').fill(hours)
+
+        def entries():
+            return [e for e in architect.get('/api/time/entries').json() if e['activity'] == name]
+
+        calls = []
+        first = []
+        def lose_response(route):
+            if route.request.method != 'POST':
+                return route.fallback()
+            payload = route.request.post_data_json
+            calls.append(payload)
+            if case != 'not_saved':
+                response = write(architect, 'post', path, payload)
+                assert response.status_code == 200, response.text
+                assert response.json()['direct_saved']
+                first.append(response.json()['ticket_id'])
+            route.fulfill(status=504, content_type='application/json', body='{}')
+
+        fill()
+        page.route('**' + path, lose_response)
+        form.get_by_role('button', name='Save time entry').tap()
+        expect(form.get_by_role('alert')).to_contain_text('may already be saved')
+        assert len(calls) == 1 and calls[0]['request_key']
+        assert len(entries()) == int(case != 'not_saved')
+        expect(form.locator('[name=hours]')).to_have_value('1.5')
+        expect(form.locator('[name=activity]')).to_have_value(name)
+        page.unroute('**' + path, lose_response)
+        if case == 'changed':
+            form.locator('[name=hours]').fill('2')
+        with page.expect_response(lambda r: r.url.endswith(path) and r.request.method == 'POST') as second:
+            form.get_by_role('button', name='Save time entry').tap()
+        assert second.value.request.post_data_json['request_key'] == calls[0]['request_key']
+        if case == 'changed':
+            assert second.value.status == 409
+            assert [e['minutes'] for e in entries()] == [90]
+            expect(form.get_by_role('alert')).to_contain_text('already sent with different details')
+            expect(form.locator('[name=hours]')).to_have_value('2')
+            form.get_by_role('button', name='Start new entry with these details').tap()
+            expect(form.locator('[name=hours]')).to_have_value('2')
+            assert len(entries()) == 1
+        else:
+            assert second.value.ok and second.value.json()['direct_saved']
+            if first:
+                assert second.value.json()['ticket_id'] == first[0]
+            assert [e['minutes'] for e in entries()] == [90]
+            expect(form.locator('[name=hours]')).to_have_value('')
+            fill()
+        # Deliberate new intent is a separate entry, even with identical values.
+        with page.expect_response(lambda r: r.url.endswith(path) and r.request.method == 'POST') as third:
+            form.get_by_role('button', name='Save time entry').tap()
+        assert third.value.ok and third.value.json()['direct_saved']
+        assert third.value.request.post_data_json['request_key'] != calls[0]['request_key']
+        assert sorted(e['minutes'] for e in entries()) == ([90, 120] if case == 'changed' else [90, 90])

@@ -267,7 +267,7 @@ function cxAlerts() {
 function cxWelcome(hideGreeting = false) {
   const isViewer = state.user?.role === 'viewer';
   const projectName = state.scope?.project_id ? state.scope.name : '';
-  return `<div class="cx-welcome">${hideGreeting ? '' : `<div class="cx-mark">${CX_MARK}</div><span class="cx-ai-pill">${isViewer ? 'Read-only access' : 'Drafts require approval'}</span>
+  return `<div class="cx-welcome${hideGreeting ? ' cx-welcome-compact' : ''}">${hideGreeting ? '' : `<div class="cx-mark">${CX_MARK}</div><span class="cx-ai-pill">${isViewer ? 'Read-only access' : 'Drafts require approval'}</span>
     <h2>${projectName ? esc(projectName) : 'What are we working on?'}</h2>
     <p>${isViewer ? 'Ask about the projects and tasks you can see.' : 'Ask about your work or prepare a draft for approval.'}</p>`}
     ${cxReminders()}
@@ -839,7 +839,18 @@ async function cxOpenForm(cardId, itemId) {
         render();
         cxShowNextButton(cardId);
       };
-    });
+    }, url ? async got => {
+      // Read the actual current card, not a guessed version or a second edit request.
+      const latest = await reloadCard();
+      if (!active()) return;
+      const row = latest?.card?.id === cardId && latest.card.items.find(r => r.id === itemId);
+      if (!row || row.revision?.id !== item.revision.id) throw new Error('Could not find this draft in the conversation. Try checking it again.');
+      state.keepScroll = true;
+      render();
+      const unchanged = row.revision.version === version && JSON.stringify(row.after) === JSON.stringify(item.after) && cxCanOpenForm(row);
+      const matches = cxCanOpenForm(row) && Object.entries(got.changes).every(([key, value]) => JSON.stringify(row.after?.[key]) === JSON.stringify(value));
+      return unchanged ? 'unchanged' : matches ? 'matches' : 'changed';
+    } : null);
   } catch (error) {
     if (active()) section.textContent = error.message;
   }
@@ -878,7 +889,7 @@ async function cxOpenQuickForm(kind, projectId = state.scope?.project_id) {
 }
 
 // The form itself. ``save`` sends what the person typed and answers with what to do once the form has closed.
-function cxShowForm(dialog, item, fields, active, save) {
+function cxShowForm(dialog, item, fields, active, save, reconcile = null) {
   const section = dialog.querySelector('section');
   if (!fields.length) throw new Error('Open the change request to edit this draft.');
   const rows = fields.map((field, index) => ({field, html: cxFormRow(item, field, index)}));
@@ -888,7 +899,7 @@ function cxShowForm(dialog, item, fields, active, save) {
     ${more.length ? `<details class="cx-more"><summary>More details (optional)</summary><div class="form-grid">${more.map(row => row.html).join('')}</div></details>` : ''}
     <p class="notice fail" role="alert" tabindex="-1" hidden></p>
     <p class="cx-fine">OK puts these details on the card. Nothing is saved until you approve it there.</p>
-    <div class="cx-actions"><button type="submit" class="btn btn-primary">OK</button><button type="button" class="btn btn-secondary" data-cx-close>Cancel</button></div></form>`;
+    <div class="cx-actions"><button type="submit" class="btn btn-primary">OK</button><button type="button" class="btn btn-secondary" data-cx-check hidden>Check latest draft</button><button type="button" class="btn btn-secondary" data-cx-close>Cancel</button></div></form>`;
   const form = section.querySelector('form'), ok = form.querySelector('[type="submit"]'), problem = form.querySelector('[role="alert"]');
   const values = () => Object.fromEntries(new FormData(form));
   const before = values();
@@ -898,7 +909,8 @@ function cxShowForm(dialog, item, fields, active, save) {
     const control = key && form.elements.namedItem(key);
     if (control) { control.closest('details')?.setAttribute('open', ''); control.focus(); } else problem.focus();
   };
-  form.querySelector('[data-cx-close]').onclick = () => dialog.close();
+  const check = form.querySelector('[data-cx-check]'), close = form.querySelector('[data-cx-close]');
+  close.onclick = () => dialog.close();
   // A detail folded away under "More details" is opened when it needs correcting, so the person can see why OK did nothing.
   form.addEventListener('invalid', event => event.target.closest('details')?.setAttribute('open', ''), true);
   form.addEventListener('submit', async event => {
@@ -912,8 +924,32 @@ function cxShowForm(dialog, item, fields, active, save) {
     let done;
     try { done = await save(got); }
     catch (error) {
-      ok.disabled = false;
-      if (active()) fail(error.message);
+      if (!active()) return;
+      if (reconcile && (error instanceof TypeError || error.status === 408 || error.status === 409 || error.status >= 500)) {
+        fail(error.message + ' Check the latest draft before trying again.');
+        check.hidden = false;
+        check.onclick = async () => {
+          check.disabled = true;
+          try {
+            const result = await reconcile(got);
+            if (!active()) return;
+            check.hidden = true;
+            if (result === 'unchanged') {
+              ok.disabled = false;
+              fail('The draft did not change. You can try OK again.');
+            } else {
+              close.textContent = 'Close and review';
+              fail(result === 'matches' ? 'Your submitted details are on the latest draft. Close and review it before approval.'
+                : 'The draft changed elsewhere. Your entries are still here. Close and review the latest draft before reapplying any changes.');
+            }
+          } catch (_) {
+            if (active()) fail('Could not check the latest draft. Your entries are still here. Try checking again.');
+          } finally { check.disabled = false; }
+        };
+      } else {
+        ok.disabled = false;
+        fail(error.message);
+      }
       return;
     }
     dialog.close();
@@ -1092,7 +1128,7 @@ function cxUpdateJump() {
   const scroll = $('chatMessages'), btn = $('cxJump');
   if (!scroll || !btn) return;
   const dist = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight;
-  btn.hidden = dist < 160;
+  btn.hidden = dist < 160 || !!scroll.querySelector('.cx-welcome');   // starter screen: nothing newer to jump to
 }
 function cxIsActive() {
   return state.view === 'assistant' || (typeof SENSE_DRAWER !== 'undefined' && SENSE_DRAWER.open && SENSE_DRAWER.kind === 'ask');

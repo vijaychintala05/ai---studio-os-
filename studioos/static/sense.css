@@ -6,7 +6,7 @@
 /* 1. Architectural Surfaces & Editorial Hierarchy */
 body{background:var(--page);color:var(--ink);font-family:var(--font);-webkit-font-smoothing:antialiased}
 .headline h1,.panel-title{font-family:var(--font-display);font-weight:400;letter-spacing:0.06em}
-.headline h1{font-weight:300;letter-spacing:0.10em;text-transform:uppercase;font-size:clamp(22px,2.4vw,30px);line-height:1.2}
+.headline h1{font-weight:300;letter-spacing:-0.01em;font-size:clamp(22px,2.4vw,30px);line-height:1.2}
 .eyebrow,.spec-caption{font-family:var(--font-mono);font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:var(--muted)}
 .panel,.stat,.approval-card,.notice,.project-card,.financial-tile,.w-card,.auth-card{
   border-radius:var(--radius-card);border:var(--line-width) solid var(--line);box-shadow:none;
@@ -117,7 +117,7 @@ body{background:var(--page);color:var(--ink);font-family:var(--font);-webkit-fon
 .sense-drawer[hidden],.sense-scrim[hidden]{display:none}
 .sense-drawer-head{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-3);
   padding:var(--space-5) var(--space-6);border-bottom:var(--line-width) solid var(--line);background:var(--card)}
-.sense-drawer-title{font-family:var(--font-display);font-weight:400;font-size:19px;letter-spacing:0.06em;text-transform:uppercase;margin:0;color:var(--ink)}
+.sense-drawer-title{font-family:var(--font-display);font-weight:500;font-size:19px;margin:0;color:var(--ink)}
 .sense-drawer-sub{font-size:13px;color:var(--muted);margin:4px 0 0}
 .sense-drawer-body{flex:1;overflow-y:auto;padding:var(--space-5) var(--space-6);display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-4);align-content:start;overflow-wrap:anywhere}
 .sense-drawer-body>*{min-width:0}
@@ -553,3 +553,4 @@ select.form-input{min-height:44px;padding-top:6px;padding-bottom:6px;line-height
   .sense-filter-bar:has(> :nth-child(5):last-child) > * { grid-column: span 2; }
   .sense-filter-bar:has(> :nth-child(5):last-child) > :nth-child(n+4) { grid-column: span 3; }
 }
+@media (max-width:599px){.di-step-keys{display:none}}

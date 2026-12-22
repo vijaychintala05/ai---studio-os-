@@ -153,8 +153,8 @@ async function rpInit() {
     }
     await rpFetchReport();
   } catch (err) {
-    if (!state.rp.opts || !state.rp.recurring) loadFailed.add('reports');
-    notify(err.message, true);
+    if (!state.rp.opts || !state.rp.recurring) { loadFailed.add('reports'); loadFailedWhy = err.message; }
+    else notify(err.message, true);
   } finally {
     state.rp.loading = false;
     render();
@@ -423,11 +423,11 @@ function rpBodyHtml() {
 }
 
 function rpReportsView() {
-  if (!RP_ROLES.includes(state.user?.role)) return head('Reports', 'Financial reports are for the owner and accounts.');
+  if (!RP_ROLES.includes(state.user?.role)) return head('Reports and tax', 'Financial reports are for the owner and accounts.');
   if (!state.rp.opts) {
-    if (loadFailed.has('reports')) return head('Reports', 'Profit & Loss, Balance Sheet, Trial Balance, Cash Flow, and Tax Reports.') + loadFailedBox();
+    if (loadFailed.has('reports')) return head('Reports and tax', 'Profit & Loss, Balance Sheet, Trial Balance, Cash Flow, and Tax Reports.') + loadFailedBox();
     rpInit();
-    return head('Reports', 'Profit & Loss, Balance Sheet, Trial Balance, Cash Flow, and Tax Reports.') + (typeof uiLoading === 'function' ? uiLoading(4) : '<div class="loading">Loading…</div>');
+    return head('Reports and tax', 'Profit & Loss, Balance Sheet, Trial Balance, Cash Flow, and Tax Reports.') + (typeof uiLoading === 'function' ? uiLoading(4) : '<div class="loading">Loading…</div>');
   }
   const opts = state.rp.opts;
   const tab = state.rp.tab;
@@ -455,7 +455,7 @@ function rpReportsView() {
     (needsTo ? `<label class="g-field"><span>${['bs', 'ar', 'ap'].includes(tab) ? 'As of date' : 'To date'}</span><input type="date" id="rpTo" class="form-input"${needsFrom && state.rp.dateFrom ? ` min="${esc(state.rp.dateFrom)}"` : ''} max="9999-12-31" value="${esc(state.rp.dateTo)}"></label>` : '') +
     (tab === 'bva' ? `<label class="g-field"><span>Budget month</span><input type="month" id="rpMonth" class="form-input" value="${esc(state.rp.month)}"></label>` : '');
 
-  return head('Financial Reports', 'Choose a report and period to review or export.') + picker +
+  return head('Reports and tax', 'Choose a report and period to review or export.') + picker +
     `<section class="panel section-gap"><div class="panel-body"><div class="g-form">${filters}</div>${scope}${presets}` +
     `<div class="money-toolbar section-gap"><div class="sense-filter-bar" role="tablist" aria-label="Report type">${tabs}</div>` +
     `<div class="money-utility-actions"><button type="button" class="btn btn-secondary btn-sm" data-rp="refresh">Refresh</button><span id="rpCsvAction">${csvAction}</span>` +
@@ -599,7 +599,7 @@ async function rpLoadRecurringSources(form) {
   }
 }
 
-const RP_VIEWS = {reports: ['Financial Reports', rpReportsView], taxtools: ['Tax and recurring', rpTaxToolsView]};
+const RP_VIEWS = {reports: ['Reports and tax', rpReportsView], taxtools: ['Tax and recurring', rpTaxToolsView]};
 const _rpRender = render;
 render = function () {
   const v = RP_VIEWS[state.view];

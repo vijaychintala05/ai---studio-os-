@@ -341,7 +341,7 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 @media (max-width:600px){
   .w-table-wrap .w-table:not(.w-table-stack) :is(th,td){overflow-wrap:break-word}
 }
-.w-table th{background:var(--sel);font-weight:600;color:var(--muted)}
+.w-table th{background:var(--sel);font-weight:600;color:var(--muted);overflow-wrap:normal}   /* a heading never breaks inside a word; the frame scrolls */
 .w-qs,.w-entries{margin:4px 0 0;padding-left:18px;font-size:14px}
 .w-entries li{margin:6px 0;overflow-wrap:anywhere}
 .w-entry-state{font-size:13px;font-weight:600;border-radius:6px;padding:1px 6px;background:var(--sel)}

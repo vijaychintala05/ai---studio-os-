@@ -161,7 +161,9 @@ def test_closed_tasks_are_left_out_of_open_filters_and_the_timer():
 def test_the_project_page_offers_a_site_expense_with_its_payment_choices():
     text = _js('projectpage.js')
     assert 'data-pp="add-expense"' in text
-    assert "modal('siteexpense', {projectId: state.pp.id}).then(() => loadSiteExpenseOptions(true))" in text
+    assert "modal('siteexpense', {projectId: state.pp.id})" in text
+    # The form itself loads the payment choices, so this caller and every other one gets them.
+    assert "if(type==='siteexpense')await loadSiteExpenseOptions(true);" in _js('app.js')
 
 
 def test_a_site_report_draft_for_another_project_is_not_poured_into_this_one():
