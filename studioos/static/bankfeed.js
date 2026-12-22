@@ -94,7 +94,7 @@ function bfReset() {
 
 function bfPickersHtml() {
   const companies = (state.bf.home?.companies || []).map(c =>
-    `<option value="${Number(c.entity_id)}"${c.entity_id === state.bf.entityId ? ' selected' : ''}>${esc(c.name)}</option>`).join('');
+    `<option value="${Number(c.entity_id)}"${c.entity_id === state.bf.entityId ? ' selected' : ''}>${esc(c.name)}</option>`).join('') || '<option value="">No company set up yet</option>';
   const banks = bfBanks().map(b =>
     `<option value="${Number(b.id)}"${b.id === state.bf.bankId ? ' selected' : ''}>${esc(b.name)} ${esc(b.masked || '')}</option>`).join('');
   const tabs = BF_TABS.map(([k, label]) =>

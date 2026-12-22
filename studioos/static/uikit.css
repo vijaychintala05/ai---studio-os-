@@ -94,6 +94,7 @@ input[type="checkbox"],input[type="radio"]{width:18px;height:18px;accent-color:v
 .ui-find[hidden]{display:none}
 
 /* ---- phone: the creation and editing dialogs open as bottom sheets (a rounded top, full width, up to 92% of the screen) */
+.modal form .modal-actions{margin-inline:-23px;padding-inline:23px}
 @keyframes ui-sheet-up{from{transform:translateY(24px);opacity:.6}to{transform:none;opacity:1}}
 @media (max-width:599px){
   dialog.modal,dialog.qa-dialog,dialog.pp-dialog,dialog.tp-dialog{margin:auto 0 0;width:100vw;max-width:100vw;max-height:92vh;max-height:92dvh;

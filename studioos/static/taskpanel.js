@@ -1615,12 +1615,12 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
     const collabNote = (t.collaborators || []).length ? ` <span class="muted">+${t.collaborators.length}</span>` : '';
     return `<tr tabindex="0" data-record-type="task" data-record-id="${Number(t.id)}">
       <td class="tp-col-task"><span class="tp-list-title">${esc(t.title)}</span>${tpTaskBadgesHtml(t)}</td>
-      ${showProject ? `<td class="tp-col-project">${t.is_personal ? pill('Personal', 'ok') : esc(t.project || '—')}${t.stage_name ? `<div class="muted">${esc(t.stage_name)}</div>` : ''}</td>` : ''}
-      <td class="tp-col-compact">${esc(t.assignee || 'Unassigned')}${collabNote}</td>
-      <td class="tp-col-compact">${start ? esc(dayText(start)) : '—'}</td>
-      <td class="tp-col-compact">${due ? (overdue ? pill(dayText(due), 'critical') : esc(dayText(due))) : '—'}</td>
-      <td class="tp-col-compact">${pill(t.priority || 'Medium', tpPriorityTone(t.priority))}</td>
-      <td class="tp-col-compact">${canAct && !t.workflow_step && !['cancelled', 'closed'].includes(String(t.status || '').toLowerCase())
+      ${showProject ? `<td class="tp-col-project" data-label="Project / Scope">${t.is_personal ? pill('Personal', 'ok') : esc(t.project || '—')}${t.stage_name ? `<div class="muted">${esc(t.stage_name)}</div>` : ''}</td>` : ''}
+      <td class="tp-col-compact" data-label="Assignee">${esc(t.assignee || 'Unassigned')}${collabNote}</td>
+      <td class="tp-col-compact" data-label="Start date">${start ? esc(dayText(start)) : '—'}</td>
+      <td class="tp-col-compact" data-label="Due date">${due ? (overdue ? pill(dayText(due), 'critical') : esc(dayText(due))) : '—'}</td>
+      <td class="tp-col-compact" data-label="Priority">${pill(t.priority || 'Medium', tpPriorityTone(t.priority))}</td>
+      <td class="tp-col-compact" data-label="Status">${canAct && !t.workflow_step && !['cancelled', 'closed'].includes(String(t.status || '').toLowerCase())
         ? `<select class="tp-move-select ${tpStatusToneClass(tpNormStatus(t.status))}" data-tp-move-id="${Number(t.id)}" aria-label="Status for ${esc(t.title)}">${TP_KANBAN_COLUMNS.map(c => `<option value="${c.key}"${c.key === tpNormStatus(t.status) ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`
         : tpStatusPillHtml(t.status)}</td>
     </tr>`;

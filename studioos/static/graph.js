@@ -294,7 +294,11 @@ function gRenderCustomTypeDrawer() {
 
 function workView() {
   const intro = 'Studio records, their approval steps and dashboards.';
-  if (!state.g.catalog) { gLoad().then(() => gRefresh()).catch(err => notify(err.message, true)); return head('Records and workflows', intro) + '<div class="loading">Loading…</div>'; }
+  if (!state.g.catalog) {
+    if (loadFailed.has('work')) return head('Records and workflows', intro) + loadFailedBox();
+    gLoad().then(() => gRefresh()).catch(err => loadFailure('work', err));
+    return head('Records and workflows', intro) + '<div class="loading">Loading…</div>';
+  }
   const tab = state.g.tab;
   const body = tab === 'viewsdash' && typeof cvdTabView === 'function' ? cvdTabView()
     : tab === 'reports' ? gReportsView()

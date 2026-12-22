@@ -97,6 +97,10 @@ function uiToastLeave(node) {
 function uiToastAdd(node) {
   const box = uiToastBox();
   if (!box) return;
+  // The same message already on screen stands for both: a failing server must not fill the screen with copies.
+  const same = [...box.querySelectorAll('.toast:not(.is-leaving)')].find(other => other.className === node.className
+    && other.textContent === node.textContent && other.dataset.pendingTicket === node.dataset.pendingTicket);
+  if (same) same.remove();
   box.appendChild(node);
   uiToastTimers.set(node, {timer: 0, left: node.querySelector('.toast-action') ? UI_TOAST.life * 2 : UI_TOAST.life, started: 0});   // a message with a button stays longer
   uiToastLayout();

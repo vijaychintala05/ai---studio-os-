@@ -153,6 +153,7 @@ async function rpInit() {
     }
     await rpFetchReport();
   } catch (err) {
+    if (!state.rp.opts || !state.rp.recurring) loadFailed.add('reports');
     notify(err.message, true);
   } finally {
     state.rp.loading = false;
@@ -424,12 +425,13 @@ function rpBodyHtml() {
 function rpReportsView() {
   if (!RP_ROLES.includes(state.user?.role)) return head('Reports', 'Financial reports are for the owner and accounts.');
   if (!state.rp.opts) {
+    if (loadFailed.has('reports')) return head('Reports', 'Profit & Loss, Balance Sheet, Trial Balance, Cash Flow, and Tax Reports.') + loadFailedBox();
     rpInit();
     return head('Reports', 'Profit & Loss, Balance Sheet, Trial Balance, Cash Flow, and Tax Reports.') + (typeof uiLoading === 'function' ? uiLoading(4) : '<div class="loading">Loading…</div>');
   }
   const opts = state.rp.opts;
   const tab = state.rp.tab;
-  const compOpts = opts.companies.map(c => `<option value="${Number(c.id)}"${c.id === state.rp.entityId ? ' selected' : ''}>${esc(c.name)}</option>`).join('');
+  const compOpts = opts.companies.map(c => `<option value="${Number(c.id)}"${c.id === state.rp.entityId ? ' selected' : ''}>${esc(c.name)}</option>`).join('') || '<option value="">No company set up yet</option>';
   const companyProjects = opts.projects.filter(p => !state.rp.entityId || Number(p.company_id) === Number(state.rp.entityId));
   const projOpts = '<option value="">All projects</option>' + companyProjects.map(p => `<option value="${Number(p.id)}"${String(p.id) === state.rp.projectId ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
   const reports = [['pnl', 'Profit & Loss'], ['bs', 'Balance Sheet'], ['tb', 'Trial Balance'], ['proj', 'Project Profit'], ['cf', 'Cash Flow'], ['ar', 'Clients owe (ageing)'], ['ap', 'You owe (ageing)'], ['sbc', 'Sales by client'], ['pbs', 'Purchases by supplier'], ['gstr1', 'GSTR-1'], ['gstr3b', 'GSTR-3B'], ['tds', 'TDS Register'], ['bva', 'Budget vs. Actual']];
@@ -470,6 +472,7 @@ function rpFoldOpen(title, sub) {
 function rpTaxToolsView() {
   if (!RP_ROLES.includes(state.user?.role)) return head('Tax and recurring', 'For owner and accounts.');
   if (!state.rp.opts) {
+    if (loadFailed.has('reports')) return head('Tax and recurring', 'Work out GST and TDS, repeat entries and set budgets.') + loadFailedBox();
     rpInit();
     return head('Tax and recurring', 'Work out GST and TDS, repeat entries and set budgets.') + (typeof uiLoading === 'function' ? uiLoading(4) : '<div class="loading">Loading…</div>');
   }
@@ -478,7 +481,7 @@ function rpTaxToolsView() {
   const activeCompany = opts.companies.find(c => c.id === entId) || opts.companies[0];
   const defaultState = activeCompany?.state_code || '';
   const defaultFy = rpFiscalYear(opts.today || (state.rp.month ? state.rp.month + '-01' : ''));
-  const compOpts = opts.companies.map(c => `<option value="${Number(c.id)}"${c.id === entId ? ' selected' : ''}>${esc(c.name)}</option>`).join('');
+  const compOpts = opts.companies.map(c => `<option value="${Number(c.id)}"${c.id === entId ? ' selected' : ''}>${esc(c.name)}</option>`).join('') || '<option value="">No company set up yet</option>';
 
   const tp = state.rp.taxPreview;
   const tpHtml = tp

@@ -177,6 +177,7 @@ textarea[aria-invalid="true"] {
 
 /* Required star, drawn here so label text is unchanged. */
 [data-req]::after { content: " *"; color: var(--bad); font-weight: 600; }
+[data-req]:has(.req-star)::after { content: none; }   /* a form that wrote its own star shows one */
 
 /* Small helper buttons that sit under a field. */
 .date-today,
@@ -196,6 +197,7 @@ textarea[aria-invalid="true"] {
   cursor: pointer;
 }
 .date-today:hover, .pw-toggle:hover { color: var(--ink); }
+.form-section .pw-toggle, .field .pw-toggle, form .pw-toggle { padding-left: 0; padding-right: 0; text-align: left; }
 .btn[aria-busy="true"] { opacity: .6; cursor: progress; }
 
 /* Phones: every button inside a form is a full-size touch target. */

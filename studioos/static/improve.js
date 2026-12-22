@@ -41,7 +41,11 @@ function imEvidence(e) {
 
 function imView() {
   const im = state.im;
-  if (!im.loaded) { imLoad().then(render).catch(err => notify(err.message, true)); return head('Self-check', 'Loading…') + '<div class="loading">Loading…</div>'; }
+  if (!im.loaded) {
+    if (loadFailed.has('selfcheck')) return head('Self-check', 'What needs attention, what StudioOS suggests, and your summaries.') + loadFailedBox();
+    imLoad().then(render).catch(err => loadFailure('selfcheck', err));
+    return head('Self-check', 'Loading…') + '<div class="loading">Loading…</div>';
+  }
   const h = im.health;
   const today = imLocalDate();
   return head('Self-check', 'What needs attention, what StudioOS suggests, and your summaries.') +

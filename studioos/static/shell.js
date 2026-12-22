@@ -9,16 +9,16 @@ const SHELL_HOME = {site_engineer: 'home', architect: 'home', manager: 'home', a
 function shellTabs(role, menu) {
   const home = SHELL_HOME[role] || 'overview';
   const tabs = [
-    {key: 'home', label: 'Home', icon: 'home', top: home, views: ['home', 'today', 'overview', 'insights']},
-    {key: 'inbox', label: 'Inbox', icon: 'inbox', top: 'tickets', views: ['tickets', 'approvals', 'inbox', 'newtypes']},
+    {key: 'home', label: 'Home', icon: 'home', top: home, views: ['home', 'today', 'overview', 'insights', 'mytime', 'myclaims', 'mywork']},
+    {key: 'inbox', label: 'Inbox', icon: 'inbox', top: 'tickets', views: ['tickets', 'approvals', 'inbox', 'newtypes', 'timesheets']},
     {key: 'capture', label: 'Ask', icon: 'capture', top: 'assistant', views: ['assistant']},
   ];
   if (role === 'accounts') {
-    tabs.push({key: 'books', label: 'Books', icon: 'books', top: 'books', views: ['books', 'sales', 'receipts', 'reports', 'taxtools', 'party', 'ledger', 'chart', 'budget', 'activity']});
+    tabs.push({key: 'books', label: 'Books', icon: 'books', top: 'books', views: ['books', 'sales', 'receipts', 'reports', 'taxtools', 'party', 'ledger', 'chart', 'budget', 'activity', 'bankfeed', 'monthend', 'moneyfiles', 'periodclose', 'findetail', 'taxrules']});
   } else {
-    tabs.push({key: 'projects', label: 'Projects', icon: 'projects', top: 'projects', views: ['projects', 'project', 'planbudget', 'tasks', 'work', 'site', 'documents', 'recycle', 'savedviews']});
+    tabs.push({key: 'projects', label: 'Projects', icon: 'projects', top: 'projects', views: ['projects', 'project', 'planbudget', 'tasks', 'work', 'site', 'documents', 'recycle', 'savedviews', 'projectstatus', 'workmgmt']});
   }
-  tabs.push({key: 'me', label: 'Me', icon: 'me', top: 'me', views: ['me', 'account', 'mytime', 'settings', 'automations', 'team', 'agents', 'aireader', 'restructure', 'selfcheck', 'safety', 'universal']});
+  tabs.push({key: 'me', label: 'Me', icon: 'me', top: 'me', views: ['me', 'account', 'settings', 'automations', 'team', 'agents', 'aireader', 'restructure', 'selfcheck', 'safety', 'universal']});
   return menu && !menu.includes('tickets') ? tabs.filter(t => t.key !== 'inbox') : tabs;
 }
 

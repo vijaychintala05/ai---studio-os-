@@ -4,7 +4,7 @@ const $=id=>document.getElementById(id);
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function accountName(a){return String(a?.name||a?.code||'').trim();}   // an account as people know it: its name, not its code
 function text(s){return esc(s).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>');}
-function inr(n){return '₹'+Number(n||0).toLocaleString('en-IN',{minimumFractionDigits:0,maximumFractionDigits:2});}
+function inr(n){const v=Number(n||0);return (v<0?'-₹':'₹')+Math.abs(v).toLocaleString('en-IN',{minimumFractionDigits:0,maximumFractionDigits:2});}
 function time(s){if(!s)return '';const raw=String(s).trim();const iso=/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(raw)?raw.replace(' ','T')+'Z':raw;let d=new Date(iso);return Number.isNaN(d.getTime())?s:d.toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:studioZone()});}
 function csrf(){return decodeURIComponent(document.cookie.split('; ').find(x=>x.startsWith('studioos_csrf='))?.split('=')[1]||'');}
 function hasFinance(){return roleIn('MONEY_READ_ROLES');}
@@ -102,6 +102,7 @@ async function restoreTyping(){
   let restored=false;
   if(kept.dialogType){
    await modal(kept.dialogType);
+   if(kept.dialogType==='siteexpense')await loadSiteExpenseOptions(true);
    if(state.session!==session)return;
    const dialog=$('entryDialog'), form=$('entryForm');
    if(dialog.open&&dialog.dataset.type===kept.dialogType){
@@ -146,9 +147,9 @@ function financial(){const s=state.summary||{costs:{actual:0,commitments:0,known
 function projectRows(limit=0) {
  const rows = limit ? state.budgets.slice(0,limit) : state.budgets;
  if (!rows.length) return empty('▤','No projects yet','Create a project to get started.');
- return '<div class="table-wrap"><table class="data-table"><thead><tr><th>Project</th><th>Stage</th><th>Approved budget</th><th>Expenses and orders</th><th>Budget used</th><th>Headroom</th></tr></thead><tbody>'+rows.map(p=>
-  '<tr><td><strong>'+esc(p.name)+'</strong><div class="muted">'+esc(p.client||'No client')+'</div></td><td>'+(typeof homeStage==='function'?'<div class="hm-stage-cell">'+homeStage(p.stage)+'</div>':pill(p.stage,'gray'))+
-  '</td><td>'+(p.budget_undecided?'<span class="muted">Not decided</span>':inr(p.budget))+'</td><td>'+inr(p.known_costs)+'</td><td>'+(p.budget_undecided||!(Number(p.budget)>0)?'<span class="muted">—</span>':(pct=>'<div class="hm-spend"><strong class="'+(pct>=100?'hm-over':pct>=85?'hm-near':'')+'">'+pct+'%</strong><progress class="hm-bar'+(pct>=100?' hm-over':pct>=85?' hm-near':'')+'" max="100" value="'+Math.min(pct,100)+'" aria-label="Budget used"></progress></div>')(Math.round(Number(p.known_costs)/Number(p.budget)*100)))+'</td><td>'+(p.budget_undecided?pill('Budget not decided','gray'):pill(inr(p.remaining),p.remaining<0?'critical':'good'))+'</td></tr>'
+ return '<div class="table-wrap"><table class="data-table budget-table"><thead><tr><th>Project</th><th>Stage</th><th>Approved budget</th><th>Expenses and orders</th><th>Budget used</th><th>Headroom</th></tr></thead><tbody>'+rows.map(p=>
+  '<tr><td data-label="Project"><strong>'+esc(p.name)+'</strong><div class="muted">'+esc(p.client||'No client')+'</div></td><td data-label="Stage">'+(typeof homeStage==='function'?'<div class="hm-stage-cell">'+homeStage(p.stage)+'</div>':pill(p.stage,'gray'))+
+  '</td><td data-label="Approved budget">'+(p.budget_undecided?'<span class="muted">Not decided</span>':inr(p.budget))+'</td><td data-label="Expenses and orders">'+inr(p.known_costs)+'</td><td data-label="Budget used">'+(p.budget_undecided||!(Number(p.budget)>0)?'<span class="muted">—</span>':(pct=>'<div class="hm-spend"><strong class="'+(pct>=100?'hm-over':pct>=85?'hm-near':'')+'">'+pct+'%</strong><progress class="hm-bar'+(pct>=100?' hm-over':pct>=85?' hm-near':'')+'" max="100" value="'+Math.min(pct,100)+'" aria-label="Budget used"></progress></div>')(Math.round(Number(p.known_costs)/Number(p.budget)*100)))+'</td><td data-label="Headroom">'+(p.budget_undecided?pill('Budget not decided','gray'):pill(inr(p.remaining),p.remaining<0?'critical':'good'))+'</td></tr>'
  ).join('')+'</tbody></table></div>';
 }
 const ACTIVITY_BOOKKEEPING=new Set(['ticket_content_fingerprint','commit_ticket','approve_ticket_item']);   // integrity lines: kept in the Activity Log, left off Home
@@ -752,7 +753,13 @@ window.addEventListener('popstate',()=>{
  if(!state.user&&$('loginLayer').classList.contains('hidden'))showLogin();
 });
 function render(){try{updateIdentity();const views={overview,assistant,tickets,newtypes:newTypesView,universal:universalView,ledger:ledgerView,projects,tasks,budget:budgets,site,documents,activity,settings,approvals,team,agents,account,safety:safetyView};if(state.mustSetup2fa)state.view='account';$('mainContent').innerHTML=(views[state.view]||overview)();$('breadcrumb').textContent=({overview:'Overview',assistant:'Ask StudioOS',tickets:'Change requests',newtypes:'New Data Inbox',universal:'Universal Types',ledger:'Accounting records',projects:'Projects',tasks:'Tasks',budget:'Budgets and costs',site:'Site reports',documents:'Documents',activity:'Activity log',settings:'AI settings',approvals:'Approvals',team:'Team & Roles',agents:'Agents & Hooks',account:'My account',safety:'Data safety'})[state.view];document.querySelectorAll('.nav-link').forEach(b=>b.classList.toggle('active',b.dataset.view===state.view));if(state.view==='assistant'){const m=$('chatMessages');if(m)m.scrollTop=m.scrollHeight;}}catch(err){console.error('StudioOS render error',err);const mc=$('mainContent');if(mc)mc.innerHTML=`<section class="panel v-pad"><strong>This screen ran into a problem.</strong><p class="muted">${esc(err?.message||'Unexpected error')}</p><button type="button" class="btn btn-primary" data-view="home">Go to Home</button></section>`;}}
+// M3: a screen whose first load failed says so and offers Try again, instead of "Loading…" for ever. Leaving the screen forgets it.
+const loadFailed=new Set();
+function loadFailure(name,err){loadFailed.add(name);notify(err.message,true);render();}
+function loadFailedBox(){return '<div class="notice fail" role="alert"><div>This could not load. <button type="button" class="btn btn-secondary btn-sm" data-retry-load>Try again</button></div></div>';}
+document.addEventListener('click',e=>{if(e.target.closest?.('[data-retry-load]')){loadFailed.clear();render();}});
 function switchView(v){
+ loadFailed.clear();
  if(state.view==='automations' && v!=='automations') state.opsMode='tasks';
  if(v==='me'&&state.view!=='me')state.meFrom=state.view;if((v==='approvals')!==(state.view==='approvals')){state.ticketPageOffset=0;state.ticketDetail=null;}state.view=v;document.body.classList.toggle('chat-mode',v==='assistant');render();$('sidebar').classList.remove('open');window.scrollTo(0,0);if(VIEW_DATA[v]&&state.user)return refresh();if((v==='tickets'||v==='tasks'||v==='approvals')&&state.user)return refresh();}
 function optionsHtml(){return state.projects.length?state.projects.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join(''):'<option disabled>No projects — create one first</option>';}
@@ -1508,6 +1515,8 @@ if(e.target.id==='agentReviewForm'){e.preventDefault();const idea=$('agentReview
 document.addEventListener('keydown',e=>{if(e.target.id==='chatInput'&&e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229&&!window.matchMedia('(max-width: 700px)').matches){e.preventDefault();sendChat(e.target.value);}});
 $('entryForm').addEventListener('submit',submitModal);
 $('closeModal').addEventListener('click',()=>$('entryDialog').close());
+// One dialog box serves many forms, and the browser remembers how far it was scrolled: every opening starts at the top.
+new MutationObserver(()=>{const d=$('entryDialog');if(!d.open)return;for(const el of [d,...d.querySelectorAll('*')])if(el.scrollTop)el.scrollTop=0;}).observe($('entryDialog'),{attributes:true,attributeFilter:['open']});
 $('entryDialog').addEventListener('close',()=>{
  const error=$('ticketEditError');
  if(error){error.textContent='';error.hidden=true;}

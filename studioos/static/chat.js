@@ -194,7 +194,7 @@ function cxBrief() {
   if (!b || !state.user) return '';
   const pref = (state.chatAlerts?.preferences || []).find(p => p.key === 'morning') || null;
   if (!briefShouldShow(cxBriefSeenDate(b.date), b.date, b.hour, pref, state.user.role)) return '';
-  const lines = (b.lines || []).map(l => `<li>• ${esc(l.text)}</li>`).join('');
+  const lines = (b.lines || []).map(l => `<li>${esc(l.text)}</li>`).join('');
   return `<section class="cx-brief-card" aria-label="Morning brief">
     <div class="cx-brief-head">
       <div>

@@ -1293,7 +1293,7 @@ tr[data-record-type="task"]:focus-visible,
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 
 .tp-filter-search {
@@ -1306,8 +1306,11 @@ tr[data-record-type="task"]:focus-visible,
 .tp-filter-selects {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 7px;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .tp-filter-select {
@@ -1705,3 +1708,35 @@ tr[data-record-type="task"]:focus-visible,
 .tp-step-blocked {
   flex: 0 0 auto;
 }
+
+/* Visual audit M6, M7: below 900 px the seven-column list is one card per task, so no column is cut. */
+@media (max-width: 900px) {
+  .tp-list-wrap .data-table { display: block; min-width: 0; }
+  .tp-list-wrap .data-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .tp-list-wrap .data-table tbody { display: block; }
+  .tp-list-wrap .data-table tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; padding: 10px 12px; border-bottom: var(--line-width) solid var(--line); }
+  .tp-list-wrap .data-table tr[hidden] { display: none; }
+  .tp-list-wrap .data-table td { display: block; width: auto; min-width: 0; border: 0; padding: 0; white-space: normal; }
+  .tp-list-wrap .data-table td[data-label]::before { content: attr(data-label); display: block; color: var(--muted); font-size: var(--fs-caption); }
+  .tp-list-wrap .data-table td.tp-col-task { grid-column: 1 / -1; }
+}
+@media (max-width: 640px) {
+  .tp-toolbar-right { flex-wrap: wrap; overflow-x: visible; }
+  .tp-view-switcher { flex-wrap: wrap; }
+}
+@media (max-width: 480px) {
+  .tp-view-switcher { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1 1 100%; max-width: 100%; }
+  .tp-view-switcher button { justify-content: center; }
+}
+/* Visual audit M6: the filter box stays inside the project card on a phone. */
+@media (max-width: 640px) {
+  .tp-filter-strip > * { min-width: 0; max-width: 100%; }
+  .tp-filter-strip { padding-inline: 8px; }
+  .tp-preset-pills { flex-wrap: wrap; overflow-x: visible; }
+  .tp-preset-pills > * { flex: 1 1 auto; }
+  .tp-filter-select { padding-inline: 6px 2px; }
+  .tp-filter-selects > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
+/* Visual audit L8: the four priority chips stay on one line. */
+.tp-priority-group { flex-wrap: nowrap; gap: 4px; }
+.tp-prio-btn { flex: 1 1 auto; padding-inline: 6px; }

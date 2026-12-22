@@ -39,6 +39,7 @@
 .zx-file-input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .zx-drop:focus-within label { outline: 2px solid var(--action); outline-offset: 2px; }
 .zx-money, .zx-pct { display: flex; align-items: center; gap: var(--space-2); }
+.zx-cur { flex: none; white-space: nowrap; }
 .zx-itemrow, .zx-items-head {
   display: grid;
   grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) auto;

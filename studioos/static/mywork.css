@@ -102,7 +102,7 @@
 .mw-keys kbd{font:inherit;font-size:11px;border:var(--line-width) solid var(--line);border-radius:4px;padding:0 5px;background:var(--card)}
 .mw-page.studio-home{gap:0}
 .mw-page .headline{margin-bottom:var(--space-3)}
-@media (hover:hover) and (min-width:900px){
+@media (hover:hover) and (min-width:901px){
   .mw-row-actions{position:absolute;right:0;top:0;bottom:0;padding-left:24px;background:linear-gradient(90deg,transparent,var(--sel,var(--subtle)) 24px);opacity:0;pointer-events:none}
   .mw-row:hover .mw-row-actions,.mw-row:focus-within .mw-row-actions{opacity:1;pointer-events:auto}
 }
@@ -115,6 +115,14 @@
   .mw-row-tags{display:none}
   .mw-row-actions{display:none}   /* tap the row: the details panel has every button */
   .mw-group-sub{display:none}
+}
+
+/* Between the phone layout and the desktop hover buttons, and on larger touch screens, the buttons take their own line so the
+   title keeps its width. */
+@media (min-width:701px) and (max-width:900px), (min-width:901px) and (hover:none){
+  .mw-row{flex-wrap:wrap}
+  .mw-row-main{flex:1 1 100%}
+  .mw-row-actions{position:static;width:100%;justify-content:flex-end;padding:0 14px 8px;opacity:1;pointer-events:auto}
 }
 
 .mw-empty{border:var(--line-width) dashed var(--edge);border-radius:var(--radius-card);padding:var(--space-5);display:grid;gap:var(--space-2);justify-items:start}

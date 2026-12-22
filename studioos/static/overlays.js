@@ -75,7 +75,7 @@ function ovBody(kind) {
     const loading = o.searching ? '<p class="muted" role="status">Searching…</p>' : '';
     const none = !o.searching && !screens && o.results && !o.results.total ? `<p class="muted">Nothing found${state.scope ? ' in ' + esc(state.scope.name) : ''}.</p>` : '';
     return `<label class="ov-field"><span class="muted">${state.scope ? 'Searching in ' + esc(state.scope.name) : 'Searching everything you can see'}</span>` +
-      `<input class="form-input" id="ovQuery" type="search" inputmode="search" autocomplete="off" maxlength="80" placeholder="A screen, project, task, snag, file or contact" aria-label="Search" value="${esc(o.q || '')}"></label>` +
+      `<input class="form-input" id="ovQuery" type="search" inputmode="search" autocomplete="off" maxlength="80" placeholder="Screen, project, task, file, contact" aria-label="Search" value="${esc(o.q || '')}"></label>` +
       `<div id="ovResults">${hint}${screens}${loading}${groups}${none}${shortcuts ? '<div class="w-sub">New</div>' + shortcuts : ''}</div>` +
       `<p class="ov-keys muted" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd> move <kbd>Enter</kbd> open <kbd>Esc</kbd> close</p>`;
   }
