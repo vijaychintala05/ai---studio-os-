@@ -194,7 +194,7 @@ function salesPanel(title, content, headExtra = '', extraClass = '') {
 
 function salesTiles(entries) {
   return `<div class="v-tiles section-gap">${entries.map(([label, amount, count]) => `<div class="v-tile">
-    <div class="v-tile-value">${esc(paiseText(amount))}</div>
+    <div class="v-tile-value">${esc(salesMoney(amount).replace(/\.00$/, ''))}</div>
     <div class="v-tile-label">${esc(label)}${count === undefined ? '' : ` · ${count}`}</div></div>`).join('')}</div>`;
 }
 
