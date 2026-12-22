@@ -107,3 +107,10 @@ def test_sales_lists_stack_up_to_tablet_width_and_headings_keep_words_whole():
     block = css[css.index('@media(max-width:900px) {\n  .page.has-settings-index #mainContent table.sales-register,'):]
     assert 'content:attr(data-label)' in block[:block.index('\n}\n')]
     assert re.search(r'^\.w-table th\{[^}]*overflow-wrap:normal', read('styles.css'), re.MULTILINE)
+
+
+def test_my_work_buttons_never_cover_the_project_or_due_date():
+    css = read('mywork.css')
+    assert '.mw-row:hover .mw-row-actions,.mw-row:focus-within .mw-row-actions{position:static;' in css   # they take their own space
+    narrow = css[css.index('@container (max-width:720px){'):]
+    assert '.mw-row-main{flex:1 1 100%' in narrow and '.mw-row-context{display:block' in narrow   # a small window keeps the task name readable

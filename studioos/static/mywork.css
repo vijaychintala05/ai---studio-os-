@@ -74,7 +74,7 @@
 .mw-row--blocked::before{background:var(--warn)}
 .mw-row:hover,.mw-row:focus-within{background:var(--hover,var(--subtle))}
 .mw-row:has(.mw-row-main:focus-visible){background:var(--sel,var(--subtle));box-shadow:inset 3px 0 var(--primary,var(--ink))}
-.mw-row-main{flex:1;min-width:0;display:grid;grid-template-columns:16px 14px minmax(0,1fr) minmax(0,260px) 96px;align-items:center;gap:10px;padding:6px 14px;border:0;background:transparent;text-align:left;font:inherit;color:inherit;cursor:pointer;min-height:44px}
+.mw-row-main{flex:1;min-width:0;display:grid;grid-template-columns:16px 14px minmax(0,1fr) fit-content(260px) 96px;align-items:center;gap:10px;padding:6px 14px;border:0;background:transparent;text-align:left;font:inherit;color:inherit;cursor:pointer;min-height:44px}
 .mw-row-main:focus-visible{outline:none}
 .mw-row-title{font-weight:500;font-size:var(--fs-body);color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mw-row-labels{display:contents}
@@ -102,9 +102,24 @@
 .mw-keys kbd{font:inherit;font-size:11px;border:var(--line-width) solid var(--line);border-radius:4px;padding:0 5px;background:var(--card)}
 .mw-page.studio-home{gap:0}
 .mw-page .headline{margin-bottom:var(--space-3)}
+/* On a large screen the buttons show on hover or focus. They take their own space then, so the
+   project and due date slide left instead of being covered. */
 @media (hover:hover) and (min-width:901px){
-  .mw-row-actions{position:absolute;right:0;top:0;bottom:0;padding-left:24px;background:linear-gradient(90deg,transparent,var(--sel,var(--subtle)) 24px);opacity:0;pointer-events:none}
-  .mw-row:hover .mw-row-actions,.mw-row:focus-within .mw-row-actions{opacity:1;pointer-events:auto}
+  .mw-row-actions{position:absolute;right:0;top:0;bottom:0;opacity:0;pointer-events:none}
+  .mw-row:hover .mw-row-actions,.mw-row:focus-within .mw-row-actions{position:static;opacity:1;pointer-events:auto}
+}
+/* A narrow list (a small desktop window, with the menu and side panel beside it) has no room for one
+   line: the name sits over the project and the buttons go underneath, so nothing is squeezed out. */
+@media (min-width:901px){
+  .mw-main{container-type:inline-size}
+  @container (max-width:720px){
+    .mw-row{flex-wrap:wrap}
+    .mw-row-main{flex:1 1 100%;grid-template-columns:16px 14px minmax(0,1fr) fit-content(160px) auto}
+    .mw-row-labels{display:grid;grid-column:3;grid-row:1;gap:2px;min-width:0;align-self:center}
+    .mw-row-context{display:block;min-width:0;color:var(--muted);font-size:12px;line-height:1.25;overflow-wrap:anywhere}
+    .mw-row-proj{display:none}
+    .mw-row .mw-row-actions,.mw-row:hover .mw-row-actions,.mw-row:focus-within .mw-row-actions{position:static;width:100%;justify-content:flex-end;padding:0 14px 8px;background:none;opacity:1;pointer-events:auto}
+  }
 }
 @media (max-width:700px){
   .mw-row{flex-wrap:wrap}
