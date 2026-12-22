@@ -1601,6 +1601,196 @@ def test_firm_task_card_is_literal_and_can_draft_at_phone_width(admin, browser, 
         assert not screen.errors
 
 
+@pytest.mark.parametrize('width', [390, 1280])
+def test_chat_draft_is_filled_in_a_pop_up_form_then_approved_on_its_card(admin, browser, width):
+    approved_form(admin, 'post', '/api/projects', {'name': 'Fictional form villa'})
+    with browser.new_context(service_workers='block', viewport={'width': width, 'height': 844}) as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.locator('#chatInput').fill('add a task')
+        page.locator('#chatSend').click()
+        card = page.locator('.cx-card')
+        expect(card).to_contain_text('Still to fill in: Project, Task title')
+        expect(page.locator('#chatMessages').locator('form, input, select, textarea')).to_have_count(0)
+        expect(page.get_by_role('button', name='Approve and save')).to_have_count(0)
+        card.get_by_role('button', name='Open form').click()
+        dialog = page.get_by_role('dialog')
+        dialog.get_by_label('Project').select_option('Fictional form villa')
+        dialog.get_by_role('button', name='OK').click()
+        expect(dialog).to_be_visible()                                     # the title is still needed
+        page.evaluate('render()')                                          # a refresh behind the form keeps what is typed
+        expect(dialog.get_by_label('Project')).to_have_value('Fictional form villa')
+        dialog.get_by_label('Task title').fill('Check <b>tiles</b>')
+        dialog.get_by_label('Due date').fill('2030-05-06')
+        dialog.get_by_text('More details (optional)').click()
+        dialog.get_by_label('Description').fill('Count the broken ones')
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        dialog.get_by_role('button', name='OK').click()
+        expect(dialog).to_have_count(0)
+        for text in ('Fictional form villa', 'Check <b>tiles</b>', 'Count the broken ones'):
+            expect(card).to_contain_text(text)
+        assert admin.get('/api/tasks').json() == []                        # OK alone saves nothing
+        card.get_by_role('button', name='Change details').click()
+        dialog.get_by_label('Task title').fill('Check tiles')
+        dialog.get_by_role('button', name='OK').click()
+        expect(card).to_contain_text('Check tiles')
+        card.get_by_role('button', name='Approve and save').click()
+        expect(page.get_by_text('Saved.', exact=False).last).to_be_visible()
+        saved = admin.get('/api/tasks').json()
+        assert [(row['title'], row['due_date']) for row in saved] == [('Check tiles', '2030-05-06')]
+        assert not screen.errors, sorted(screen.errors)
+
+
+@pytest.mark.parametrize('width', [390, 1280])
+def test_chat_shortcut_opens_a_form_then_card_then_next_step(admin, browser, width):
+    from .test_v098_universal_accounting import vendor
+    books(admin)
+    vendor(admin)
+    with browser.new_context(service_workers='block', viewport={'width': width, 'height': 844}) as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        shortcut = page.locator('.cx-sample-card', has_text='Log an expense')
+        shortcut.click()
+        dialog = page.get_by_role('dialog', name='Log an expense')
+        before = admin.get('/api/chat/sessions').json()
+        expect(dialog.get_by_label('Amount')).to_be_visible()
+        dialog.get_by_role('button', name='Cancel').click()
+        assert admin.get('/api/chat/sessions').json() == before                             # closing the form leaves nothing behind
+        shortcut.click()
+        dialog.get_by_label('Amount').fill('5,000')
+        dialog.get_by_label('Project').select_option('Fictional Project A')
+        dialog.get_by_role('button', name='OK').click()
+        expect(dialog.get_by_role('alert')).to_be_visible()                                 # supplier and account are needed
+        dialog.get_by_label('Vendor').select_option('ABC Fictional Suppliers')
+        dialog.get_by_label('Paid through').select_option('Cash in Hand')
+        dialog.get_by_label('Note').fill('Cement')
+        dialog.get_by_role('button', name='OK').click()
+        card = page.locator('.cx-card')
+        expect(card.locator('.cx-headline')).to_have_text('₹5,000 · Cement · ABC Fictional Suppliers · Fictional Project A · Cash in Hand')
+        expect(card.locator('.cx-alert')).to_contain_text('below zero')
+        expect(card.locator('.cx-minor')).to_contain_text('No receipt attached.')
+        expect(card.get_by_role('button', name='Approve and save')).to_be_in_viewport(ratio=1)
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        if os.environ.get('CX_SHOTS'):
+            page.screenshot(path=f"{os.environ['CX_SHOTS']}/expense-{width}.png")
+        card.locator('[data-cx-bill]').set_input_files({'name': 'fictional-bill.png', 'mimeType': 'image/png', 'buffer': png()})
+        expect(card).to_contain_text('1 file attached')
+        expect(card.get_by_text('No receipt attached.')).to_have_count(0)
+        for box in card.get_by_role('checkbox').all():
+            box.check()
+        card.get_by_role('button', name='Approve and save').click()
+        again = page.get_by_role('button', name='Add another expense')
+        expect(again).to_be_visible()
+        expect(page.get_by_role('button', name='Open Fictional Project A')).to_be_visible()
+        if os.environ.get('CX_SHOTS'):
+            page.screenshot(path=f"{os.environ['CX_SHOTS']}/saved-{width}.png")
+        again.click()
+        expect(dialog.get_by_label('Project').locator('option:checked')).to_have_text('Fictional Project A')
+        expect(dialog.get_by_label('Paid through').locator('option:checked')).to_have_text('Cash in Hand')
+        expect(dialog).to_contain_text('Same as last time, please check')
+        if os.environ.get('CX_SHOTS'):
+            page.screenshot(path=f"{os.environ['CX_SHOTS']}/form-{width}.png")
+        assert not screen.errors, sorted(screen.errors)
+
+
+@pytest.mark.parametrize('width', [390, 1280])
+def test_chat_asks_which_day_and_takes_a_small_payee(admin, browser, monkeypatch, width):
+    """"kal" is settled with one tap on the card, and a mistri is paid without making them a supplier."""
+    books(admin)
+    monkeypatch.setattr('studioos.main.extract', lambda *a, **kw: {'intent': 'record_cost', 'provider': 'groq', 'questions': [], 'data': {
+        'project': 'Fictional Project A', 'amount_paise': 150000, 'title': 'Tiling', 'vendor': 'Raju Mistri', 'date': None}})
+    with browser.new_context(service_workers='block', viewport={'width': width, 'height': 844}) as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.locator('#chatInput').fill('kal Raju Mistri ko tiling ke 1500 diye, Fictional Project A')
+        page.locator('#chatSend').click()
+        card = page.locator('.cx-card')
+        expect(card).to_contain_text('Raju Mistri')
+        expect(page.get_by_text('Which day was it?')).to_be_visible()
+        if os.environ.get('CX_SHOTS'):
+            page.screenshot(path=f"{os.environ['CX_SHOTS']}/kal-{width}.png")
+        page.get_by_role('button', name='Yesterday').click()
+        expect(page.get_by_text('Which day was it?')).to_have_count(0)
+        card.get_by_role('button', name='Open form').click()
+        dialog = page.get_by_role('dialog')
+        expect(dialog.get_by_label('Paid to')).to_have_value('Raju Mistri')
+        dialog.get_by_label('Paid through').select_option('Cash in Hand')
+        if os.environ.get('CX_SHOTS'):
+            page.screenshot(path=f"{os.environ['CX_SHOTS']}/payee-{width}.png")
+        dialog.get_by_role('button', name='OK').click()
+        expect(card.locator('.cx-headline')).to_contain_text('Raju Mistri')
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        for box in card.get_by_role('checkbox').all():
+            box.check()
+        card.get_by_role('button', name='Approve and save').click()
+        expect(page.get_by_text('Saved.', exact=False).last).to_be_visible()
+        assert not screen.errors, sorted(screen.errors)
+
+
+def test_chat_asks_how_a_typed_expense_was_paid(admin, browser):
+    books(admin)
+    with browser.new_context(service_workers='block', viewport={'width': 390, 'height': 844}) as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.locator('#chatInput').fill('Spent 500 on cement for Fictional Project A')
+        page.locator('#chatSend').click()
+        expect(page.get_by_text('How was it paid?')).to_be_visible()
+        if os.environ.get('CX_SHOTS'):
+            page.screenshot(path=f"{os.environ['CX_SHOTS']}/paid-390.png")
+        page.get_by_role('button', name='UPI or bank').click()
+        expect(page.get_by_text('How was it paid?')).to_have_count(0)
+        expect(page.get_by_text('Cash is filled in for now')).to_have_count(0)
+        expect(page.locator('.cx-card')).to_contain_text('Bank')
+        assert not screen.errors, sorted(screen.errors)
+
+
+def test_chat_supplier_form_keeps_the_person_in_the_form_when_the_server_refuses(admin, browser):
+    with browser.new_context(service_workers='block', viewport={'width': 390, 'height': 844}) as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.locator('#chatInput').fill('add a vendor')
+        page.locator('#chatSend').click()
+        page.get_by_role('button', name='Open form').click()
+        dialog = page.get_by_role('dialog')
+        dialog.get_by_label('Supplier name').fill('Fictional Tile House')
+        dialog.get_by_label('Phone').fill('9800000011')
+        dialog.get_by_text('More details (optional)').click()
+        dialog.get_by_label('Payment terms (days)').fill('15')
+        page.route('**/api/tickets/items/*', lambda route: route.fulfill(status=422, json={'detail': 'Fictional refusal.'}))
+        dialog.get_by_role('button', name='OK').click()
+        expect(dialog.get_by_role('alert')).to_contain_text('Fictional refusal.')
+        expect(dialog.get_by_label('Supplier name')).to_have_value('Fictional Tile House')
+        page.unroute('**/api/tickets/items/*')
+        dialog.get_by_role('button', name='OK').click()
+        expect(page.locator('.cx-card')).to_contain_text('Fictional Tile House')
+        page.get_by_role('button', name='Approve and save').click()
+        expect(page.get_by_text('Saved.', exact=False).last).to_be_visible()
+        assert not screen.errors, sorted(screen.errors)
+
+
+def test_chat_task_card_asks_for_a_new_due_date_in_a_pop_up(admin, browser, monkeypatch):
+    monkeypatch.setenv('STUDIOOS_CHAT_CARDS', 'true')
+    project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional date site'}).json()
+    approved_form(admin, 'post', '/api/tasks', {'project_id': project['id'], 'title': 'Fictional dated task',
+                                               'assignee': 'admin', 'due_date': '2000-01-01'})
+    with browser.new_context(service_workers='block', viewport={'width': 390, 'height': 844}) as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.locator('#chatInput').fill('What tasks are open for me?')
+        page.locator('#chatSend').click()
+        record = page.locator('.cx-record-card')
+        expect(record).to_have_count(1)
+        expect(record.locator('form, input, textarea')).to_have_count(0)
+        record.locator('button', has_text='due').click()
+        dialog = page.get_by_role('dialog')
+        dialog.locator('input[type=date]').fill('2030-01-02')
+        dialog.get_by_role('button', name='OK').click()
+        expect(dialog).to_have_count(0)
+        expect(page.get_by_role('button', name='Approve and save')).to_be_visible()
+        assert admin.get('/api/tasks').json()[0]['due_date'] == '2000-01-01'
+        assert not screen.errors, sorted(screen.errors)
+
+
 def test_waiting_ticket_can_be_reviewed_and_approved_from_card(admin, browser, monkeypatch):
     monkeypatch.setenv('STUDIOOS_CHAT_CARDS', 'true')
     project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional review site'}).json()
@@ -2427,6 +2617,9 @@ def test_walkthrough_time(walkthrough):
     f.get_by_role('button', name='Save time entry').dblclick()
     p.wait_for_load_state('networkidle')
     p.reload()
+    # The app must know who is signed in before a page is opened; opening it earlier showed "could not load" now and then.
+    p.wait_for_function('() => state.user && state.user.id')
+    expect(p.locator('#mainContent :is(h1, #chatInput)').first).to_be_visible()
     walkthrough.open_view('mytime')
     expect(p.get_by_role('row', name=re.compile('Check wardrobe'))).to_have_count(1)
 

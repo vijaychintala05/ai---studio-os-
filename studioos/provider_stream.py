@@ -119,13 +119,38 @@ def _append_lookup_delta(event, calls):
             raise ToolCallError('The AI sent too many lookup details.')
 
 
+class _Busy(Exception):
+    def __init__(self, wait):
+        self.wait = wait
+
+
 async def read_stream(provider, url, headers, body, preview):
+    """One streamed answer. A short wait named by a busy provider is waited out before anything has been shown."""
+    from .providers import RATE_TRIES
+
+    waited = 0.0
+    for attempt in range(RATE_TRIES):
+        try:
+            return await _read_stream(provider, url, headers, body, preview, None if attempt == RATE_TRIES - 1 else waited)
+        except _Busy as busy:
+            wait = busy.wait
+        await anyio.sleep(wait)
+        waited += wait
+    raise RuntimeError('AI provider returned HTTP 429')
+
+
+async def _read_stream(provider, url, headers, body, preview, waited):
     raw, usage = '', {}
     calls = {}
     completed = False
     with anyio.fail_after(60):
         async with httpx.AsyncClient(timeout=25) as client:
             async with client.stream('POST', url, headers=headers, json=body) as response:
+                if response.status_code == 429 and waited is not None:
+                    from .providers import rate_wait
+                    wait = rate_wait(response.headers, (await response.aread())[:4000].decode(errors='replace'), waited)
+                    if wait is not None:
+                        raise _Busy(wait)
                 if not response.is_success:
                     raise RuntimeError(f'AI provider returned HTTP {response.status_code}')
                 async for payload in _events(response):

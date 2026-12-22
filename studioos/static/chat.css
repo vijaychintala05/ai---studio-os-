@@ -597,22 +597,37 @@
   color: var(--ok);
 }
 
+/* The card only reports, so its rows are read, not tapped: short lines, two across when there is room. */
 .cx-card .cx-field {
-  min-height: 44px;
-  padding: 9px 8px;
-  border-radius: var(--radius-chip);
-  transition: background-color var(--dur-micro) var(--ease-snappy);
+  grid-template-columns: minmax(84px, 32%) 1fr 18px;
+  padding: 3px 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
 }
-
-.cx-card .cx-field:not(:disabled):hover {
-  background: var(--subtle);
+.cx-card .cx-f-label { grid-column: 1; }
+.cx-card .cx-f-value { grid-column: 2; font-size: 14px; }
+.cx-card .cx-f-mark { grid-column: 3; }
+.cx-card .cx-f-mark { width: 18px; height: 18px; font-size: 12px; }
+.cx-card .cx-fields { gap: 0 12px; }
+@media (min-width: 700px) {
+  .cx-card .cx-fields { grid-template-columns: 1fr 1fr; }
 }
-
-.cx-card .cx-field.m-missing {
-  padding: 10px 12px;
-  margin: 4px 0;
-  border-radius: var(--radius-control);
+/* Approve stays in view while a long card is read. */
+.cx-card > .cx-decide {
+  position: sticky;
+  bottom: calc(-1 * var(--space-8));
+  z-index: 2;
+  flex-wrap: nowrap;
+  margin-top: var(--space-3);
+  padding-bottom: var(--space-2);
+  background: var(--card);
 }
+.cx-card > .cx-decide .btn-secondary { padding-inline: 12px; }
+@media (max-width: 760px) {
+  .cx-card > .cx-decide { bottom: calc(-1 * var(--space-6)); }
+}
+.cx:has(.cx-decide) .cx-jump { bottom: calc(100% + 84px); }      /* never on top of Approve */
 
 /* Structured Accounting / Procedure Draft Sections */
 .cx-journal {
@@ -636,6 +651,7 @@
 }
 
 .cx-journal td {
+  overflow-wrap: anywhere;
   padding: 7px 10px;
   border-bottom: var(--line-width) solid var(--line);
 }
@@ -653,6 +669,7 @@
 }
 
 .cx-j-amt {
+  overflow-wrap: normal;
   text-align: right;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -1224,11 +1241,6 @@
 .cx-review-panel section { padding: 20px 20px calc(24px + env(safe-area-inset-bottom)); }
 .cx-review-panel input { width: 100%; font-size: 16px; }
 .cx-composer-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 8px; }
-.cx-draft-picker, .cx-draft-control { display: grid; gap: 8px; }
-.cx-draft-picker { margin-top: 16px; }
-.cx-draft-picker label { font-weight: 600; }
-.cx-draft-picker > button { justify-self: start; min-height: 44px; }
-.cx-draft-picker [role="status"]:empty { display: none; }
 .cx-workspace .cx-block { border-radius: 16px; padding: 16px; background: var(--card); }
 .cx-workspace .cx-block-title { font-size: 18px; line-height: 1.35; overflow-wrap: anywhere; }
 .cx-workspace .cx-block td { font-variant-numeric: tabular-nums; }

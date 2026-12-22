@@ -33,13 +33,13 @@ const p=$('result'), wait=()=>new Promise(r=>setTimeout(r,70)),ck=(v,m)=>{if(!v)
 render=()=>$('cards').innerHTML=cxCard(state.messages[0].card,[]);
 (async()=>{
 render();
-$('cards').querySelector('[data-action="cx-edit-project-draft"]').click();await wait();
+$('cards').querySelector('[data-action="cx-open-form"]').click();await wait();
 const form=document.querySelector('dialog form'),s=form.elements.company_id;
 ck(s.value===''&&s.options[2].text==='South Studio','company default or label wrong');
 s.value='2';form.requestSubmit();await wait();
 ck(form.isConnected&&s.value==='2'&&form.querySelector('[role=alert]').textContent.includes('version 2'),'stale edit discarded input or left no feedback');
 form.closest('dialog').close(); await wait();
-$('cards').querySelector('[data-action="cx-edit-project-draft"]').click(); await wait();
+$('cards').querySelector('[data-action="cx-open-form"]').click(); await wait();
 const nextForm=document.querySelector('dialog form');
 nextForm.elements.company_id.value='2';nextForm.requestSubmit();await wait();
 const edits=calls.filter(c=>c.method==='POST');
@@ -48,7 +48,7 @@ ck(edits.every(c=>c.body.expected_version===1&&JSON.stringify(c.body.changes)===
 ck(state.messages[0].card.id===57&&state.messages[0].card.items[0].id===23&&$('cards').textContent.includes('South Studio'),'original card not refreshed');
 const legacy=structuredClone(card);delete legacy.items[0].revision;legacy.items[0].fields[2].raw=2;
 const div=document.createElement('div');div.innerHTML=cxCard(legacy,[]);
-ck(!div.querySelector('[data-action="cx-open-project-panel"]')&&div.textContent.includes('Edit project in change request'),'legacy still starts a new request');
+ck(!div.querySelector('[data-action="cx-open-project-panel"]')&&div.querySelector('[data-action="cx-open-form"]').dataset.item==='23','legacy still starts a new request');
 p.textContent='PASS '+screen.width;
 })().catch(e=>p.textContent='FAIL '+e.message);
 </script>"""

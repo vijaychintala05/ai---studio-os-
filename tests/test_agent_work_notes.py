@@ -123,6 +123,7 @@ def test_work_to_be_done_becomes_a_new_task(admin, world, model, drafts):  # noq
     kind, data, ticket_id = _newest_item()
     assert kind == 'create_task'
     assert data['project'] == project_id and data['title'] == 'Order fictional matte paint samples'
+    assert 'Fictional Lake House' in r.json()['preview']['items'][0]['line']      # the card names the project, not its number
     _approve(admin, ticket_id)
     with SessionLocal() as db:
         task = db.scalar(select(Task).where(Task.title == 'Order fictional matte paint samples'))

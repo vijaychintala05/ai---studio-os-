@@ -1352,6 +1352,10 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
                 rem = project_budget.no_budget_reminder(db, pid)
                 if rem and rem not in out_flags:
                     out_flags.append(rem)
+            from .books_chat import payee_note
+            note = payee_note(db, item.after_data or {}, item.field_evidence)
+            if note:
+                out_flags.append(note)
             return out_flags
         if ticket.status not in ('committed','reversed') and item.status!='rejected' and item.item_type=='sales_invoice':
             from .sales_invoices import quote_acceptance_note

@@ -1679,21 +1679,6 @@ document.addEventListener('click', e => {
     if (typeof render === 'function') render();
     return;
   }
-  const openFromChat = e.target.closest && e.target.closest('[data-action="cx-open-task-panel"]');
-  if (openFromChat) {
-    try {
-      const raw = JSON.parse(openFromChat.dataset.prefill || '{}');
-      const prefill = {...raw};
-      if (raw.project && !raw.project_id) {
-        const match = (state.projects || []).find(p => String(p.id) === String(raw.project) || String(p.name).toLowerCase() === String(raw.project).toLowerCase());
-        if (match) prefill.project_id = match.id;
-      }
-      openTaskPanel({prefill, personal: prefill.task_type === 'personal' || raw.project === null});
-    } catch (_) {
-      openTaskPanel();
-    }
-    return;
-  }
   // Clicking anywhere on a task row or task card opens its details drawer (ignoring nested interactive controls).
   if (e.target.closest && e.target.closest('button, a, select, input, textarea, label, option')) return;
   const taskEl = e.target.closest && e.target.closest('[data-record-type="task"][data-record-id]');

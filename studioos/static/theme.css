@@ -61,12 +61,12 @@ a,.link-btn,.cx-link{color:var(--link)}
 .cx .cx-welcome h2,.cx .cx-bar-title,.cx .cx-ask-q,.cx .cx-text,.cx .cx-input,.cx .cx-f-value,.cx .cx-htitle,.cx .cx-confirm{color:var(--ink)}
 .cx .cx-welcome p,.cx .cx-icon-btn,.cx .cx-f-label,.cx .cx-fine,.cx .cx-note,.cx .cx-hmeta,.cx .cx-legend,.cx .cx-tool{color:var(--muted)}
 .cx .cx-form,.cx .cx-field,.cx .cx-waiting,.cx .cx-hrow:hover,.cx .cx-hrow.current{background:var(--subtle);color:var(--ink);border-color:var(--line)}
-.cx .cx-mark,.cx .cx-avatar,.cx .cx-att,.cx .cx-edit{background:var(--sel);color:var(--link);border-color:var(--line)}
-.cx .cx-edit label,.cx .cx-kind,.cx .cx-link{color:var(--link)}
+.cx .cx-mark,.cx .cx-avatar,.cx .cx-att{background:var(--sel);color:var(--link);border-color:var(--line)}
+.cx .cx-kind,.cx .cx-link{color:var(--link)}
 .cx .cx-bubble,.cx .cx-send{background:var(--action);color:var(--action-ink)}
 .cx .cx-send:disabled{background:var(--edge);cursor:default}
 .cx .cx-test,.cx .cx-flag{background:var(--warn-bg);color:var(--warn)}
-.cx .cx-confirm.attention,.cx .cx-field.m-missing,.cx .cx-tool.on{background:var(--bad-bg);color:var(--bad)}
+.cx .cx-confirm.attention,.cx .cx-tool.on{background:var(--bad-bg);color:var(--bad)}
 .cx .cx-msg.error .cx-text{color:var(--bad)}
 .outbox-chip{margin:var(--space-2) var(--gutter)}
 .pp-photos{display:flex;flex-wrap:wrap;gap:var(--space-2)}
@@ -106,7 +106,6 @@ html{scrollbar-gutter:stable}
 .file-remove{min-width:44px;min-height:44px}
 .approval-files{display:flex;flex-wrap:wrap;gap:var(--space-2);margin:0 0 var(--space-2)}
 .approval-files img{width:72px;height:72px;object-fit:cover;border-radius:8px;border:var(--line-width) solid var(--line)}
-.cx-missing-field.req label{color:var(--ink)}
 .cx-more{border:var(--line-width) solid var(--line);border-radius:var(--radius-control);padding:var(--space-2) var(--space-3);margin-top:var(--space-2)}
 .cx-more>summary{cursor:pointer;color:var(--link);font-weight:600;min-height:44px;display:flex;align-items:center}
 .cx-f-label .req-star{margin-left:2px}

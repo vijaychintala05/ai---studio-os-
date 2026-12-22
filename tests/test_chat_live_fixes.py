@@ -49,6 +49,7 @@ def test_chat_never_says_a_draft_is_waiting_when_the_model_made_none(admin, worl
 
     monkeypatch.setenv('STUDIOOS_AGENT_CHAT', 'true')
     monkeypatch.setenv('STUDIOOS_AGENT_DRAFTS', 'true')
+    monkeypatch.setenv('STUDIOOS_CHAT_CARDS', 'true')        # without cards the ordinary chat makes the draft
     replies, calls = scripted
     replies.append({'content': [{'type': 'text', 'text': "Here's the draft: supplier Fictional Ceilings, phone 9000000000. "
                                                           'Ready for you to review and approve.'}]})

@@ -123,7 +123,7 @@ FIELD_LABELS = {
     'payment_mode': 'Paid by', 'date': 'Date', 'gst_included': 'GST', 'category': 'Category',
     'cost_id': 'For bill', 'note': 'Note', 'record_type': 'Kind', 'data': 'Details', 'idea': 'Idea',
     'id': 'Record', 'vendor_id': 'Vendor', 'no_vendor': 'No supplier',
-    'supplier_id': 'Supplier', 'project_id': 'Project', 'entity_id': 'Company',
+    'supplier_id': 'Supplier', 'project_id': 'Project', 'entity_id': 'Company', 'company_id': 'Company',
     'expense_id': 'Original expense', 'before_amount_paise': 'Original amount',
     'paid_through_id': 'Paid through', 'expense_account_id': 'Expense account', 'receipt_id': 'Receipt',
     'personal_payment': 'Paid personally', 'claim_id': 'Staff claim', 'payment_date': 'Payment date',
@@ -135,7 +135,7 @@ FIELD_LABELS = {
     'tags': 'Tags', 'recurrence': 'Recurrence', 'reminders': 'Reminders', 'type_fields': 'Type details',
     'service_type': 'Service type', 'cost_centre': 'Cost centre', 'contract_value_paise': 'Contract value',
     'contract_status': 'Contract status', 'budget_status': 'Budget status', 'invoice_id': 'Approved invoice',
-    'basis': 'Budget basis', 'margin_bps': 'Target margin', 'reason': 'Reason',
+    'category_id': 'Category', 'receipt_ids': 'Receipts', 'basis': 'Budget basis', 'margin_bps': 'Target margin', 'reason': 'Reason',
 }
 
 # Most important fields first; others follow in their own order.
@@ -186,6 +186,8 @@ def format_value(field: str, value) -> str:
         return {'private': 'Only me (private)', 'team': 'Whole team', 'project': 'Project team'}.get(str(value), str(value))
     if field == 'tags' and isinstance(value, list):
         return ', '.join(f'#{t}' for t in value if t) or '—'
+    if field == 'receipt_ids' and isinstance(value, list):
+        return '1 file' if len(value) == 1 else f'{len(value)} files' if value else '—'
     if isinstance(value, list):
         parts = []
         for x in value:
@@ -210,10 +212,19 @@ def item_line(item: dict) -> str:
     """One-line summary: 'Expense · ₹12,500 · Ravi Electricals · Sharma Residence'."""
     after = item.get('after') or {}
     parts = [ITEM_TITLES.get(item.get('item_type'), 'Draft')]
+    if item.get('item_type') in ('finance_expense', 'finance_po'):
+        # Books drafts hold record numbers; the line shows the names people know.
+        shown = item.get('display_values') or {}
+        for key in ('amount_paise', 'note', 'vendor_id', 'no_vendor_name', 'supplier_id', 'project_id', 'paid_through_id'):
+            v = after.get(key)
+            if v in (None, '') or (key.endswith('_id') and not shown.get(key)):
+                continue
+            parts.append(str(shown.get(key) or format_value(key, v))[:80])
+        return ' · '.join(dict.fromkeys(parts))
     for key in ('amount_paise', 'vendor', 'name', 'title', 'client', 'project', 'payment_mode', 'due_date', 'date'):
         v = after.get(key)
         if v not in (None, '') and len(parts) < 5:
-            parts.append(format_value(key, v))
+            parts.append(str((item.get('display_values') or {}).get(key) or format_value(key, v)) if key == 'project' else format_value(key, v))
     return ' · '.join(dict.fromkeys(parts))
 
 
@@ -222,12 +233,14 @@ def draft_summary(items: list[dict], asks: list[dict]) -> str:
     if not pending:
         return ''
     if len(pending) == 1:
-        lead = f"I've drafted this: **{pending[0].get('line') or item_line(pending[0])}**."
+        # The card right below gives the full line, so the sentence names only the kind and its main detail.
+        short = ' · '.join((pending[0].get('line') or item_line(pending[0])).split(' · ')[:2])
+        lead = f"I've drafted this: **{short}**."
     else:
         lead = f"I've drafted {len(pending)} items from that. Check each one below."
-    missing = [ask for ask in asks if ask.get('field')]
-    if missing:
-        return lead + ' ' + ('One thing to confirm.' if len(asks) == 1 else f'{len(asks)} things to confirm.')
+    blank = [f for i in pending for f in i.get('fields') or [] if f.get('marker') == 'missing' and not f.get('locked')]
+    if blank or any(ask.get('field') for ask in asks):
+        return lead + ' Open the form to fill in the details, then approve it on the card. Nothing is saved until then.'
     return lead + ' Check it and approve when it looks right. Nothing is saved until then.'
 
 

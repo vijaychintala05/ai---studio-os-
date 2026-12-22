@@ -2067,6 +2067,8 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
         ask+=record_type_asks(db,card['items'],visible,[a['field'] for a in ask])
         from . import chart_card, graph_card
         ask+=chart_card.asks(db,card['items'])
+        from .chat_forms import day_asks
+        ask+=day_asks(card['items'])
         ask+=graph_card.asks(db,card['items'],user)
     def split_links(content):
         text,_,tail=content.partition(LINKS_MARK)
@@ -2235,6 +2237,8 @@ def _agent_draft_item(db, user, session, original_id, proposal, provider):
     check_proposal_access(db, user, kind, data)
     _ticket, item = add_proposal(db, session, kind, data, original_id, provider=provider,
                                  hub_before=proposal.get('hub_before'))
+    if proposal.get('unsure_day'):
+        item.field_evidence = {**(item.field_evidence or {}), proposal['unsure_day']: {'marker': 'guessed', 'source_words': 'kal'}}
     if proposal.get('key') in agent_drafts_action_keys() or kind == 'sales_receipt' or kind in PEOPLE_DRAFT_KINDS:
         validate_item(db, item)              # the same check the older chat makes for these drafts
     return item
@@ -2253,6 +2257,7 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
     With ``memory_scope`` the agent also sees this conversation's recent turns, under the same rules as the
     extraction path: the same person, the same session, and only while their project access is unchanged."""
     from . import agent_chat, agent_pilot, ai_turns
+    from . import agent_loop
     from .agent_loop import AgentError
     from .providers import _metered_live_request, _post_json, _provider_usage, friendly_ai_error, resolve_credentials
     key, model, _ = resolve_credentials(provider)
@@ -2296,6 +2301,8 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
         if links:
             extra['links'] = links
     proposals = sink.get('proposals') or []
+    if not proposals and not v2 and text == agent_loop.LIMIT_REPLY and not blocks:
+        return None                     # it ran out of lookups with nothing to show: the ordinary chat answers instead
     if not proposals:
         return (agent_pilot.without_false_claim(text, False, agent_chat.drafts_enabled()) if v2 else text), blocks, None, extra
     try:
@@ -2312,6 +2319,8 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
     except HTTPException as error:
         return (f'{error.detail} No record changed.', blocks, None, extra)
     except ValueError as error:
+        if not v2 and [proposal['kind'] for proposal in proposals] == ['finance_expense']:
+            return None                 # a detail is missing: the ordinary chat drafts it with a form to fill in, not a dead end
         return (f'{error} No record changed.', blocks, None, extra)
 
 
@@ -2740,6 +2749,11 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     which = chat_converse.which_new_reply(v.message) if not session.pending else ''
     if which:
         return _preview_reply(db, session, which)
+    if not v.attachment_ids and not session.pending:
+        from .cost_question import answer as cost_answer
+        cost = cost_answer(db, user, msg)
+        if cost:
+            return _preview_reply(db, session, cost)
     from . import agent_chat, ai_turns
     interactive = ai_turns.enabled() and agent_chat.agent_first(provider)
     if (agent_chat.drafts_enabled() and agent_chat.enabled(provider, msg) and not v.attachment_ids
@@ -3164,6 +3178,10 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             return _preview_reply(db, session, chat_converse.clean_reply(str(extracted.get('reply') or '')) + chat_converse.NOTE,
                                   links=extracted.get('links'))
     rerouted = None
+    if intent == 'record_payment':
+        from .books_chat import as_expense
+        extracted = as_expense(db, extracted, original.content)
+        intent = extracted['intent']
     if intent == 'record_payment' and not extracted.get('action') and not extracted.get('items'):
         # The AI picked the retired tracker payment. Today's flow asks for any missing detail instead of refusing.
         from .chat_actions import retired_payment_reply
@@ -3234,6 +3252,8 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         reply['holding_item']=result
         reply['questions']=[]
         return reply
+    from .chat_forms import keep_what_was_said
+    extracted=keep_what_was_said(intent,extracted,original.content)
     questions=list(extracted.get('questions') or [])
     data=sanitize_ai_data(intent,extracted.get('data',{}))
     try:
@@ -3281,6 +3301,8 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             if kind == 'record_cost':
                 from .books_chat import purchase_draft
 
+                category_said = bool(details.get('category'))
+                said_details = details
                 kind, details, missing_purchase = purchase_draft(db, user, details, msg, original.id, position)
                 questions.extend(q for q in missing_purchase if q != 'project' or not any(
                     ' or ' in question for question in questions
@@ -3290,6 +3312,18 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
                 if new_client:
                     new_clients.append(new_client)
             ticket,item=add_proposal(db,session,kind,details,original.id,provider=provider)
+            if proposal.get('intent',intent) == 'record_cost' and kind == 'finance_expense':
+                from .books_chat import suggest_usual
+
+                if 'paid_through_id' in suggest_usual(db, user, item, msg, category_said=category_said):
+                    questions = [q for q in questions if q != 'payment_mode']
+                from .books_chat import new_payee
+                if item.after_data.get('vendor_id') is None and new_payee(db, said_details.get('vendor')):
+                    known = (item.field_evidence or {}).get('vendor_id') or {'marker': 'missing', 'source_words': None}
+                    item.field_evidence = {**(item.field_evidence or {}),
+                                           'vendor_id': {**known, 'payee': ' '.join(said_details['vendor'].split())[:120]}}
+            if extracted.get('unsure_day') and (item.after_data or {}).get(extracted['unsure_day']):
+                item.field_evidence = {**(item.field_evidence or {}), extracted['unsure_day']: {'marker': 'guessed', 'source_words': 'kal'}}
             if kind=='generic_record':
                 from . import note_routes
                 warning=note_routes.books_flag(db,details)
@@ -3660,6 +3694,9 @@ def chat_card(db,user,ticket):
                 item['needs_confirmation']=[]
                 continue
         item['title']=chat_ux.ITEM_TITLES.get(item['item_type'],'Draft')
+        if type((item.get('after') or {}).get('project')) is int:      # the assistant's drafts hold the project's number
+            named=resolve_project(db,item['after']['project'])
+            if named:item['display_values']={**(item.get('display_values') or {}),'project':named.name}
         item['line']=chat_ux.item_line(item)
         from . import bill_photo
         if bill_photo.is_photo_bill(item['item_type'], item.get('field_evidence')):
@@ -3682,7 +3719,10 @@ def chat_card(db,user,ticket):
             from .books_chat import expense_card_fields, is_ask_expense
 
             if is_ask_expense(after):
-                item['fields'] = [field for field in item['fields'] if field['key'] != 'request_key']
+                from .books_chat import payee_fields
+
+                item['fields'] = payee_fields([field for field in item['fields'] if field['key'] != 'request_key'],
+                                              after, item.get('field_evidence'), item['status'] == 'pending')
                 choices = expense_card_fields(db, user, after) if item['status'] == 'pending' else {}
                 for field in item['fields']:
                     if field['key'] in choices:
@@ -3713,6 +3753,8 @@ def _naturalize(db,user,reply):
     reply['ask']+=record_type_asks(db,items,visible,[a['field'] for a in reply['ask']])
     from . import chart_card, graph_card
     reply['ask']+=chart_card.asks(db,items)
+    from .chat_forms import day_asks
+    reply['ask']+=day_asks(items)
     reply['ask']+=graph_card.asks(db,items,user)
     reply['ask']+=reply.get('fixed_asks') or []
     original=reply.get('reply','')
@@ -3847,8 +3889,15 @@ def chat_answer(v:AnswerIn,user:User=Depends(current_user),db:Session=Depends(ge
         try:
             actor = submitter(db, item)
             if is_ask_expense(after):
-                set_expense_account(db, actor, after)
-            validate(db, after, actor)
+                from .books_chat import settle_payee
+                settle_payee(old_after, after)
+                if v.field != 'date':
+                    set_expense_account(db, actor, after)
+            if v.field == 'date' and is_ask_expense(after):
+                from .accounting_kernel import _calendar_date
+                _calendar_date(after.get('date'), 'Expense date')     # one tap for the day, while other details may still be blank
+            else:
+                validate(db, after, actor)
         except ValueError as ex:
             raise HTTPException(422, str(ex)) from ex
     if item.item_type == 'finance_petty_cash_topup' and any(
@@ -3871,6 +3920,99 @@ def chat_answer(v:AnswerIn,user:User=Depends(current_user),db:Session=Depends(ge
     reply=_preview_reply(db,session,'Draft updated. No business record changed. Review the ticket preview.',item=item,
                          pending=bool(remaining),question=remaining[0] if remaining else None)
     return enrich_chat_reply(db,user,reply)
+
+class QuickFormIn(BaseModel):
+    kind: Literal['expense', 'task', 'personal_task', 'site_update']
+    project_id: int | None = Field(default=None, gt=0)
+    after: dict | None = None        # left out: show the form; sent: the person pressed OK
+    request_key: str = Field(default='', max_length=80)
+
+
+QUICK_FORMS = {'expense': ('finance_expense', 'record_cost', 'Log an expense'), 'task': ('create_task', 'create_task', 'Add a task'),
+               'personal_task': ('create_task', 'create_task', 'Add a personal task'),
+               'site_update': ('site_update', 'site_update', 'Site update')}
+
+
+@app.post('/api/chat/quick-form')
+def chat_quick_form(v: QuickFormIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """A chat shortcut's form. Asking for it saves nothing at all. OK makes one ordinary draft in a new conversation,
+    under the same role, project and checking rules as a typed message, and a person still approves it on its card."""
+    kind, intent, said = QUICK_FORMS[v.kind]
+    if user.role == 'viewer':
+        raise HTTPException(403, 'Viewers can look things up but cannot add records.')
+    authorize_intent(user, intent)
+    allowed = visible_project_ids(db, user)
+    if v.after is not None and len(v.request_key) < 12:
+        raise HTTPException(422, 'Open the form and try again.')
+    project = db.get(Project, v.project_id) if v.project_id else None
+    if v.project_id and (not project or project.deleted_at or not can_access_project(db, user, project.id)):
+        raise HTTPException(404, 'Project not found')
+    session_id = _form_session_id(user, 'quick:' + v.kind, v.request_key) if v.after is not None else str(uuid.uuid4())
+    again = _first_ticket_for(db, session_id) if v.after is not None else None
+    if again:
+        return {'session_id': session_id, **again}
+    session = ChatSession(id=session_id, user_id=user.id, pending=None)
+    db.add(session)
+    try:
+        db.flush()
+        pin_scope(db, session, user, allowed, new=True)
+        source = ChatMessage(session_id=session_id, user_id=user.id, speaker='user', content=said)
+        db.add(source); db.flush()
+        if kind == 'finance_expense':
+            from .books_chat import purchase_draft, set_expense_account, suggest_usual
+            _, data, _ = purchase_draft(db, user, {'project': project.id if project else None}, '', source.id, 0)
+            changeable = set(data) - {'request_key', 'expense_account_id'} | {'category_id', 'no_vendor_name'}
+        else:
+            from .chart_of_accounts import local_today
+            data = {'project': project.name if project else None}
+            if kind == 'site_update':
+                data.update(note='', date=local_today().isoformat())
+            else:
+                data.update(title='', assignee='', due_date='')
+                if v.kind == 'personal_task':
+                    data.update(project=None, task_type='personal', tags=['personal'])
+            changeable = set(ALLOWED_FIELDS[kind])
+        blank = dict(data)
+        if v.after is not None:
+            sent = {key: value for key, value in v.after.items() if value != blank.get(key)}
+            if kind == 'finance_expense':
+                for key in ('expense_account_id', 'request_key'):     # always worked out here, never taken from the browser
+                    sent.pop(key, None)
+            if set(sent) - changeable or (v.kind == 'personal_task' and sent.keys() & {'task_type', 'project'}):
+                raise HTTPException(422, 'Check the details on this form.')
+            data.update(sent)
+            check_proposal_access(db, user, kind, data)
+            if kind == 'finance_expense':
+                from .books_chat import settle_payee
+                settle_payee(blank, data)
+                set_expense_account(db, user, data)
+        _, item = add_proposal(db, session, kind, data, source.id, provider='form')
+        # What the form starts with (today's date, the project in view) and what the person typed are not AI guesses.
+        item.field_evidence = {**(item.field_evidence or {}),
+                               **{key: {'marker': 'answered', 'source_words': None} for key, value in data.items() if value not in (None, '')}}
+        if kind == 'finance_expense':
+            suggest_usual(db, user, item)
+        if v.after is None:
+            db.flush()
+            shown = chat_card(db, user, db.get(ApprovalTicket, item.ticket_id))['items'][0]
+            db.rollback()                                  # only a look at an empty form: nothing is kept
+            return {'item': {**shown, 'id': 0}}
+        validate_item(db, item)
+        return enrich_chat_reply(db, user, _preview_reply(
+            db, session, 'Draft preview ready. No business record was saved.', item=item))
+    except ValueError as error:
+        db.rollback()
+        raise HTTPException(422, str(error)) from error
+    except IntegrityError:
+        db.rollback()
+        again = _first_ticket_for(db, session_id)
+        if not again:
+            raise
+        return {'session_id': session_id, **again}
+    except HTTPException:
+        db.rollback()
+        raise
+
 
 class ApproveSaveIn(BaseModel):
     note: str = Field(default='',max_length=1000)
@@ -4477,6 +4619,8 @@ def _apply_ticket_edit(item_id, v, user, db):
         try:
             actor = submitter(db, item)
             if is_ask_expense(v.after):
+                from .books_chat import settle_payee
+                settle_payee(item.after_data, v.after)
                 set_expense_account(db, actor, v.after)
             validate(db, v.after, actor)
         except ValueError as ex:
