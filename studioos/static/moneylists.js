@@ -179,7 +179,7 @@ function mlTable(kind, all) {
   }).join('') + '</div>';
   const total = def.amount ? ` · Total ${mlRs(rows.reduce((sum, x) => sum + Number(x[def.amount] || 0), 0))}` : '';
   const summary = `<p class="ml-summary" aria-live="polite">${esc(mlCount(def, rows.length) + total)}</p>`;
-  if (!rows.length) return pills + summary + `<div class="ml-none"><p>${esc(all.length ? `No ${def.many} match these filters.` : def.empty)}</p>${all.length ? gkButton('mlClear', 'Clear filters') : ''}</div>`;
+  if (!rows.length) return pills + summary + `<div class="ml-none"><p>${esc(all.length ? `No ${def.many} match these filters.` : state.scope?.project_id && kind === 'expenses' ? 'No expenses recorded for this project.' : def.empty)}</p>${all.length ? gkButton('mlClear', 'Clear filters') : ''}</div>`;
   const cols = def.columns.filter(c => (st.open && def.pane ? ['date', 'vendor', 'amount_paise'].includes(c.key) : st.cols.includes(c.key)));
   const headCell = c => {
     if (c.plain) return `<th scope="col">${esc(c.label)}</th>`;

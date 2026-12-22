@@ -186,6 +186,6 @@ def test_many_alike_lines_in_the_activity_log_read_as_one():
 
 def test_menu_badge_and_chart_and_pay_now_width():
     nav = (STATIC / 'nav.js').read_text(encoding='utf-8')
-    assert 'const inside = !t.view || indexed ? 0' in nav                                    # a "+15" stood beside Suppliers
+    assert 'const inside = !t.view ? 0' in nav      # an entry with no screen of its own (Bills due & Pay) read "+15"
     assert "state.moneyEntry = null; state.moneyReturn = null; state.coa = null;" in (STATIC / 'chart.js').read_text(encoding='utf-8')
     assert re.search(r'\.bk-due-pay\{min-width:', (STATIC / 'money.css').read_text(encoding='utf-8'))

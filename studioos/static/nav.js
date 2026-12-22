@@ -554,7 +554,7 @@ function navRefresh() {
   const focusedView = sec.id === 'home' && strip.contains(document.activeElement) ? document.activeElement.dataset.view : '';
   const tabButton = t => {
     const current = indexed ? destinationCurrent(t) : navTabIsCurrent(t, state.view, state.ntTab, sec);
-    const inside = !t.view || indexed ? 0 : navTabsFor(sec, role, menu).filter(c => c.parent === t.view || c.inside === t.view).length;   // a list down the side already shows them; screens that open from inside this tab
+    const inside = !t.view ? 0 : navTabsFor(sec, role, menu).filter(c => c.parent === t.view || c.inside === t.view).length;   // screens that open from inside this tab
     const more = inside ? `<span class="tab-more" aria-hidden="true">+${inside}</span>` : '';
     return `<button type="button" class="section-tab" ${destinationAttrs(t)}${current ? ' aria-current="page"' : ''}${inside ? ` title="${inside} more ${inside === 1 ? 'screen' : 'screens'} inside"` : ''}>${esc(t.label)}${more}${tabCount(t)}</button>`;
   };

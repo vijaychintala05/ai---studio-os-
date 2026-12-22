@@ -333,6 +333,7 @@ document.addEventListener('submit', async e => {
       const task = state.tasks?.find(row => row.id === data.target_id);
       if (task?.run && !result.queued) task.run.pending = true;
     }
+    delete form.dataset.edited;   // sent: closing the panel must not ask about it
     message.textContent = result.queued ? 'Saved on this device. Waiting to send.' : `Ticket #${result.ticket_id} sent to Inbox for approval.`;
   } catch (err) {
     message.textContent = err.message;
@@ -501,6 +502,7 @@ document.addEventListener('submit', async e => {
   try {
     const dashboard_layouts = {[form.elements.audience.value]: widgets};
     const r = await api('/api/projects/controls', {method:'POST', body:JSON.stringify({dashboard_layouts})});
+    delete form.dataset.edited;
     message.textContent = `Dashboard layout sent to Inbox. Ticket #${r.ticket_id}.`;
     state.projectControls = null;
     state.widgetOptions = null;

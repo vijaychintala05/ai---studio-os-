@@ -965,6 +965,7 @@ def test_books_sales_and_chat_open_common_forms(admin, browser, tmp_path, monkey
     try:
         screen = Screen(context, admin)
         page = screen.page
+        page.on('dialog', lambda dialog: dialog.accept())   # Close now asks before discarding the bill's chosen file
         screen.open_view('books')
         for action, selector in (
             ('bill', '#bkBillForm'), ('vendor', '#bkVendorForm'), ('client', '#senseClientForm'),
@@ -2247,18 +2248,17 @@ def test_bill_details_over_the_list(admin, browser, width):
         screen = Screen(context, admin)
         screen.open_view('books')
         page = screen.page
-        page.get_by_role('button', name='All bills', exact=True).click()
-        drawer = page.locator('#senseDrawer')
-        search = drawer.get_by_label('Search supplier or bill number')
+        page.get_by_role('button', name='All bills', exact=True).click()   # a full page now, not a side panel
+        search = page.get_by_label('Search bills')
         search.fill('FICT-RESERVE')
-        drawer.get_by_role('button', name='Details', exact=True).click()
+        page.locator('[data-ml-table]').get_by_role('button', name='FICT-RESERVE', exact=True).click()
         sheet = page.get_by_role('dialog', name='Bill details')
         sheet.locator('summary').filter(has_text='Record a payment').click()
         expect(sheet.locator('[name=amount]')).to_have_value('1180.00')
         page.keyboard.press('Escape')
         expect(sheet).to_have_count(0)
         expect(search).to_have_value('FICT-RESERVE')
-        expect(drawer).to_have_class(re.compile(r'\bopen\b'))
+        expect(page.locator('[data-ml-row]')).to_have_count(1)
         assert not screen.errors, sorted(screen.errors)
 
 
@@ -2422,7 +2422,7 @@ def test_books_and_site_reports_follow_current_project(admin, browser):
         expect(page.get_by_text('The company summary covers all projects.', exact=False)).to_be_visible()
         expect(page.get_by_role('button', name='Fictional Project A', exact=True)).to_have_count(0)
         page.get_by_role('button', name='Expenses', exact=True).click()
-        expect(page.locator('#senseDrawer').get_by_text('No expenses recorded for this project.')).to_be_visible()
+        expect(page.locator('#mainContent').get_by_text('No expenses recorded for this project.')).to_be_visible()   # a full page now
         assert not screen.errors, sorted(screen.errors)
 
 
@@ -2573,8 +2573,8 @@ def test_walkthrough_log(walkthrough):
     p = walkthrough.page
     p.evaluate("""() => {
         state.tasks=[{id:51,title:'Inspect tiles'}];
-        state.activity=[{action:'ticket_commit',entity_type:'task',entity_id:51,plain:'Saved: Task',
-          description:'Ticket #1, item #1: create_task',actor:'Sample',created_at:new Date().toISOString()}];
+        state.gk.data['ac:kind=changes&limit=80']={value:[{action:'ticket_commit',entity_type:'task',entity_id:51,plain:'Saved: Task',
+          description:'Ticket #1, item #1: create_task',actor:'Sample',created_at:new Date().toISOString()}]};
         render();
     }""")
     expect(p.locator('.activity-row')).to_contain_text('Inspect tiles', timeout=1000)
@@ -2797,8 +2797,9 @@ def test_books_dashboard_widgets(admin, browser, width):
         expect(page.locator('.bk-readout')).to_contain_text('₹0')
         assert page.evaluate('document.documentElement.scrollWidth') <= width
         page.locator('.bk-summary [data-sense-new="bills"]').click()
-        expect(page.locator('#senseDrawer')).to_contain_text('WIDGET')
-        page.locator("#senseDrawerClose").click()
+        expect(page.locator('[data-ml-table]')).to_contain_text('WIDGET')   # All bills is a full page now
+        assert page.evaluate('document.documentElement.scrollWidth') <= width
+        screen.open_view('books')
         page.get_by_role("button", name="Clients owe you").click()
         expect(page.locator('[data-sales-filter="unpaid"]')).to_have_attribute("aria-pressed", "true")
         expect(page.locator("[data-sales-table]")).to_contain_text("INV-202")

@@ -113,7 +113,10 @@ render = function () {
     state.flow.started = true;
     ovLoadScope();
     const asked = flowFromAddress(typeof location === 'undefined' ? '' : location.hash);
-    const saved = asked && flowViews(asked).includes(asked.v) ? {...asked, view: asked.v, ts: Date.now()} : flowLoad();
+    const last = flowLoad();
+    // The address wins. When it is the place this browser was last at, what was open there (a request, a project tab) comes back too.
+    const same = asked && last && last.view === asked.v && (last.pid ?? null) === asked.pid;
+    const saved = asked && flowViews(asked).includes(asked.v) ? {...(same ? last : {}), ...asked, view: asked.v, ts: Date.now()} : last;
     const start = flowChooseStart(saved, Date.now(), flowViews(saved), homeViewFor(state.user.role));
     if (saved && start === saved.view && saved.pid) flowGoTo({...saved, v: start});
     if (start !== state.view) state.view = start;

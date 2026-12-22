@@ -315,6 +315,7 @@ async function showPurchaseOrderForm() {
     data:{project_id:selected.id, entity_id:selected.company_id, supplier_id:Number(form.elements.supplier_id.value),
           po_number:form.elements.po_number.value.trim(), amount_paise:amount},
    })});
+   delete form.dataset.edited;   // sent: closing the panel must not ask about it
    if (form.isConnected) output.textContent = 'Purchase order sent for approval.';
    notify('Purchase order sent for approval.');
    await refresh();
