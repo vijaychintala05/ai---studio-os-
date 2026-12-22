@@ -246,7 +246,9 @@ HISTORY_Q = re.compile(r'^\s*(?:please\s+)?(?:how|what|show|list|tell|any|which)
 WORK_Q = re.compile(
     r'^\s*(?:please\s+)?(?:show|list|which|what|who|any|are there|give|how many)\b.*?(?P<what>\bdrawings?\b.*\brevision\b|\brevision\b.*\bdrawings?\b|\btasks?\b.*\bdue\b.*\b(?:week|7 days|seven days)\b|\bdue (?:this|next) week\b|\bopen (?:rfis?|submittals?)\b|\brfis?\b|\bsubmittals?\b|\bleave (?:requests?\b.*)?\b(?:waiting|pending)\b|\bpending leave\b)',
     re.I)
-OVERDUE = re.compile(r'\boverdue\b.*\binvoices?\b|\binvoices?\b.*\boverdue\b|\bwho (?:owes|has(?:n\'t| not) paid)\b|\bunpaid invoices\b', re.I)
+OVERDUE = re.compile(r'\boverdue\b.*\binvoices?\b|\binvoices?\b.*\boverdue\b|\bwho (?:owes|has(?:n\'t| not) paid)\b'
+                     r'|\bunpaid (?:(?:client|customer|sales) )?invoices\b|\binvoices? (?:that )?(?:are |is )?(?:still )?unpaid\b', re.I)
+UNPAID = re.compile(r'\bunpaid\b', re.I)   # M51: every invoice still owed, including those not yet due
 REMIND = re.compile(r'^\s*(?:please\s+)?(?:remind|send (?:a )?reminder (?:for|about|to)|chase)\b.*\binvoice\s+' + NUMBER + REF, re.I)
 RECEIPT_REQUEST = re.compile(r'^\s*(?:(?:record|log|add)\s+(?:a\s+)?(?:client\s+)?(?:receipt|payment)\b|received\b|got\s+(?:a\s+)?payment\b).*\binvoice\s+' + NUMBER + REF, re.I)
 REFERENCE = re.compile(r'\b(?:ref(?:erence)?|utr|transaction|cheque(?: no\.?)?)\s*[:#]?\s*(?P<ref>(?=[\w-]*\d)[\w-]+)', re.I)
@@ -521,24 +523,50 @@ def _payment_history(db, user, match) -> dict:
     return _reply(_history_text(kind, ref, h), [_pdf_link(f'Open {kind} {ref} PDF with payment history', href)])
 
 
-def _overdue(db, user) -> dict:
-    if not _may(user, 'overdue_invoices'):
-        return _no('client invoices')
+def _owed_invoices(db, *where):
+    """Sales invoices not reversed and still owed, oldest due date first."""
     from .sales_receipts import invoice_outstanding
-    today = local_today().isoformat()
     gone = set(db.scalars(select(FinanceReversal.original_journal_id)))
-    lines, total = [], 0
-    for inv in db.scalars(select(SalesInvoice).where(SalesInvoice.due_date < today).order_by(SalesInvoice.due_date)):
+    for inv in db.scalars(select(SalesInvoice).where(*where).order_by(SalesInvoice.due_date)):
         if inv.journal_id in gone:
             continue
         owed = invoice_outstanding(db, inv.id)
-        if owed <= 0:
-            continue
-        client = db.get(Party, inv.client_id)
-        late = (date.fromisoformat(today) - date.fromisoformat(inv.due_date)).days
+        if owed > 0:
+            client = db.get(Party, inv.client_id)
+            yield inv, client.name if client else 'client', owed
+
+
+def _days_late(inv, today: str) -> str:
+    late = (date.fromisoformat(today) - date.fromisoformat(inv.due_date)).days
+    return f'{late} day{"" if late == 1 else "s"} late'
+
+
+def _unpaid(db, user) -> dict:
+    if not _may(user, 'overdue_invoices'):
+        return _no('client invoices')
+    from .rhythm_core import day_text
+    today = local_today().isoformat()
+    found = list(_owed_invoices(db))
+    if not found:
+        return _reply('No client invoice is unpaid.')
+    lines = [f'- {inv.invoice_number} ({name}): {_rs(owed)} owed, '
+             + (_days_late(inv, today) if inv.due_date < today else f'due {day_text(inv.due_date)}')
+             for inv, name, owed in found[:10]]
+    if len(found) > 10:
+        lines.append(f'{len(found) - 10} more are not listed here.')
+    return _reply('Unpaid invoices:\n' + '\n'.join(lines) + f'\nTotal still owed on unpaid invoices: {_rs(sum(o for _, _, o in found))}. '
+                  'Say "remind invoice <number>" for a ready message.')
+
+
+def _overdue(db, user) -> dict:
+    if not _may(user, 'overdue_invoices'):
+        return _no('client invoices')
+    today = local_today().isoformat()
+    lines, total = [], 0
+    for inv, name, owed in _owed_invoices(db, SalesInvoice.due_date < today):
         total += owed
         if len(lines) < 10:
-            lines.append(f'- {inv.invoice_number} ({client.name if client else "client"}): {_rs(owed)} owed, {late} day{"" if late == 1 else "s"} late')
+            lines.append(f'- {inv.invoice_number} ({name}): {_rs(owed)} owed, {_days_late(inv, today)}')
     if not lines:
         return _reply('No client invoice is overdue.')
     return _reply('Overdue invoices:\n' + '\n'.join(lines) + f'\nTotal still owed on overdue invoices: {_rs(total)}. '
@@ -1237,7 +1265,7 @@ def chat_action_reply(db, user, message: str, source_id: int):
     if WORK_Q.match(msg):
         return _work_hub(db, user, msg)
     if OVERDUE.search(msg) and re.match(r'^\s*(?:please\s+)?(?:show|list|which|what|who|any|are there|give)\b', msg, re.I):
-        return _overdue(db, user)
+        return _unpaid(db, user) if UNPAID.search(msg) and not re.search(r'\boverdue\b', msg, re.I) else _overdue(db, user)
     from .chat_actions_finance import (
         handle_bills_due, handle_books_report, handle_my_petty_cash_and_claims,
         handle_period_and_tax_read, handle_sales_quotes_list, handle_sales_summary,
