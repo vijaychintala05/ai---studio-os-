@@ -189,3 +189,28 @@ def test_menu_badge_and_chart_and_pay_now_width():
     assert 'const inside = !t.view ? 0' in nav      # an entry with no screen of its own (Bills due & Pay) read "+15"
     assert "state.moneyEntry = null; state.moneyReturn = null; state.coa = null;" in (STATIC / 'chart.js').read_text(encoding='utf-8')
     assert re.search(r'\.bk-due-pay\{min-width:', (STATIC / 'money.css').read_text(encoding='utf-8'))
+
+
+@needs_node
+def test_closing_an_expense_correction_respects_discard_confirmation():
+    # Exercise the actual registered Close/Cancel listener and the shared dirty-form guard.
+    books = (STATIC / 'books.js').read_text(encoding='utf-8')
+    guard = (STATIC / 'moneylists.js').read_text(encoding='utf-8')
+    handler = re.search(r"document\.addEventListener\('click', e => \{\n  if \(!e\.target\.closest\?\.\('\[data-bk-exp-edit-cancel\]'\)\) return;.*?\n\}\);", books, re.S).group(0)
+    leave = re.search(r'^const mlLeaveEdit = .*?;$', guard, re.M).group(0)
+    got = node(r"""
+      let dirty = false, accept = false, listener, redraws = 0, asked = [];
+      const state = {view: 'expenses', bk: {expenseEditId: 7}};
+      const document = {addEventListener: (type, fn) => {listener = fn;}, querySelector: selector => dirty ? {} : null};
+      const confirm = text => {asked.push(text); return accept;};
+      const bkRedrawExpenses = () => {redraws++;};
+      """ + leave + handler + r"""
+      const fire = () => {state.bk.expenseEditId = 7; listener({target: {closest: () => ({})}}); return state.bk.expenseEditId;};
+      const clean = fire();
+      dirty = true; const keep = fire();
+      accept = true; const discard = fire();
+      state.view = 'books'; accept = false; const legacy = fire();
+      console.log(JSON.stringify({clean, keep, discard, legacy, redraws, asked}));
+      """)
+    assert got == {'clean': None, 'keep': 7, 'discard': None, 'legacy': None,
+                   'redraws': 3, 'asked': ['Discard what you typed?'] * 2}
