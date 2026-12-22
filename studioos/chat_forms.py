@@ -127,8 +127,9 @@ _OTHER_DATE = re.compile(r'\d{1,2}(?:st|nd|rd|th)?\s+(?:' + '|'.join(_MONTHS) + 
 def right_weekday(message, value, today=None):
     """The date a model gave, unless the person named one weekday and the date falls on another: then the day they named."""
     said = {m[2].lower() for m in _SAID_DAY.finditer(str(message or '')) if m[2]}
-    given = parse_date(value) if isinstance(value, str) else None
-    if len(said) != 1 or len(_SAID_DAY.findall(message)) != 1 or _OTHER_DATE.search(message) or not given or date.fromisoformat(given).weekday() == _DAYS.index(next(iter(said))):
+    from .validators import day_or_none
+    given = day_or_none(value) if isinstance(value, str) else None
+    if len(said) != 1 or len(_SAID_DAY.findall(message)) != 1 or _OTHER_DATE.search(message) or not given or given.weekday() == _DAYS.index(next(iter(said))):
         return value
     return said_day(message, planned=True, today=today) or value
 

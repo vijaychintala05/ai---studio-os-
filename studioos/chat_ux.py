@@ -224,7 +224,7 @@ def item_line(item: dict) -> str:
     for key in ('amount_paise', 'vendor', 'name', 'title', 'client', 'project', 'payment_mode', 'due_date', 'date'):
         v = after.get(key)
         if v not in (None, '') and len(parts) < 5:
-            parts.append(format_value(key, v))
+            parts.append(str((item.get('display_values') or {}).get(key) or format_value(key, v)) if key == 'project' else format_value(key, v))
     return ' · '.join(dict.fromkeys(parts))
 
 

@@ -2235,8 +2235,6 @@ def _agent_draft_item(db, user, session, original_id, proposal, provider):
     if not proposal.get('site_expense'):    # a site expense has its own role rule, checked when it was drafted
         authorize_intent(user, kind)
     check_proposal_access(db, user, kind, data)
-    if kind == 'create_task' and type(data.get('project')) is int:
-        data = {**data, 'project': getattr(db.get(Project, data['project']), 'name', data['project'])}     # the card shows names, as in ordinary chat
     _ticket, item = add_proposal(db, session, kind, data, original_id, provider=provider,
                                  hub_before=proposal.get('hub_before'))
     if proposal.get('unsure_day'):
@@ -3696,6 +3694,9 @@ def chat_card(db,user,ticket):
                 item['needs_confirmation']=[]
                 continue
         item['title']=chat_ux.ITEM_TITLES.get(item['item_type'],'Draft')
+        if type((item.get('after') or {}).get('project')) is int:      # the assistant's drafts hold the project's number
+            named=resolve_project(db,item['after']['project'])
+            if named:item['display_values']={**(item.get('display_values') or {}),'project':named.name}
         item['line']=chat_ux.item_line(item)
         from . import bill_photo
         if bill_photo.is_photo_bill(item['item_type'], item.get('field_evidence')):

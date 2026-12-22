@@ -159,9 +159,9 @@ def _named_note(db, user, message, masker) -> str:
 
 def say_the_right_day(text, wrong, right):
     """A model repeats the day it worked out even when told the one on the draft, so the words are put right here."""
-    from datetime import date
+    from .validators import day_or_none
     text = re.sub('[-\u2010\u2011\u2012\u2013]'.join(map(re.escape, wrong.split('-'))), right, text)
-    day = date.fromisoformat(right)
+    day = day_or_none(right)
     return f'{text}\n\nThe due date on the card is {day:%A} {day.day} {day:%b %Y}.'
 
 
