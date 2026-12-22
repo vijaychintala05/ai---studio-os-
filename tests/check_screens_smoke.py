@@ -3656,3 +3656,27 @@ def test_versioned_chat_draft_recovers_interrupted_edit(admin, one_company, mode
             assert _counts() == before
     finally:
         site.close()
+
+
+@pytest.mark.parametrize('width,overall',[(360,'ok'),(390,'fail')])
+def test_m27_recovery_guidance(admin,browser,width,overall):
+    class SafetyScreen(Screen):
+        def relay(self,route):
+            if urlsplit(route.request.url).path=='/api/system/data-safety':
+                status={'overall':overall,'environment':'test','updated_at':'2026-12-22T00:00:00Z',
+                        'checks':[{'title':'Backup snapshot','level':'ok','detail':'Fictional snapshot from yesterday'}, {'title':'Restore test','level':overall,'detail':'Fictional restore check '+('passed' if overall=='ok' else 'failed')}]}
+                return route.fulfill(status=200,json=status)
+            return super().relay(route)
+    with browser.new_context(viewport={'width':width,'height':844},is_mobile=True,has_touch=True,service_workers='block') as context:
+        screen=SafetyScreen(context,admin,timeout=20000,wait_until='domcontentloaded')
+        page=screen.page
+        screen.open_view('safety')
+        expect(page.get_by_role('heading',name='Data safety')).to_be_visible()
+        expect(page.get_by_text('All good' if overall=='ok' else 'Action needed',exact=True)).to_be_visible()
+        expect(page.get_by_text('Fictional restore check '+('passed' if overall=='ok' else 'failed'))).to_be_visible()
+        guidance=page.locator('.steps').inner_text()
+        assert 'Nothing is lost' not in guidance and 'can always be restored' not in guidance and 'nothing is deleted' not in guidance
+        assert 'Changes made since that snapshot may be missing.' in guidance
+        assert 'Check the last successful backup and restore status' in guidance
+        assert 'verify that a separate copy of the current data is available' in guidance
+        assert page.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')
