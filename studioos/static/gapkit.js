@@ -150,7 +150,7 @@ render = function () {
   const body = screen.roles && !screen.roles.includes(state.user?.role)
     ? head(screen.title, 'Your role does not include this screen.') : screen.view();
   $('mainContent').innerHTML = body;
-  $('breadcrumb').textContent = screen.title;
+  $('breadcrumb').textContent = (screen.crumb && screen.crumb()) || screen.title;
   gkHubBar();
 };
 

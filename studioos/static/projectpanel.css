@@ -45,6 +45,7 @@
 
 .pp-step-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -52,6 +53,7 @@
 
 .pp-step-badge {
   display: inline-flex;
+  white-space: nowrap;
   align-items: center;
   font-size: 0.74rem;
   text-transform: uppercase;

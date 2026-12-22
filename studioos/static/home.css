@@ -152,6 +152,8 @@
 }
 .hub-agenda-filters span { font-variant-numeric: tabular-nums; color: var(--muted); }
 .hub-time-primary { display: grid; gap: var(--space-4); align-content: start; min-width: 0; }
+.studio-home .hub-time-primary .panel-body, .studio-home #approvalRightsPanel .panel-body { padding: var(--space-3) var(--space-4) var(--space-4); }
+.studio-home #approvalRightsPanel .panel-body > .muted { padding: 0; }
 .hub-panels > *, .hub-time-primary > * { min-width: 0; }
 [data-hub-view="mytime"] .hub-panels .section-gap { margin-top: 0; }
 .hub-report .v-ask { margin: 0; }
@@ -283,7 +285,7 @@
   --warn-fill: #d7923c; --track: #e3e0d8; --hover: #efece6; --muted-strong: #363430;
   --card: #ffffff; --ink: #17181a; --muted: #52504b; --line: rgba(23, 24, 26, .11); --edge: rgba(23, 24, 26, .22);
   --sel: #e6efea; --info: #3a635c; --info-bg: #ebf3f1; --ok: #3b6b35; --ok-bg: #ecf4eb;
-  --warn: #a86414; --warn-bg: #fdf4e7; --bad: #b3261e; --bad-bg: #fdeceb;
+  --warn: #8a5210; --warn-bg: #fdf4e7; --bad: #b3261e; --bad-bg: #fdeceb;
 }
 :root[data-theme="dark"] .studio-home {
   --primary: #3d8b7d; --primary-hover: #49a090; --primary-ink: #0f1715;
@@ -395,7 +397,14 @@
 .kpi-main { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; width: 100%; min-width: 0; }
 .kpi-val { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .studio-home .hub-number { font-size: 20px; font-weight: 750; line-height: 1.15; letter-spacing: -.02em; }
-.kpi-sub { margin: 0; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kpi-sub { margin: 0; font-size: 12px; color: var(--muted); }
+/* Wider screens: the bar sits under its line so "90 overdue" is not cut, and every card's number starts at the same height. */
+@container (min-width: 561px) {
+  .kpi-tile { justify-content: flex-start; }
+  .kpi-top { align-items: flex-start; min-height: 2.6em; font-size: 12px; }
+  .kpi-main { flex-direction: column; align-items: stretch; gap: 4px; }
+  .kpi-main > svg, .kpi-main > .hm-segs { align-self: flex-end; }
+}
 .kpi-tile.hub-tone-warn { background: var(--card); border-block-start: 3px solid var(--warn-fill); }
 .kpi-tile.hub-tone-critical { background: var(--card); border-block-start: 3px solid var(--bad); }
 .kpi-tile.hub-tone-warn .kpi-label .icon { color: var(--warn); }
@@ -616,3 +625,7 @@ button.hm-clear-pill:hover { filter: brightness(.95); }
   .studio-tools > .btn { white-space: nowrap; }
   .studio-tools > [popovertarget] > span[aria-hidden="true"] { display: none; }
 }
+
+/* L21: a row's label stays beside its title, however long the title is. */
+.studio-home .hub-list li.hm-row:has(> .tag:last-child) { flex-wrap: nowrap; }
+.hm-row > .tag:last-child { flex: none; }

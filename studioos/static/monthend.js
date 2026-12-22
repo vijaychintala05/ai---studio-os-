@@ -24,7 +24,7 @@ function meView() {
   const summary = result.attention ? `${result.attention} thing${result.attention === 1 ? '' : 's'} to look at.` : 'Nothing needs attention.';
   const statusBar = `<div class="money-summary-bar"><span><strong>${esc(meWords(month))}</strong> · ${esc(summary)}</span>${result.attention ? pill(`${result.attention} to check`, 'warn') : pill('Ready to close', 'good')}</div>`;
   const closeCta = `<div class="money-form-actions"><button type="button" class="btn btn-primary btn-sm" data-gk-click="lock-month" data-company="${company}" data-month="${esc(month)}">Lock ${esc(meWords(month))} →</button></div>`;
-  return head(title, sub) + gkPanel(meWords(month), '', picker + statusBar + gkTable(['Check', 'Status', 'What was found', 'Action'], rows, 'No checks.') + closeCta);
+  return head(title, sub) + gkPanel(meWords(month), '', picker + statusBar + gkTable(['Check', 'Status', 'What was found', 'Action'], rows, 'No checks.', {stack: true}) + closeCta);
 }
 
 /* "2026-12" read as "Dec 2026" (the month box and the server keep the ISO month). */

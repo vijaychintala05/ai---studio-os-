@@ -16,15 +16,15 @@
 
   /* Architectural Surfaces (Light — Warm Alabaster) */
   --surface:#EFEEEA;--surface-card:#F7F6F3;--surface-subtle:#E6E4DE;
-  --text-primary:#1B1C1E;--text-secondary:#6E6B65;--border-color:rgba(27,28,30,0.10);
+  --text-primary:#1B1C1E;--text-secondary:#5E5B55;--border-color:rgba(27,28,30,0.10);
 
   /* StudioOS semantic token mapping */
   --page:#EFEEEA;--card:#F7F6F3;--subtle:#E6E4DE;--line:rgba(27,28,30,0.10);--edge:rgba(27,28,30,0.22);
-  --ink:#1B1C1E;--muted:#6E6B65;
-  --action:#1B1C1E;--action-ink:#F3F2EE;--link:#606B40;--sel:rgba(132,161,156,0.16);--brand:#D7923C;
-  --ok:#606B40;--ok-bg:rgba(96,107,64,0.15);
-  --warn:#9A621A;--warn-bg:rgba(215,146,60,0.16);--warn-edge:#D7923C;
-  --bad:#A83232;--bad-bg:rgba(168,50,50,0.13);
+  --ink:#1B1C1E;--muted:#5E5B55;
+  --action:#1B1C1E;--action-ink:#F3F2EE;--link:#525C35;--sel:rgba(132,161,156,0.16);--brand:#D7923C;
+  --ok:#525C35;--ok-bg:rgba(96,107,64,0.15);
+  --warn:#7F4F0C;--warn-bg:rgba(215,146,60,0.16);--warn-edge:#D7923C;
+  --bad:#9A2B2B;--bad-bg:rgba(168,50,50,0.13);
   --info:#4A6B66;--info-bg:rgba(132,161,156,0.18);
   --kind-site:#84A19C;--kind-task:#606B40;--kind-material:#8A8178;--kind-design:#D7923C;--kind-money:#E6B14C;--photo:#E6E4DE;
   --datum-cut:#EFEEEA;--datum-cut-card:#F7F6F3;
@@ -70,6 +70,7 @@
   --font-display:"Montserrat","Inter",Mukta,system-ui,-apple-system,"Segoe UI",sans-serif;
   --font-mono:"JetBrains Mono",ui-monospace,"Cascadia Mono","SFMono-Regular",Menlo,Consolas,monospace;
 
+  --avatar-bg:var(--sel);--avatar-ink:var(--link);
   --fs-caption:13px;--lh-caption:18px;--fs-small:14px;--lh-small:22px;--fs-body:15px;--lh-body:24px;
   --fs-title-s:17px;--lh-title-s:24px;--fs-title:22px;--lh-title:28px;--fs-heading:28px;--lh-heading:34px;
   --fs-figure:30px;--lh-figure:38px;

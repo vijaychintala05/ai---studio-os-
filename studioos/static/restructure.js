@@ -54,7 +54,11 @@ function rsDraftPanel() {
 
 function rsView() {
   if (!isAdmin()) return head('Change a type', 'Only the Admin can change kinds of record.');
-  if (!state.rs.history) { rsLoad().then(render).catch(err => notify(err.message, true)); return head('Change a type', 'Loading…') + '<div class="loading">Loading…</div>'; }
+  if (!state.rs.history) {
+    if (loadFailed.has('restructure')) return head('Change a type', 'Rename, retype, hide, merge or split fields and kinds of record.') + loadFailedBox();
+    rsLoad().then(render).catch(err => loadFailure('restructure', err));
+    return head('Change a type', 'Loading…') + '<div class="loading">Loading…</div>';
+  }
   const h = state.rs.history;
   const packs = state.rs.packs || [];
   return head('Change a type', 'Rename, retype, hide, merge or split fields and kinds of record, with every report, rule and layout updated in the same change request.') +

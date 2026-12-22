@@ -21,7 +21,7 @@ function mtStatusView() {
       const [label, tone] = PL_STATUS[p.status] || [p.status, 'gray'];
       return [`<button type="button" class="cx-link" data-project-open="${Number(p.project_id)}">${esc(p.project || `Project ${p.project_id}`)}</button>`, pill(label, tone),
         Number(p.open), Number(p.overdue), p.blocking ? `${esc(p.blocking.title)}<div class="muted">${esc(p.blocking.reason)}</div>` : '<span class="muted">Nothing</span>'];
-    }), 'No project to report on.');
+    }), 'No project to report on.', {stack: true});
   }
   const projects = gkGet('mt:projects', () => api('/api/projects'));
   let due = gkWait(projects);

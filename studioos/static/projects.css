@@ -40,13 +40,13 @@
 .pp-back{background:none;border:0;padding:0;min-height:32px;color:var(--link);font:inherit;font-size:13px;cursor:pointer;text-decoration:underline}
 .pp-title-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
 .pp-title{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
-.pp-title h1{margin:0}
+.pp-title h1{margin:0;line-height:1.25;min-width:0;overflow-wrap:anywhere}
 .pp-actions{display:flex;flex-wrap:wrap;gap:8px}
 .pp-facts{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 28px;margin:14px 0 0}
 .pp-facts .pl-stage{flex:0 1 280px}
 .pp-fact{font-size:13px;color:var(--muted)}
 .pp-fact b{display:block;color:var(--ink);font-weight:600}
-.pp-fact .cx-link{font:inherit}
+.pp-fact .cx-link{font:inherit;padding:0;text-align:left}
 .pp-edit{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
 .pp-tab-count{margin-left:6px;color:var(--muted);font-weight:400}
 

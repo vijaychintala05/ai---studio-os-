@@ -168,6 +168,7 @@ function tabCount(t) {
   return n ? ` <span class="tab-count" aria-label="${n} waiting">${n}</span>` : '';
 }
 function navTabIsCurrent(tab, view, ntTab, section) {
+  if (view === 'person' && tab.view === 'people') return true;
   if (tab.view === view && (!tab.tab || tab.tab === (ntTab || 'waiting'))) return true;
   if (!tab.parent && !tab.inside && section) {
     const anchor = navAnchorOf(section.tabs, view);
@@ -250,7 +251,22 @@ function navUpdateTabFade(strip) {
   if (!strip || strip.hidden) return;
   strip.classList.toggle('can-scroll-right', strip.scrollWidth - strip.scrollLeft - strip.clientWidth > 4);
 }
-window.addEventListener('resize', () => navUpdateTabFade(document.getElementById('sectionTabs')));
+// Where the More list shows (tablets and phones), tabs that do not fit are left to that list, so no name is cut or covered.
+// The open screen's tab always stays.
+function navFitTabs(strip) {
+  if (!strip || strip.hidden) return;
+  const tabs = [...strip.querySelectorAll('.section-tab')];
+  tabs.forEach(tab => { tab.hidden = false; });
+  const more = strip.querySelector('.shell-more');
+  if (more && more.offsetParent) {
+    for (let i = tabs.length - 1; i >= 0 && strip.scrollWidth > strip.clientWidth; i--) {
+      if (tabs[i].getAttribute('aria-current') !== 'page') tabs[i].hidden = true;
+    }
+  }
+  navUpdateTabFade(strip);
+}
+window.addEventListener('resize', () => navFitTabs(document.getElementById('sectionTabs')));
+document.fonts?.ready.then(() => navFitTabs(document.getElementById('sectionTabs')));
 
 function navFillIcons() {
   document.querySelectorAll('#mainNav [data-section]').forEach(btn => {
@@ -284,7 +300,7 @@ function directoryGroups(section, role, menu) {
   return order.filter(name => groups.has(name)).map(name => ({name, tabs:groups.get(name)}));
 }
 
-const directoryIcons = {Books:'books', People:'gang', AI:'capture', Documents:'sheet', Records:'boq', System:'settings',
+const directoryIcons = {Work:'task', Books:'books', People:'gang', AI:'capture', Documents:'sheet', Records:'boq', System:'settings',
     Overview:'books', Sales:'payment', Purchases:'bill', Banking:'reconcile', Accountant:'periodlock', 'Reports and tax':'report'};
 
 function sidebarGroups(groups, strip, tabButton) {
@@ -573,8 +589,8 @@ function navRefresh() {
   }
   const activeTab = strip.querySelector('[aria-current="page"]');
   if (focusedView) [...strip.querySelectorAll('button')].find(tab => tab.dataset.view === focusedView)?.focus({preventScroll: true});
+  navFitTabs(strip);
   if (!indexed && activeTab && typeof activeTab.scrollIntoView === 'function') activeTab.scrollIntoView({inline: 'nearest', block: 'nearest'});
-  navUpdateTabFade(strip);
   const subs = navSubTabsFor(sec, state.view, role, menu);
   if (!indexed && subs.length > 1) {
     if (!subStrip) {

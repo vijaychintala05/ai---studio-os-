@@ -216,6 +216,7 @@ function peDailyMinutes(raw) {
 
 gkScreen('person', {
   title: 'Person', roles: ['admin', 'manager', 'architect', 'site_engineer', 'accounts', 'viewer'], view: pePersonView,
+  crumb: () => state.gk.data[`pe:person:${state.gk.ui.personId}`]?.value?.person?.name,   // the top bar names who is open
   click: {
     openPerson: el => peOpenPerson(el.dataset.id),
     backToPeople: () => switchView('people'),

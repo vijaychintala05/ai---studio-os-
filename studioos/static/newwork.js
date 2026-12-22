@@ -188,21 +188,21 @@ function nwPlanBody(p) {
   s.tasks.forEach(t => { (byStage[t.stage_id ?? 'none'] = byStage[t.stage_id ?? 'none'] || []).push(t); });
   const order = s.stages.map(x => x.id).concat(byStage.none ? ['none'] : []);
   const titleOf = id => (s.tasks.find(x => Number(x.id) === Number(id)) || {}).title || nwTaskNames([id]);
-  const stages = order.filter(k => byStage[k]).map(k => `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">${esc(k === 'none' ? 'No stage' : stageName(k))}</div></div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Task</th><th>Status</th><th>Due</th><th>Slipped</th><th>Blocked by</th></tr></thead><tbody>${byStage[k].map(t =>
-    `<tr><td>${esc(t.title)}</td><td>${esc(statusWords(t.status))}</td><td>${esc(t.due_date ? dayText(t.due_date) : '—')}</td><td>${t.slipped_days ? pill(t.slipped_days + ' day' + (t.slipped_days === 1 ? '' : 's'), 'warn') : '—'}</td>` +
-    `<td>${t.blocked_by.length ? esc(t.blocked_by.map(titleOf).join(', ')) : '—'}</td></tr>`).join('')}</tbody></table></div></section>`).join('');
+  const stages = order.filter(k => byStage[k]).map(k => `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">${esc(k === 'none' ? 'No stage' : stageName(k))}</div></div><div class="w-table-wrap"><table class="w-table w-table-stack"><thead><tr><th>Task</th><th>Status</th><th>Due</th><th>Slipped</th><th>Blocked by</th></tr></thead><tbody>${byStage[k].map(t =>
+    `<tr><td data-label="Task">${esc(t.title)}</td><td data-label="Status">${esc(statusWords(t.status))}</td><td data-label="Due">${esc(t.due_date ? dayText(t.due_date) : '—')}</td><td data-label="Slipped">${t.slipped_days ? pill(t.slipped_days + ' day' + (t.slipped_days === 1 ? '' : 's'), 'warn') : '—'}</td>` +
+    `<td data-label="Blocked by">${t.blocked_by.length ? esc(t.blocked_by.map(titleOf).join(', ')) : '—'}</td></tr>`).join('')}</tbody></table></div></section>`).join('');
   const b = p.budgets, m = p.money;
   // a budget names what it covers: the whole project, a stage by its name, or a task by its title
   const budgetFor = x => x.scope === 'project' ? 'Whole project'
     : x.scope === 'stage' ? `Stage: ${stageName(x.ref_id)}`
       : x.scope === 'task' ? `Task: ${titleOf(x.ref_id)}` : String(x.scope || '');
-  const budgetRows = b ? b.budgets.map(x => `<tr><td>${esc(budgetFor(x))}</td><td class="num">${esc(nwRs(x.budget_paise))}</td><td class="num">${esc(nwRs(x.actual_paise))}${x.expense_basis==='posted_books'?'<div class="muted">Expenses from the books</div>':''}</td><td class="num">${esc(nwRs(x.forecast_paise))}</td><td>${pill(...(NW_HEALTH[x.tag] || [String(x.tag || '').replaceAll('_', ' '), 'gray']))}</td></tr>`).join('') : '';
+  const budgetRows = b ? b.budgets.map(x => `<tr><td data-label="Budget">${esc(budgetFor(x))}</td><td class="num" data-label="Planned">${esc(nwRs(x.budget_paise))}</td><td class="num" data-label="Actual">${esc(nwRs(x.actual_paise))}${x.expense_basis==='posted_books'?'<div class="muted">Expenses from the books</div>':''}</td><td class="num" data-label="Forecast">${esc(nwRs(x.forecast_paise))}</td><td data-label="State">${pill(...(NW_HEALTH[x.tag] || [String(x.tag || '').replaceAll('_', ' '), 'gray']))}</td></tr>`).join('') : '';
   const open = b ? b.breaches.filter(x => x.open).length : 0;
   return (s.baseline ? `<p class="muted">Compared with baseline “${esc(s.baseline.label)}”, frozen ${esc(time(s.baseline.frozen_at))}.</p>` : '<p class="muted">No baseline frozen yet, so slip is not shown.</p>') +
     (stages || empty('◈', 'No tasks on this project', 'Add tasks and group them into stages.')) +
     (m ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Money view</div><div class="panel-sub">The same figures as the project page and Books.</div></div></div><div class="v-tiles"><div class="v-tile"><div class="v-tile-value">${m.contract_value_paise == null ? 'Not decided' : esc(nwRs(m.contract_value_paise))}</div><div class="v-tile-label">Client contract value</div></div><div class="v-tile"><div class="v-tile-value">${m.approved_budget_paise == null ? 'Not decided' : esc(nwRs(m.approved_budget_paise))}</div><div class="v-tile-label">Approved budget</div></div><div class="v-tile"><div class="v-tile-value">${esc(nwRs(m.invoiced_paise || 0))}</div><div class="v-tile-label">Invoiced to client</div></div><div class="v-tile"><div class="v-tile-value">${esc(nwRs(m.received_paise || 0))}</div><div class="v-tile-label">Received from client</div></div><div class="v-tile"><div class="v-tile-value">${esc(nwRs(m.cost_to_date_paise))}</div><div class="v-tile-label">Posted costs</div></div><div class="v-tile"><div class="v-tile-value">${esc(nwRs(m.approved_time_paise))}</div><div class="v-tile-label">Approved staff time</div></div></div></section>` : '') +
     (b ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Budgets</div><div class="panel-sub">${open ? `${open} budget${open === 1 ? ' is' : 's are'} over the limit. ` : 'No budget is over the limit. '}${b.breach_rule === 'block' ? 'Spending past a budget is stopped until it is raised.' : 'Spending past a budget shows a warning.'}</div></div></div>` +
-      (budgetRows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Budget</th><th>Planned</th><th>Actual</th><th>Forecast</th><th>State</th></tr></thead><tbody>${budgetRows}</tbody></table></div>` : empty('◫', 'No budgets set', 'Budgets are proposed as change requests.')) + '</section>' : '');
+      (budgetRows ? `<div class="w-table-wrap"><table class="w-table w-table-stack"><thead><tr><th>Budget</th><th>Planned</th><th>Actual</th><th>Forecast</th><th>State</th></tr></thead><tbody>${budgetRows}</tbody></table></div>` : empty('◫', 'No budgets set', 'Budgets are proposed as change requests.')) + '</section>' : '');
 }
 
 function nwPlanForms(pid) {
@@ -239,8 +239,11 @@ function nwPlanView() {
     if (state.nw.plan && state.nw.plan.projectId === state.nw.projectId) body = nwPlanBody(state.nw.plan) + nwPlanForms(state.nw.projectId);
     else {
       const pid = state.nw.projectId;
-      nwLoadPlan(pid).then(render).catch(err => { state.nw.plan = null; state.nw.projectId = null; notify(err.message, true); render(); });
-      body = '<div class="loading">Loading…</div>';
+      if (loadFailed.has('planbudget')) body = loadFailedBox();
+      else {
+        nwLoadPlan(pid).then(render).catch(err => { state.nw.plan = null; loadFailure('planbudget', err); });
+        body = '<div class="loading">Loading…</div>';
+      }
     }
   }
   return head('Plan and budget', 'Stages, task dependencies, slip against the baseline, budgets and the money view.') + `<section class="panel v-pad">${sel}</section>` + body;
