@@ -123,7 +123,7 @@ FIELD_LABELS = {
     'payment_mode': 'Paid by', 'date': 'Date', 'gst_included': 'GST', 'category': 'Category',
     'cost_id': 'For bill', 'note': 'Note', 'record_type': 'Kind', 'data': 'Details', 'idea': 'Idea',
     'id': 'Record', 'vendor_id': 'Vendor', 'no_vendor': 'No supplier',
-    'supplier_id': 'Supplier', 'project_id': 'Project', 'entity_id': 'Company',
+    'supplier_id': 'Supplier', 'project_id': 'Project', 'entity_id': 'Company', 'company_id': 'Company',
     'expense_id': 'Original expense', 'before_amount_paise': 'Original amount',
     'paid_through_id': 'Paid through', 'expense_account_id': 'Expense account', 'receipt_id': 'Receipt',
     'personal_payment': 'Paid personally', 'claim_id': 'Staff claim', 'payment_date': 'Payment date',
@@ -225,9 +225,9 @@ def draft_summary(items: list[dict], asks: list[dict]) -> str:
         lead = f"I've drafted this: **{pending[0].get('line') or item_line(pending[0])}**."
     else:
         lead = f"I've drafted {len(pending)} items from that. Check each one below."
-    missing = [ask for ask in asks if ask.get('field')]
-    if missing:
-        return lead + ' ' + ('One thing to confirm.' if len(asks) == 1 else f'{len(asks)} things to confirm.')
+    blank = [f for i in pending for f in i.get('fields') or [] if f.get('marker') == 'missing' and not f.get('locked')]
+    if blank or any(ask.get('field') for ask in asks):
+        return lead + ' Open the form to fill in the details, then approve it on the card. Nothing is saved until then.'
     return lead + ' Check it and approve when it looks right. Nothing is saved until then.'
 
 

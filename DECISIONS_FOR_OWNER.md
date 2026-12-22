@@ -140,3 +140,6 @@ change it later (a default is one setting or one small change, not a rebuild).
 50. **A Me page on phones.** The bottom "Me" tab now opens a page with your account, the colour theme and every screen you may open, grouped by place (Home, Inbox, Projects, Money, Settings). It shows only what your role allows. This replaces the menu button on phones; between phone and computer widths the side menu still opens from the menu button.
 51. **Forms and the ticket editor were already single forms.** New expense, New task and "Edit change" on a request each show every field at once, so the chat cards' one-form approach needed no change there.
 
+
+## Chat forms become one pop-up form (built, waiting for approval)
+52. **No forms inside the chat.** This replaces item 48. A draft's card shows what is known, names what is still to fill in, and has one **Open form** button. The form opens on its own, with every detail for that kind of record. OK puts the details on the card, and nothing is saved until you press **Approve and save** there. "Change details" opens the same form again. Tap-to-choose questions about a draft are now fields in its form.

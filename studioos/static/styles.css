@@ -202,8 +202,6 @@ body[data-env="test"] .cx-bar{box-shadow:inset 0 4px 0 var(--warn-edge)}
 .cx-record-badge{width:fit-content;padding:2px 7px;border:1px solid var(--line);border-radius:var(--radius-control);font-size:.85em}
 .cx-record-card progress{width:100%}
 .cx-record-link,.cx-record-button{justify-self:start;min-height:44px}
-.cx-record-action,.cx-record-action label{display:grid;min-width:0;gap:6px}
-.cx-record-action input,.cx-record-action textarea{width:100%;min-width:0}
 .cx-record-card summary{min-height:44px;align-content:center;cursor:pointer}
 .cx-record-card summary:focus-visible{outline:2px solid var(--action);outline-offset:2px}
 .cx-record-chart{display:grid;gap:8px;margin:0;padding:0;list-style:none}
@@ -245,14 +243,12 @@ body[data-env="test"] .cx-bar{box-shadow:inset 0 4px 0 var(--warn-edge)}
 .cx-item-head{display:flex;gap:8px;align-items:center;margin-bottom:8px}
 .cx-kind{font-size:13px;font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:.8px}
 .cx-fields{display:grid;gap:4px}
-.cx-field{display:grid;grid-template-columns:minmax(104px,34%) 1fr 22px;align-items:center;gap:8px;width:100%;text-align:left;background:var(--sel);border:1px solid transparent;border-radius:10px;padding:8px 10px;cursor:pointer;font:inherit}
-.cx-field:disabled{cursor:default}
-.cx-field:not(:disabled):active{border-color:var(--action)}
+.cx-field{display:grid;grid-template-columns:minmax(104px,34%) 1fr 22px;align-items:center;gap:8px;width:100%;text-align:left;background:var(--sel);border:1px solid transparent;border-radius:10px;padding:8px 10px;font:inherit}
 .cx-f-label{font-size:13px;color:var(--muted);font-weight:700;overflow-wrap:anywhere}
 .cx-f-value{font-size:15px;color:var(--ink);font-weight:650;overflow-wrap:anywhere}
 .cx-f-mark{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:900;background:var(--ok-bg);color:var(--ok)}
 .cx-field.m-guessed .cx-f-mark{background:var(--warn-bg);color:var(--warn)}
-.cx-field.m-missing{background:var(--bad-bg);border-color:var(--bad)}.cx-field.m-missing .cx-f-mark,.cx-field.m-invalid .cx-f-mark{background:var(--bad-bg);color:var(--bad)}
+.cx-field.m-invalid .cx-f-mark{background:var(--bad-bg);color:var(--bad)}
 .cx-field.m-edited .cx-f-mark,.cx-field.m-answered .cx-f-mark{background:var(--sel);color:var(--muted)}
 .cx-flag{font-size:13px;color:var(--warn);background:var(--warn-bg);border-radius:9px;padding:8px 10px;margin-top:8px}
 .cx-confirm{display:flex;gap:9px;align-items:center;font-size:14px;color:var(--ink);margin-top:10px;padding:8px 10px;border-radius:9px}
@@ -265,10 +261,6 @@ body[data-env="test"] .cx-bar{box-shadow:inset 0 4px 0 var(--warn-edge)}
 .cx-waiting{font-size:14px;color:var(--muted);background:var(--sel);border-radius:9px;padding:10px 12px;margin-top:12px}
 .cx-stale{font-size:13px;color:var(--muted);background:var(--card);border:1px dashed var(--line);border-radius:10px;padding:8px 10px;margin-top:4px}
 .cx-note{font-size:13px;color:var(--muted);margin-top:6px}
-.cx-edit{display:grid;gap:8px;background:var(--sel);border:1px solid var(--action);border-radius:10px;padding:10px}
-.cx-edit label{font-size:13px;font-weight:750;color:var(--muted)}
-.cx-edit .form-input{font-size:16px}
-.cx-edit-actions{display:flex;gap:8px}
 /* composer */
 .cx-composer{background:var(--card);border-top:1px solid var(--line);padding:10px 12px calc(10px + env(safe-area-inset-bottom))}
 .cx-composer>*{max-width:760px;margin-left:auto;margin-right:auto}
@@ -312,8 +304,6 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 .cx-bsub,.w-sub{font-size:13px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin:12px 0 6px}
 .cx-bfield{display:flex;justify-content:space-between;gap:12px;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--card);font-size:14px}
 .cx-bfield em{font-style:normal;font-size:13px;color:var(--warn);background:var(--warn-bg);border-radius:6px;padding:1px 6px;margin-left:4px}
-.cx-bq{display:grid;gap:6px;margin-top:12px}
-.cx-bq label{font-size:14px;font-weight:600}
 .cx-notnow{margin-left:auto;font-size:13px}
 .w-tabs{display:flex;gap:6px;margin:0 0 14px}
 .w-tab{border:var(--line-width) solid var(--line);background:var(--card);border-radius:999px;padding:7px 14px;min-height:44px;font:inherit;font-size:14px;cursor:pointer;color:var(--ink)}
@@ -568,12 +558,12 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 .preline{white-space:pre-line}
 .home-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px}.home-grid .panel{margin:0}
 
-/* Chat card: one form for every detail that is still missing (follows the colour themes) */
-.cx-missing{display:grid;gap:var(--space-3);margin-top:var(--space-3);padding:var(--space-3);background:var(--sel);border:var(--line-width) solid var(--edge);border-radius:var(--radius-card)}
-.cx-missing-head{display:grid;gap:2px}
-.cx-missing-field{display:grid;gap:var(--space-1)}
-.cx-missing label{font-size:var(--fs-small);font-weight:600;color:var(--ink)}
-.cx-missing .form-input{width:100%;min-height:48px;font-size:16px}
+/* Chat card: what is still blank, the button that opens its form, and the pop-up form itself (follows the colour themes) */
+.cx-need{margin:var(--space-3) 0 0;font-size:var(--fs-small);color:var(--ink);overflow-wrap:anywhere}
+.cx-open-form{width:100%;min-height:48px;margin-top:var(--space-3);font-size:15px}
+.cx-form-panel .form-input{width:100%;min-height:48px;font-size:16px}
+.cx-form-panel .cx-more{margin-top:var(--space-4)}
+.cx-form-panel .cx-actions .btn{min-height:48px}
 
 /* Chat UX upgrades: scope bar, previews, drag-drop, history search, tables, retry, jump-to-latest */
 .cx-scope-bar{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);padding:6px var(--space-4);background:var(--sel);border-bottom:var(--line-width) solid var(--line);font-size:var(--fs-caption);color:var(--ink)}

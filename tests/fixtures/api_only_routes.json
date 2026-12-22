@@ -1,6 +1,7 @@
 {
   "note": "Current write routes without a page caller. Audit gaps remain pending an owner decision. Remove an entry when the page calls its route or when the route is removed.",
   "routes": {
+    "POST /api/chat/answer": "The tap-to-answer buttons were replaced by the pop-up form, which edits the whole draft at once. Kept, with its tests, until the owner agrees to remove it.",
     "PATCH /api/costs/{cost_id}/recognize": "Retired tracker compatibility response. Use Books for supplier bills.",
     "POST /api/books/accounts/bulk": "The bulk-change screen on the chart comes in a later screen step.",
     "POST /api/books/accounts/bulk/preview": "The bulk-change screen on the chart comes in a later screen step.",

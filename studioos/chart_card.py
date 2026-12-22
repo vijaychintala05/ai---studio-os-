@@ -115,7 +115,7 @@ def _purchase_order_chat(db: Session, session, original, msg: str, entity_id: in
         item.field_evidence = {**(item.field_evidence or {}), 'po_number': {'marker': 'guessed', 'source_words': 'the next free number'}}
     db.commit()
     return {
-        'text': 'I started the purchase order. Fill in what is missing below, or tell me, for example “vendor Fictional Tile House, project Villa 35, amount 21000”.',
+        'text': 'I started the purchase order. Open the form to fill in what is missing, or tell me, for example “vendor Fictional Tile House, project Villa 35, amount 21000”.',
         'item': item,
     }
 

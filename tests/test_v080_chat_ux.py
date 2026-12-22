@@ -35,7 +35,7 @@ def test_one_line_summary_and_draft_reply():
     assert cx.item_line(it) == 'Expense · ₹12,500 · Ravi Electricals · Sharma Residence · Cash'
     assert 'Nothing is saved until then' in cx.draft_summary([it], [])
     ask = {'id': 'gst_included', 'field': 'gst_included'}
-    assert cx.draft_summary([it], [ask]).endswith('One thing to confirm.')
+    assert 'Open the form to fill in the details' in cx.draft_summary([it], [ask])
 
 
 def test_ambiguous_project_becomes_two_buttons():

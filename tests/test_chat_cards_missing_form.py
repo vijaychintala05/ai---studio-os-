@@ -1,4 +1,4 @@
-"""Chat cards: one form for every detail that is still missing, shared typing rules, and plainer flags.
+"""Chat cards: one pop-up form for every detail of a draft, shared typing rules, and plainer flags.
 The helper functions in studioos/static/chat.js have no page or network in them, so the tests run that block directly with node.
 All names and amounts are fictional."""
 import json
@@ -17,6 +17,7 @@ needs_node = pytest.mark.skipif(shutil.which('node') is None, reason='node is no
 
 def run_node(expr):
     block = JS.split('// --- pure card helpers')[1].split('\n', 1)[1].split('// --- end pure card helpers')[0]
+    block += JS[JS.index('function cxDraftFieldChoices('):JS.index('function cxChooseDraft(')]
     out = subprocess.run(['node', '-e', block + f"\nconsole.log(JSON.stringify({expr}));"], capture_output=True, text=True, timeout=30)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
@@ -64,44 +65,69 @@ def test_changing_one_field_keeps_the_rest_and_groups_work():
     assert run_node("cxAfterWith({a: 1}, 'data.y', 5)") == {'a': 1, 'data': {'y': 5}}
 
 
+def form(it, layout=(), asks=()):
+    return run_node(f"cxFormFields({json.dumps(it)}, {json.dumps(list(layout))}, {json.dumps(list(asks))})")
+
+
 @needs_node
-def test_the_form_lists_missing_details_of_every_kind_of_pending_draft():
-    everyday = item(1, [field('amount_paise'), field('vendor'), field('what', marker='sourced')])
-    built_type = item(2, [field('data.note')], record_type='site_visit')
+def test_the_form_lists_every_detail_of_every_kind_of_draft_and_hides_server_references():
+    everyday = item(1, [field('amount_paise'), field('vendor'), field('what', marker='sourced', raw='Tiles'), field('request_key', raw='k1'), field('id', raw=4)])
+    assert [f['key'] for f in form(everyday)] == ['amount_paise', 'vendor', 'what']              # filled details can be corrected there too
     universal = item(3, [field('project_id', type='project'), field('values.title', type='text', required=True)], graph=True)
-    books = item(4, [field('slots.amount', type='money'), field('slots.item')], journal=[{'side': 'Dr'}])
-    decided = item(5, [field('note')], status='approved')
-    got = run_node(f"cxMissingFields({json.dumps(card([everyday, built_type, universal, books, decided]))}, []).map(r => [r.item.id, r.field.key])")
-    assert got == [[1, 'amount_paise'], [1, 'vendor'], [2, 'data.note'], [3, 'values.title'], [4, 'slots.amount'], [4, 'slots.item']]
-    # decided drafts are left out, and on a built-type record the project is only ever chosen by tap, never typed into the form
+    assert [f['key'] for f in form(universal)] == ['project_id', 'values.title']
+    books = item(4, [field('slots.amount', type='money'), field('accounts.item', raw=5, choices=[{'value': 5, 'label': 'Cement'}])])
+    assert [f['key'] for f in form(books)] == ['slots.amount', 'accounts.item']
+    assert form(item(1, [field('vendor', locked=True)])) == []                                    # a locked detail is not in the form
+    many = item(1, [field(f'f{i}') for i in range(12)])
+    assert len(form(many)) == 12                                                                 # nothing is left out for length any more
 
 
 @needs_node
-def test_saved_or_undone_cards_and_locked_fields_have_no_form():
-    base = [item(1, [field('vendor')])]
-    assert run_node(f"cxMissingFields({json.dumps(card(base, 'committed'))}, []).length") == 0
-    assert run_node(f"cxMissingFields({json.dumps(card(base, 'reversed'))}, []).length") == 0
-    locked = [item(1, [field('vendor', locked=True)])]
-    assert run_node(f"cxMissingFields({json.dumps(card(locked))}, []).length") == 0
-    assert run_node("cxMissingFields(null, []).length") == 0
+def test_an_empty_draft_still_gets_the_whole_normal_form():
+    layout = [{'key': 'project', 'label': 'Project', 'required': True}, {'key': 'title', 'label': 'Task title', 'required': True},
+              {'key': 'due_date', 'label': 'Due date', 'required': False}, {'key': 'custom.zone', 'label': 'Zone', 'required': False}]
+    bare = {**item(), 'after': {}}
+    got = form(bare, layout)
+    assert [f['key'] for f in got] == ['project', 'title', 'due_date', 'custom.zone'] and all(f['blank'] for f in got)
+    assert run_node(f"cxStillNeeded({json.dumps(got)})") == {'must': ['Project', 'Task title'], 'other': []}
+    personal = {**item(), 'after': {'task_type': 'personal', 'title': 'Call the carpenter', 'custom': {'zone': 'North'}}}
+    got = {f['key']: f for f in form(personal, layout)}
+    assert got['project']['required'] is False and got['title']['raw'] == 'Call the carpenter' and got['custom.zone']['raw'] == 'North'
 
 
 @needs_node
-def test_a_detail_asked_as_a_tap_question_stays_a_question_and_free_typing_asks_are_not_repeated():
-    c = card([item(1, [field('project'), field('vendor')])])
-    asks = [{'id': 'project', 'field': 'project', 'item_id': 1, 'choices': [{'label': 'Fictional Villa', 'value': 'Fictional Villa'}], 'free_text': False},
-            {'id': 'vendor', 'field': 'vendor', 'item_id': 1, 'choices': [], 'free_text': True},
-            {'id': 'other', 'field': None, 'item_id': None, 'choices': [], 'free_text': True}]
-    got = run_node(f"cxMissingFields({json.dumps(c)}, {json.dumps(asks)}).map(r => r.field.key)")
-    assert got == ['vendor']                                                                # project is one tap, so it is not in the form
-    shown = run_node(f"cxVisibleAsks({json.dumps(asks)}, {json.dumps(c)}).map(a => a.id)")
-    assert shown == ['project', 'other']                                                    # the vendor question is now the form's job
+def test_a_list_with_nothing_to_choose_is_shown_but_never_asked_for():
+    got = form(item(1, [field('vendor_id', type='record_id', locked=True, raw=None)]))
+    assert [(f['key'], f['choices']) for f in got] == [('vendor_id', [])]
+    assert run_node(f"cxStillNeeded({json.dumps(got)})") == {'must': [], 'other': []}
 
 
 @needs_node
-def test_the_form_is_capped_so_it_stays_short_on_a_phone():
-    many = card([item(1, [field(f'f{i}') for i in range(12)])])
-    assert run_node(f"cxMissingFields({json.dumps(many)}, []).length") == 6
+def test_only_changed_details_are_sent_and_an_emptied_box_clears_its_value():
+    it = {**item(1, [field('amount_paise', marker='sourced', raw=100000), field('vendor', marker='sourced', raw='Anil'), field('note', marker='sourced', raw='x')]),
+          'after': {'amount_paise': 100000, 'vendor': 'Anil', 'note': 'x'}}
+    fields = json.dumps(form(it))
+    before = {'amount_paise': '1000', 'vendor': 'Anil', 'note': 'x'}
+    def changes(now):
+        return run_node(f"cxFormChanges({json.dumps(it)}, {fields}, {json.dumps(before)}, {json.dumps({**before, **now})})")
+    assert changes({})['changes'] == {}
+    assert changes({'amount_paise': '2,500'}) == {'after': {'amount_paise': 250000, 'vendor': 'Anil', 'note': 'x'}, 'changes': {'amount_paise': 250000}}
+    assert changes({'amount_paise': '', 'note': ''})['changes'] == {'amount_paise': None, 'note': ''}   # never a silent zero
+    assert changes({'amount_paise': 'lots'})['key'] == 'amount_paise' and 'error' in changes({'amount_paise': 'lots'})
+
+
+@needs_node
+def test_questions_about_a_draft_go_into_its_form_and_other_questions_stay_in_the_chat():
+    it = {**item(1, [field('vendor')]), 'after': {}}
+    asks = [{'id': 'gst_included', 'text': 'Was GST included?', 'field': 'gst_included', 'item_id': 1, 'choices': [{'label': 'Yes', 'value': True}], 'free_text': False},
+            {'id': 'vendor', 'text': 'Who?', 'field': 'vendor', 'item_id': 1, 'choices': [], 'free_text': True},
+            {'id': 'other', 'text': 'Anything else?', 'field': None, 'item_id': None, 'choices': [], 'free_text': True}]
+    got = form(it, asks=asks)
+    assert [f['key'] for f in got] == ['vendor', 'gst_included'] and got[1]['label'] == 'Was GST included?'
+    assert run_node(f"cxVisibleAsks({json.dumps(asks)}, {json.dumps(card([it]))}).map(a => a.id)") == ['other']
+    order = {**it, 'item_type': 'finance_po'}                                                    # its questions repeat the form's own blanks
+    assert run_node(f"cxVisibleAsks({json.dumps(asks)}, {json.dumps(card([order]))})") == []
+    assert len(run_node(f"cxVisibleAsks({json.dumps(asks)}, null)")) == 3
 
 
 @needs_node
@@ -112,20 +138,20 @@ def test_a_missing_flag_that_the_card_already_shows_is_left_out():
     assert run_node(f"cxRedundantMissing('possible_duplicate: x', {json.dumps(it)})") is False
 
 
-def test_the_form_names_a_draft_only_when_it_spans_several():
-    assert 'new Set(rows.map(r => r.item.id)).size > 1' in JS
-
-
-def test_the_page_wires_the_form_and_keeps_the_one_field_editor():
-    assert 'cxMissingForm(card, asks)' in JS and "form.classList?.contains('cx-missing')" in JS
-    assert "form.classList?.contains('cx-edit')" in JS and 'cxCoerce(item, field, raw)' in JS      # the single-field editor shares the rules
+def test_the_chat_has_no_form_inside_a_message():
+    in_card = JS.split('function cxCard(')[1].split('// v0.10.0: what a structured draft adds')[0]
+    in_asks = JS.split('function cxAsks(')[1].split('\n}\n')[0]
+    in_build = JS.split('function cxBuildRequest(')[1].split('\n}\n')[0]
+    for part in (in_card, in_asks, in_build):
+        assert '<form' not in part and 'form-input' not in part
+    assert 'data-action="cx-open-form"' in in_card
     assert JS.count('function cxCoerce') == 1 and "slots.gst_rate" in JS.split('// --- end pure card helpers')[0]
 
 
-def test_one_save_makes_one_request_per_draft_not_one_per_field():
-    handler = JS.split("form.classList?.contains('cx-missing')")[1].split("form.classList?.contains('cx-edit')")[0]
-    assert 'changes.values()' in handler and handler.count("'/api/tickets/items/'") == 1       # grouped by draft item, then one PATCH each
-    assert 'notify(' in handler and 'reloadCard()' in handler
+def test_ok_makes_one_request_and_never_approves():
+    form_code = JS.split('async function cxOpenForm(')[1].split('\n}\n')[0]
+    assert form_code.count("'/api/tickets/items/'") == 1 and "url + '/edit'" in form_code
+    assert 'approve' not in form_code.replace('until you approve it there', '').replace('a person approves it there', '')
 
 
 def test_plain_words_and_no_inline_code():
@@ -135,6 +161,6 @@ def test_plain_words_and_no_inline_code():
 
 
 def test_the_form_follows_the_colour_themes():
-    block = CSS.split('Chat card: one form for every detail')[1]
-    assert 'var(--sel)' in block and 'var(--ink)' in block and 'min-height:48px' in block
+    block = CSS.split('Chat card: what is still blank')[1]
+    assert 'var(--ink)' in block and 'min-height:48px' in block
     assert not re.search(r'#[0-9a-fA-F]{3,6}\b', block)

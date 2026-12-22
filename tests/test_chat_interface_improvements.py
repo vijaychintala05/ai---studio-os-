@@ -91,8 +91,8 @@ def test_chat_composer_history_cards_and_error_recovery_hooks():
     assert 'data-action="cx-retry"' in CHAT_JS and 'data-action="cx-dismiss-failed"' in CHAT_JS
     assert 'data-action="cx-discard-draft"' in CHAT_JS
     assert 'function cxOpenDraft()' in CHAT_JS and 'function cxCanSend()' in CHAT_JS
-    # Missing fields already in the missing-details form are not duplicated in the top grid
-    assert 'inMissingForm.has(item.id' in CHAT_JS
+    # Details are filled in a pop-up form; the card has no form of its own
+    assert 'data-action="cx-open-form"' in CHAT_JS and 'cx-missing' not in CHAT_JS
     # History drawer loading state, search, filter pills
     assert 'Loading conversations…' in CHAT_JS
     assert 'id="cxHistorySearch"' in CHAT_JS and 'data-action="cx-hfilter"' in CHAT_JS
