@@ -96,3 +96,41 @@ def test_old_time_submission_cannot_resubmit_a_returned_entry(admin):
     entry = next(item for item in _entries(admin) if item['id'] == entry_id)
     assert entry['status'] == 'draft'
     assert entry['decision_reason'] == 'Check the drawing'
+
+
+def test_manual_time_request_key_replays_only_the_same_intent(admin):
+    add_user(admin, 'fictional.m69.replay', 'architect')
+    with client_for('fictional.m69.replay') as architect:
+        payload = {'kind': 'time_log', 'request_key': 'form-' + 'a' * 32,
+                   'data': {'activity': 'Fictional site visit', 'work_date': _weekday_in_the_past(), 'minutes': 90}}
+        first = write(architect, 'post', '/api/time/propose', payload)
+        replay = write(architect, 'post', '/api/time/propose', payload)
+        assert first.is_success and replay.is_success
+        assert first.json()['direct_saved'] and replay.json()['direct_saved']
+        assert first.json()['ticket_id'] == replay.json()['ticket_id']
+        changed = write(architect, 'post', '/api/time/propose', {**payload, 'data': {**payload['data'], 'minutes': 120}})
+        assert changed.status_code == 409
+        assert [e['minutes'] for e in _entries(architect)] == [90]
+        new_entry = write(architect, 'post', '/api/time/propose', {**payload, 'request_key': 'form-' + 'b' * 32})
+        assert new_entry.is_success and new_entry.json()['direct_saved']
+        assert new_entry.json()['ticket_id'] != first.json()['ticket_id']
+        assert [e['minutes'] for e in _entries(architect)] == [90, 90]
+
+
+def test_concurrent_manual_time_retries_share_one_ticket(admin):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    add_user(admin, 'fictional.m69.concurrent', 'architect')
+    payload = {'kind': 'time_log', 'request_key': 'form-' + 'c' * 32,
+               'data': {'activity': 'Fictional site measurement', 'work_date': _weekday_in_the_past(), 'minutes': 45}}
+    gate = Barrier(2)
+    def attempt(client):
+        gate.wait(timeout=10)
+        return write(client, 'post', '/api/time/propose', payload)
+    with client_for('fictional.m69.concurrent') as a, client_for('fictional.m69.concurrent') as b, ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(attempt, client) for client in (a, b)]
+        results = [f.result(timeout=30) for f in futures]
+        assert all(r.is_success and r.json()['direct_saved'] for r in results), [r.text for r in results]
+        assert len({r.json()['ticket_id'] for r in results}) == 1
+        assert [e['minutes'] for e in _entries(a)] == [45]

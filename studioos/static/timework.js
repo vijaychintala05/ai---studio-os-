@@ -21,8 +21,8 @@ const twHours = m => String(Number(((Number(m) || 0) / 60).toFixed(3)));   // 90
 const twSubmitting = new Set();
 let twSavingEntry = false;
 
-async function twPropose(kind, data) {
-  await gkDraft('/api/time/propose', {kind, data});
+async function twPropose(kind, data, requestKey = null) {
+  await gkDraft('/api/time/propose', {kind, data, ...(requestKey ? {request_key: requestKey} : {})});
   gkForget('tw:');
   if (state.nw) state.nw.time = null;
 }
@@ -35,7 +35,7 @@ function twTimeDraft() {
 
 document.addEventListener('input', event => {
   const form = event.target.closest('[data-gk-submit="add"][data-time-entry]');
-  if (form) state.gk.ui.timeDraft = {owner: state.user.id, values: gkValues(form)};
+  if (form && !twSavingEntry) state.gk.ui.timeDraft = {...twTimeDraft(), owner: state.user.id, values: gkValues(form)};
 });
 
 function twMyPanels() {
@@ -47,9 +47,10 @@ function twMyPanels() {
   const draft = twTimeDraft();
   const values = draft.values || {};
   const error = draft.error ? `<p class="notice fail" role="alert">${esc(draft.error)}</p>` : '';
-  const add = gkForm('add', error + twTargetFields(values) + gkInput('Date', 'work_date', 'required', 'date', values.work_date ?? localTodayIso()) +
+  const recovery = draft.keyConflict ? gkButton('newTimeEntry', 'Start new entry with these details') : '';
+  const add = gkForm('add', error + recovery + twTargetFields(values) + gkInput('Date', 'work_date', 'required', 'date', values.work_date ?? localTodayIso()) +
     gkInput('Hours', 'hours', 'required inputmode="decimal" placeholder="1.5"', 'text', values.hours) +
-    gkInput('Note (optional)', 'note', 'maxlength="1000"', 'text', values.note), 'Save time entry', 'data-time-entry');
+    gkInput('Note (optional)', 'note', 'maxlength="1000"', 'text', values.note), twSavingEntry ? 'Saving…' : 'Save time entry', 'data-time-entry' + (twSavingEntry ? ' inert aria-busy="true"' : ''));
   let list = gkWait(mine);
   if (Array.isArray(mine)) {
     // A rejected entry is listed too: changing its time makes it a draft again, ready to submit.
@@ -119,17 +120,28 @@ const twAny = {   // handlers for the panels added to My time (not a screen of i
       twSavingEntry = true;
       const save = form.querySelector?.('button[type=submit]');
       if (save) save.disabled = true;
-      const draft = {owner: state.user.id, values: v};
+      form.inert = true;
+      const draft = {...twTimeDraft(), owner: state.user.id, values: v};
+      delete draft.error;
+      delete draft.keyConflict;
       state.gk.ui.timeDraft = draft;
       try {
         if (!v.task_id === !v.activity) throw new Error('Choose one: a task, or a general activity.');
-        await twPropose('time_log', {...(v.task_id ? {task_id: Number(v.task_id)} : {activity: v.activity}), work_date: v.work_date,
-          minutes: twMinutes(v.hours), note: v.note || '', source: 'manual'});
+        const data = {...(v.task_id ? {task_id: Number(v.task_id)} : {activity: v.activity}), work_date: v.work_date,
+          minutes: twMinutes(v.hours), note: v.note || '', source: 'manual'};
+        draft.requestKey ||= formRequestKey();
+        await twPropose('time_log', data, draft.requestKey);
         if (state.gk.ui.timeDraft === draft) delete state.gk.ui.timeDraft;
       } catch (err) {
-        draft.error = err.message;
+        if (err.status === 409 && err.data?.detail === 'This request was already sent with different details. Review the original ticket.') {
+          draft.keyConflict = true;
+          draft.error = 'Your earlier time entry was already sent with different details. Review it under Submit before starting another entry.';
+        } else if (draft.requestKey && (err instanceof TypeError || err.status === 408 || err.status >= 500)) {
+          draft.error = 'The entry may already be saved. Retry Save time entry with the same details to safely check the original save.';
+        } else draft.error = err.message;
       } finally {
         twSavingEntry = false;
+        if (form.isConnected) { form.inert = false; if (save) save.disabled = false; }
       }
     },
     estimate: async form => { const v = gkValues(form); await twPropose('task_estimate', {task_id: Number(v.task_id), minutes: twMinutes(v.hours, 1666)}); },
@@ -156,6 +168,12 @@ const twAny = {   // handlers for the panels added to My time (not a screen of i
     },
   },
   click: {
+    newTimeEntry: async () => {
+      const draft = twTimeDraft();
+      if (twSavingEntry || !draft.keyConflict) return;
+      // The earlier submission is separate. Only this deliberate action starts a new save.
+      state.gk.ui.timeDraft = {owner: state.user.id, values: draft.values, requestKey: formRequestKey()};
+    },
     submit: async el => {
       const entryId = Number(el.dataset.id);
       if (twSubmitting.has(entryId)) return;
