@@ -499,7 +499,7 @@ async function cxTapAnswer(ask, choice, button) {
   const buttons = [...button.closest('.cx-ask-choices').querySelectorAll('button')];
   buttons.forEach(b => { b.disabled = true; });
   try {
-    const said = await api('/api/chat/answer', {method: 'POST', body: JSON.stringify({session_id: thread, item_id: ask.item_id, field: ask.field, value: choice.value, label: choice.label})});
+    const said = await api('/api/chat/answer', {method: 'POST', body: JSON.stringify({session_id: thread, item_id: ask.item_id, field: ask.field, value: choice.value, label: choice.label, also: ask.also || []})});
     if (!current()) return;
     const message = state.messages.find(m => m.ask?.includes(ask));
     if (message && said.reply) message.reply = said.reply;       // the words above the card describe the draft as it is now
@@ -671,8 +671,13 @@ function cxFormFields(item, layout = [], asks = []) {
 // What the card says is still to fill in. ``must``: approval cannot work without it; ``other``: worth a look first.
 function cxStillNeeded(fields) {
   const blank = fields.filter(f => f.blank && !f.locked);
-  return {must: blank.filter(f => f.required === true).map(f => f.label),
-    other: blank.filter(f => f.required === undefined && f.marker === 'missing').map(f => f.label)};
+  return {must: blank.filter(f => f.required === true || f.needed === true).map(f => f.label),
+    other: blank.filter(f => f.required === undefined && !f.needed && f.marker === 'missing').map(f => f.label)};
+}
+
+// A draft that could not be saved as it stands: the card offers its form, and Approve only once this is settled.
+function cxNotReady(item) {
+  return item.status === 'pending' && (item.not_ready === true || Boolean(item.problems?.length));
 }
 
 // The draft's values after the form: only what the person changed. An emptied box clears the value.
@@ -697,7 +702,7 @@ function cxFormChanges(item, fields, before, now) {
 }
 
 // Questions about a draft's details are answered in its form, so the chat does not ask them a second time.
-const CX_FORM_ASKS_ALL = new Set(['finance_po', 'finance_payment', 'finance_direct_bill_payment']);   // their questions are the form's own blanks
+const CX_FORM_ASKS_ALL = new Set(['finance_expense', 'finance_po', 'finance_payment', 'finance_direct_bill_payment']);   // their questions are the form's own blanks
 function cxVisibleAsks(asks, card) {
   const pending = (card?.items || []).filter(item => item.status === 'pending');
   const formOnly = pending.some(item => CX_FORM_ASKS_ALL.has(item.item_type));
@@ -780,6 +785,12 @@ function cxFormRow(item, field, index) {
   return `<div class="field"><label for="${id}">${esc(field.label)}${field.required ? '<span class="req-star" aria-hidden="true">*</span>' : ''}</label>${input}${check}</div>`;
 }
 
+// After a form closes, bring what to press next into view: Approve, or the form still to fill in.
+function cxShowNextButton(cardId) {
+  const card = document.querySelector(`.cx-card[data-ticket="${Number(cardId)}"]`);
+  (card?.querySelector('[data-action="cx-approve"]') || card?.querySelector('.cx-open-form') || card)?.scrollIntoView({block: 'nearest'});
+}
+
 // One pop-up form for one draft. OK updates the draft only; the card then shows everything and a person approves it there.
 async function cxOpenForm(cardId, itemId) {
   const message = [...state.messages].reverse().find(m => Number(m.card?.id) === cardId);
@@ -826,7 +837,7 @@ async function cxOpenForm(cardId, itemId) {
         if (!current()) return;
         state.keepScroll = true;
         render();
-        document.querySelector(`.cx-card[data-ticket="${cardId}"]`)?.scrollIntoView({block: 'nearest'});
+        cxShowNextButton(cardId);
       };
     }, url ? async got => {
       // Read the actual current card, not a guessed version or a second edit request.
@@ -868,7 +879,8 @@ async function cxOpenQuickForm(kind, projectId = state.scope?.project_id) {
         if (!current()) return;
         try { await openSession(made.session_id); }
         catch (_) { notify('The draft is ready. Open it from Chat history or your Inbox.'); return; }
-        refresh();
+        await refresh();
+        if (state.sessionId === made.session_id) cxShowNextButton(made.preview?.id);
       };
     });
   } catch (error) {
@@ -969,7 +981,7 @@ function cxCard(card, asks, review = null) {
     needs.must.push(...need.must); needs.other.push(...need.other);
     const formButton = form.length ? `${blanks.length ? `<p class="cx-need"><strong>Still to fill in:</strong> ${blanks.map(esc).join(', ')}</p>` : ''}
       <button type="button" class="btn ${blanks.length ? 'btn-primary' : 'btn-secondary'} cx-open-form" data-action="cx-open-form" data-card="${Number(card.id)}" data-item="${Number(item.id)}">${blanks.length ? 'Open form' : 'Change details'}</button>` : '';
-    const shownFlags = cxSplitFlags((item.flags || []).filter(fl => !/offline interpreter|requires reapproval/i.test(fl) && !cxRedundantMissing(fl, item) && !(blanks.length && /^missing[_:]/i.test(fl))));
+    const shownFlags = cxSplitFlags((item.flags || []).filter(fl => !/offline interpreter|requires reapproval/i.test(fl) && !cxRedundantMissing(fl, item) && !(blanks.length && /^(missing[_:]|Check contact: Choose the vendor)/i.test(fl))));
     const flags = shownFlags.major.map(fl => `<div class="cx-flag${CX_ALERT_FLAG.test(fl) ? ' cx-alert' : ''}">${esc(humanFlag(fl))}</div>`).join('');
     const attach = form.length && !blanks.length && item.item_type === 'finance_expense' && !item.revision && shownFlags.minor.some(fl => /^No receipt/i.test(fl))
       ? `<label class="btn btn-secondary btn-sm cx-attach-bill">${cxIcon('attach', 16, '')}<span>Attach the bill</span><input type="file" class="cx-file-input" data-cx-bill="${Number(item.id)}" data-card="${Number(card.id)}" accept="image/jpeg,image/png,image/webp,application/pdf"></label>` : '';
@@ -991,8 +1003,9 @@ function cxCard(card, asks, review = null) {
   }
   else if (card.can_approve === true) {
     const hasPending = card.items.some(x => x.status === 'pending');
+    const held = needs.must.length > 0 || card.items.some(cxNotReady);
     const unsure = card.items.some(item => (item.fields || []).some(f => ['guessed', 'suggested', 'invalid'].includes(f.marker || 'guessed') && f.raw != null && f.raw !== ''));
-    actions = `${unsure ? '<div class="cx-legend"><span class="guess">?</span> please check <span class="miss">!</span> needs correcting</div>' : ''}<div class="cx-actions cx-decide">${needs.must.length ? '' : `<button class="btn ${needs.other.length ? 'btn-secondary' : 'btn-primary'}" data-action="cx-approve" data-id="${Number(card.id)}" data-review="${esc(JSON.stringify(Object.fromEntries(card.items.map(item => [item.id, item.review_fingerprint]))))}" ${review ? `data-card-token="${esc(review.token)}" data-card-id="${Number(review.card_id)}"` : ''}>Approve and save</button>`}${hasPending && !review ? `<button class="btn btn-secondary" data-action="cx-discard-draft" data-id="${Number(card.id)}">Discard</button>` : ''}</div><div class="cx-fine">${needs.must.length ? 'Fill in the form first, then approve it here.' : 'Saving records your approval.'} <button type="button" class="cx-link cx-details" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
+    actions = `${unsure ? '<div class="cx-legend"><span class="guess">?</span> please check <span class="miss">!</span> needs correcting</div>' : ''}<div class="cx-actions cx-decide">${held ? '' : `<button class="btn ${needs.other.length ? 'btn-secondary' : 'btn-primary'}" data-action="cx-approve" data-id="${Number(card.id)}" data-review="${esc(JSON.stringify(Object.fromEntries(card.items.map(item => [item.id, item.review_fingerprint]))))}" ${review ? `data-card-token="${esc(review.token)}" data-card-id="${Number(review.card_id)}"` : ''}>Approve and save</button>`}${hasPending && !review ? `<button class="btn btn-secondary" data-action="cx-discard-draft" data-id="${Number(card.id)}">Discard</button>` : ''}</div><div class="cx-fine">${held ? 'Settle what is still missing above, then approve it here.' : 'Saving records your approval.'} <button type="button" class="cx-link cx-details" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
   } else actions = `<div class="cx-waiting">${esc(card.reason || 'Waiting for approval.')}</div><div class="cx-actions"><button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
   return `<section class="cx-card" aria-label="Draft to review" data-ticket="${Number(card.id)}"><div class="cx-card-head">${head}<span class="muted">Change request #${Number(card.id)}</span></div>${items}${actions}</section>`;
 }

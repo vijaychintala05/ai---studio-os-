@@ -613,22 +613,6 @@
 @media (min-width: 700px) {
   .cx-card .cx-fields { grid-template-columns: 1fr 1fr; }
 }
-/* Approve stays in view while a long card is read. */
-.cx-card > .cx-decide {
-  position: sticky;
-  bottom: calc(-1 * var(--space-8));
-  z-index: 2;
-  flex-wrap: nowrap;
-  margin-top: var(--space-3);
-  padding-bottom: var(--space-2);
-  background: var(--card);
-}
-.cx-card > .cx-decide .btn-secondary { padding-inline: 12px; }
-@media (max-width: 760px) {
-  .cx-card > .cx-decide { bottom: calc(-1 * var(--space-6)); }
-}
-.cx:has(.cx-decide) .cx-jump { bottom: calc(100% + 84px); }      /* never on top of Approve */
-
 /* Structured Accounting / Procedure Draft Sections */
 .cx-journal {
   width: 100%;
@@ -709,17 +693,11 @@
 }
 
 /* 6. Floating Jump-to-Latest Pill (Anchored above composer — zero overlap, zero CLS) */
-.cx-jump {
-  position: absolute;
-  left: 50%;
-  right: auto;
-  bottom: calc(100% + 12px);
-  width: auto;
-  max-width: none;
-  transform: translateX(-50%);
-  margin: 0;
-  z-index: 10;
-  display: inline-flex;
+.cx-jump {                /* a row of its own above the message box, so it never sits on top of a card */
+  position: static;
+  margin: 0 auto 10px;
+  width: max-content;
+  display: flex;
   align-items: center;
   gap: 6px;
   min-height: 38px;
@@ -738,7 +716,6 @@
 
 .cx-jump:hover {
   background: var(--subtle);
-  transform: translateX(-50%) translateY(-2px);
 }
 
 /* 7. Composer Dock */

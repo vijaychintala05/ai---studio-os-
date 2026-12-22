@@ -131,7 +131,8 @@ def validate(db, data, actor):
         raise ValueError('Choose a supplier or select No supplier.')
     suggestion = data.get('suggested_vendor_name')
     if suggestion is not None:
-        if (data.get('site_expense') is not True or vendor_id is not None or no_vendor
+        asked_in_chat = str(data.get('request_key', '')).startswith(ASK_EXPENSE_REQUEST_PREFIX)
+        if ((data.get('site_expense') is not True and not asked_in_chat) or vendor_id is not None or no_vendor
                 or not isinstance(suggestion, str) or not 2 <= len(suggestion.strip()) <= 200
                 or not suggestion.isprintable()):
             raise ValueError('Enter a supplier name, or choose an existing supplier or No supplier.')
@@ -316,7 +317,7 @@ def apply(db, item, approved_by, *, replacement=None):
             db.add(vendor)
             db.flush()
             add_audit(db, 'site_expense_vendor_added', 'party', vendor.id,
-                      f'Vendor approved on site expense ticket #{item.ticket_id}.', actor=approved_by)
+                      f'Vendor approved on {"site " if data.get("site_expense") else ""}expense ticket #{item.ticket_id}.', actor=approved_by)
     vendor_id = vendor.id if vendor is not None else None
     event = EXPENSE_EVENT
     if source is None:
