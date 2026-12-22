@@ -143,7 +143,7 @@ function zohoExpenseView(m, v, r) {
     `<small class="muted">Up to 5 files · JPG, PNG or PDF · 8 MB each</small></div>` +
     `<div class="file-previews" aria-live="polite">${typeof moneyFilePreviewsHtml === 'function' ? moneyFilePreviewsHtml() : ''}</div>` +
     (filed.length ? `<div class="zx-filed"><label for="zx-receipt_id">Or one already filed with this project</label>${select('receipt_id', filed.map(x => [x.id, x.name]), v.receipt_id, false, 'None')}</div>` : '') + `</aside>`;
-  return head('New Expense', 'Opens a change request. Books change only after a person reviews and approves it.') +
+  return head('New expense', 'Opens a change request. Books change only after a person reviews and approves it.') +
     `<form id="moneyEntryForm" class="zx-page"><div class="zx-card"><div class="zx-cardhead"><span class="zx-tab" aria-current="page">Record Expense</span>` +
     `<label class="zx-type"><span class="muted">Entry type</span><select class="form-input" name="recipe" aria-label="Entry type">${opts(m.options.recipes.map(x => [x.key, x.title]), r.key)}</select></label></div>` +
     `<div class="zx-body"><div class="zx-fields">${rows}</div>${side}</div></div>` +
@@ -180,7 +180,7 @@ function moneyEntryView() {
     </div><div class="g-actions"><button class="btn btn-primary" type="submit">Propose entry</button><button class="btn btn-secondary" type="button" data-money="cancel">Cancel</button></div></form></section>`;
 }
 const _moneyRender=render;
-render=function(){if(state.view==='chart'&&state.moneyEntry){updateIdentity();$('mainContent').innerHTML=moneyEntryView();$('breadcrumb').textContent=state.moneyEntry.values.recipe==='expense'?'New Expense':'New money entry';return;}_moneyRender();};
+render=function(){if(state.view==='chart'&&state.moneyEntry){updateIdentity();$('mainContent').innerHTML=moneyEntryView();$('breadcrumb').textContent=state.moneyEntry.values.recipe==='expense'?'New expense':'New money entry';return;}_moneyRender();};
 async function openMoneyEntry(projectId, prefill = null) {
   const session = state.session;
   try {

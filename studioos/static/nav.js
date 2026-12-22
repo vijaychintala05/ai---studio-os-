@@ -802,7 +802,7 @@ render = function () {
   if (state.view === 'me' && state.user) navPaintMe(); else navRenderPage();
   if (['sales','receipts'].includes(state.view)) salesLabelRows($('mainContent'));
   addTableSearch();
-  if (state.user && !$('refreshBanner') && state.refreshFailed?.length && state.view !== 'assistant') {
+  if (state.user && !$('refreshBanner') && state.refreshFailed?.length && state.view !== 'assistant' && !$('mainContent').querySelector('[data-retry-load]')) {
     $('mainContent').insertAdjacentHTML('afterbegin', refreshBanner());
   }
   markCurrentNavigation();

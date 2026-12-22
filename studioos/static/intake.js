@@ -77,13 +77,13 @@ function ibListHtml() {
 
 function ibView() {
   if (!state.ib.items) {
-    if (loadFailed.has('inbox')) return head('Inbox', 'Files sent in, waiting to be filed.') + loadFailedBox();
+    if (loadFailed.has('inbox')) return head('Files to sort', 'Files sent in, waiting to be filed.') + loadFailedBox();
     ibLoad().then(render).catch(err => loadFailure('inbox', err));
-    return head('Inbox', 'Loading…') + '<div class="loading">Loading…</div>';
+    return head('Files to sort', 'Loading…') + '<div class="loading">Loading…</div>';
   }
   const filters = [['', 'All'], ['new', 'New'], ['table', 'Spreadsheets'], ['needs_listening', 'Voice notes'], ['quarantined', 'Unknown senders'], ['needs_reading', 'Needs reading']];
   const busy = !!state.ib.uploading;
-  return head('Inbox', 'Photos, PDFs, spreadsheets, WhatsApp and e-mail arrive here first. Nothing is saved until a change request is approved.') +
+  return head('Files to sort', 'Photos, PDFs, spreadsheets, WhatsApp and e-mail arrive here first. Nothing is saved until a change request is approved.') +
     (state.user?.role !== 'viewer' ? `<section class="panel v-pad"><input class="ib-file-input" type="file" id="ibFile" accept="image/jpeg,image/png,application/pdf,.csv,.xlsx,audio/*" ${busy ? 'disabled' : ''}>
       <label class="btn btn-primary${busy ? ' is-busy' : ''}" for="ibFile" aria-disabled="${busy ? 'true' : 'false'}">${busy ? 'Uploading…' : 'Send a photo, PDF or spreadsheet'}</label><p class="muted">Up to 8 MB. Programs, scripts and macros are refused.</p></section>` : '') +
     ((typeof waitingForYou==='function')?waitingForYou():'') +
@@ -98,7 +98,7 @@ render = function () {
     document.body.classList.remove('chat-mode');
     updateIdentity();
     $('mainContent').innerHTML = ibView();
-    $('breadcrumb').textContent = 'Inbox';
+    $('breadcrumb').textContent = 'Files to sort';
     document.querySelectorAll('.nav-link').forEach(b => b.classList.toggle('active', b.dataset.view === state.view));
     return;
   }

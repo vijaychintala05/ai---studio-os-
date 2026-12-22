@@ -267,7 +267,7 @@ function cxAlerts() {
 function cxWelcome(hideGreeting = false) {
   const isViewer = state.user?.role === 'viewer';
   const projectName = state.scope?.project_id ? state.scope.name : '';
-  return `<div class="cx-welcome">${hideGreeting ? '' : `<div class="cx-mark">${CX_MARK}</div><span class="cx-ai-pill">${isViewer ? 'Read-only access' : 'Drafts require approval'}</span>
+  return `<div class="cx-welcome${hideGreeting ? ' cx-welcome-compact' : ''}">${hideGreeting ? '' : `<div class="cx-mark">${CX_MARK}</div><span class="cx-ai-pill">${isViewer ? 'Read-only access' : 'Drafts require approval'}</span>
     <h2>${projectName ? esc(projectName) : 'What are we working on?'}</h2>
     <p>${isViewer ? 'Ask about the projects and tasks you can see.' : 'Ask about your work or prepare a draft for approval.'}</p>`}
     ${cxReminders()}
@@ -1116,7 +1116,7 @@ function cxUpdateJump() {
   const scroll = $('chatMessages'), btn = $('cxJump');
   if (!scroll || !btn) return;
   const dist = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight;
-  btn.hidden = dist < 160;
+  btn.hidden = dist < 160 || !!scroll.querySelector('.cx-welcome');   // starter screen: nothing newer to jump to
 }
 function cxIsActive() {
   return state.view === 'assistant' || (typeof SENSE_DRAWER !== 'undefined' && SENSE_DRAWER.open && SENSE_DRAWER.kind === 'ask');

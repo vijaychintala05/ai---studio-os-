@@ -18,7 +18,7 @@ function pcView() {
   const raw = gkGet('pc:options', pcOptions);
   const opts = pcCompanies();
   if (!opts) return head(title, sub) + gkWait(raw);
-  if (!opts.companies.length) return head(title, sub) + '<p class="muted">Set up a company first.</p>';
+  if (!opts.companies.length) return head(title, sub) + '<section class="panel section-gap"><div class="panel-body">' + empty('₹', 'Set up your company first', 'Then this screen fills in.', {label: 'Open Accounting & setup', view: 'ledger'}) + '</div></section>';
   const ui = state.gk.ui;
   if (!opts.companies.some(c => c.id === ui.pcEntity)) ui.pcEntity = opts.companies[0].id;
   const company = `<div class="g-form">${gkSelect('Company', 'company', opts.companies.map(c => [c.id, c.name]), ui.pcEntity, 'data-gk-change="company"')}</div>`;

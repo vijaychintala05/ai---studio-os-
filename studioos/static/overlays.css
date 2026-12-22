@@ -64,4 +64,5 @@
 .ov-keys{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center;margin:4px 0 0;font-size:12px}
 .ov-keys kbd{display:inline-block;min-width:20px;padding:1px 5px;border:1px solid var(--line);border-bottom-width:2px;border-radius:var(--radius-chip);background:var(--subtle);color:var(--ink);font:inherit;font-size:11px;text-align:center}
 @media (pointer:coarse){.ov-keys{display:none}}
+@media (max-width:599px){.ov-keys{display:none}}
 .ov-row .muted{display:inline-flex;align-items:center;gap:4px}

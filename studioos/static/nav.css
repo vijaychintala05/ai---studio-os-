@@ -375,6 +375,11 @@ body.chat-mode .section-tabs,body.chat-mode .section-subtabs{display:none}
 .page.has-settings-index #mainContent .as-list .as-form {gap:8px}
 .page.has-settings-index #mainContent .as-list .as-form input {flex:1 1 110px}
 @media(max-width:720px) {
+  .page.has-settings-index #mainContent .settings-search + .sense-filter-bar {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .page.has-settings-index #mainContent .settings-search + .sense-filter-bar button {white-space:normal;min-height:44px}
+}
+/* Sales lists stack into label and value rows up to tablet width: nine columns do not fit beside the menu. */
+@media(max-width:900px) {
   .page.has-settings-index #mainContent table.sales-register,
   .page.has-settings-index #mainContent table.sales-register tbody {display:block;min-width:0;width:100%}
   .page.has-settings-index #mainContent table.sales-register thead {position:absolute;clip-path:inset(100%)}
@@ -382,16 +387,14 @@ body.chat-mode .section-tabs,body.chat-mode .section-subtabs{display:none}
   .page.has-settings-index #mainContent table.sales-register tbody :is(td,th) {display:flex;justify-content:space-between;align-items:baseline;gap:8px;white-space:normal;overflow-wrap:anywhere;padding:5px 0;border:0;text-align:right}
   .page.has-settings-index #mainContent table.sales-register tbody :is(td,th)::before {content:attr(data-label);color:var(--muted);font:normal 13px var(--font);flex-shrink:0}
   .page.has-settings-index #mainContent table.sales-register [data-label="Actions"]::before {display:none}
-  .page.has-settings-index #mainContent .settings-search + .sense-filter-bar {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
-  .page.has-settings-index #mainContent .settings-search + .sense-filter-bar button {white-space:normal;min-height:44px}
+  .page.has-settings-index #mainContent table.sales-register thead {width:1px;height:1px;overflow:hidden}
+  .page.has-settings-index #mainContent table.sales-register .money-row-actions {min-width:0;flex-wrap:wrap}
 }
 .page.has-settings-index .money-filter-row .sense-filter-bar {min-width:0;max-width:100%;flex-wrap:wrap}
 @media(max-width:720px) {
   .page.has-settings-index #mainContent .money-more[open] {grid-column:1/-1}
   .page.has-settings-index #mainContent .money-more-menu {min-width:0;width:100%}
-  .page.has-settings-index #mainContent table.sales-register thead,
   #senseDrawer table:has([data-bk-bill-row]) thead {width:1px;height:1px;overflow:hidden}
-  .page.has-settings-index #mainContent table.sales-register .money-row-actions {min-width:0;flex-wrap:wrap}
 }
 .report-picker {display:none}
 @media(max-width:720px) {
