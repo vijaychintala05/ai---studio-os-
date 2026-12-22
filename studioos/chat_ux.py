@@ -215,7 +215,7 @@ def item_line(item: dict) -> str:
     if item.get('item_type') in ('finance_expense', 'finance_po'):
         # Books drafts hold record numbers; the line shows the names people know.
         shown = item.get('display_values') or {}
-        for key in ('amount_paise', 'note', 'vendor_id', 'supplier_id', 'project_id', 'paid_through_id'):
+        for key in ('amount_paise', 'note', 'vendor_id', 'no_vendor_name', 'supplier_id', 'project_id', 'paid_through_id'):
             v = after.get(key)
             if v in (None, '') or (key.endswith('_id') and not shown.get(key)):
                 continue

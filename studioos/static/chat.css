@@ -651,6 +651,7 @@
 }
 
 .cx-journal td {
+  overflow-wrap: anywhere;
   padding: 7px 10px;
   border-bottom: var(--line-width) solid var(--line);
 }
@@ -668,6 +669,7 @@
 }
 
 .cx-j-amt {
+  overflow-wrap: normal;
   text-align: right;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;

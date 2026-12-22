@@ -10,7 +10,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / 'studioos' / 'static'
-SCRIPTS = ('app', 'chat', 'waiting', 'connectors', 'universal', 'chart')
+ORIGIN = 'http://studioos.test'
 EVIL = '<img src=x onerror=window.__xss=1>'
 
 
@@ -34,6 +34,9 @@ CHART = {'entity_id': 1, 'currency': 'INR', 'standard': {'key': 'india_interiors
                       acct(12, 'CEMENT', 'Cement', 11, False, 2_100_000), acct(13, 'PLYWOOD', 'Plywood and Boards', 11, False)]}
 
 FAKE = {
+    '/api/auth/me': {'user': {'id': 1, 'username': 'admin', 'role': 'admin', 'display_name': 'Fictional Owner'}},
+    '/api/chat/alerts': {'alerts': [], 'preferences': []},
+    '/api/projects': [{'id': 1, 'name': 'Mehta Villa'}],
     '/api/finance-ledger/entities': [{'id': 1, 'name': 'Fictional Interiors LLP', 'currency': 'INR'}],
     '/api/finance-ledger/standards/1': [{'key': 'india_interiors', 'title': 'Indian interiors and turnkey projects', 'version': 1, 'description': 'Fictional test',
                                          'accounts': 53, 'groups': 17, 'recipes': ['Purchase', 'Payment to a vendor'], 'state': 'installed', 'installed_version': 1}],
@@ -79,19 +82,20 @@ def run():
         browser = p.chromium.launch(headless=True)
         page = browser.new_page(viewport={'width': 390, 'height': 844}, device_scale_factor=2)
         page.on('pageerror', lambda e: errors.append(str(e)))
-        html = (STATIC / 'index.html').read_text().replace('<link rel="stylesheet" href="/static/styles.css" />',
-                                                         '<style>' + (STATIC / 'styles.css').read_text() + '</style>')
-        for name in SCRIPTS:
-            html = html.replace(f'<script src="/static/{name}.js"></script>', '')
-        page.set_content(html, wait_until='domcontentloaded')
-        page.evaluate('''mock=>{Object.defineProperty(window,'sessionStorage',{configurable:true,value:{getItem:()=>'',setItem:()=>{},removeItem:()=>{}}});
-            window.fetch=async(url)=>({ok:true,status:200,json:async()=>mock[String(url)]??[]});}''', FAKE)
-        for name in SCRIPTS:
-            page.add_script_tag(content=(STATIC / f'{name}.js').read_text())
-        page.wait_for_timeout(200)
-        page.evaluate('''()=>{state.user={id:1,username:'admin',role:'admin',display_name:'Fictional Owner'};
-            state.projects=[{id:1,name:'Mehta Villa'}];state.mustSetup2fa=false;document.getElementById('loginLayer').classList.add('hidden');}''')
-        page.add_style_tag(content='#loginLayer{display:none!important}.shell{display:flex!important}')
+        # The page itself, with every script it lists, in its own order: a new or renamed file never leaves this check behind.
+        def serve(route):
+            path = route.request.url.removeprefix(ORIGIN).split('?')[0]
+            file = STATIC / 'index.html' if path == '/' else STATIC / path.removeprefix('/static/')
+            if path == '/' or path.startswith('/static/') and file.is_file():
+                route.fulfill(path=str(file))
+            else:
+                route.fulfill(status=404, body='')
+
+        page.route('**/*', serve)
+        page.add_init_script('''(()=>{const mock=''' + json.dumps(FAKE) + ''';
+            window.fetch=async(url)=>({ok:true,status:200,headers:new Headers(),json:async()=>mock[String(url)]??[]});})()''')
+        page.goto(ORIGIN + '/', wait_until='load')
+        page.wait_for_function("state.user && state.flow.started && state.projects.length")
         # 1. the chart screen
         page.evaluate("()=>{switchView('chart')}")
         page.wait_for_selector('text=Chart of accounts')
@@ -99,13 +103,15 @@ def run():
         page.wait_for_timeout(200)
         checks = {
             'groups shown': page.locator('.b-group').count() >= 6,
-            'empty accounts hidden': page.get_by_text('Plywood and Boards').count() == 0,
+            'unused accounts shown to start with': page.get_by_text('Plywood and Boards').count() == 1,
             'entry listed': page.get_by_text('Purchase: 50 bags cement from Sri Ram Traders').count() == 1,
             'suggestion listed': page.get_by_text('Uncategorised (to review)', exact=False).count() == 1,
             'no overflow (chart)': page.evaluate('document.documentElement.scrollWidth<=window.innerWidth'),
         }
         shots['chart'] = folder / 'v0914-chart-of-accounts-mobile.png'
         page.screenshot(path=str(shots['chart']), full_page=True)
+        page.locator('#coaShowUnused').uncheck()
+        checks['unused accounts can be hidden'] = page.get_by_text('Plywood and Boards').count() == 0
         page.locator('[data-action="coa-ledger"]', has_text='Cement').first.click()
         page.wait_for_selector('#coaLedger')
         checks['ledger opens with the narration'] = page.locator('#coaLedger').get_by_text('Purchase: 50 bags').count() == 1
@@ -117,11 +123,13 @@ def run():
             {role:'assistant',reply:'I read this as **purchase of material or services**. Nothing is posted until you approve.',card,ask:[]}];switchView('assistant');}''', CARD)
         page.wait_for_selector('.cx-journal')
         checks['journal lines on the card'] = page.locator('.cx-journal tr').count() == 4
+        checks['amounts stay inside the card'] = page.evaluate("""() => document.querySelector('.cx-journal').getBoundingClientRect().right
+            <= document.querySelector('.cx-card').getBoundingClientRect().right""")
         checks['new account marked'] = page.locator('.cx-journal .tag', has_text='new').count() == 1
         checks['why shown'] = page.get_by_text('"cement" → Cement').count() == 1
-        page.locator('[data-action="cx-open-form"]').first.click()
+        page.locator('[data-action="cx-open-form"][data-item="102"]').click()
         picker = page.locator('dialog.cx-form-panel select[name="accounts.item"]')
-        picker.wait_for()
+        picker.wait_for(timeout=5000)
         checks['account picker offers only allowed accounts'] = picker.locator('option').all_inner_texts() == ['Cement', 'Plywood and Boards']
         page.locator('dialog.cx-form-panel [data-cx-close]').click()
         checks['no overflow (card)'] = page.evaluate('document.documentElement.scrollWidth<=window.innerWidth')

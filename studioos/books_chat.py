@@ -13,7 +13,7 @@ from .db import (
     FinanceSupplierBill, Party, Project,
 )
 from .expense_categories import categories as active_expense_categories, resolve as resolve_category
-from .expense_entry import ASK_EXPENSE_REQUEST_PREFIX
+from .expense_entry import ASK_EXPENSE_REQUEST_PREFIX, _no_vendor_limit
 from .finance_helpers import parse_amount, project_data, resolve_project
 from .finance_text import read_entry
 from .paid_through import list_accounts
@@ -109,16 +109,105 @@ def purchase_draft(db, user, data, message, source_id, position):
         if matched_cat is not None:
             category_id = matched_cat['id']
             expense_account_id = matched_cat['expense_account_id']
+    payee = data.get('vendor') if vendor_id is None else None
+    small = type(amount) is not int or amount < _no_vendor_limit(db)
     draft = {
         'project_id': project_id, 'vendor_id': vendor_id, 'amount_paise': amount,
         'paid_through_id': paid_through, 'expense_account_id': expense_account_id,
         'date': data.get('date') or local_today().isoformat(),
-        'note': (data.get('title') if category_id is not None and data.get('title') else (data.get('category') or data.get('title') or ''))[:400],
+        'note': what_for(data, message, category_id is not None),
         'request_key': f'{ASK_EXPENSE_REQUEST_PREFIX}{source_id}:{position}',
     }
     if category_id is not None:
         draft['category_id'] = category_id
+    if small and new_payee(db, payee):
+        draft.update(no_vendor=True, no_vendor_name=' '.join(payee.split())[:120])
     return 'finance_expense', draft, questions
+
+
+_VAGUE = {'', 'expense', 'expenses', 'payment', 'purchase', 'purchases', 'other', 'others', 'misc', 'miscellaneous', 'general', 'cost',
+          'material', 'materials', 'material purchase', 'material purchases', 'site expense', 'site expenses', 'spent', 'bill'}
+
+
+def what_for(data, message='', category_saved=False):
+    """What was bought: the AI's words, passing over vague ones such as "Other", then the person's own words.
+    A saved category has its own line on the card, so the title comes first then."""
+    order = ('title', 'category') if category_saved else ('category', 'title')
+    given = [' '.join(str(data.get(key) or '').split()) for key in order]
+    clear = next((words for words in given if words.casefold() not in _VAGUE), None)
+    if clear is None and message:
+        from .finance_text import read_entry
+        clear = str(read_entry(message, [str(data.get('project') or '')] if data.get('project') else []).get('item') or '').strip().capitalize()
+    return (clear or next(filter(None, given), ''))[:400]
+
+
+_ANYONE = {'vendor', 'supplier', 'shop', 'unknown', 'local', 'store', 'n/a', 'na', 'none', 'someone', 'the', 'and', 'traders', 'suppliers', 'fictional'}
+
+
+def new_payee(db, name):
+    """True for someone who is clearly not a saved supplier: no word of the name belongs to one, even one this person cannot see."""
+    if not isinstance(name, str) or not name.isprintable():
+        return False
+    words = {w for w in re.findall(r'\w+', name.casefold()) if len(w) > 1} - _ANYONE
+    return bool(words) and not any(words & set(re.findall(r'\w+', saved.casefold()))
+                                  for saved in db.scalars(select(Party.name).where(Party.kind == 'vendor', Party.deleted_at.is_(None))))
+
+
+_GIVEN = re.compile(r'\b(?:gave|paid|diy[ae])\b', re.I)
+
+
+def as_expense(db, extracted, message):
+    """Money given to someone who is not a saved supplier, with no bill named, is an expense: they have no bill to pay."""
+    data = extracted.get('data') or {}
+    payee = data.get('supplier') or data.get('vendor')
+    if (extracted.get('items') or data.get('invoice_number') or not _GIVEN.search(message) or re.search(r'\b(?:bill|invoice)\b', message, re.I)
+            or not new_payee(db, payee)):
+        return extracted
+    kept = {key: data.get(key) for key in ('project', 'amount_paise', 'date', 'title', 'category', 'payment_mode')}
+    return {**extracted, 'intent': 'record_cost', 'questions': [], 'data': {**kept, 'title': kept['title'] or f'Paid to {payee}', 'vendor': payee}}
+
+
+def payee_note(db, data, evidence):
+    """Why the payee the person named is not on this draft yet, in words that say what to do. None once somebody is chosen."""
+    from .money_format import inr
+    name = ((evidence or {}).get('vendor_id') or {}).get('payee')
+    amount = data.get('amount_paise')
+    if not name or data.get('vendor_id') is not None or data.get('no_vendor') or type(amount) is not int or amount < _no_vendor_limit(db):
+        return None
+    return (f'{name} is not one of your suppliers. An expense of {inr(_no_vendor_limit(db))} or more needs a saved supplier: '
+            'add them with New supplier (Money, then More), or choose a supplier in the form.')
+
+
+def settle_payee(before, after):
+    """A supplier or an unregistered payee, never both: whichever the person just changed wins."""
+    name = ' '.join(str(after.get('no_vendor_name') or '').split())
+    if name and after.get('vendor_id') is not None:
+        if after.get('vendor_id') != (before or {}).get('vendor_id'):
+            name = ''
+        else:
+            after['vendor_id'] = None
+    if name:
+        after.update(no_vendor=True, no_vendor_name=name)
+    else:
+        after.pop('no_vendor', None)
+        after.pop('no_vendor_name', None)
+
+
+def payee_fields(fields, data, evidence, waiting):
+    """The card's supplier line and, next to it, who was paid when they are not a saved supplier."""
+    name = data.get('no_vendor_name') if data.get('no_vendor') is True else None
+    out = []
+    for field in fields:
+        if field['key'] in ('no_vendor', 'no_vendor_name'):
+            continue
+        if field['key'] == 'vendor_id' and name:
+            field = {**field, 'marker': 'empty'}
+        out.append(field)
+        if field['key'] == 'vendor_id' and (name or (waiting and field.get('raw') is None)):
+            out.append({'key': 'no_vendor_name', 'label': 'Paid to', 'hint': 'Someone who is not a saved supplier, for a small expense', 'display': name or '—', 'raw': name, 'type': 'text',
+                        'marker': ((evidence or {}).get('no_vendor_name') or {}).get('marker') or 'guessed' if name else 'empty',
+                        'source': None, 'near': True})
+    return out
 
 
 def expense_card_fields(db, user, data):
@@ -193,7 +282,7 @@ def set_expense_account(db, actor, data):
     project = db.get(Project, project_id) if type(project_id) is int else None
     if project is None or project.deleted_at or not can_access_project(db, actor, project.id):
         raise ValueError('Choose a project you can access.')
-    if not any(vendor.id == data.get('vendor_id') for vendor in _visible_vendors(db, actor)):
+    if data.get('no_vendor') is not True and not any(vendor.id == data.get('vendor_id') for vendor in _visible_vendors(db, actor)):
         raise ValueError('Choose an active supplier you can access.')
     policy = db.scalar(select(AccountingPolicy).where(AccountingPolicy.entity_id == project.company_id))
     if policy is None:

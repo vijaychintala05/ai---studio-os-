@@ -491,6 +491,28 @@ function cxLinks(links) {
   return ok.length ? `<div class="cx-links row-actions">${ok.join(' ')}</div>` : '';
 }
 
+// One tap settles one detail of the draft ("Yesterday"); the card then shows it. Nothing is saved until it is approved.
+async function cxTapAnswer(ask, choice, button) {
+  if (state.thinking) return;
+  const session = state.session, thread = state.sessionId;
+  const current = () => session === state.session && thread === state.sessionId;
+  const buttons = [...button.closest('.cx-ask-choices').querySelectorAll('button')];
+  buttons.forEach(b => { b.disabled = true; });
+  try {
+    const said = await api('/api/chat/answer', {method: 'POST', body: JSON.stringify({session_id: thread, item_id: ask.item_id, field: ask.field, value: choice.value, label: choice.label})});
+    if (!current()) return;
+    const message = state.messages.find(m => m.ask?.includes(ask));
+    if (message && said.reply) message.reply = said.reply;       // the words above the card describe the draft as it is now
+    await reloadCard();
+    if (!current()) return;
+    state.keepScroll = true;
+    render();
+  } catch (error) {
+    buttons.forEach(b => { b.disabled = false; });
+    if (current()) notify(error.message, true);
+  }
+}
+
 function cxAsks(allAsks, card) {
   const editable = card && !['committed', 'reversed'].includes(card.status);
   const asks = cxVisibleAsks(allAsks, card);
@@ -680,7 +702,7 @@ function cxVisibleAsks(asks, card) {
   const pending = (card?.items || []).filter(item => item.status === 'pending');
   const formOnly = pending.some(item => CX_FORM_ASKS_ALL.has(item.item_type));
   return (asks || []).filter(a => {
-    if (!card) return true;
+    if (!card || a.tap) return true;                 // one tap settles it, so it stays on the card
     if (a.field && a.item_id) return false;
     if (/^Set up the company/i.test(a.text) || a.id === 'is_this_a_new_payment') return true;
     return !formOnly;
@@ -753,7 +775,8 @@ function cxFormRow(item, field, index) {
   else input = cxFieldInput(item, field, id).replace(/name="[^"]*"/, name);
   if (field.required && !listed && !/ required[ >]/.test(input)) input = input.replace(name, name + ' required');
   const check = field.marker === 'guessed' && !field.blank ? '<small class="muted">AI guess, please check</small>'
-    : field.marker === 'suggested' && !field.blank ? '<small class="muted">Same as last time, please check</small>' : '';
+    : field.marker === 'suggested' && !field.blank ? '<small class="muted">Same as last time, please check</small>'
+    : field.hint ? `<small class="muted">${esc(field.hint)}</small>` : '';
   return `<div class="field"><label for="${id}">${esc(field.label)}${field.required ? '<span class="req-star" aria-hidden="true">*</span>' : ''}</label>${input}${check}</div>`;
 }
 
@@ -847,7 +870,7 @@ function cxShowForm(dialog, item, fields, active, save) {
   const section = dialog.querySelector('section');
   if (!fields.length) throw new Error('Open the change request to edit this draft.');
   const rows = fields.map((field, index) => ({field, html: cxFormRow(item, field, index)}));
-  const later = ({field}) => field.blank && !field.required && !field.asked && (field.more || field.marker === 'empty');
+  const later = ({field}) => field.blank && !field.required && !field.asked && !field.near && (field.more || field.marker === 'empty');
   const first = rows.filter(row => !later(row)), more = rows.filter(later);
   section.innerHTML = `<form><div class="form-grid">${first.map(row => row.html).join('')}</div>
     ${more.length ? `<details class="cx-more"><summary>More details (optional)</summary><div class="form-grid">${more.map(row => row.html).join('')}</div></details>` : ''}
@@ -2401,7 +2424,8 @@ document.addEventListener('click', async e => {
       const msg = [...state.messages].reverse().find(m => m.ask?.some(x => x.id === b.dataset.ask));
       const ask = msg?.ask.find(x => x.id === b.dataset.ask); const choice = ask?.choices[Number(b.dataset.j)];
       if (!choice) return;
-      sendChat(String(choice.value));   // a detail of a draft is answered in its form, never here
+      if (ask.tap && ask.field && ask.item_id) await cxTapAnswer(ask, choice, b);
+      else sendChat(String(choice.value));   // any other detail of a draft is answered in its form, never here
       return;
     }
     if (a === 'cx-approve') {

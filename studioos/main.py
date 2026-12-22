@@ -2067,6 +2067,8 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
         ask+=record_type_asks(db,card['items'],visible,[a['field'] for a in ask])
         from . import chart_card, graph_card
         ask+=chart_card.asks(db,card['items'])
+        from .chat_forms import day_asks
+        ask+=day_asks(card['items'])
         ask+=graph_card.asks(db,card['items'],user)
     def split_links(content):
         text,_,tail=content.partition(LINKS_MARK)
@@ -2233,8 +2235,12 @@ def _agent_draft_item(db, user, session, original_id, proposal, provider):
     if not proposal.get('site_expense'):    # a site expense has its own role rule, checked when it was drafted
         authorize_intent(user, kind)
     check_proposal_access(db, user, kind, data)
+    if kind == 'create_task' and type(data.get('project')) is int:
+        data = {**data, 'project': getattr(db.get(Project, data['project']), 'name', data['project'])}     # the card shows names, as in ordinary chat
     _ticket, item = add_proposal(db, session, kind, data, original_id, provider=provider,
                                  hub_before=proposal.get('hub_before'))
+    if proposal.get('unsure_day'):
+        item.field_evidence = {**(item.field_evidence or {}), proposal['unsure_day']: {'marker': 'guessed', 'source_words': 'kal'}}
     if proposal.get('key') in agent_drafts_action_keys() or kind == 'sales_receipt' or kind in PEOPLE_DRAFT_KINDS:
         validate_item(db, item)              # the same check the older chat makes for these drafts
     return item
@@ -2253,6 +2259,7 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
     With ``memory_scope`` the agent also sees this conversation's recent turns, under the same rules as the
     extraction path: the same person, the same session, and only while their project access is unchanged."""
     from . import agent_chat, agent_pilot, ai_turns
+    from . import agent_loop
     from .agent_loop import AgentError
     from .providers import _metered_live_request, _post_json, _provider_usage, friendly_ai_error, resolve_credentials
     key, model, _ = resolve_credentials(provider)
@@ -2296,6 +2303,8 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
         if links:
             extra['links'] = links
     proposals = sink.get('proposals') or []
+    if not proposals and not v2 and text == agent_loop.LIMIT_REPLY and not blocks:
+        return None                     # it ran out of lookups with nothing to show: the ordinary chat answers instead
     if not proposals:
         return (agent_pilot.without_false_claim(text, False, agent_chat.drafts_enabled()) if v2 else text), blocks, None, extra
     try:
@@ -2312,6 +2321,8 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
     except HTTPException as error:
         return (f'{error.detail} No record changed.', blocks, None, extra)
     except ValueError as error:
+        if not v2 and [proposal['kind'] for proposal in proposals] == ['finance_expense']:
+            return None                 # a detail is missing: the ordinary chat drafts it with a form to fill in, not a dead end
         return (f'{error} No record changed.', blocks, None, extra)
 
 
@@ -2740,6 +2751,11 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     which = chat_converse.which_new_reply(v.message) if not session.pending else ''
     if which:
         return _preview_reply(db, session, which)
+    if not v.attachment_ids and not session.pending:
+        from .cost_question import answer as cost_answer
+        cost = cost_answer(db, user, msg)
+        if cost:
+            return _preview_reply(db, session, cost)
     from . import agent_chat, ai_turns
     interactive = ai_turns.enabled() and agent_chat.agent_first(provider)
     if (agent_chat.drafts_enabled() and agent_chat.enabled(provider, msg) and not v.attachment_ids
@@ -3164,6 +3180,10 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             return _preview_reply(db, session, chat_converse.clean_reply(str(extracted.get('reply') or '')) + chat_converse.NOTE,
                                   links=extracted.get('links'))
     rerouted = None
+    if intent == 'record_payment':
+        from .books_chat import as_expense
+        extracted = as_expense(db, extracted, original.content)
+        intent = extracted['intent']
     if intent == 'record_payment' and not extracted.get('action') and not extracted.get('items'):
         # The AI picked the retired tracker payment. Today's flow asks for any missing detail instead of refusing.
         from .chat_actions import retired_payment_reply
@@ -3284,6 +3304,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
                 from .books_chat import purchase_draft
 
                 category_said = bool(details.get('category'))
+                said_details = details
                 kind, details, missing_purchase = purchase_draft(db, user, details, msg, original.id, position)
                 questions.extend(q for q in missing_purchase if q != 'project' or not any(
                     ' or ' in question for question in questions
@@ -3298,6 +3319,13 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
 
                 if 'paid_through_id' in suggest_usual(db, user, item, msg, category_said=category_said):
                     questions = [q for q in questions if q != 'payment_mode']
+                from .books_chat import new_payee
+                if item.after_data.get('vendor_id') is None and new_payee(db, said_details.get('vendor')):
+                    known = (item.field_evidence or {}).get('vendor_id') or {'marker': 'missing', 'source_words': None}
+                    item.field_evidence = {**(item.field_evidence or {}),
+                                           'vendor_id': {**known, 'payee': ' '.join(said_details['vendor'].split())[:120]}}
+            if extracted.get('unsure_day') and (item.after_data or {}).get(extracted['unsure_day']):
+                item.field_evidence = {**(item.field_evidence or {}), extracted['unsure_day']: {'marker': 'guessed', 'source_words': 'kal'}}
             if kind=='generic_record':
                 from . import note_routes
                 warning=note_routes.books_flag(db,details)
@@ -3690,7 +3718,10 @@ def chat_card(db,user,ticket):
             from .books_chat import expense_card_fields, is_ask_expense
 
             if is_ask_expense(after):
-                item['fields'] = [field for field in item['fields'] if field['key'] != 'request_key']
+                from .books_chat import payee_fields
+
+                item['fields'] = payee_fields([field for field in item['fields'] if field['key'] != 'request_key'],
+                                              after, item.get('field_evidence'), item['status'] == 'pending')
                 choices = expense_card_fields(db, user, after) if item['status'] == 'pending' else {}
                 for field in item['fields']:
                     if field['key'] in choices:
@@ -3721,6 +3752,8 @@ def _naturalize(db,user,reply):
     reply['ask']+=record_type_asks(db,items,visible,[a['field'] for a in reply['ask']])
     from . import chart_card, graph_card
     reply['ask']+=chart_card.asks(db,items)
+    from .chat_forms import day_asks
+    reply['ask']+=day_asks(items)
     reply['ask']+=graph_card.asks(db,items,user)
     reply['ask']+=reply.get('fixed_asks') or []
     original=reply.get('reply','')
@@ -3855,8 +3888,15 @@ def chat_answer(v:AnswerIn,user:User=Depends(current_user),db:Session=Depends(ge
         try:
             actor = submitter(db, item)
             if is_ask_expense(after):
-                set_expense_account(db, actor, after)
-            validate(db, after, actor)
+                from .books_chat import settle_payee
+                settle_payee(old_after, after)
+                if v.field != 'date':
+                    set_expense_account(db, actor, after)
+            if v.field == 'date' and is_ask_expense(after):
+                from .accounting_kernel import _calendar_date
+                _calendar_date(after.get('date'), 'Expense date')     # one tap for the day, while other details may still be blank
+            else:
+                validate(db, after, actor)
         except ValueError as ex:
             raise HTTPException(422, str(ex)) from ex
     if item.item_type == 'finance_petty_cash_topup' and any(
@@ -3920,7 +3960,7 @@ def chat_quick_form(v: QuickFormIn, user: User = Depends(current_user), db: Sess
         if kind == 'finance_expense':
             from .books_chat import purchase_draft, set_expense_account, suggest_usual
             _, data, _ = purchase_draft(db, user, {'project': project.id if project else None}, '', source.id, 0)
-            changeable = set(data) - {'request_key', 'expense_account_id'} | {'category_id'}
+            changeable = set(data) - {'request_key', 'expense_account_id'} | {'category_id', 'no_vendor_name'}
         else:
             from .chart_of_accounts import local_today
             data = {'project': project.name if project else None}
@@ -3941,6 +3981,8 @@ def chat_quick_form(v: QuickFormIn, user: User = Depends(current_user), db: Sess
             data.update(sent)
             check_proposal_access(db, user, kind, data)
             if kind == 'finance_expense':
+                from .books_chat import settle_payee
+                settle_payee(blank, data)
                 set_expense_account(db, user, data)
         _, item = add_proposal(db, session, kind, data, source.id, provider='form')
         # What the form starts with (today's date, the project in view) and what the person typed are not AI guesses.
@@ -4575,6 +4617,8 @@ def _apply_ticket_edit(item_id, v, user, db):
         try:
             actor = submitter(db, item)
             if is_ask_expense(v.after):
+                from .books_chat import settle_payee
+                settle_payee(item.after_data, v.after)
                 set_expense_account(db, actor, v.after)
             validate(db, v.after, actor)
         except ValueError as ex:

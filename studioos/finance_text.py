@@ -117,6 +117,7 @@ def _strip_projects(text: str, project_names) -> tuple[str, str | None]:
 def read_entry(text: str, project_names=(), today: dt.date | None = None) -> dict:
     """The values a money sentence carries. Anything not clearly stated is left out."""
     from .chart_of_accounts import local_today
+    from .chat_forms import kal_day
     today = today or local_today()
     original = text.strip()
     slots: dict = {'evidence': {}}
@@ -134,11 +135,14 @@ def read_entry(text: str, project_names=(), today: dt.date | None = None) -> dic
     elif re.search(r'\byesterday\b', low):
         slots['date'] = (today - dt.timedelta(days=1)).isoformat()
         slots['evidence']['date'] = 'yesterday'
+    elif kal_day(original, planned=False, today=today):
+        slots['date'] = kal_day(original, planned=False, today=today)
+        slots['evidence']['date'] = 'kal'
     else:
         slots['date'] = today.isoformat()
         if re.search(r'\btoday\b', low):
             slots['evidence']['date'] = 'today'
-    work = re.sub(r'\b(?:today|yesterday)\b', ' ', work, flags=re.I)
+    work = re.sub(r'\b(?:today|yesterday|aaj|kal)\b', ' ', work, flags=re.I)
     # reference number
     ref = REFERENCE.search(work)
     if ref:

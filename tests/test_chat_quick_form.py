@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 
 from studioos import views_core
 from studioos.chart_of_accounts import local_today
-from studioos.chat_forms import keep_what_was_said, said_day
+from studioos.chat_forms import kal_day, keep_what_was_said, right_weekday, said_day
 from studioos.db import ApprovalTicketItem, ChatMessage, ChatSession, FinanceExpense, SessionLocal
 from studioos.demo_extractor import interpret
 
@@ -205,10 +205,14 @@ def test_only_one_clear_day_is_used(message, planned, expected):
     assert said_day(message, planned=planned, today=date(2026, 12, 22)) == expected
 
 
-def test_a_day_the_model_did_give_is_never_replaced():
-    given = {'intent': 'create_task', 'data': {'title': 'x', 'due_date': '2026-12-30'}, 'questions': ['Who should do it?']}
+def test_a_day_the_model_did_give_is_kept_unless_it_is_not_the_weekday_said():
+    given = {'intent': 'create_task', 'data': {'title': 'x', 'due_date': '2027-01-01'}, 'questions': ['Who should do it?']}   # a Friday
     kept = keep_what_was_said('create_task', given, 'x by Friday')
-    assert kept['data']['due_date'] == '2026-12-30' and kept['questions'] == ['Who should do it?']
+    assert kept['data']['due_date'] == '2027-01-01' and kept['questions'] == ['Who should do it?']
+    tuesday = date(2026, 12, 22)
+    assert right_weekday('order tiles by Friday', '2026-12-24', tuesday) == '2026-12-25'        # a live model gave the 24th
+    assert right_weekday('by Friday, or before Sunday', '2026-12-24', tuesday) == '2026-12-24'  # two days: left alone
+    assert right_weekday('move this Monday call to 24 Dec', '2026-12-24', tuesday) == '2026-12-24'
     two = {'intent': 'create_task', 'data': {}, 'items': [{'intent': 'create_task', 'data': {'title': 'x'}}, {'intent': 'create_task', 'data': {'title': 'y'}}]}
     assert keep_what_was_said('create_task', two, 'x and y tomorrow') == two
 

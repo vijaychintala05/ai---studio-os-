@@ -1693,6 +1693,57 @@ def test_chat_shortcut_opens_a_form_then_card_then_next_step(admin, browser, wid
         assert not screen.errors, sorted(screen.errors)
 
 
+@pytest.mark.parametrize('width', [390, 1280])
+def test_chat_asks_which_day_and_takes_a_small_payee(admin, browser, monkeypatch, width):
+    """"kal" is settled with one tap on the card, and a mistri is paid without making them a supplier."""
+    books(admin)
+    monkeypatch.setattr('studioos.main.extract', lambda *a, **kw: {'intent': 'record_cost', 'provider': 'groq', 'questions': [], 'data': {
+        'project': 'Fictional Project A', 'amount_paise': 150000, 'title': 'Tiling', 'vendor': 'Raju Mistri', 'date': None}})
+    with browser.new_context(service_workers='block', viewport={'width': width, 'height': 844}) as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.locator('#chatInput').fill('kal Raju Mistri ko tiling ke 1500 diye, Fictional Project A')
+        page.locator('#chatSend').click()
+        card = page.locator('.cx-card')
+        expect(card).to_contain_text('Raju Mistri')
+        expect(page.get_by_text('Which day was it?')).to_be_visible()
+        if os.environ.get('CX_SHOTS'):
+            page.screenshot(path=f"{os.environ['CX_SHOTS']}/kal-{width}.png")
+        page.get_by_role('button', name='Yesterday').click()
+        expect(page.get_by_text('Which day was it?')).to_have_count(0)
+        card.get_by_role('button', name='Open form').click()
+        dialog = page.get_by_role('dialog')
+        expect(dialog.get_by_label('Paid to')).to_have_value('Raju Mistri')
+        dialog.get_by_label('Paid through').select_option('Cash in Hand')
+        if os.environ.get('CX_SHOTS'):
+            page.screenshot(path=f"{os.environ['CX_SHOTS']}/payee-{width}.png")
+        dialog.get_by_role('button', name='OK').click()
+        expect(card.locator('.cx-headline')).to_contain_text('Raju Mistri')
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        for box in card.get_by_role('checkbox').all():
+            box.check()
+        card.get_by_role('button', name='Approve and save').click()
+        expect(page.get_by_text('Saved.', exact=False).last).to_be_visible()
+        assert not screen.errors, sorted(screen.errors)
+
+
+def test_chat_asks_how_a_typed_expense_was_paid(admin, browser):
+    books(admin)
+    with browser.new_context(service_workers='block', viewport={'width': 390, 'height': 844}) as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.locator('#chatInput').fill('Spent 500 on cement for Fictional Project A')
+        page.locator('#chatSend').click()
+        expect(page.get_by_text('How was it paid?')).to_be_visible()
+        if os.environ.get('CX_SHOTS'):
+            page.screenshot(path=f"{os.environ['CX_SHOTS']}/paid-390.png")
+        page.get_by_role('button', name='UPI or bank').click()
+        expect(page.get_by_text('How was it paid?')).to_have_count(0)
+        expect(page.get_by_text('Cash is filled in for now')).to_have_count(0)
+        expect(page.locator('.cx-card')).to_contain_text('Bank')
+        assert not screen.errors, sorted(screen.errors)
+
+
 def test_chat_supplier_form_keeps_the_person_in_the_form_when_the_server_refuses(admin, browser):
     with browser.new_context(service_workers='block', viewport={'width': 390, 'height': 844}) as context:
         screen = Screen(context, admin)

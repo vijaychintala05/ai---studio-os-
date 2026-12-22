@@ -23,7 +23,32 @@ PAY_REFERENCE = re.compile(r'\b(?:ref(?:erence)?|utr|cheque(?:\s*(?:no|number))?
 UNREGISTERED_PAYEE = re.compile(r'(?:;\s*)?\bno (?:vendor|supplier)\s*:\s*(?P<name>[^\r\n;]+)\s*$', re.I)
 
 
+ASSUMED_CASH = 'Settlement not stated; assumed cash'     # finance_text.plan says so; the chat asks instead
+KAL_MARK = {'marker': 'guessed', 'source_words': 'kal'}     # the card asks which day it was (chat_forms.day_asks)
+
+
 # ------------------------------------------------------------------ from a sentence to drafts
+
+def _usual_settlement(db: Session, user, entity_id: int):
+    """'cash' or 'bank', the way this person's last expense was paid. None when there is no earlier one to go by."""
+    from .db import FinanceExpense, FinanceReversal, FinanceTextEntry, GLAccount, GLJournal
+    last = db.execute(select(FinanceExpense.id, GLAccount.kind, GLJournal.id).join(GLAccount, GLAccount.id == FinanceExpense.paid_through_id)
+                      .join(GLJournal, GLJournal.id == FinanceExpense.journal_id)
+                      .where(FinanceExpense.entity_id == entity_id, FinanceExpense.submitted_by_id == user.id,
+                             FinanceExpense.journal_id.not_in(select(FinanceReversal.original_journal_id)))
+                      .order_by(FinanceExpense.id.desc()).limit(1)).first()
+    typed = db.execute(select(FinanceTextEntry.slots, FinanceTextEntry.journal_id)
+                       .join(ApprovalTicket, ApprovalTicket.id == FinanceTextEntry.ticket_id)
+                       .where(FinanceTextEntry.entity_id == entity_id, ApprovalTicket.submitter_id == user.id,
+                              FinanceTextEntry.journal_id.is_not(None),
+                              FinanceTextEntry.journal_id.not_in(select(FinanceReversal.original_journal_id)))
+                       .order_by(FinanceTextEntry.id.desc()).limit(20)).all()
+    found = [(last[2], last[1])] if last else []
+    found += [(journal, slots.get('settlement')) for slots, journal in typed if (slots or {}).get('settlement')][:1]
+    kind = max(found)[1] if found else None
+    return kind if kind in ('cash', 'bank') else None
+
+
 
 def _company(db: Session):
     from .db import AccountingPolicy
@@ -69,10 +94,18 @@ def chat_turn(db: Session, session, user, original, msg: str):
     evidence = slots.pop('evidence', {})
     project = slots.pop('project', None)
     project_id = next((p['id'] for p in projects if p['name'] == project), None)
+    usual = None
     if chosen['key'] == 'expense':
         direct = _direct_expense_chat(db, session, user, original, msg, entity_id, slots, project_id)
         if direct is not None:
+            if direct.get('item') is not None and evidence.get('date') == 'kal':
+                direct['item'].field_evidence = {**(direct['item'].field_evidence or {}), 'date': KAL_MARK}
+                db.commit()
             return direct
+        if not slots.get('settlement'):
+            usual = _usual_settlement(db, user, entity_id)
+            if usual:
+                slots['settlement'] = usual
     data = {'entity_id': entity_id, 'recipe': chosen['key'], 'slots': {k: v for k, v in slots.items() if k in T.SLOT_NAMES},
             'accounts': {}, 'project_id': project_id, 'idempotency_key': f'text:{session.id}:{original.id}'[:120]}
     item = draft(db, session, data, original.id)
@@ -82,6 +115,10 @@ def chat_turn(db: Session, session, user, original, msg: str):
             marks['project_id'] = {'marker': 'sourced', 'source_words': str(words)[:200]}
         else:
             marks['slots.' + name] = {'marker': 'sourced', 'source_words': str(words)[:200]}
+    if evidence.get('date') == 'kal':
+        marks['slots.date'] = KAL_MARK
+    if usual:
+        marks['slots.settlement'] = {'marker': 'suggested', 'source_words': None}
     item.field_evidence = marks
     db.commit()
     return {'text': summary(db, item), 'item': item}
@@ -649,6 +686,10 @@ def asks(db: Session, items: list[dict]) -> list[dict]:
             continue
         slots, plan, rec = worked['slots'], worked['plan'], worked['recipe'].definition
         party = coa._party_slot(rec)
+        if ASSUMED_CASH in plan['explain']:
+            out.append({'id': f'coa-{item["id"]}-settlement'[:60], 'item_id': item['id'], 'text': 'How was it paid?',
+                        'field': 'slots.settlement', 'free_text': False, 'tap': True,
+                        'choices': [{'label': 'Cash', 'value': 'cash'}, {'label': 'UPI or bank', 'value': 'bank'}]})
         for name in plan['missing']:
             ask = None
             if name == 'gst_rate' and slots.get('gst_mode') == 'unknown':
@@ -687,6 +728,9 @@ def summary(db: Session, item) -> str:
         parts.append('There is no account for ' + ' or '.join(f'"{n}"' for n in dict.fromkeys(new)) +
                      ' yet, so I have suggested one for you to approve with the entry.')
     notes = [e for e in plan['explain'] if 'assumed' in e or 'used' in e]
+    if ASSUMED_CASH in notes:
+        notes.remove(ASSUMED_CASH)
+        parts.append('You did not say how it was paid. Cash is filled in for now: tap below how you paid.')
     if notes:
         parts.append(' '.join(n + '.' for n in notes))
     if any('possible_duplicate' in str(f).casefold() for f in item.flags or []):

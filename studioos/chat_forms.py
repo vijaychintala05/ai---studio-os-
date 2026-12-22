@@ -104,6 +104,52 @@ def said_day(message, *, planned, today=None):
     return parse_date(word, today)
 
 
+KAL = re.compile(r'\bkal\b', re.I)
+
+
+def kal_day(message, *, planned, today=None):
+    """'kal' is yesterday or tomorrow. Money and site notes look back and tasks look ahead; the person is still asked."""
+    text = str(message or '')
+    if not KAL.search(text) or _SAID_DAY.search(text) or re.search(r'\b\d{4}-\d{2}-\d{2}\b', text):
+        return None
+    from .ai_reader import FUTURE, PAST
+    if not planned and FUTURE.search(text) and not PAST.search(text):
+        return None                                     # money or site news about tomorrow: nothing has happened yet
+    if today is None:
+        from .chart_of_accounts import local_today
+        today = local_today()
+    return (today + timedelta(days=1 if planned else -1)).isoformat()
+
+
+_OTHER_DATE = re.compile(r'\d{1,2}(?:st|nd|rd|th)?\s+(?:' + '|'.join(_MONTHS) + r')|(?:' + '|'.join(_MONTHS) + r')[a-z]*\s+\d|\d[/-]\d', re.I)
+
+
+def right_weekday(message, value, today=None):
+    """The date a model gave, unless the person named one weekday and the date falls on another: then the day they named."""
+    said = {m[2].lower() for m in _SAID_DAY.finditer(str(message or '')) if m[2]}
+    given = parse_date(value) if isinstance(value, str) else None
+    if len(said) != 1 or len(_SAID_DAY.findall(message)) != 1 or _OTHER_DATE.search(message) or not given or date.fromisoformat(given).weekday() == _DAYS.index(next(iter(said))):
+        return value
+    return said_day(message, planned=True, today=today) or value
+
+
+def day_asks(items):
+    """One tap for a day that came from 'kal', on whichever draft it is."""
+    from .chart_of_accounts import local_today
+    today, asks = local_today(), []
+    for item in items:
+        if item.get('status') != 'pending' or item.get('revision'):
+            continue
+        for field in item.get('fields') or []:
+            if field['key'] not in ('date', 'slots.date', 'due_date') or field.get('marker') != 'guessed' or field.get('source') != 'kal':
+                continue
+            other = ('Tomorrow', today + timedelta(days=1)) if field['key'] == 'due_date' else ('Yesterday', today - timedelta(days=1))
+            asks.append({'id': f'kal-{item["id"]}', 'text': 'You said “kal”. Which day was it?' if other[0] == 'Yesterday' else 'You said “kal”. Which day is it for?',
+                         'field': field['key'], 'item_id': item['id'], 'free_text': False, 'tap': True,
+                         'choices': [{'label': f'{name}, {day.day} {day:%b}', 'value': day.isoformat()} for name, day in (other, ('Today', today))]})
+    return asks
+
+
 def keep_what_was_said(intent, extracted, message):
     """Fill in a day or a site note the person clearly gave but the AI left out, and drop its question about that day."""
     definitions = extracted.get('items') or []
@@ -125,10 +171,17 @@ def keep_what_was_said(intent, extracted, message):
         day = said_day(message, planned=intent == 'create_task')
         if day and (intent != 'create_task' or data.get('start_date') in (None, '', day)):
             data[key] = day
+    elif intent == 'create_task':
+        data[key] = right_weekday(message, data[key])
+    kal = kal_day(message, planned=intent == 'create_task')
+    if kal:
+        data[key] = kal                                 # a model's own reading of "kal" is a coin toss: the card asks
+        if intent == 'create_task' and data.get('start_date'):
+            data['start_date'] = None
     questions = extracted.get('questions') or []
     if data.get(key):
-        questions = [q for q in questions if not (isinstance(q, str) and re.search(r'\bdate\b', q, re.I))]
-    return {**extracted, 'data': data, 'questions': questions,
+        questions = [q for q in questions if not (isinstance(q, str) and re.search(r'\b(?:date|day)\b', q, re.I))]
+    return {**extracted, 'data': data, 'questions': questions, **({'unsure_day': key} if kal else {}),
             **({'items': [{**definitions[0], 'data': data}]} if definitions else {})}
 
 

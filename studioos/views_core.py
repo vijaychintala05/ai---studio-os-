@@ -45,6 +45,7 @@ ENTRY_START = re.compile(r'^\s*(add|new|log|record|create|mark|enter|note|raise|
 
 # "spent 5000 on cement", "₹1,200 for tea", "remind me to call the client": something to record, not a question.
 MONEY_DONE = re.compile(r'^\s*(?:(?:i|we|today|yesterday|just)\s+)*(?:spent|paid|bought|purchased|gave|transferred|received)\b.*\d', re.I | re.S)
+MONEY_DONE_HINDI = re.compile(r'\b(?:diy[ae]|liya|(?:kharcha?)\s+(?:kiya|hua|ho\s+gaya))\b', re.I)      # "mistri ko 3000 diye"
 AMOUNT_FOR = re.compile(r'^\s*(?:₹|rs\.?|inr)?\s*\d[\d,]*(?:\.\d+)?\s*(?:k|lakhs?|lacs?|rupees|rs)?\s+(?:for|on|to)\s+\S', re.I)
 ASK_SOMEONE = re.compile(r'^\s*(?:please\s+)?(?:remind|assign|ask)\s+\S+.*\bto\b', re.I)
 COMPARING = re.compile(r'\b(?:more than|less than|over|above|below|under|between|at least|at most)\b', re.I)
@@ -63,7 +64,7 @@ def classify(message: str, type_words=()) -> dict:
     # "Ravi 6 hours drawings yesterday": a number with a unit is an entry sign
     if re.search(r'\b\d+(?:\.\d+)?\s*(?:hours?|hrs?|h|ghante|days?|bags?|nos|sqft|kg)\b', text, re.I):
         e = True
-    if ((MONEY_DONE.search(text) or AMOUNT_FOR.search(text)) and not COMPARING.search(text)) or ASK_SOMEONE.search(text):
+    if ((MONEY_DONE.search(text) or (MONEY_DONE_HINDI.search(text) and re.search(r'\d', text)) or AMOUNT_FOR.search(text)) and not COMPARING.search(text)) or ASK_SOMEONE.search(text):
         e = True
     if q and not e:
         return {'kind': 'question', 'why': 'question words'}

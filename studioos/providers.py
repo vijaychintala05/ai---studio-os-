@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time as _time
 from decimal import Decimal, InvalidOperation
 from urllib import request, error
 
@@ -168,6 +169,26 @@ def user_turn(message):
 
 
 CLIENT_NAME = 'StudioOS'
+RATE_WAIT_LIMIT = 30        # seconds in all: long enough for a per-minute limit, short enough that the person is not left waiting
+RATE_TRIES = 3
+
+
+def rate_wait(headers, text, spent=0.0):
+    """Seconds to wait before asking again after HTTP 429, when the provider named a short wait. None: do not retry
+    (a daily limit, an empty account, or no wait named)."""
+    wait = None
+    try:
+        wait = float((headers or {}).get('retry-after') or '')
+    except ValueError:
+        found = re.search(r'try again in (?:(\d+)m(?!s))?(?:([\d.]+)(ms|s))?', str(text or ''))
+        if found and (found[1] or found[2]):
+            try:
+                wait = int(found[1] or 0) * 60 + float(found[2] or 0) / (1000 if found[3] == 'ms' else 1)
+            except ValueError:
+                return None
+    if wait is None or not 0 <= wait <= RATE_WAIT_LIMIT - spent - 0.5:
+        return None
+    return wait + 0.5
 
 
 def _post_json(url, headers, body):
@@ -175,21 +196,29 @@ def _post_json(url, headers, body):
     # A named client: Groq's firewall refuses Python's default one (HTTP 403, code 1010), which made every Groq chat fail
     # while the Settings "test the key" button (which names itself) passed.
     req = request.Request(url, data=payload, method="POST", headers={"Content-Type":"application/json", "User-Agent": CLIENT_NAME, **headers})
-    try:
-        with request.urlopen(req, timeout=25) as resp:
-            return json.loads(resp.read().decode())
-    except error.HTTPError as e:
-        # Keep only the provider's short error code (for example tool_use_failed), never its message: the person and the loop
-        # can then tell "the model's tool call was malformed" from "the request itself was bad".
-        code = ''
+    waited = 0.0
+    for attempt in range(RATE_TRIES):
         try:
-            fields = json.loads(e.read().decode()).get('error')
-            value = fields.get('code') if isinstance(fields, dict) else None
-            if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,40}', value):
-                code = f' ({value})'
-        except Exception:
-            pass
-        raise RuntimeError(f"AI provider returned HTTP {e.code}{code}") from None
+            with request.urlopen(req, timeout=25) as resp:
+                return json.loads(resp.read().decode())
+        except error.HTTPError as e:
+            # Keep only the provider's short error code (for example tool_use_failed), never its message: the person and the loop
+            # can then tell "the model's tool call was malformed" from "the request itself was bad".
+            code = said = ''
+            try:
+                said = e.read().decode()
+                fields = json.loads(said).get('error')
+                value = fields.get('code') if isinstance(fields, dict) else None
+                if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,40}', value):
+                    code = f' ({value})'
+            except Exception:
+                pass
+            wait = rate_wait(e.headers, said, waited) if e.code == 429 and attempt < RATE_TRIES - 1 else None
+            if wait is None:
+                raise RuntimeError(f"AI provider returned HTTP {e.code}{code}") from None
+        _time.sleep(wait)
+        waited += wait
+    raise RuntimeError('AI provider returned HTTP 429')
 
 
 def _decode(text):
@@ -863,7 +892,6 @@ def _friendly_http_error(provider: str, exc: Exception) -> str:
 
 def test_provider_connection(provider: str, db=None, timeout: int = 12) -> dict:
     """Run a lightweight live check against the selected provider and report plain-English status."""
-    import time as _time
     t0 = _time.monotonic()
     if provider == 'demo':
         res = offline_parse('Show all projects', [])
