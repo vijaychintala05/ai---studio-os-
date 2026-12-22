@@ -3770,6 +3770,7 @@ def test_long_references_and_large_sales_amounts_stay_readable_on_a_phone(admin,
         'invoice_number': number, 'invoice_date': '2026-11-15', 'due_date': '2026-12-15',
         'place_of_supply': 'Karnataka (29)', 'supply_type': 'intra',
         'ar_account_id': accounts['ar_id'], 'cgst_account_id': accounts['cgst_id'], 'sgst_account_id': accounts['sgst_id'],
+        'rounding_account_id': accounts['rnd_id'],
         'lines': [{'income_account_id': accounts['rev_id'], 'description': 'Fictional design', 'quantity': 1,
                    'rate_paise': 987_654_321_000, 'tax_rate_bps': 1800}],
     })
