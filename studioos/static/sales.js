@@ -503,6 +503,83 @@ const SALES_MESSAGES = {
   'refund-retainer': 'Refund', 'refund-credit': 'Refund', 'apply-credit': 'Credit note application', 'undo-refund': 'Refund undo',
 };
 
+// A credit can optionally link to an invoice for its own client and company.
+function salesCreditInvoiceOptions(rows, company, client, selected) {
+  const eligible = client ? (rows || []).filter(inv => !inv.reversed &&
+    Number(inv.entity_id) === Number(company) && Number(inv.client_id) === Number(client)) : [];
+  const keep = eligible.some(inv => String(inv.id) === String(selected)) ? selected : '';
+  return salesOption('', 'Not linked to a specific invoice', keep) +
+    eligible.map(inv => salesOption(inv.id, `${inv.invoice_number} · ${inv.client_name} · ${salesMoney(inv.total_paise)}`, keep)).join('');
+}
+
+function salesRememberClientCredit(form, book) {
+  if (form?.dataset.salesForm !== 'credit' || !book.form || book.form.vendor) return;
+  const saved = book.form.saved ||= {};
+  for (const name of ['project_id', 'number', 'date', 'amount', 'tax', 'reason',
+    'tax_account_id', 'sgst_account_id', 'income_account_id']) {
+    saved[name] = form.elements[name]?.value ?? '';
+  }
+  const party = form.elements.party_id;
+  saved.party_id = party.disabled ? (party.dataset.manualClient || '') : party.value;
+  if (!form.elements.invoice_id.disabled) saved.invoice_id = form.elements.invoice_id.value;
+}
+
+async function salesSyncCreditInvoices(form, book) {
+  if (form?.dataset.salesForm !== 'credit' || !book.form || book.form.vendor) return;
+  const draft = book.form, picker = form.elements.invoice_id;
+  const status = form.querySelector('[data-credit-invoice-status]');
+  const submit = form.querySelector('[type="submit"]');
+  const client = form.elements.party_id.value;
+  const company = salesFormCompany(book, form).id;
+  const scope = `${company}:${client}`;
+  const scopeChanged = draft.creditInvoiceScope !== undefined && draft.creditInvoiceScope !== scope;
+  const selected = scopeChanged ? '' : picker.value || draft.saved?.invoice_id || '';
+  draft.creditInvoiceScope = scope;
+  if (scopeChanged) (draft.saved ||= {}).invoice_id = '';
+  const request = draft.creditInvoiceRequest = {};
+  const current = () => salesCurrent(book, 'sales') && book.loaded && book.options && book.form === draft && form.isConnected &&
+    draft.creditInvoiceRequest === request && form.elements.party_id.value === client &&
+    salesFormCompany(book, form).id === company;
+  const apply = rows => {
+    if (!current()) return;
+    picker.innerHTML = salesCreditInvoiceOptions(rows, company, client, selected);
+    picker.disabled = false;
+    status.hidden = true;
+    if (submit.dataset.creditInvoicesLoading) {
+      delete submit.dataset.creditInvoicesLoading;
+      submit.disabled = false;
+    }
+    salesRememberClientCredit(form, book);
+  };
+  if (!client || company === book.companyId) {
+    apply(book.invoices);
+    return;
+  }
+  const cached = draft.creditInvoiceRows;
+  if (cached?.company === company) {
+    apply(cached.rows);
+    return;
+  }
+  picker.innerHTML = salesCreditInvoiceOptions([], company, client, '');
+  picker.disabled = true;
+  if (!submit.disabled) {
+    submit.dataset.creditInvoicesLoading = '1';
+    submit.disabled = true;
+  }
+  status.hidden = false;
+  status.textContent = 'Loading invoices for the project company…';
+  try {
+    const result = await api('/api/sales/invoices?entity_id=' + company);
+    if (!current()) return;
+    draft.creditInvoiceRows = {company, rows: result.invoices};
+    apply(result.invoices);
+  } catch (_) {
+    if (!current()) return;
+    status.textContent = 'Could not load invoices for this company. ';
+    status.insertAdjacentHTML('beforeend', salesButton('retry-credit-invoices', 'Try again'));
+  }
+}
+
 function salesForm(book) {
   const {type, id, key} = book.form;
   const {options, statement} = book;
@@ -620,29 +697,33 @@ function salesForm(book) {
     const vendor = book.form.vendor;
     const saved = book.form.saved || {};
     const parties = vendor ? options.vendors : options.clients;
-    const supplierId = vendor ? Number(saved.party_id) || null : null;
-    const supplierUnavailable = supplierId !== null && !parties.some(row => Number(row.id) === supplierId);
-    const partyId = supplierUnavailable ? '' : supplierId ?? '';
+    const selectedParty = Number(saved.party_id) || null;
+    const supplierUnavailable = vendor && selectedParty !== null && !parties.some(row => Number(row.id) === selectedParty);
+    const partyId = supplierUnavailable ? '' : selectedParty ?? '';
     const chooseParty = supplierUnavailable ? 'Selected supplier is unavailable. Choose a supplier.' : 'Choose a contact';
-    const taxAccounts = vendor ? company.input_tax_accounts : company.output_tax_accounts;
-    const creditInvoices = (book.invoices || []).filter(inv => !inv.reversed);
+    const creditProject = vendor ? null : salesProject(book, saved.project_id);
+    const creditCompany = options.companies.find(row => row.id === creditProject?.company_id) || company;
+    const creditClient = creditProject?.client_id || partyId;
+    const taxAccounts = vendor ? company.input_tax_accounts : creditCompany.output_tax_accounts;
+    const creditInvoices = creditCompany.id === book.companyId ? book.invoices :
+      (book.form.creditInvoiceRows?.company === creditCompany.id ? book.form.creditInvoiceRows.rows : []);
     const againstInvoice = vendor ? '' : salesSelect('invoice_id', 'Against invoice (optional)',
-      salesOption('', 'Not linked to a specific invoice', saved.invoice_id || '') +
-      creditInvoices.map(inv => salesOption(inv.id, `${inv.invoice_number} · ${inv.client_name} · ${salesMoney(inv.total_paise)}`, saved.invoice_id || '')).join(''), false);
+      salesCreditInvoiceOptions(creditInvoices, creditCompany.id, creditClient, saved.invoice_id || ''), false) +
+      '<p class="muted" role="status" data-credit-invoice-status hidden></p>';
     fields = salesSelect('credit_kind', 'Credit for', salesOption('client', 'Client', vendor ? 'vendor' : 'client') +
       salesOption('vendor', 'Supplier', vendor ? 'vendor' : 'client')) +
       salesSelect('party_id', vendor ? 'Supplier' : 'Client', salesOption('', chooseParty, partyId) + salesOptions(parties, partyId)) +
       againstInvoice +
-      project(saved.project_id || null) + salesInput('number', 'Credit note number', saved.number || nextNums.credit_note || '', 'text', ' required maxlength="80"') +
-      salesInput('date', 'Credit note date', saved.date || today, 'date') + salesAmount('amount', 'Taxable amount (₹)', saved.amount || '') +
+      project(saved.project_id || null) + salesInput('number', 'Credit note number', saved.number ?? nextNums.credit_note ?? '', 'text', ' required maxlength="80"') +
+      salesInput('date', 'Credit note date', saved.date ?? today, 'date') + salesAmount('amount', 'Taxable amount (₹)', saved.amount || '') +
       salesAmount('tax', 'GST amount (₹)', saved.tax || '', false) +
       salesSelect('tax_account_id', vendor ? 'GST account, or CGST when split (if GST applies)' :
         'GST account, or CGST when split (if GST applies; against an invoice, leave empty to use its accounts)',
-        salesOption('', taxAccounts.length ? 'Choose a GST account' : 'No GST accounts set up for this company', null) + salesOptions(taxAccounts), false) +
+        salesOption('', taxAccounts.length ? 'Choose a GST account' : 'No GST accounts set up for this company', saved.tax_account_id ?? '') + salesOptions(taxAccounts, saved.tax_account_id), false) +
       salesSelect('sgst_account_id', 'SGST account (optional: splits the GST half and half into CGST and SGST)',
-        salesOption('', 'No split: all GST to one account', null) + salesOptions(taxAccounts), false) +
+        salesOption('', 'No split: all GST to one account', saved.sgst_account_id ?? '') + salesOptions(taxAccounts, saved.sgst_account_id), false) +
       (vendor ? '' : salesSelect('income_account_id', 'Income account',
-        salesOption('', company.income_accounts.length ? 'Choose an income account' : 'No income accounts set up', null) + salesOptions(company.income_accounts, company.accounts.income))) +
+        salesOption('', creditCompany.income_accounts.length ? 'Choose an income account' : 'No income accounts set up', null) + salesOptions(creditCompany.income_accounts, saved.income_account_id || creditCompany.accounts.income))) +
       salesInput('reason', 'Reason', saved.reason || '', 'text', ' required minlength="3" maxlength="300"');
   }
   const receiptDisabled = type === 'receipt' && !(statement?.invoices || []).some(row => row.owed_paise > 0);
@@ -1118,6 +1199,12 @@ render = function () {
   updateIdentity();
   $('mainContent').innerHTML = salesView(state.view);
   $('breadcrumb').textContent = label;
+  const book = salesBook(), credit = document.querySelector('[data-sales-form="credit"]');
+  if (credit && !book.form.vendor) {
+    syncSalesProject(credit, book);
+    salesSyncCreditInvoices(credit, book);
+    salesPreview(credit, book);
+  }
 };
 
 const salesPreviousSwitchView = switchView;
@@ -1129,7 +1216,10 @@ switchView = function (view) {
 };
 const salesPreviousRefresh = refresh;
 refresh = async function () {
-  if (state.sales) Object.assign(state.sales, {options: null, loaded: false, request: null, error: null, statementRead: null, statementLoading: false});
+  if (state.sales) {
+    if (state.sales.form?.type === 'credit') state.sales.form.creditInvoiceRows = null;
+    Object.assign(state.sales, {options: null, loaded: false, request: null, error: null, statementRead: null, statementLoading: false});
+  }
   return salesPreviousRefresh();
 };
 
@@ -1226,6 +1316,10 @@ document.addEventListener('click', event => {
     if (typeof openBooksCompanySetup === 'function') openBooksCompanySetup();
     return;
   }
+  if (action === 'retry-credit-invoices' && form) {
+    salesSyncCreditInvoices(form, book);
+    return;
+  }
   if (action === 'retry') {
     Object.assign(book, {error: null, loaded: false});
   } else if (action === 'quotes' || action === 'invoices' || action === 'credits') {
@@ -1245,7 +1339,7 @@ document.addEventListener('click', event => {
   render();
   const opened = document.querySelector('[data-sales-form]');
   if (opened) {
-    syncSalesProject(opened, book);
+    if (opened.dataset.salesForm !== 'credit' || book.form.vendor) syncSalesProject(opened, book);
     salesRenumberLines(opened);
     opened.querySelector('input, select')?.focus();
     salesPreview(opened, book);
@@ -1265,11 +1359,20 @@ document.addEventListener('change', async event => {
   }
   if (field.name === 'project_id' && form) {
     syncSalesProject(form, book);
+    if (form.dataset.salesForm === 'credit' && !book.form.vendor) await salesSyncCreditInvoices(form, book);
+    if (!form.isConnected) return;
     salesRememberQuote(form, book);
     salesPreview(form, book);
   } else if (field.name === 'sales_company') {
+    const credit = document.querySelector('[data-sales-form="credit"]');
+    const keep = credit && !book.form.vendor ? book.form : null;
+    if (keep) {
+      salesRememberClientCredit(credit, book);
+      keep.saved.invoice_id = '';
+      keep.creditInvoiceRows = null;
+    }
     book.companyId = Number(field.value) || null;
-    Object.assign(book, {statement: null, statementRead: null, statementLoading: false, statementError: null, form: null, loaded: false, request: null, error: null});
+    Object.assign(book, {statement: null, statementRead: null, statementLoading: false, statementError: null, form: keep, loaded: false, request: null, error: null});
     render();
   } else if (field.name === 'statement_client') {
     const clientId = Number(field.value) || null;
@@ -1287,8 +1390,9 @@ document.addEventListener('change', async event => {
       const computed = salesAddDays(invDate.value, terms.value);
       if (computed) dueInput.value = computed;
     }
-  } else if (field.name === 'party_id' && form?.dataset.salesForm === 'credit' && book.form?.vendor) {
-    (book.form.saved ||= {}).party_id = Number(field.value) || null;
+  } else if (field.name === 'party_id' && form?.dataset.salesForm === 'credit') {
+    if (book.form?.vendor) (book.form.saved ||= {}).party_id = Number(field.value) || null;
+    else await salesSyncCreditInvoices(form, book);
   } else if (field.name === 'credit_kind' && form) {
     const fd = new FormData(form);
     book.form.saved = {
@@ -1362,6 +1466,7 @@ document.addEventListener('change', async event => {
       if (active()) picker.textContent = error.message;
     }
   }
+  if (form?.isConnected) salesRememberClientCredit(form, book);
 });
 
 document.addEventListener('input', event => {
@@ -1390,6 +1495,7 @@ document.addEventListener('input', event => {
   if (form && SALES_VIEWS[state.view] && hasFinance()) {
     const book = salesBook();
     salesRememberQuote(form, book);
+    salesRememberClientCredit(form, book);
     salesPreview(form, book);
   }
 });
