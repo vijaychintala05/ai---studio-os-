@@ -785,6 +785,12 @@ function cxFormRow(item, field, index) {
   return `<div class="field"><label for="${id}">${esc(field.label)}${field.required ? '<span class="req-star" aria-hidden="true">*</span>' : ''}</label>${input}${check}</div>`;
 }
 
+// After a form closes, bring what to press next into view: Approve, or the form still to fill in.
+function cxShowNextButton(cardId) {
+  const card = document.querySelector(`.cx-card[data-ticket="${Number(cardId)}"]`);
+  (card?.querySelector('[data-action="cx-approve"]') || card?.querySelector('.cx-open-form') || card)?.scrollIntoView({block: 'nearest'});
+}
+
 // One pop-up form for one draft. OK updates the draft only; the card then shows everything and a person approves it there.
 async function cxOpenForm(cardId, itemId) {
   const message = [...state.messages].reverse().find(m => Number(m.card?.id) === cardId);
@@ -831,7 +837,7 @@ async function cxOpenForm(cardId, itemId) {
         if (!current()) return;
         state.keepScroll = true;
         render();
-        document.querySelector(`.cx-card[data-ticket="${cardId}"]`)?.scrollIntoView({block: 'nearest'});
+        cxShowNextButton(cardId);
       };
     });
   } catch (error) {
@@ -862,7 +868,8 @@ async function cxOpenQuickForm(kind, projectId = state.scope?.project_id) {
         if (!current()) return;
         try { await openSession(made.session_id); }
         catch (_) { notify('The draft is ready. Open it from Chat history or your Inbox.'); return; }
-        refresh();
+        await refresh();
+        if (state.sessionId === made.session_id) cxShowNextButton(made.preview?.id);
       };
     });
   } catch (error) {
