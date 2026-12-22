@@ -14,6 +14,7 @@ const tpState = {
   editTaskId: null,
   activeTaskId: null,
   controls: null,
+  timeRefreshSequence: new Map(),
 };
 // Checklist saves are serialized per task so later full-list PATCHes cannot
 // overwrite an earlier change while its request is still in flight.
@@ -775,7 +776,7 @@ async function openTaskDetailDrawer(taskId) {
         <div class="tp-prop-row"><span class="tp-prop-k">Progress</span><strong class="tp-prop-v">${Number(t.progress || 0)}%</strong></div>
         <div class="tp-prop-row"><span class="tp-prop-k">Review rule</span><strong class="tp-prop-v">${esc(TP_REVIEW_RULE_WORDS[t.review_requirement || 'none'] || String(t.review_requirement).replaceAll('_', ' '))}${t.reviewer ? ' · ' + esc(t.reviewer) : ''}</strong></div>
         <div class="tp-prop-row"><span class="tp-prop-k">Visibility</span><strong class="tp-prop-v">${esc(TP_VISIBILITY_WORDS[t.visibility || 'project'] || t.visibility)}</strong></div>
-        <div class="tp-prop-row"><span class="tp-prop-k">Time logged</span><strong class="tp-prop-v">${esc(tpHoursText(t.time_spent_minutes))}${t.estimated_minutes ? ' of ' + esc(tpHoursText(t.estimated_minutes)) + ' estimated' : ''}</strong></div>
+        <div class="tp-prop-row"><span class="tp-prop-k">Time logged</span><strong class="tp-prop-v" data-tp-time-total>${esc(tpHoursText(t.time_spent_minutes))}${t.estimated_minutes ? ' of ' + esc(tpHoursText(t.estimated_minutes)) + ' estimated' : ''}</strong></div>
       </div>
 
       ${revRows ? `<div class="tp-section"><div class="tp-section-title">Review history</div>
@@ -888,6 +889,30 @@ function tpSetChecklistSaveLock(taskId, activeCheckbox, restoreFocus = false) {
   const inputs = [...document.querySelectorAll(`[data-tp-check-idx][data-task-id="${Number(taskId)}"]`)];
   inputs.forEach(input => { input.disabled = input !== activeCheckbox; });
   if (restoreFocus && activeCheckbox?.isConnected) activeCheckbox.focus({preventScroll: true});
+}
+
+async function tpRefreshOpenTaskTimeTotal(taskId) {
+  const id = Number(taskId);
+  const detail = tpState.detailTask;
+  const session = state.session;
+  const sequence = (tpState.timeRefreshSequence.get(id) || 0) + 1;
+  tpState.timeRefreshSequence.set(id, sequence);
+  let savedTask;
+  try {
+    savedTask = await api(`/api/tasks/${id}`);
+  } catch (err) {
+    if (tpState.timeRefreshSequence.get(id) === sequence) throw err;
+    return;
+  }
+  if (tpState.timeRefreshSequence.get(id) !== sequence) return;
+  const drawer = $('senseDrawer');
+  if (state.session !== session || tpState.detailTask !== detail || Number(detail?.id) !== id
+      || !drawer || drawer.hidden || !drawer.classList.contains('open') || SENSE_DRAWER.kind !== 'task-detail') return;
+  detail.time_spent_minutes = savedTask.time_spent_minutes;
+  const value = drawer.querySelector('[data-tp-time-total]');
+  if (value) {
+    value.textContent = `${tpHoursText(detail.time_spent_minutes)}${detail.estimated_minutes ? ' of ' + tpHoursText(detail.estimated_minutes) + ' estimated' : ''}`;
+  }
 }
 
 document.addEventListener('input', e => {
@@ -1853,9 +1878,18 @@ document.addEventListener('click', async e => {
     timeBtn.disabled = true;
     try {
       const res = await api(`/api/tasks/${id}`, {method: 'PATCH', body: JSON.stringify({add_time_minutes: mins, direct_save: true})});
-      notify(res.direct_saved ? `Added ${tpHoursText(mins)} to My time for today as a draft. Submit it there for approval.`
-        : `${tpHoursText(mins)} will be added to My time as a draft once change request #${res.ticket_id} is approved.`);
-      await refresh();
+      if (res.direct_saved) {
+        try {
+          await tpRefreshOpenTaskTimeTotal(id);
+          notify(`Added ${tpHoursText(mins)} to My time for today as a draft. Submit it there for approval.`);
+        } catch (_refreshError) {
+          notify(`Added ${tpHoursText(mins)} to My time as a draft. The task total could not be refreshed; reopen the task to see it.`);
+        }
+      } else {
+        notify(`${tpHoursText(mins)} will be added to My time as a draft once change request #${res.ticket_id} is approved.`);
+      }
+      // The write is already confirmed; a background refresh is not a save failure.
+      await refresh().catch(() => {});
     } catch (err) {
       notify(err.message || 'Could not log time.', true);
     } finally {
