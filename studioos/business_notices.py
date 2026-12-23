@@ -29,6 +29,7 @@ from .access import can_access_task
 from .db import (AccountingEntity, ApprovalTicket, ApprovalTicketItem, ClosedAccountingPeriod,
                  FinanceBankStatementLine, FinanceReversal, JobRun, NotificationEvent, SalesReceipt, Task, TaskComment, User, now)
 from .money_format import inr
+from .validators import day_or_none
 from .work_rules_core import CLOSED_TASK_STATUSES
 from .roles import AMOUNT_ROLES, APPROVER_ROLES, BOOKS_ROLES
 
@@ -124,12 +125,9 @@ def overdue_escalation(db: Session, today: dt.date) -> int:
     team, late = {}, []
     for task in tasks:
         if task.due_date not in days_late:
-            try:
-                due = dt.date.fromisoformat(task.due_date[:10])
-            except ValueError:
-                days_late[task.due_date] = 0
-            else:   # the first working day after the due date is day 0, when the person themself is reminded
-                days_late[task.due_date] = int(working_days(db, due + dt.timedelta(days=1), today)) - 1
+            due = day_or_none(task.due_date)
+            # The first working day after the due date is day 0, when the person themself is reminded.
+            days_late[task.due_date] = int(working_days(db, due + dt.timedelta(days=1), today)) - 1 if due else 0
         days = days_late[task.due_date]
         if days < MANAGER_AFTER:
             continue
@@ -159,7 +157,7 @@ def overdue_escalation(db: Session, today: dt.date) -> int:
 # ---------------------------------------------------------------- days off
 
 def _holiday_words(h) -> str:
-    day = dt.date.fromisoformat(h.holiday_date)
+    day = day_or_none(h.holiday_date)
     return f'{h.name}: {day:%A}, {day.day} {day:%B %Y}' + (' (half day)' if h.half_day else '')
 
 
