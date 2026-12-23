@@ -36,7 +36,7 @@ const lit = role => NAV_SECTIONS.filter(s => ['money', 'people'].includes(s.id))
 console.log(JSON.stringify([lit('admin'), lit('manager'), lit('accounts'), active('admin', 'books'), active('accounts', 'books'),
   active('admin', 'account'), active('admin', 'allsettings')]));
 """
-    assert node(script) == [[], [], [], '', 'books', 'me', 'me']
+    assert node(script) == [[], [], [], 'books', 'books', 'me', 'me']      # the owner has a Money tab now
 
 
 def test_the_site_expense_form_loads_its_own_payment_choices():

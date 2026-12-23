@@ -962,12 +962,13 @@ const MARK_LABEL = {sourced: 'from your words', answered: 'you answered', edited
 const MARK_SYMBOL = {sourced: '✓', answered: '✓', edited: '✓', guessed: '?', suggested: '?', missing: '!', invalid: '!'};
 function cxCard(card, asks, review = null) {
   const reviewStatus = card.review_status || card.status;
-  const saved = reviewStatus === 'committed', reversed = reviewStatus === 'reversed', rejected = reviewStatus === 'rejected';
-  const head = saved ? '<span class="cx-state ok">Saved ✓</span>' : reversed ? '<span class="cx-state">Undone</span>' : rejected ? '<span class="cx-state">Rejected</span>' : '<span class="cx-state draft">Draft · not saved</span>';
+  const saved = reviewStatus === 'committed', reversed = reviewStatus === 'reversed', replaced = reviewStatus === 'replaced', rejected = reviewStatus === 'rejected' || replaced;
+  const head = saved ? '<span class="cx-state ok">Saved ✓</span>' : reversed ? '<span class="cx-state">Undone</span>' : rejected ? `<span class="cx-state">${replaced ? 'Replaced' : 'Rejected'}</span>` : '<span class="cx-state draft">Draft · not saved</span>';
   const needs = {must: [], other: []};
   const items = card.items.map(item => {
     if (item.status === 'rejected') {
-      return `<div class="cx-item"><div class="cx-item-head"><span class="cx-kind">${esc(item.title || 'Proposed change')}</span><span class="tag critical">Rejected</span></div>${item.note ? `<p>Rejected: ${esc(item.note)}</p>` : ''}</div>`;
+      const swapped = isReplacedItem(item);   // F7: set aside by a newer submission, which is not a refusal
+      return `<div class="cx-item"><div class="cx-item-head"><span class="cx-kind">${esc(item.title || 'Proposed change')}</span><span class="tag ${swapped ? 'gray' : 'critical'}">${swapped ? 'Replaced' : 'Rejected'}</span></div>${item.note ? `<p>${swapped ? '' : 'Rejected: '}${esc(item.note)}</p>` : ''}</div>`;
     }
     const decided = item.status !== 'pending' || (item.revision && item.revision.status !== 'open');
     // The card only reports: every filled detail is a plain line, and what is still blank is named once below them.
@@ -1100,7 +1101,7 @@ function cxComposer() {
 
 function cxHistoryStatusPill(status) {
   if (!status) return '';
-  const map = {committed: ['Saved', 'ok'], reversed: ['Undone', ''], rejected: ['Rejected', 'bad'], draft: ['Waiting for approval', 'draft'], in_review: ['Waiting for approval', 'draft']};
+  const map = {committed: ['Saved', 'ok'], reversed: ['Undone', ''], rejected: ['Rejected', 'bad'], replaced: ['Replaced', ''], draft: ['Waiting for approval', 'draft'], in_review: ['Waiting for approval', 'draft']};
   const [label, cls] = map[status] || [status, ''];
   return `<span class="cx-hpill${cls ? ' ' + cls : ''}">${esc(label)}</span>`;
 }
@@ -1148,7 +1149,7 @@ function cxThreadContext() {
     if (message.card?.id) tickets.set(message.card.id, message.card);
   }
   const drafts = [...tickets.values()].flatMap(card =>
-    ['committed', 'reversed', 'rejected'].includes(card.status) ? [] :
+    ['committed', 'reversed', 'rejected', 'replaced'].includes(card.status) ? [] :
       (card.items || []).filter(item => item.revision?.status === 'open' && item.status === 'pending')
         .map(item => ({item, ticket: card.id})));
   return {sources: [...sources.values()], labels: [...labels], drafts};

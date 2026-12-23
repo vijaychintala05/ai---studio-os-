@@ -37,7 +37,8 @@ async function api(path,opts={}){
  let r;
  try{r=await fetch(path,{credentials:'same-origin',...opts,headers,...(ctrl?{signal:ctrl.signal}:{})});}
  catch(error){
-  if(error?.name==='AbortError'&&ctrl?.signal?.aborted)throw new TypeError('The server took too long to respond. Check your connection and try again.',{cause:error});
+  // F18: a save that ran out of time may still have gone through (the same words as a gateway timeout); a read can simply be retried.
+  if(error?.name==='AbortError'&&ctrl?.signal?.aborted)throw new TypeError(['GET','HEAD'].includes(method)||path.startsWith('/api/auth/')?'The server took too long to respond. Check your connection and try again.':'The connection timed out. The change may already be saved, so refresh before you try again.',{cause:error});
   if(!(error instanceof TypeError))throw error;
   throw new TypeError('Check your connection and try again.',{cause:error});
  }finally{if(timer)clearTimeout(timer);}
@@ -136,6 +137,8 @@ function head(title,subtitle,buttonLabel='',action=''){if(action==='project'&&!r
  const primary = buttonLabel ? `<button class="btn btn-primary" data-action="${esc(action)}">+ &nbsp;${esc(buttonLabel)}</button>` : '';
  return `<div class="headline"><div><h1>${esc(title)}</h1><div class="subhead">${esc(subtitle)}</div></div>${shortcut ? `<div class="ops-actions">${shortcut}${primary}</div>` : primary}</div>`;}
 function statusWords(status){return ({pending:'Waiting for approval',draft:'Draft',approved:'Approved',rejected:'Rejected',replaced:'Replaced by a newer submission',returned:'Returned for correction',committed:'Saved',reversed:'Undone',in_review:'In review',approved_design_only:'Design approved',done:'Done',open:'Open'})[status]||String(status||'').replaceAll('_',' ');}   // plain words for a status
+// F7: a submission closed because a newer one took its place (the server's SUPERSEDED_REVIEW_NOTE) is not a refusal.
+function isReplacedItem(item){return item?.status==='rejected'&&item.note==='Replaced by a newer submission for review.';}
 // F21: a request that has not been decided is waiting for approval, whatever its stored draft state is called.
 function ticketStatusWords(status){return statusWords(status==='draft'||status==='in_review'?'pending':status);}
 // F21: one colour meaning everywhere. Green is saved or approved, amber is waiting, red is refused, grey is closed without a result.
@@ -452,9 +455,9 @@ function formatProposedLines(lines, names = []){
   const parts=[];
   const references = names[index] || {};
   if(ln.side==='debit'||ln.side==='credit')parts.push(ln.side==='debit'?'Debit':'Credit');
-  if(ln.description||ln.title)parts.push(String(ln.description||ln.title));
-  const rate = ln.rate_paise ?? ln.unit_rate_paise;
-  if(ln.quantity!=null&&rate!=null)parts.push(`${ln.quantity} × ${paiseText(rate,{fixed:true})}`);
+  if(ln.description||ln.title||typeof ln.item==='string')parts.push(String(ln.description||ln.title||ln.item));
+  const rate = ln.rate_paise ?? ln.unit_rate_paise, quantity = ln.quantity ?? ln.qty;
+  if(quantity!=null&&rate!=null)parts.push(`${quantity} × ${paiseText(rate,{fixed:true})}`);
   if(ln.amount_paise!=null)parts.push(paiseText(ln.amount_paise,{fixed:true}));
   if(ln.sac_hsn)parts.push(`SAC/HSN ${ln.sac_hsn}`);
   parts.push(...Object.values(references));
@@ -547,12 +550,17 @@ function changeSaveReview(id){
    ?Object.fromEntries(ticket.items.map(item=>[item.id,item.review_fingerprint])):undefined;
  return {confirmed:checks.map(check=>check.value),review_fingerprints:fingerprints};
 }
+// A link's own name, when it says more than the address or the stock words "Review evidence".
+function linkName(link) {
+  const label = String(link?.label || '').trim();
+  return label && label !== 'Review evidence' && label !== link.url ? label : '';
+}
 function submissionEvidence(entry) {
  const evidence = entry?.evidence;
  if (entry?.action !== 'submitted' || !evidence) return '';
  const items = [...(evidence.links || []), ...(evidence.attachments || [])].map(file => {
   const url = file.url || '';
-  const label = file.name || url;
+  const label = file.name || linkName(file) || url;
   const artifact = /^https?:\/\//i.test(url)
    ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` : esc(label);
   return `<li>${artifact}</li>`;
@@ -578,8 +586,8 @@ function ticketDetail(t){
  ${i.can_reject===true?`<button class="btn btn-danger" data-action="reject-ticket-item" data-id="${i.id}">Reject change</button>`:''}`;
  return `<section class="panel section-gap ticket-review" id="ticketReview"><div class="panel-head"><div><h2 class="panel-title">Change request #${t.id} · ${esc(ticketStatusWords(reviewStatus))}</h2>
  <p class="panel-sub">${esc(changeRequestSummary(t.summary))}</p></div><button class="btn btn-secondary" data-action="close-ticket">Close</button></div>
- <div class="panel-body">${bank}${t.items.map(i=>`<div class="approval-card"><h3>${esc(plainChangeCopy(i.title||'Proposed change'))}</h3>${pill(statusWords(t.status==='committed'&&i.status==='approved'?'committed':i.status),ticketTone(t.status==='committed'&&i.status==='approved'?'committed':i.status))}
- ${i.status==='rejected'&&i.note?`<p>Rejected: ${esc(i.note)}</p>`:''}
+ <div class="panel-body">${bank}${t.items.map(i=>`<div class="approval-card"><h3>${esc(plainChangeCopy(i.title||'Proposed change'))}</h3>${isReplacedItem(i)?pill(statusWords('replaced'),ticketTone('replaced')):pill(statusWords(t.status==='committed'&&i.status==='approved'?'committed':i.status),ticketTone(t.status==='committed'&&i.status==='approved'?'committed':i.status))}
+ ${i.status==='rejected'&&i.note?`<p>${isReplacedItem(i)?'':'Rejected: '}${esc(i.note)}</p>`:''}
  ${i.item_type === 'update_task' ? submissionEvidence(i.after?.review_history?.at(-1)) : ''}
  ${active && typeof wmPreviewControl === "function" ? wmPreviewControl(i,t.id) : ""}${proposedValues(i,i.after)}${approvalFiles(i)}<details><summary>Advanced</summary><h4>Before</h4>${proposedValues(i,i.before)}<h4>After and source details</h4>${evidenceGrid(i)}</details>
  ${approvalWarnings(i)}<div class="approval-buttons">${buttons(i)}</div></div>`).join('')}
@@ -1572,15 +1580,21 @@ document.addEventListener('click',event=>{
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initialize);else initialize();
 document.addEventListener('input',e=>{const el=e.target;if(!el||el.tagName!=='INPUT'||el.getAttribute('inputmode')!=='decimal')return;const out=el.form&&el.form.querySelector('[data-amount-for="'+el.name+'"]');if(out)out.textContent=amountEcho(el.value);});
 function tableRowMatches(rowText,query){const q=String(query||'').trim().toLowerCase();return !q||String(rowText||'').toLowerCase().includes(q);}   // search: a row stays if it contains the typed words
+// What was typed in a list's search box stays for that screen, for this person, until the tab is closed.
+function tableSearchKey(n){return 'studioos-find:'+(state.user?.username||'')+':'+state.view+':'+n;}
+function tableSearchKept(n){try{return sessionStorage.getItem(tableSearchKey(n))||'';}catch(e){return '';}}
+function tableSearchKeep(n,value){try{if(value)sessionStorage.setItem(tableSearchKey(n),value);else sessionStorage.removeItem(tableSearchKey(n));}catch(e){}}
 function addTableSearch(){document.querySelectorAll('.table-wrap').forEach(wrap=>{const table=wrap.querySelector('table.data-table');if(!table||wrap.classList.contains('tp-list-wrap')||wrap.dataset.hasSearch==='1'||wrap.previousElementSibling?.classList.contains('table-search'))return;const tbody=table.querySelector('tbody');const rows=[...table.querySelectorAll('tbody tr')];if(rows.length<8)return;
  wrap.dataset.hasSearch='1';
  const box=document.createElement('input');box.type='search';box.className='form-input table-search';box.placeholder='Search this list';box.setAttribute('aria-label','Search this list');
+ const place=document.querySelectorAll('.table-search').length;
  const count=document.createElement('small');count.className='muted table-search-count';count.setAttribute('aria-live','polite');
  const cols=table.querySelectorAll('thead th').length||1;
  const emptyRow=document.createElement('tr');emptyRow.className='table-no-matches';emptyRow.hidden=true;emptyRow.innerHTML=`<td colspan="${cols}" class="muted">No matching rows</td>`;
  if(tbody)tbody.appendChild(emptyRow);
- box.addEventListener('input',()=>{let shown=0;rows.forEach(r=>{const ok=tableRowMatches(r.textContent,box.value);r.hidden=!ok;if(ok)shown++;});emptyRow.hidden=shown>0;count.textContent=box.value.trim()?`Showing ${shown} of ${rows.length}`:'';});
- wrap.parentNode.insertBefore(box,wrap);wrap.parentNode.insertBefore(count,wrap);});}
+ box.addEventListener('input',()=>{let shown=0;rows.forEach(r=>{const ok=tableRowMatches(r.textContent,box.value);r.hidden=!ok;if(ok)shown++;});emptyRow.hidden=shown>0;count.textContent=box.value.trim()?`Showing ${shown} of ${rows.length}`:'';tableSearchKeep(place,box.value);});
+ wrap.parentNode.insertBefore(box,wrap);wrap.parentNode.insertBefore(count,wrap);
+ box.value=tableSearchKept(place);if(box.value)box.dispatchEvent(new Event('input'));});}
 // Extra work that must follow every screen draw is registered here, in order, instead of wrapping render() again.
 const afterRenderHooks=[];function onAfterRender(fn){afterRenderHooks.push(fn);}
 {const _renderCore=render;render=function(){_renderCore.apply(this,arguments);for(const hook of afterRenderHooks){try{hook();}catch(e){}}};}

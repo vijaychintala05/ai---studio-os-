@@ -33,3 +33,27 @@
   .top-right { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; row-gap: 6px; }
   .theme-switch { margin-right: 0; }
 }
+
+/* The round menu button above the bar, and the list that opens upward from it. Phones only. */
+.sub-fab,.sub-pop{display:none}
+@media (max-width:599px){
+  .sub-fab{display:grid;place-items:center;position:fixed;right:12px;bottom:calc(68px + env(safe-area-inset-bottom,0px));z-index:59;width:52px;height:52px;padding:0;border:0;border-radius:var(--radius-pill,999px);
+    background:var(--action);color:var(--action-ink);box-shadow:0 6px 20px var(--workspace-shadow);cursor:pointer;transition:opacity .2s ease}
+  .sub-fab.faded{opacity:.2}
+  .sub-fab:focus-visible{opacity:1;outline:calc(var(--line-width,1px) + 1px) solid var(--action);outline-offset:2px}
+  .sub-pop{display:flex;flex-direction:column;gap:2px;position:fixed;right:12px;bottom:calc(128px + env(safe-area-inset-bottom,0px));z-index:59;width:min(280px,calc(100vw - 24px));max-height:min(420px,calc(100dvh - 210px));
+    overflow-y:auto;overscroll-behavior:contain;padding:var(--space-2,8px);background:var(--card);color:var(--ink);border:var(--line-width,1px) solid var(--edge);border-radius:var(--radius-card,12px);box-shadow:0 10px 36px var(--workspace-shadow)}
+  .sub-fab[hidden],.sub-pop[hidden]{display:none}
+  .sub-title{padding:var(--space-2,8px) var(--space-3,12px);color:var(--muted);font-size:var(--fs-caption,12px)}
+  .sub-item,.sub-group summary{flex:none;display:flex;align-items:center;justify-content:space-between;gap:var(--space-2,8px);min-height:44px;padding:0 var(--space-3,12px);border:0;border-radius:var(--radius-control,8px);
+    background:transparent;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+  .sub-item[aria-current="page"]{background:var(--sel);color:var(--link);font-weight:600}
+  .sub-group summary{font-weight:600}
+  .sub-group .sub-item{width:100%;padding-left:var(--space-6,24px)}
+  .sub-group{flex:none}
+  body.has-sub-menu .content{padding-bottom:84px}              /* the last row can always be scrolled clear of the button */
+  body.chat-mode .sub-fab,body.chat-mode .sub-pop,body.modal-open .sub-fab,body.modal-open .sub-pop{display:none}
+  body:has(dialog[open]) .sub-fab,body:has(.sense-drawer.open) .sub-fab,body:has(#senseDrawer.open) .sub-fab{display:none}
+}
+@media (prefers-reduced-motion:reduce){.sub-fab{transition:none}}
+@media print{.sub-fab,.sub-pop{display:none!important}}

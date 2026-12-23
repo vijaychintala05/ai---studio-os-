@@ -554,3 +554,8 @@ select.form-input{min-height:44px;padding-top:6px;padding-bottom:6px;line-height
   .sense-filter-bar:has(> :nth-child(5):last-child) > :nth-child(n+4) { grid-column: span 3; }
 }
 @media (max-width:599px){.di-step-keys{display:none}}
+
+/* One record or Sense AI in the right-hand panel, never both. */
+.sense-drawer-back{display:block;min-height:44px;padding:0;border:0;background:transparent;color:var(--link);font:inherit;font-size:var(--fs-small);text-align:left;cursor:pointer;overflow-wrap:anywhere}
+.sense-drawer-back[hidden],.sense-drawer-ai[hidden]{display:none}
+.sense-drawer-ai{margin-left:auto;flex:none;min-height:44px}

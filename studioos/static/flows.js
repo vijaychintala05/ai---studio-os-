@@ -40,7 +40,7 @@ function flowTicketIsHighRisk(t) {
   });
 }
 function flowInboxSplit(rows) {
-  const done = t => ['committed', 'reversed', 'rejected'].includes(t.review_status || t.status);
+  const done = t => ['committed', 'reversed', 'rejected', 'replaced'].includes(t.review_status || t.status);
   return {needs: rows.filter(t => !done(t)), updates: rows.filter(done)};
 }
 
@@ -89,6 +89,7 @@ switchView = function (v) {
   if (state.user && !state.flow.pop && (state.view !== v || fromOverlay || (['project', 'party'].includes(v) && history.state?.pid !== flowPlace(v)))) {
     const entry = flowEntry(v);
     try {
+      if (!fromOverlay && history.state) history.replaceState({...history.state, y: window.scrollY}, '');     // where you were, for Back
       if (fromOverlay) history.replaceState(entry, '', flowAddress(entry));
       else history.pushState(entry, '', flowAddress(entry));
     } catch (e) { /* history blocked */ }
@@ -102,9 +103,19 @@ window.addEventListener('popstate', e => {
   if (state.user && entry && (!e.state || entry.owner === state.user.username) && flowViews(entry).includes(entry.v)) {
     state.flow.pop = true;
     flowGoTo(entry);
-    try { _flowSwitch(entry.v); flowSave(); } finally { state.flow.pop = false; }
-  }
+    try { flowBack(entry.y, _flowSwitch(entry.v)); flowSave(); } finally { state.flow.pop = false; }
+  } else if (state.user && entry && !e.state) flowRefused(entry);
 });
+function flowBack(y, loading) {
+  if (!y) return;
+  window.scrollTo(0, y);
+  if (loading?.then) loading.then(() => window.scrollTo(0, y), () => {});      // the list may only be tall enough once it has arrived
+}
+// Somebody followed a link to a screen their role does not have: say so, rather than quietly showing another one.
+function flowRefused(asked) {
+  const known = navEntriesFor('admin', undefined).map(x => x.view).concat(['expenses', 'bills', 'paid', 'contacts']);
+  if (known.includes(asked.v) && !flowViews(asked).includes(asked.v)) notify('You don’t have access to this screen.', true);
+}
 
 // reopen at the last screen, once, after sign-in ---------------------------------------------------------
 const _flowRender = render;
@@ -132,6 +143,7 @@ render = function () {
       });
     }
     try { history.replaceState(flowEntry(state.view), '', flowAddress(flowEntry(state.view))); } catch (e) { /* ignore */ }
+    if (asked) setTimeout(() => flowRefused(asked), 0);
   }
   _flowRender();
   flowSave();

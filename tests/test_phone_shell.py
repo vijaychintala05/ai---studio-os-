@@ -1,4 +1,4 @@
-"""Phone shell: five tabs for everyone, Books instead of Projects for Accounts, a role-based Home, every tab opening a screen that exists,
+"""Phone shell: five tabs for everyone (the owner has Money second, others Inbox), Books instead of Projects for Accounts, a role-based Home, every tab opening a screen that exists,
 and the files wired into the page with no inline styles. The tab logic is run with node when it is available. Fictional."""
 import json
 import re
@@ -29,8 +29,10 @@ def run_node(role, view):
 def test_five_tabs_and_a_role_based_home(role, home):
     got = run_node(role, 'overview')
     keys = [t['key'] for t in got['tabs']]
-    assert len(keys) == 5 and keys[:3] == ['home', 'inbox', 'capture'] and keys[-1] == 'me'
+    assert len(keys) == 5 and keys[:3] == ['home', 'books' if role == 'admin' else 'inbox', 'capture'] and keys[-1] == 'me'
     assert keys[3] == ('books' if role == 'accounts' else 'projects')                 # only Accounts has Books in place of Projects
+    labels = [t['label'] for t in got['tabs']]
+    assert labels[2] == 'Sense AI' and labels[-1] == 'More' and (labels[1] == 'Money') == (role == 'admin')
     assert got['tabs'][0]['top'] == home and got['tabs'][2]['top'] == 'assistant'
 
 
