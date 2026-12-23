@@ -431,7 +431,7 @@ def list_invoices(entity_id: int | None = None, user: User = Depends(permit(*FIN
             lines[line.invoice_id].append(line)
     # Load every company and client on the list once and keep them held, so _invoice_dict finds them in the
     # session without another query.
-    held = [*db.scalars(select(AccountingEntity).where(AccountingEntity.id.in_({inv.entity_id for inv, _ in rows} or {-1}))),
+    kept = [*db.scalars(select(AccountingEntity).where(AccountingEntity.id.in_({inv.entity_id for inv, _ in rows} or {-1}))),
             *db.scalars(select(Party).where(Party.id.in_({inv.client_id for inv, _ in rows} or {-1})))]
     from .retention import held, terms
     retention, today = terms(db, 'sales_invoice', [inv for inv, _ in rows]), _today().isoformat()
