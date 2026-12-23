@@ -19,12 +19,8 @@ from . import drawing_sheets
 from . import intake_core as I
 from . import sitework_rules as R
 from .access import can_access_project, visible_project_ids
-<<<<<<< HEAD
-from .db import (ApprovalTicket, ApprovalTicketItem, Document, FlexibleRecord, Party, Project, ProjectMember, ProjectParty, SiteReport, Task, TicketRecordEvent, User, add_audit)
-=======
 from .chart_of_accounts import local_date
-from .db import (ApprovalTicket, FlexibleRecord, Party, Project, ProjectMember, ProjectParty, SiteReport, TicketRecordEvent, User, add_audit)
->>>>>>> claude/site-records
+from .db import (ApprovalTicket, ApprovalTicketItem, Document, FlexibleRecord, Party, Project, ProjectMember, ProjectParty, SiteReport, Task, TicketRecordEvent, User, add_audit)
 from .deps import get_db
 from .roles import ALL_PROJECTS_ROLES, APPROVER_ROLES, SITE_UPDATE_ROLES, WORK_ROLES
 from .security import current_user, permit
