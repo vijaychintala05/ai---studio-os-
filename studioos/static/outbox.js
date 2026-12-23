@@ -5,7 +5,8 @@
    instead of being retried. Also registers the service worker (sw.js) so the app opens offline.
    Loaded after app.js and the screen modules. No inline styles (strict CSP). */
 
-const OUTBOX_PATHS = [/^\/api\/site-reports$/, /^\/api\/site-expenses$/, /^\/api\/tasks$/, /^\/api\/time\/propose$/, /^\/api\/work\/propose$/, /^\/api\/rhythm\/status\/reply$/];
+const OUTBOX_PATHS = [/^\/api\/site-reports$/, /^\/api\/site-expenses$/, /^\/api\/tasks$/, /^\/api\/time\/propose$/, /^\/api\/work\/propose$/, /^\/api\/rhythm\/status\/reply$/, /^\/api\/site\/save$/];
+const OUTBOX_SITE_KINDS = {snag: 'Snag', snag_step: 'Snag update', check: 'Checklist', report: 'Daily report'};   // settings and checklist forms need signal
 const OUTBOX_PHOTO_KEEP_MS = 7 * 24 * 60 * 60 * 1000;   // owner decision, 23 Dec 2026: an unsent photo stays on the phone for up to 7 days
 const OUTBOX_LABELS = {
   '/api/site-reports': 'Site report',
@@ -16,6 +17,10 @@ const OUTBOX_LABELS = {
   '/api/rhythm/status/reply': 'Evening status',
 };
 function outboxLabel(path, body) {
+  if (path === '/api/site/save') {
+    try { const {kind, data} = JSON.parse(body), hint = data.title || data.work_done || data.place || data.note || ''; return OUTBOX_SITE_KINDS[kind] + (hint ? ` (${String(hint).trim().slice(0, 40)})` : ''); }
+    catch (e) { return 'Site work'; }
+  }
   const base = OUTBOX_LABELS[String(path || '').split('?')[0]] || 'Draft';
   try {
     const parsed = typeof body === 'string' && body ? JSON.parse(body) : null;
@@ -27,6 +32,10 @@ function outboxLabel(path, body) {
 function outboxQueueable(method, path, body) {
   if (String(path).split('?')[0] === '/api/work/propose' && body !== undefined) {
     try { if (JSON.parse(body).kind === 'work_variation') return false; }
+    catch (_) { return false; }
+  }
+  if (String(path).split('?')[0] === '/api/site/save') {
+    try { if (!OUTBOX_SITE_KINDS[JSON.parse(body).kind]) return false; }
     catch (_) { return false; }
   }
   return String(method).toUpperCase() === 'POST' && OUTBOX_PATHS.some(rx => rx.test(String(path).split('?')[0]));
@@ -147,15 +156,15 @@ async function outboxFor(owner) {
 async function outboxFlush(onlyId = null) {
   const session=state.session;
   const send=()=>session===state.session && sendOutboxItems(onlyId);
-  if(navigator.locks)return navigator.locks.request('studioos-send',send);
-  return send();
+  const sent=await(navigator.locks?navigator.locks.request('studioos-send',send):send());
+  if(sent&&session===state.session)document.dispatchEvent(new Event('studioos-outbox-sent'));   // an open screen reads itself again
 }
 
 async function sendOutboxItems(onlyId) {
   if (outboxBusy || !state.user || state.mustSetup2fa) return;
   const owner = state.user.id, session = state.session;
   outboxBusy = true;
-  let photosFull = false;
+  let photosFull = false, sent = 0;
   try {
     const items = (await outboxFor(owner)).filter(i => onlyId == null ? !i.failed : i.failed && i.id === onlyId).sort((a, b) => a.id - b.id);
     for (const it of items) {
@@ -168,11 +177,12 @@ async function sendOutboxItems(onlyId) {
         outboxListPaint();
         await _outboxApi(it.path, {method: it.method, body: it.body});
         await outboxDelete(it.id);
+        sent += 1;
         if (session === state.session) state.outboxLast = Date.now();
       } catch (err) {
         if (session !== state.session || err instanceof TypeError || err?.status === 401) break;   // no signal or no session: nothing else can go either
         if (it.photo && err?.status === 429) { photosFull = true; continue; }                       // the hourly photo limit: reports and tasks still go
-        if ([429, 502, 503, 504].includes(err?.status)) continue;                                   // busy: this one is tried again on the next pass
+        if ([425, 429, 502, 503, 504].includes(err?.status)) continue;                              // busy, or a photo whose snag has not arrived yet: tried again on the next pass
         if(it.photo && !(await outboxFor(owner)).some(row=>row.id===it.id))continue;
         if(session!==state.session)break;
         await outboxPut({...it, failed: true, reason: String(err.message || 'Refused').slice(0, 200)});   // the server said no: show it, do not retry
@@ -182,6 +192,7 @@ async function sendOutboxItems(onlyId) {
   outboxSending = null;
   outboxBusy = false;
   outboxPaint();
+  return sent;
 }
 
 // The full list opens from the notice and stays current while it is open.

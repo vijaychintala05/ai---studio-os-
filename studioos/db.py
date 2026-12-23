@@ -2381,7 +2381,8 @@ REVIEW_INDEXES = tuple(
     for table, columns in REVIEW_INDEX_COLUMNS.items()
     for column in columns
 )
-WORK_HISTORY_TABLES = ('project_delivery_versions', 'project_baselines', 'project_budget_revisions', 'task_comments', 'work_transition_log', 'time_entry_log', 'view_spec_versions')
+WORK_HISTORY_TABLES = ('project_delivery_versions', 'project_baselines', 'project_budget_revisions', 'task_comments', 'work_transition_log', 'time_entry_log', 'view_spec_versions',
+                       'site_snag_events', 'site_check_answers')
 
 
 @event.listens_for(Session, 'before_flush')
@@ -2464,6 +2465,8 @@ _TRACKED = frozenset({
     'finance_expense_billings',
     'finance_expense_lines',
     'project_milestones', 'drawing_revisions', 'project_rfis', 'boq_items', 'leave_requests',
+    'site_settings', 'site_snags', 'site_snag_events', 'site_check_templates', 'site_checks', 'site_check_answers',
+    'site_report_details', 'site_photos',
 })
 # These existing routes write access controls, append-only conversations,
 # reminders, or indexed file metadata. Each exception names its table and route.
@@ -2482,7 +2485,8 @@ _API_OPERATIONAL_WRITES = {
     'universal_workflow_notices': (r'api:GET /api/graph/notices', r'api:POST /api/graph/rules/run'),
     'documents': (r'api:POST /api/documents/index-nas',),
     'project_widget_order': (r'api:PUT /api/projects/preferences/widget-order',),
-    'snag_photos': (r'api:POST /api/snags/[0-9]+/photos',),
+    'snag_photos': (r'api:POST /api/snags/[0-9]+/photos', r'api:POST /api/site/photos'),
+    'site_photos': (r'api:POST /api/site/photos',),
     # Work management: day-to-day site and studio records written by the person at the screen, with an audit entry each.
     'project_milestones': (r'api:(POST|PATCH) /api/work-mgmt/milestones(/[0-9]+)?',),
     'drawing_revisions': (r'api:(POST|PATCH) /api/work-mgmt/drawings(/[0-9]+)?',),
@@ -2492,10 +2496,13 @@ _API_OPERATIONAL_WRITES = {
 }
 
 
+_INSERT_ONLY = ('snag_photos', 'site_photos')   # evidence: a photo is added by its route, never changed or removed by it
+
+
 def _requires_ticket(table, origin, ai_origin, *, inserting):
     if table not in _TRACKED:
         return False
-    if ai_origin or (table == 'snag_photos' and not inserting):
+    if ai_origin or (table in _INSERT_ONLY and not inserting):
         return True
     return not any(
         re.fullmatch(route, origin) for route in _API_OPERATIONAL_WRITES.get(table, ())
@@ -2686,6 +2693,7 @@ from . import viewspec_models as _viewspec_models  # noqa: E402,F401  (UI-1, sch
 from . import projectchat as _projectchat  # noqa: E402,F401  (project chat, schema v36)
 from . import snag_photos as _snag_photos  # noqa: E402,F401  (snag photos, schema v37)
 from . import client_portal_models as _client_portal_models  # noqa: E402,F401  (client portal, schema v51)
+from . import sitework_models as _sitework_models  # noqa: E402,F401  (site work, schema v108)
 from . import work_mgmt_models as _work_mgmt_models  # noqa: E402,F401  (work management suite, schema v72)
 from . import passkey_models as _passkey_models  # noqa: E402,F401  (passkeys, schema v73)
 from . import people_models as _people_models  # noqa: E402,F401  (People tab, schema v89, v91 and v92)
