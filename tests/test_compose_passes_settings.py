@@ -26,3 +26,21 @@ def test_passkey_settings_reach_the_shared_app_environment():
         assert f'{name}: ${{{name}:-' in app, f'{name} is not passed to the app'
     assert 'STUDIOOS_PASSWORDLESS: ${STUDIOOS_PASSWORDLESS:-false}' in app          # off unless the owner turns it on
     assert 'STUDIOOS_PORTAL_PASSWORDLESS: ${STUDIOOS_PORTAL_PASSWORDLESS:-false}' in app
+
+
+def test_every_server_setting_the_settings_screen_names_reaches_a_container():
+    """The All settings screen tells the owner to set these in the server file, so the server file must pass them on."""
+    compose = (ROOT / 'compose.yaml').read_text(encoding='utf-8')
+    catalog = (ROOT / 'studioos/settings_catalog.py').read_text(encoding='utf-8')
+    named = set(re.findall(r"env='(STUDIOOS_[A-Z0-9_]+)'", catalog))
+    assert named
+    assert not sorted(n for n in named if not re.search(rf'^\s+{n}:', compose, re.M))
+
+
+def test_phone_alerts_and_the_new_chat_can_be_switched_on_but_start_off():
+    compose = (ROOT / 'compose.yaml').read_text(encoding='utf-8')
+    app = compose.split('environment: &app_env', 1)[1].split('\n  connector:', 1)[0]
+    assert 'STUDIOOS_VAPID_PRIVATE_KEY: ${STUDIOOS_VAPID_PRIVATE_KEY:-}' in app
+    for name in ('CHAT_V2', 'CHAT_AUTOMATIONS', 'CHAT_SCHEDULED_BRIEF', 'CHAT_LEAVE_CONFLICTS', 'CHAT_SITE_BLOCKERS'):
+        assert f'STUDIOOS_{name}: ${{STUDIOOS_{name}:-false}}' in app
+    assert 'STUDIOOS_CHAT_APPROVE:' not in app      # approving from chat is still the owner's decision

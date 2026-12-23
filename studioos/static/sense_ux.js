@@ -575,14 +575,6 @@ async function senseOpenContactsDrawer() {
 }
 
 // ------------------------------------------------------------------ Right-Side 5-Orb Ask StudioOS AI Drawer
-function senseAiPresenceHtml(stateLabel, animate) {
-  return `<div class="sense-ai-presence">` +
-    `<span class="sense-orbs-mini${animate ? ' sense-orbs-anim' : ''}" aria-hidden="true">` +
-    `<span class="sense-orb-dot sense-orb-1"></span><span class="sense-orb-dot sense-orb-2"></span>` +
-    `<span class="sense-orb-dot sense-orb-3"></span><span class="sense-orb-dot sense-orb-4"></span>` +
-    `<span class="sense-orb-dot sense-orb-5"></span></span>` +
-    `<span class="sense-ai-state">${esc(stateLabel)}</span></div>`;
-}
 
 function senseAiDrawerBodyHtml() {
   return typeof assistant === 'function' ? assistant() : '';

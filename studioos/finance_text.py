@@ -86,7 +86,7 @@ UNITS = (r'bags?|sheets?|nos?\.?|numbers?|pieces?|pcs|boxes|box|kgs?|tons?|tonne
 QUANTITY = re.compile(rf'\b(\d+(?:\.\d+)?)\s*({UNITS})\b(?:\s+of)?', re.I)
 RUPEES = r'(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)'
 MARKED_AMOUNT = re.compile(rf'(?:₹|\brs\.?|\binr)\s*{RUPEES}', re.I)
-BARE_AMOUNT = re.compile(rf'(?<![\w.,/-]){RUPEES}(?![\w%/-]|\.\d)')
+BARE_AMOUNT = re.compile(rf'(?<![\w.,/-])(?!0\d){RUPEES}(?![\w%/-]|\.\d)')   # "Supplier 02" is a name, not two rupees
 GST_RATE = re.compile(r'(\d{1,2}(?:\.\d+)?)\s*%\s*(?:i?gst|tax)|(?:i?gst|tax)\s*(?:@|at|of)?\s*(\d{1,2}(?:\.\d+)?)\s*%', re.I)
 GST_AMOUNT = re.compile(rf'\bi?gst\s*(?:of|amount|is|:)?\s*(?:₹|rs\.?|inr)?\s*{RUPEES}(?!\s*%|\d)', re.I)
 VERB_ITEM = re.compile(r'\b(?:bought|purchased|procured|purchase of|supplied|kharida|kharide)\s+(.+?)(?=\s+(?:from|for|at|on|by|worth|costing|plus|incl\w*|with)\b|[,.;:]|\s+(?:₹|rs\b)|$)', re.I)
@@ -96,6 +96,8 @@ PARTY = r'\s+(?:m/s\.?\s+)?(.+?)(?=\s+(?:for|at|on|by|in|via|bank se|cash se|thr
 # Without a currency marker retain the conservative stop before a bare amount.
 PARTY_MARKED_AMOUNT = PARTY.replace(r'|\s+\d|$', r'|$')
 REFERENCE = re.compile(r'\b(?:(?:ref(?:erence)?)\b\s*(?:(?:no\.?|number|#)\s*)?[:\-]?\s*|(?:bill|invoice|inv|receipt)\s*(?:no\.?|number|#)\s*[:\-]?\s*)([A-Za-z0-9/\-]{2,30})', re.I)
+
+CHEQUE_NUMBER = re.compile(r'\b(?:cheque|chq|utr|txn|transaction)\s*(?P<marked>(?:no\.?|number|#|id)\s*)?[:\-]?\s*(?P<number>(?=[A-Za-z]*\d)[A-Za-z0-9/\-]{4,30})\b', re.I)
 
 
 def _money(text: str) -> int:
@@ -126,12 +128,19 @@ def read_entry(text: str, project_names=(), today: dt.date | None = None) -> dic
         slots['project'] = project
         slots['evidence']['project'] = project
     low = work.casefold()
+    # "1.5 lakh", "50k" and "fifty thousand" become plain rupees before anything else is read
+    from .money_sentence import amounts_in_digits, spoken_day
+    work, said = amounts_in_digits(work)
     # date
     iso = re.search(r'\b(\d{4}-\d{2}-\d{2})\b', work)
     if iso:
         slots['date'] = iso.group(1)
         slots['evidence']['date'] = iso.group(1)
         work = work.replace(iso.group(1), ' ')
+    elif spoken := spoken_day(work, today):
+        slots['date'], words_said = spoken
+        slots['evidence']['date'] = words_said.strip()
+        work = work.replace(words_said, ' ', 1)
     elif re.search(r'\byesterday\b', low):
         slots['date'] = (today - dt.timedelta(days=1)).isoformat()
         slots['evidence']['date'] = 'yesterday'
@@ -148,6 +157,14 @@ def read_entry(text: str, project_names=(), today: dt.date | None = None) -> dic
     if ref:
         slots['reference'] = ref.group(1)
         work = work[:ref.start()] + ' ' + work[ref.end():]
+    cheque = CHEQUE_NUMBER.search(work)
+    if cheque:
+        # "by cheque 5000" alone is the amount; with another amount in the sentence the number is the cheque's own.
+        rest = work[:cheque.start('number')] + ' ' + work[cheque.end('number'):]
+        others = QUANTITY.sub(' ', rest)
+        if cheque.group('marked') or MARKED_AMOUNT.search(others) or any(_money(m.group(1)) >= 100 for m in BARE_AMOUNT.finditer(others)):
+            slots.setdefault('reference', cheque.group('number'))
+            work = rest
     # GST
     if re.search(r'\bigst\b', low):
         slots['gst_type'] = 'inter'
@@ -181,7 +198,7 @@ def read_entry(text: str, project_names=(), today: dt.date | None = None) -> dic
     marked = MARKED_AMOUNT.search(no_qty)
     if marked:
         slots['amount'] = _money(marked.group(1))
-        slots['evidence']['amount'] = marked.group(0)
+        slots['evidence']['amount'] = said.get(marked.group(0), marked.group(0))
     else:
         plain = [m for m in BARE_AMOUNT.finditer(no_qty) if _money(m.group(1)) >= 1000 or ',' in m.group(1)] or \
                 [m for m in BARE_AMOUNT.finditer(no_qty) if _money(m.group(1)) >= 100]

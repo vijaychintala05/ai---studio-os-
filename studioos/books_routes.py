@@ -1514,6 +1514,8 @@ def bank_dashboard(bank_id: int, user: User = Depends(permit(*AMOUNT_ROLES)), db
     from .db import FinanceBankStatementLine, RegisteredBank
     require_bank_visible(db, user, bank_id)
     bank = db.get(RegisteredBank, bank_id)
+    if bank is None:
+        raise HTTPException(404, 'Bank account not found.')
     lines = list(db.scalars(select(FinanceBankStatementLine).where(FinanceBankStatementLine.bank_id == bank_id)))
     settled, excluded = settled_line_ids(db), excluded_line_ids(db)
     periods = active_periods(db, bank_id)

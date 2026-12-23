@@ -169,12 +169,6 @@ function gOpenFormDrawer() {
   }
 }
 
-function gFormView() {
-  const f = state.g.form, t = gType(f.type);
-  return `<section class="panel"><div class="panel-head"><div><button class="cx-link" data-g="cancel">← Cancel</button><div class="panel-title">${f.record ? 'Edit' : 'New'} ${esc(t.title.toLowerCase())}</div>
-      <div class="panel-sub">${f.link ? 'Will be linked to ' + esc(f.link.label) + '. ' : ''}Opens a change request; saved after approval.</div></div></div>
-    <div class="panel-body">${gFormBodyHtml()}</div></section>`;
-}
 
 function gReportsView() {
   const reps = state.g.catalog.reports;
