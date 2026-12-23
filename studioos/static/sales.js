@@ -255,7 +255,8 @@ const salesInvoiceIsPartPaid = invoice => salesInvoiceIsUnpaid(invoice) && Numbe
 function salesInvoiceStatus(invoice, today) {
   if (invoice.reversed) return {key: 'reversed', label: 'Reversed', tone: ''};
   if (Number(invoice.owed_paise) === 0) return {key: 'paid', label: 'Paid', tone: 'success'};
-  if (invoice.due_date && today && invoice.due_date < today) return {key: 'overdue', label: 'Overdue', tone: 'critical'};
+  // Retention the client holds is not late until its own day.
+  if (invoice.due_date && today && invoice.due_date < today && Number(invoice.owed_paise) > Number(invoice.retention_held_paise || 0)) return {key: 'overdue', label: 'Overdue', tone: 'critical'};
   if (Number(invoice.owed_paise) < Number(invoice.total_paise)) return {key: 'part_paid', label: 'Part-paid', tone: 'warn'};
   return {key: 'unpaid', label: 'Unpaid', tone: ''};
 }
@@ -335,7 +336,7 @@ function salesRegisterTableHtml(book) {
     const st = salesInvoiceStatus(invoice, today);
     return `<tr><th scope="row">${salesInvoiceLink(invoice.id, invoice.invoice_number)}</th>
       <td>${esc(invoice.client_name)}</td><td>${esc(salesDay(invoice.invoice_date))}</td><td>${esc(salesDay(invoice.due_date))}</td>
-      <td class="num">${esc(salesMoney(invoice.total_paise))}</td><td class="num">${esc(salesMoney(invoice.owed_paise))}</td>
+      <td class="num">${esc(salesMoney(invoice.total_paise))}</td><td class="num">${esc(salesMoney(invoice.owed_paise))}${invoice.retention_held_paise > 0 ? `<div class="muted">${esc(salesMoney(invoice.retention_held_paise))} held till ${esc(salesDay(invoice.retention_due_date))}</div>` : ''}</td>
       <td>${pill(st.label, st.tone)}${st.key === 'overdue' && salesInvoiceIsPartPaid(invoice) ? ' ' + pill('Part-paid', 'warn') : ''}</td>
       <td><div class="money-row-actions">${salesInvoiceIsUnpaid(invoice) ? `<button type="button" class="btn btn-primary btn-sm" data-sales-action="pay-invoice" data-id="${Number(invoice.id)}">Record payment</button>` : ''}` +
       salesMore(`<button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="invoice" data-dp-id="${Number(invoice.id)}" data-dp-title="${esc(invoice.invoice_number)}">${st.key === 'overdue' ? 'Remind' : 'Details'}</button><a href="/api/sales/invoices/${Number(invoice.id)}/pdf" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">PDF</a>`) + `</div></td></tr>`;
@@ -683,7 +684,9 @@ function salesForm(book) {
       salesInput('date', invoice ? 'Invoice date' : 'Quote date', book.form.kept?.date ?? (revising ? (quote.quote_date || today) : today), 'date',
         ' required' + (linked ? ` min="${esc(quote.accepted_date || quote.quote_date || '')}"` : '')) +
       termsSelect +
-      salesInput('until', invoice ? 'Due date' : 'Valid until', book.form.kept?.until ?? defaultDue, 'date');
+      salesInput('until', invoice ? 'Due date' : 'Valid until', book.form.kept?.until ?? defaultDue, 'date') +
+      (invoice ? salesInput('retention_pct', 'Retention held back (%, optional)', '', 'number', ' min="0.01" max="50" step="0.01"') +
+        salesInput('retention_date', 'Retention due on (if any is held)', '', 'date') : '');
     if (invoice) {
       // With no state known (no client state, no company state), the person chooses: a wrong state charges the wrong GST.
       const stateOptions = salesOption('', 'Choose a state', initialSiteState || '') +
@@ -1124,7 +1127,10 @@ function salesDraft(form, book) {
       (line.sac_hsn.startsWith('9954') ? accounts.turnkey_income : line.sac_hsn === '998391' ? accounts.design_income : null) ||
       accounts.income, 'sales income')}));
     const total = salesDocumentTotals(lines, supply);
-    return ['invoices', {...shared, quote_id: book.form.id, invoice_number: value('number'), invoice_date: date,
+    const pct = Number(value('retention_pct') || 0);
+    if (pct && !value('retention_date')) throw new Error('Choose the day the retention is due.');
+    return ['invoices', {...shared, ...(pct ? {retention_paise: Math.round(total.total * pct / 100), retention_due_date: value('retention_date')} : {}),
+      quote_id: book.form.id, invoice_number: value('number'), invoice_date: date,
       due_date: value('until'), place_of_supply: `${SALES_STATES[site]} (${site})`.slice(0, 40), supply_type: supply,
       ar_account_id: receivable(shared.client_id),
       cgst_account_id: total.cgst && supply === 'intra' ? salesNeedAccount(accounts.cgst, 'output CGST') : null,

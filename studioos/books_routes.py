@@ -196,6 +196,8 @@ def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None
         ).exists()
         dstmt = dstmt.where(~hidden_line)
     drows = db.execute(dstmt).all()
+    from .retention import held, terms
+    retention = terms(db, 'finance_direct_bill', [r[0] for r in drows])
     # A direct bill whose lines are all for one project carries that project, as a bill against a purchase order
     # does, so the due lists, notices and chat can name it. A bill split across projects (or with office lines) has none.
     line_projects = defaultdict(set)
@@ -207,8 +209,9 @@ def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None
         one_project = next(iter(projects)) if len(projects) == 1 else None
         owed = 0 if reversed_bill else max(0, b.amount_paise - int(paid_paise) - int(settled_paise))
         age = _bill_age(today, b.bill_date, posted_at)
-        late = days_overdue(today, due_day(b.due_date, b.bill_date or posted_at))
-        out.append({'id': b.id, 'direct_bill': True, 'entity_id': b.entity_id, 'supplier_id': b.supplier_id,
+        kept = held(owed, retention.get(b.id), today.isoformat())
+        late = days_overdue(today, due_day(b.due_date, b.bill_date or posted_at)) if owed > kept or not kept else 0
+        out.append({'id': b.id, 'direct_bill': True, 'retention_held_paise': kept, 'entity_id': b.entity_id, 'supplier_id': b.supplier_id,
                     'po_id': None, 'invoice_number': b.invoice_number, 'project_id': one_project,
                     'project_ids': sorted(p for p in projects if p),
                     'journal_id': b.journal_id, 'reversed': bool(reversed_bill),
@@ -549,6 +552,8 @@ class DirectBillIn(BaseModel):
     sgst_account_id: int | None = None
     igst_account_id: int | None = None
     po_id: int | None = None
+    retention_paise: int | None = Field(default=None, gt=0)      # held back from a contractor until a later day
+    retention_due_date: str | None = Field(default=None, max_length=10)
     note: str = Field(default='', max_length=500)
     attachment_id: int | None = None
     receipt_ids: list[StrictInt] = Field(default_factory=list, max_length=5)
@@ -640,8 +645,9 @@ def create_bill_draft(v: DirectBillIn, user: User = Depends(permit(*FINANCE_WRIT
     """Submit a multi-line supplier bill as an approval ticket draft (never posts directly)."""
     from .main import _manual_draft
     payload = v.model_dump()
-    if not payload['receipt_ids']:
-        payload.pop('receipt_ids')
+    for key in ('receipt_ids', 'retention_paise', 'retention_due_date'):
+        if not payload.get(key):
+            payload.pop(key, None)
     request_key = payload.pop('request_key', None)
     from .main import _first_ticket_for, _form_session_id
     if not (request_key and _first_ticket_for(db, _form_session_id(user, 'finance_direct_bill', request_key))):
@@ -704,7 +710,7 @@ def bills_due(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(
         due_str = r.get('due_date')
         if due_str:
             due_d = date.fromisoformat(due_str)
-            if due_d < today:
+            if due_d < today and r['owed_paise'] > r.get('retention_held_paise', 0):
                 item['days_late'] = (today - due_d).days
                 overdue.append(item)
             elif due_d <= week_end:
@@ -2238,7 +2244,8 @@ RECURRING_SOURCES = {'direct_bill': (FinanceDirectBill, 'invoice_number', 'bill_
                      'manual_journal': ('FinanceManualJournal', 'reference', 'entry_date', 'total_paise', 'Journal'),
                      'expense': ('FinanceExpense', 'reference_number', 'date', 'amount_paise', 'Expense')}
 ONE_OFF_KEYS = ('idempotency_key', 'request_key', 'quote_id', 'expense_ids', 'po_id', 'attachment_id', 'document_id',
-                'receipt_id', 'receipt_ids', 'receipt_intake_id', 'suggested_vendor_name', 'site_expense', 'personal_payment')
+                'receipt_id', 'receipt_ids', 'receipt_intake_id', 'suggested_vendor_name', 'site_expense', 'personal_payment',
+                'retention_paise', 'retention_due_date')
 
 
 def _source_model(kind: str):

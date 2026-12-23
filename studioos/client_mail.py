@@ -69,6 +69,7 @@ def send_reminders(db: Session, today: dt.date) -> int:
     if not (setting('client_reminders', db) and ready(db)):
         return 0
     from .pdf_branding import invoice_payment_history
+    from .retention import held, terms
     from .sales_routes import invoice_pdf
     days = {(today - dt.timedelta(days=d)).isoformat(): d for d in REMINDER_DAYS}
     invoices = db.scalars(select(SalesInvoice).where(
@@ -81,9 +82,10 @@ def send_reminders(db: Session, today: dt.date) -> int:
                                             Audit.entity_id == inv.id, Audit.description == marker).limit(1)):
             continue
         history = invoice_payment_history(db, inv.id)
-        if history['owed_paise'] <= 0:
+        due = history['owed_paise'] - held(history['owed_paise'], terms(db, 'sales_invoice', [inv]).get(inv.id), today.isoformat())
+        if due <= 0:      # paid, or only the retention is left and it is not due yet
             continue
-        client, subject, body = invoice_email(db, inv, history['owed_paise'], history['total_paise'], today)
+        client, subject, body = invoice_email(db, inv, due, history['total_paise'], today)
         if not can_send(db, client):
             continue
         if days[inv.due_date] < 0:

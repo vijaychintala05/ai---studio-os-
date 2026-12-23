@@ -41,7 +41,7 @@ SALES_INVOICE_FIELDS = {
     'sales_invoice': {'entity_id', 'client_id', 'project_id', 'quote_id', 'invoice_number',
                       'invoice_date', 'due_date', 'place_of_supply', 'supply_type',
                       'ar_account_id', 'cgst_account_id', 'sgst_account_id', 'igst_account_id',
-                      'rounding_account_id', 'lines', 'note', 'expense_ids'},
+                      'rounding_account_id', 'lines', 'note', 'expense_ids', 'retention_paise', 'retention_due_date'},
     'sales_reverse_invoice': {'invoice_id', 'reason'},
 }
 
@@ -246,6 +246,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         igst_acc_id = _gst_acc(_posting_acc(db, ent_id, d.get('igst_account_id'), 'Output IGST'), 'output', 'Output IGST').id if igst_tot > 0 else None
         round_acc_id = _posting_acc(db, ent_id, d.get('rounding_account_id'), 'Rounding Off').id if rounding_paise != 0 else None
 
+        from .retention import check as check_retention
+        check_retention(d, total_paise, due_date)
         return {
             'entity_id': ent_id, 'client_id': client.id, 'project_id': proj_id, 'quote_id': quote_id,
             'invoice_number': inv_no, 'invoice_date': inv_date, 'due_date': due_date,

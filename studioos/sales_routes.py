@@ -12,6 +12,7 @@ from .tax_engine import DEFAULT_GST_RATE_BPS
 from .chart_of_accounts import chart_rows
 from .quantity import line_milli, qty_number
 from .chart_rules import postable_clause
+from .money_format import inr
 from .db import (AccountingEntity, AccountingPolicy, FinanceReversal, FinanceTaxSetting, GLAccount, GLJournal,
                  Party, Project, SalesAdvance, SalesInvoice, SalesInvoiceLine, SalesQuote,
                  SalesCreditNote, SalesQuoteAcceptance, SalesQuoteLine, SalesReceipt, User)
@@ -375,6 +376,8 @@ class InvoiceIn(BaseModel):
     rounding_account_id: int | None = None
     lines: list[InvoiceLineIn] = Field(min_length=1, max_length=100)
     note: str = Field(default='', max_length=400)
+    retention_paise: int | None = Field(default=None, gt=0)
+    retention_due_date: str | None = Field(default=None, max_length=10)
     request_key: str | None = Field(default=None, max_length=120)
     expense_ids: list[int] = Field(default_factory=list, max_length=100)
 
@@ -429,7 +432,12 @@ def list_invoices(entity_id: int | None = None, user: User = Depends(permit(*FIN
     # session without another query.
     held = [*db.scalars(select(AccountingEntity).where(AccountingEntity.id.in_({inv.entity_id for inv, _ in rows} or {-1}))),
             *db.scalars(select(Party).where(Party.id.in_({inv.client_id for inv, _ in rows} or {-1})))]
-    return {'invoices': [{**_invoice_dict(db, inv, rev_ids, lines.get(inv.id, [])), 'owed_paise': max(0, int(owed or 0))}
+    from .retention import held, terms
+    retention, today = terms(db, 'sales_invoice', [inv for inv, _ in rows]), _today().isoformat()
+    return {'invoices': [{**_invoice_dict(db, inv, rev_ids, lines.get(inv.id, [])), 'owed_paise': max(0, int(owed or 0)),
+                          **({'retention_paise': retention[inv.id][0], 'retention_due_date': retention[inv.id][1],
+                              'retention_held_paise': held(max(0, int(owed or 0)), retention[inv.id], today)}
+                             if inv.id in retention else {})}
                          for inv, owed in rows]}
 
 
@@ -438,8 +446,9 @@ def create_invoice_draft(v: InvoiceIn, user: User = Depends(permit(*FINANCE_WRIT
     """M3-1: Draft a client sales invoice for approval (posts balanced GL on approval)."""
     from .main import _manual_draft
     payload = v.model_dump(exclude={'request_key'})
-    if not payload.get('expense_ids'):
-        payload.pop('expense_ids', None)
+    for key in ('expense_ids', 'retention_paise', 'retention_due_date'):
+        if not payload.get(key):
+            payload.pop(key, None)
     try:
         return _manual_draft(db, user, 'sales_invoice', payload,
                              evidence='Client sales invoice drafted in Sales', request_key=v.request_key)
@@ -468,6 +477,11 @@ def invoice_pdf(db: Session, inv: SalesInvoice, payments: bool | None = None) ->
     history = invoice_payment_history(db, inv.id)
     data = _invoice_dict(db, inv, rev_ids)
     data['owed_paise'] = history['owed_paise']
+    from .retention import terms
+    term = terms(db, 'sales_invoice', [inv]).get(inv.id)
+    if term:
+        line = f'Retention of {inr(term[0], always_decimals=True)} is held back and payable by {term[1]}.'
+        data['note'] = f"{data.get('note') or ''} {line}".strip()
     data['company_gstin'] = (db.scalar(select(FinanceTaxSetting.gstin).where(FinanceTaxSetting.entity_id == inv.entity_id)
                                        .order_by(FinanceTaxSetting.id.desc()).limit(1)) or '').strip()
     show = brand['show_payments_default'] if payments is None else payments
