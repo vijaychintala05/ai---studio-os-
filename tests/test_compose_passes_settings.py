@@ -52,3 +52,14 @@ def test_phone_alerts_and_the_new_chat_can_be_switched_on_but_start_off():
     for name in ('CHAT_V2', 'CHAT_AUTOMATIONS', 'CHAT_SCHEDULED_BRIEF', 'CHAT_LEAVE_CONFLICTS', 'CHAT_SITE_BLOCKERS'):
         assert f'STUDIOOS_{name}: ${{STUDIOOS_{name}:-false}}' in app
     assert 'STUDIOOS_CHAT_APPROVE:' not in app      # approving from chat is still the owner's decision
+
+
+def test_no_setting_is_written_twice():
+    """Docker refuses to start when the server file names one setting twice in a block."""
+    compose = (ROOT / 'compose.yaml').read_text(encoding='utf-8')
+    for block in compose.split('environment:')[1:]:
+        names = re.findall(r'^      ([A-Z][A-Z0-9_]+):', re.split(r'\n    \w+:', block)[0], re.M)
+        assert len(names) == len(set(names)), sorted(n for n in set(names) if names.count(n) > 1)
+    for name in ('env.live.example', 'env.test.example'):
+        keys = re.findall(r'^([A-Z][A-Z0-9_]+)=', (ROOT / name).read_text(encoding='utf-8'), re.M)
+        assert len(keys) == len(set(keys)), name
