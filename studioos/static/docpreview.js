@@ -387,7 +387,7 @@ document.addEventListener('click', e => {
   const sheet = send && send.closest('#dpSheet');
   if (sheet && sheet.dpCtx) {
     send.disabled = true;
-    api(`${dpBase(sheet.dpCtx.kind, sheet.dpCtx.id)}/email`, {method: 'POST', body: '{}'})
+    api(`/api/sales/invoices/${Number(sheet.dpCtx.id)}/email`, {method: 'POST', body: '{}'})
       .then(out => { notify(`Sent to ${out.to}.`); send.textContent = 'Sent'; })
       .catch(err => { notify(err.message, true); send.disabled = false; });
     return;
