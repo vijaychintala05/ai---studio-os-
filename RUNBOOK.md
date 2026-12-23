@@ -273,7 +273,8 @@ Email notices are the same notices as the bell and phone alerts, also sent by em
    (with an app password made for StudioOS, not your normal password) or Zoho Mail. Keep the password private like any other.
 2. Set `STUDIOOS_APP_URL` to the staff address, for example `https://app.sensestudios.in`, so emails can link to StudioOS and
    calendar links use the right address. Restart StudioOS.
-3. Each person needs an email address on their StudioOS account. Open the bell, then **Email and calendar**, then
+3. Each person needs an email address on their StudioOS account. Anyone without one is asked for it right after signing in
+   (or the next time they open StudioOS) and cannot go further until it is saved. Open the bell, then **Email and calendar**, then
    **Send me a test email**.
 Each email arrives as a card in StudioOS colours: a label (Urgent, Needs your action or For your information), the notice,
 each task on its own row and an **Open in StudioOS** button. It also carries a plain-text copy for older mail apps. The card

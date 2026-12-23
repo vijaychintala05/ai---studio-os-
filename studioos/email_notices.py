@@ -82,6 +82,11 @@ def address_ok(email: str | None) -> bool:
     return bool(text) and len(text) <= 200 and bool(_EMAIL.match(text))
 
 
+def email_needed(user: User) -> bool:
+    """Everyone needs a working email address on their account, so reminders can reach them. True until they have one."""
+    return not address_ok(user.email)
+
+
 def mode_for(db: Session, user_id: int) -> str:
     row = db.get(NotificationEmailChoice, user_id)
     return row.mode if row is not None and row.mode in MODES else DEFAULT_MODE
