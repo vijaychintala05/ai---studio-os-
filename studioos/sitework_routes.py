@@ -15,17 +15,20 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from . import drawing_sheets
 from . import intake_core as I
 from . import sitework_rules as R
 from .access import can_access_project, visible_project_ids
-from .db import (ApprovalTicket, FlexibleRecord, Party, Project, ProjectMember, ProjectParty, SiteReport, TicketRecordEvent, User, add_audit)
+from .db import (ApprovalTicket, ApprovalTicketItem, Document, FlexibleRecord, Party, Project, ProjectMember, ProjectParty, SiteReport, Task, TicketRecordEvent, User, add_audit)
 from .deps import get_db
 from .roles import ALL_PROJECTS_ROLES, APPROVER_ROLES, SITE_UPDATE_ROLES, WORK_ROLES
 from .security import current_user, permit
-from .sitework_models import (CHECK_RESULTS, SITE_PHOTO_OWNERS, SiteCheck, SiteCheckTemplate, SitePhoto, SiteReportDetail, SiteSetting,
+from .sitework_models import (CHECK_RESULTS, PIN_SCALE, SITE_PHOTO_OWNERS, DrawingLineup, DrawingPin, DrawingSiteUse, SiteCheck, SiteCheckTemplate, SitePhoto, SiteReportDetail, SiteSetting,
                               SiteSnag, SiteSnagEvent)
 from .snag_photos import IMAGE_TYPES, PER_SNAG, SLOTS, SnagPhoto, photo_root
+from .work_mgmt_models import DrawingRevision
 from .work_models import ProjectArea
+from .work_rules_core import CLOSED_TASK_STATUSES
 
 router = APIRouter(prefix='/api/site', tags=['Site work'])
 
@@ -35,7 +38,7 @@ SHOWN_CLOSED = 50      # finished snags sent to the screen; open ones are never 
 
 
 class SaveIn(BaseModel):
-    kind: Literal['setting', 'snag', 'snag_step', 'checklist', 'check', 'report']
+    kind: Literal['setting', 'snag', 'snag_step', 'checklist', 'check', 'report', 'drawing_use', 'pin', 'pin_review', 'lineup']
     data: dict[str, Any]
     request_key: str = Field(min_length=8, max_length=100)
 
@@ -125,6 +128,49 @@ def _checks(db, project_id, names, photos, made):
     return out
 
 
+DRAWING_FILES = ('.pdf', '.png', '.jpg', '.jpeg', '.webp')
+
+
+def site_drawings(db, project_id, names):
+    """The register for the site: one row for each drawing number, the revision in use first, every other revision after it, with pins."""
+    rows = db.scalars(select(DrawingRevision).where(DrawingRevision.project_id == project_id).order_by(DrawingRevision.id.desc())).all()
+    files = {x.id: x.name for x in db.scalars(select(Document).where(Document.id.in_({r.document_id for r in rows if r.document_id} or {-1})))}
+    use = {u.drawing_id: u for u in db.scalars(select(DrawingSiteUse).where(DrawingSiteUse.project_id == project_id))}
+    asked = {(i.after_data or {}).get('drawing_id') for i in db.scalars(select(ApprovalTicketItem).where(
+        ApprovalTicketItem.item_type == 'sitework_drawing_use', ApprovalTicketItem.status == 'pending'))}
+    pins = {}
+    for p in db.scalars(select(DrawingPin).where(DrawingPin.project_id == project_id).order_by(DrawingPin.id)):
+        pins.setdefault(p.drawing_id, []).append({'id': p.id, 'snag_id': p.record_id, 'page': p.page, 'x': p.x, 'y': p.y})
+    for t in db.scalars(select(Task).where(Task.project_id == project_id, Task.task_type == 'drawing_pin', Task.deleted_at.is_(None),
+                                           Task.status.notin_(CLOSED_TASK_STATUSES))):      # pins made as tasks before site work: shown, never counted as snags
+        f = t.type_fields or {}
+        try:
+            pins.setdefault(int(f['revision_id']), []).append({'id': None, 'task_id': t.id, 'title': t.title, 'page': int(f['page']),
+                                                               'x': round(float(f['x']) * PIN_SCALE / 100), 'y': round(float(f['y']) * PIN_SCALE / 100)})
+        except (KeyError, TypeError, ValueError):
+            continue
+    review = R.pins_to_review(db, project_id)
+    groups = {}
+    for r in rows:
+        name = files.get(r.document_id, '')
+        mark = use.get(r.id)
+        groups.setdefault(R.drawing_key(r.drawing_no), []).append({
+            'id': r.id, 'no': r.drawing_no, 'title': r.title, 'discipline': r.discipline, 'revision': r.revision, 'status': r.status, 'in_use': bool(mark),
+            'issued_by': names.get(mark.issued_by, '') if mark else '', 'issued_at': _iso(mark.issued_at) if mark else '', 'asked': r.id in asked,
+            'viewable': name.lower().endswith(DRAWING_FILES), 'has_file': bool(r.document_id or r.file_link), 'pins': pins.get(r.id, []),
+            'review': [{'id': p.id, 'snag_id': p.record_id, 'page': p.page, 'x': p.x, 'y': p.y, 'from_id': p.drawing_id} for p in review.get(r.id, [])]})
+    out = []
+    for revisions in groups.values():
+        current = next((r for r in revisions if r['in_use']), None)
+        for r in revisions:
+            r['replaced'] = bool(current and not r['in_use'] and r['id'] < current['id'])
+        lead = current or revisions[0]
+        issued = [r for r in revisions if r['status'] == 'issued_gfc']
+        out.append({'no': lead['no'], 'title': lead['title'], 'discipline': lead['discipline'], 'in_use_id': current['id'] if current else None,
+                    'choose': not current and bool(issued), 'revisions': revisions})
+    return sorted(out, key=lambda g: g['no'].casefold())
+
+
 @router.get('/home')
 def site_home(project_id: int | None = None, user: User = Depends(permit(*WORK_ROLES)), db: Session = Depends(get_db)):
     """Everything the site screens show for one project. No amounts, clients or phone numbers are in it."""
@@ -164,6 +210,7 @@ def site_home(project_id: int | None = None, user: User = Depends(permit(*WORK_R
                                                 ProjectParty.role.in_(('vendor', 'contractor'))))).order_by(Party.name)).all()],
         people=[{'id': u.id, 'name': names[u.id]} for u in db.scalars(select(User).where(User.active.is_(True), User.role.in_(WORK_ROLES)))
                 if u.id in members or u.role in ALL_PROJECTS_ROLES],
+        drawings=site_drawings(db, project.id, names),
         checklists=[{'id': t.id, 'name': t.name, 'trade': t.trade, 'version': t.version, 'items': t.items} for t in R.live_templates(db)],
     )
     return out
@@ -284,3 +331,72 @@ def site_photo_file(photo_id: int, user: User = Depends(current_user), db: Sessi
         raise HTTPException(404, 'Photo not found')
     return FileResponse(path, media_type=p.media_type, headers={'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox",
                                                                 'Cache-Control': 'private, max-age=3600'})
+
+
+# ---------------------------------------------------------------- drawing pages
+
+def _drawing(db, user, drawing_id):
+    row = db.get(DrawingRevision, drawing_id)
+    if row is None or user.role not in WORK_ROLES or not can_access_project(db, user, row.project_id) or not R.enabled(db, row.project_id):
+        raise HTTPException(404, 'Drawing not found')
+    doc = db.get(Document, row.document_id) if row.document_id else None
+    if doc is None or doc.project_id != row.project_id or not (doc.name or '').lower().endswith(DRAWING_FILES):
+        raise HTTPException(422, 'This revision has no PDF or picture to show')
+    return row, doc
+
+
+def _digest(doc):
+    """The file's fingerprint from its stored name; approved_source checks the file itself before a page is made."""
+    return str(doc.relative_path or '').rsplit('/', 1)[-1]
+
+
+def _lineup(db, a, b, page, other_page):
+    row = db.scalar(select(DrawingLineup).where(DrawingLineup.drawing_id == a, DrawingLineup.other_id == b, DrawingLineup.page == page,
+                                                DrawingLineup.other_page == other_page).order_by(DrawingLineup.id.desc()))
+    return row.points if row else None
+
+
+def _page_key(db, user, drawing_id, page, against, other_page):
+    row, doc = _drawing(db, user, drawing_id)
+    other = fit = None
+    if against is not None:
+        newer, other = _drawing(db, user, against)
+        if newer.project_id != row.project_id or newer.id == row.id:
+            raise HTTPException(422, 'Choose two revisions of the same project')
+        fit = _lineup(db, row.id, newer.id, page, other_page)
+    try:
+        return drawing_sheets.sheet_key(_digest(doc), page, _digest(other) if other else '', other_page, fit), doc, other, fit
+    except drawing_sheets.SheetError as e:
+        raise HTTPException(422, str(e))
+
+
+@router.get('/drawings/{drawing_id}/sheet')
+def drawing_sheet(drawing_id: int, page: int = 1, against: int | None = None, other_page: int = 1, user: User = Depends(permit(*WORK_ROLES)),
+                  db: Session = Depends(get_db)):
+    """The sizes of one page, prepared on first use. With `against` it is the comparison of this revision with a newer one."""
+    key, doc, other, fit = _page_key(db, user, drawing_id, page, against, other_page)
+    ready = drawing_sheets.kept(key)
+    if ready is None:
+        from .intake_documents import approved_source
+        try:
+            sources = [(str(approved_source(db, d)[0]), d.name.lower().endswith('.pdf')) for d in (doc, other) if d is not None]
+        except ValueError as e:
+            raise HTTPException(404, str(e))
+        db.rollback()                                  # nothing is held in the database while the page is drawn
+        try:
+            ready = drawing_sheets.prepare(key, sources[0], page, sources[1] if other else None, other_page, fit)
+        except drawing_sheets.SheetBusy:
+            raise HTTPException(503, 'Another drawing is being prepared. Try again in a moment')
+        except drawing_sheets.SheetError as e:
+            raise HTTPException(422, str(e))
+    return {**ready, 'key': key, 'fit': fit}
+
+
+@router.get('/drawings/{drawing_id}/tile')
+def drawing_tile(drawing_id: int, level: int, col: int, row: int, page: int = 1, against: int | None = None, other_page: int = 1,
+                 user: User = Depends(permit(*WORK_ROLES)), db: Session = Depends(get_db)):
+    key = _page_key(db, user, drawing_id, page, against, other_page)[0]
+    path = drawing_sheets.tile_path(key, level, col, row)
+    if path is None:
+        raise HTTPException(404, 'Open the drawing again')
+    return FileResponse(path, media_type='image/png', headers={'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=86400'})

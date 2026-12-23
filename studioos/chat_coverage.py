@@ -116,6 +116,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^GET /api/intake/items/\{item_id\}/file$', NEVER, _FILE),
     (r'^(GET|POST) /api/snag(s/\{record_id\}/photos|-photos/\{photo_id\}/file)$', NEVER, _FILE),
     (r'^(GET|POST) /api/site/photos(/\{photo_id\}/file)?$', NEVER, _FILE),
+    (r'^GET /api/site/drawings/\{drawing_id\}/(sheet|tile)$', NEVER, 'The pictures of a drawing page, read by the drawing viewer.'),
     (r'^(GET|POST) /api/site/(home|save|snags/\{record_id\})$', LINK, 'sitework'),
     (r'^GET /api/new-types/\{inbox_id\}/attachments/\{sha256\}$', NEVER, _FILE),
     (r'^POST /api/books/bank-feed/\{bank_id\}/import-csv$', NEVER, _FILE),

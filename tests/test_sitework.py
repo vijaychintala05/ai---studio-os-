@@ -217,13 +217,137 @@ def test_the_new_tables_come_with_an_upgrade_of_an_older_database(admin):
     from sqlalchemy import inspect, text
 
     from studioos.migrations import LATEST_VERSION, apply_migrations
-    names = {'site_settings', 'site_snags', 'site_snag_events', 'site_check_templates', 'site_checks', 'site_check_answers', 'site_report_details', 'site_photos'}
+    names = {'site_settings', 'site_snags', 'site_snag_events', 'site_check_templates', 'site_checks', 'site_check_answers', 'site_report_details', 'site_photos',
+             'drawing_site_use', 'drawing_use_log', 'drawing_pins', 'drawing_pin_reviews', 'drawing_lineups'}
     fresh = {n: {c['name'] for c in inspect(engine).get_columns(n)} for n in names}
     with engine.begin() as conn:
-        for name in ('site_check_answers', 'site_checks', 'site_check_templates', 'site_snag_events', 'site_snags', 'site_settings', 'site_report_details', 'site_photos'):
+        for name in ('drawing_pin_reviews', 'drawing_pins', 'drawing_lineups', 'drawing_use_log', 'drawing_site_use', 'site_check_answers', 'site_checks', 'site_check_templates', 'site_snag_events', 'site_snags', 'site_settings', 'site_report_details', 'site_photos'):
             conn.execute(text(f'DROP TABLE {name}'))
         conn.execute(text('DELETE FROM schema_migrations WHERE version >= 108'))
     apply_migrations(engine)
     assert {n: {c['name'] for c in inspect(engine).get_columns(n)} for n in names} == fresh
     with engine.connect() as conn:
         assert conn.scalar(text('SELECT MAX(version) FROM schema_migrations')) == LATEST_VERSION
+
+
+# ---------------------------------------------------------------- drawings
+
+def sheet_pdf(x=100, pages=1):
+    from io import BytesIO
+
+    from reportlab.pdfgen.canvas import Canvas
+    out = BytesIO()
+    c = Canvas(out, pagesize=(1190, 842))
+    for _ in range(pages):
+        c.rect(x, 600, 100, 100, stroke=0, fill=1)
+        c.showPage()
+    c.save()
+    return out.getvalue()
+
+
+@pytest.fixture
+def drawings(site, tmp_path, monkeypatch):
+    from tests.test_intake_document_files import _up, propose as intake, save as keep
+    monkeypatch.setenv('STUDIOOS_INTAKE_DIR', str(tmp_path / 'files' / 'intake'))
+    admin, pid = site['admin'], site['pid']
+
+    def revision(name, x, no='A-101', project=pid):
+        upload = _up(admin, f'{name}.pdf', sheet_pdf(x, 2)).json()
+        doc = keep(admin, intake(admin, 'intake_file_accept', {'intake_id': upload['id'], 'name': f'{name}.pdf', 'project_id': project}))['id']
+        r = write(admin, 'post', '/api/work-mgmt/drawings', {'project_id': project, 'drawing_no': no, 'title': 'Ceiling plan', 'revision': name, 'status': 'approved', 'document_id': doc})
+        assert r.status_code == 200, r.text
+        return r.json()['drawing']['id']
+    return {**site, 'revision': revision, 'r1': revision('R1', 100), 'r2': revision('R2', 700, 'a-101  ')}
+
+
+def use(client, d, rid):
+    return save(client, 'drawing_use', {'project_id': d['pid'], 'drawing_id': rid})
+
+
+def test_one_revision_is_in_use_and_the_older_one_reads_replaced(drawings):
+    d, admin, pid = drawings, drawings['admin'], drawings['pid']
+    assert use(d['sup'], d, d['r1']).status_code == 403
+    ok(use(d['mgr'], d, d['r1']))
+    assert use(d['mgr'], d, d['r1']).status_code == 422                                     # already in use
+    ok(use(d['mgr'], d, d['r2']))
+    group = home(d['sup'], pid)['project']['drawings']
+    assert len(group) == 1 and group[0]['in_use_id'] == d['r2']                             # "a-101" and "A-101" are one drawing
+    assert {r['id']: (r['in_use'], r['replaced']) for r in group[0]['revisions']} == {d['r2']: (True, False), d['r1']: (False, True)}
+    from studioos.sitework_models import DrawingUseLog
+    with SessionLocal() as db:
+        assert [(x.drawing_id, x.replaced_id) for x in db.scalars(select(DrawingUseLog).order_by(DrawingUseLog.id))] == [(d['r1'], None), (d['r2'], d['r1'])]
+    patch = lambda rid, **v: write(admin, 'patch', f'/api/work-mgmt/drawings/{rid}', v)     # noqa: E731
+    assert patch(d['r2'], status='draft').status_code == 409                                # the one in use is settled
+    assert patch(d['r2'], notes='Seen by the client').status_code == 200
+    r3 = d['revision']('R3', 300)
+    assert patch(r3, status='issued_gfc').status_code == 409                                # the older form cannot go round the rule
+
+
+def test_an_architect_asks_and_a_manager_decides(drawings):
+    d = drawings
+    arch, arch_id = staff(d['admin'], 'arch.site', 'architect')
+    try:
+        assert write(d['admin'], 'put', f"/api/projects/{d['pid']}/members", {'user_ids': [d['sup_id'], arch_id]}).status_code == 200
+        asked = use(arch, d, d['r1'])
+        assert asked.status_code == 200 and asked.json()['saved'] is False
+        first = home(arch, d['pid'])['project']['drawings'][0]
+        assert first['in_use_id'] is None and any(r['asked'] for r in first['revisions'])
+        done = write(d['mgr'], 'post', f"/api/tickets/{asked.json()['ticket_id']}/approve-and-save", {})
+        assert done.status_code == 200, done.text
+        assert home(arch, d['pid'])['project']['drawings'][0]['in_use_id'] == d['r1']
+    finally:
+        arch.close()
+
+
+def test_the_older_drawing_form_is_unchanged_while_site_work_is_off(drawings):
+    d, admin = drawings, drawings['admin']
+    ok(save(admin, 'setting', {'project_id': d['pid'], 'enabled': False}))
+    assert write(admin, 'patch', f"/api/work-mgmt/drawings/{d['r1']}", {'status': 'issued_gfc'}).status_code == 200
+
+
+def test_pins_never_move_by_themselves(drawings):
+    d, sup, pid = drawings, drawings['sup'], drawings['pid']
+    ok(use(d['mgr'], d, d['r1']))
+    place = lambda x: {'drawing_id': d['r1'], 'page': 1, 'x': x, 'y': 20000}  # noqa: E731
+    a, b, c = (ok(save(sup, 'snag', {'project_id': pid, 'title': f'Pin {n}', 'pin': place(n * 1000)})) for n in range(3))
+    assert save(sup, 'snag', {'project_id': pid, 'title': 'Bad', 'pin': {**place(1), 'x': 100001}}).status_code == 422
+    assert save(sup, 'pin', {'project_id': pid, 'record_id': a, 'pin': place(5)}).status_code == 422                # one place for each drawing
+    ok(use(d['mgr'], d, d['r2']))
+    newest = next(r for r in home(sup, pid)['project']['drawings'][0]['revisions'] if r['in_use'])
+    assert newest['pins'] == [] and [p['snag_id'] for p in newest['review']] == [a, b, c]
+    ids = {p['snag_id']: p['id'] for p in newest['review']}
+    decide = {'project_id': pid, 'drawing_id': d['r2'], 'decisions': [{'pin_id': ids[a], 'decision': 'same'},
+              {'pin_id': ids[b], 'decision': 'move', 'page': 1, 'x': 70000, 'y': 30000}, {'pin_id': ids[c], 'decision': 'leave'}]}
+    ok(save(sup, 'pin_review', decide))
+    after = next(r for r in home(sup, pid)['project']['drawings'][0]['revisions'] if r['in_use'])
+    assert after['review'] == [] and [(p['snag_id'], p['x']) for p in after['pins']] == [(a, 0), (b, 70000)]
+    assert save(sup, 'pin_review', decide).status_code == 422                                # already decided
+    old = next(r for r in home(sup, pid)['project']['drawings'][0]['revisions'] if not r['in_use'])
+    assert len(old['pins']) == 3                                                              # the older sheet still shows where they were
+
+
+def test_pages_are_served_only_to_the_project_and_a_comparison_can_be_lined_up(drawings):
+    d, sup, admin = drawings, drawings['sup'], drawings['admin']
+    base = f"/api/site/drawings/{d['r1']}"
+    sheet = sup.get(base + '/sheet', params={'page': 2})
+    assert sheet.status_code == 200, sheet.text
+    assert sheet.json()['pages'] == 2 and sheet.json()['levels'][-1]['w'] == 6000
+    tile = sup.get(base + '/tile', params={'page': 2, 'level': 0, 'col': 0, 'row': 0})
+    assert tile.status_code == 200 and tile.content[:4] == b'\x89PNG'
+    assert sup.get(base + '/sheet', params={'page': 3}).status_code == 422
+    assert sup.get(base + '/tile', params={'page': 1, 'level': 0, 'col': 99, 'row': 0}).status_code == 404
+    both = {'against': d['r2']}
+    first = sup.get(base + '/sheet', params=both)
+    assert first.status_code == 200 and first.json()['fit'] is None
+    points = [[0.1, 0.1], [0.9, 0.9], [0.1, 0.1], [0.8, 0.9]]
+    line = {'project_id': d['pid'], 'drawing_id': d['r1'], 'other_id': d['r2'], 'page': 1, 'other_page': 1}
+    assert save(sup, 'lineup', {**line, 'points': [[0.1, 0.1], [0.1, 0.1], [0, 0], [1, 1]]}).status_code == 422
+    ok(save(sup, 'lineup', {**line, 'points': points}))
+    second = sup.get(base + '/sheet', params=both).json()
+    assert second['fit'] == points and second['key'] != first.json()['key']
+    off, _ = staff(admin, 'off.site', 'site_engineer')
+    try:
+        for path in ('/sheet', '/tile?level=0&col=0&row=0'):
+            assert off.get(base + path).status_code == 404
+    finally:
+        off.close()

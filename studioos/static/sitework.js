@@ -76,7 +76,7 @@ async function siteStoreClear() {
 
 // ------------------------------------------------------------------ state and loading
 const sw = {data: null, pid: null, tab: 'today', filter: 'open', loading: false, error: '', keptAt: 0, host: null, owner: null, waiting: swWaiting([], 0), photos: [], request: 0};
-const swMore = {tabs: {}, snag: () => '', photo: null};          // the drawing and markup screens add their parts here
+const swMore = {tabs: {}, snag: () => '', photo: null, saved: () => {}};          // the drawing and markup screens add their parts here
 const swProject = () => sw.data?.project;
 const swOffline = () => !state.user;                                   // the no-signal screen: nobody is signed in
 const swHost = () => sw.host?.isConnected ? sw.host : state.user && state.view === 'sitework' ? $('mainContent') : null;
@@ -276,10 +276,11 @@ async function swSendPhoto(target, photo) {
   await outboxAdd({path, method: 'POST', body, photo: true, at: Date.now(), expires: Date.now() + OUTBOX_PHOTO_KEEP_MS, user: sw.owner, label: `${target.title} · photo`});
   return false;
 }
+const swWhy = err => err instanceof TypeError ? 'This needs signal. Try again when you have it.' : err.message;
 async function swFinish(r, words, photosWaiting = 0) {
   await swSheetClose(true);
   const said = r.queued ? `${words} on this phone. It is sent when you have signal.` : photosWaiting ? `${words}. ${photosWaiting === 1 ? '1 photo is' : photosWaiting + ' photos are'} still waiting to send.` : `${words}.`;
-  if (state.user) { notify(said); outboxPaint(); await swLoad(); }
+  if (state.user) { notify(said); outboxPaint(); await swLoad(); swMore.saved(); }
   else { await swReadWaiting(); swPaint(); if (typeof siteOffSaid === 'function') siteOffSaid(said); }
 }
 async function swSendPhotos(target) {
@@ -292,7 +293,7 @@ async function swSendPhotos(target) {
 function swSnagForm(start = {}) {
   const p = swProject(), d = sw.data, due = start.due_date || '';
   const who = p.people.some(x => x.id === d.me) ? d.me : p.people[0]?.id;
-  swSheet('Report a snag', `${swPhotoPick('Take a photo', '', 'before')}
+  swSheet('Report a snag', `${start.where ? `<p class="sw-note">Placed on ${esc(start.where)}.</p>` : ''}${swPhotoPick('Take a photo', '', 'before')}
     ${swArea('What is wrong', 'title', 'maxlength="200" required placeholder="e.g. Wardrobe shutter gap, left side"', start.title || '')}
     ${p.rooms.length ? swSelect('Room', 'room_id', p.rooms, 'Choose a room…') : ''}
     ${swInput(p.rooms.length ? 'Where in the room (optional)' : 'Where', 'place', `maxlength="80" placeholder="e.g. ${p.rooms.length ? 'Near the window' : 'Master bedroom, near the window'}"`, start.place || '')}
@@ -303,13 +304,12 @@ function swSnagForm(start = {}) {
       ${swArea('More details', 'detail', 'maxlength="2000"')}</details>`,
     '<button type="submit" class="btn btn-primary sw-big">Save snag</button>', async v => {
       if (!v.title.trim()) { swFail('Say what is wrong.', document.getElementById('sw-title')); return; }
-      if (!v.room_id && !v.place.trim()) { swFail('Say where it is.', document.getElementById(v.room_id === undefined ? 'sw-place' : 'sw-room_id')); return; }
+      if (!start.pin && !v.room_id && !v.place.trim()) { swFail('Say where it is.', document.getElementById(v.room_id === undefined ? 'sw-place' : 'sw-room_id')); return; }
       const data = {project_id: sw.pid, title: v.title.trim(), severity: v.severity, owner: Number(v.owner)};
       for (const k of ['place', 'detail', 'due_date']) if (v[k]?.trim()) data[k] = v[k].trim();
       for (const k of ['room_id', 'trade_id', 'contractor_id']) if (v[k]) data[k] = Number(v[k]);
-      for (const k of ['source', 'source_id', 'source_item']) if (start[k] !== undefined) data[k] = start[k];
+      for (const k of ['source', 'source_id', 'source_item', 'pin']) if (start[k] !== undefined) data[k] = start[k];
       const key = swSheetKey, r = await swSave('snag', data, key);
-      if (!r.queued && start.pin) await start.pin(r.id);
       const waiting = await swSendPhotos({kind: 'snag', id: r.id, key, title: data.title});
       await swFinish(r, 'Snag saved', waiting);
     });
@@ -463,14 +463,14 @@ document.addEventListener('click', async e => {
     if (step !== 'verified') { swStepForm(snag, step); return; }
     b.disabled = true;
     try { await swFinish(await swSave('snag_step', {project_id: sw.pid, record_id: snag, step}, swSheetKey), 'Fix verified'); }
-    catch (err) { b.disabled = false; swFail(err.message); }
+    catch (err) { b.disabled = false; swFail(swWhy(err)); }
   }
   if (act === 'switch') {
     const on = b.dataset.on === '1';
     if (!on && !await askConfirm(`Switch site work off for ${p.name}? Everything saved stays.`, 'Switch off')) return;
     b.disabled = true;
     try { await swSave('setting', {project_id: p.id, enabled: on}, formRequestKey()); notify(on ? 'Site work is on for this site.' : 'Site work is off for this site.'); await swLoad(p.id); }
-    catch (err) { b.disabled = false; notify(err.message, true); }
+    catch (err) { b.disabled = false; notify(swWhy(err), true); }
   }
 });
 document.addEventListener('change', async e => {
@@ -511,7 +511,7 @@ document.addEventListener('submit', async e => {
   button.disabled = true;
   button.textContent = 'Saving…';
   try { await swSheetDone(Object.fromEntries(new FormData(e.target))); }
-  catch (err) { swFail(swOffline() || err.name === 'QuotaExceededError' ? 'This phone could not save it. Free some space and try again. Your typing is still here.' : err.message); }
+  catch (err) { swFail(swOffline() || err.name === 'QuotaExceededError' ? 'This phone could not save it. Free some space and try again. Your typing is still here.' : swWhy(err)); }
   finally { if (button.isConnected) { button.disabled = false; button.textContent = words; } }
 });
 // A photo that cannot be shown (no signal) becomes a plain box, never a broken picture.

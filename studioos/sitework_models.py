@@ -13,6 +13,8 @@ from .db import Base, now
 SNAG_STEPS = ('started', 'fixed', 'sent_back', 'verified', 'reopened')
 CHECK_RESULTS = ('pass', 'fail', 'na')
 SITE_PHOTO_OWNERS = ('report', 'check')
+PIN_DECISIONS = ('same', 'move', 'leave')
+PIN_SCALE = 100_000        # a pin's place is a share of the page, in whole hundred-thousandths from the top left
 
 
 class SiteSetting(Base):
@@ -118,4 +120,73 @@ class SitePhoto(Base):
     media_type: Mapped[str] = mapped_column(String(20))
     size_bytes: Mapped[int] = mapped_column(BigInteger)
     filename: Mapped[str] = mapped_column(String(120), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class DrawingSiteUse(Base):
+    """The one revision of each drawing number the site works from. The unique rule is in the database, so two can never be in use."""
+    __tablename__ = 'drawing_site_use'
+    __table_args__ = (UniqueConstraint('project_id', 'drawing_key', name='ux_drawing_site_use'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey('projects.id'), index=True)
+    drawing_key: Mapped[str] = mapped_column(String(80))
+    drawing_id: Mapped[int] = mapped_column(ForeignKey('drawing_revisions.id'))
+    issued_by: Mapped[int] = mapped_column(ForeignKey('users.id'))
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class DrawingUseLog(Base):
+    """Append-only: which revision was marked for site use, when, by whom, and which one it replaced."""
+    __tablename__ = 'drawing_use_log'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey('projects.id'), index=True)
+    drawing_key: Mapped[str] = mapped_column(String(80))
+    drawing_id: Mapped[int] = mapped_column(ForeignKey('drawing_revisions.id'))
+    replaced_id: Mapped[int | None] = mapped_column(ForeignKey('drawing_revisions.id'), nullable=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'))
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class DrawingPin(Base):
+    """Append-only: a snag's place on one page of one revision. A pin never moves by itself: on a newer revision a person decides, and that
+    makes a new pin which names the one it came from."""
+    __tablename__ = 'drawing_pins'
+    __table_args__ = (UniqueConstraint('drawing_id', 'record_id', name='ux_drawing_pin_snag'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey('projects.id'), index=True)
+    drawing_id: Mapped[int] = mapped_column(ForeignKey('drawing_revisions.id'), index=True)
+    record_id: Mapped[int] = mapped_column(ForeignKey('flexible_records.id'), index=True)
+    page: Mapped[int] = mapped_column(Integer)
+    x: Mapped[int] = mapped_column(Integer)
+    y: Mapped[int] = mapped_column(Integer)
+    carried_from_id: Mapped[int | None] = mapped_column(ForeignKey('drawing_pins.id'), nullable=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class DrawingPinReview(Base):
+    """Append-only: what a person decided about an older pin when a newer revision came into use."""
+    __tablename__ = 'drawing_pin_reviews'
+    __table_args__ = (UniqueConstraint('pin_id', 'drawing_id', name='ux_drawing_pin_review'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pin_id: Mapped[int] = mapped_column(ForeignKey('drawing_pins.id'), index=True)
+    drawing_id: Mapped[int] = mapped_column(ForeignKey('drawing_revisions.id'), index=True)
+    decision: Mapped[str] = mapped_column(String(5))
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'))
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class DrawingLineup(Base):
+    """Append-only: the two points a person marked on both revisions so a shifted or resized sheet lies on the older one. The newest counts."""
+    __tablename__ = 'drawing_lineups'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey('projects.id'), index=True)
+    drawing_id: Mapped[int] = mapped_column(ForeignKey('drawing_revisions.id'), index=True)      # the older revision
+    other_id: Mapped[int] = mapped_column(ForeignKey('drawing_revisions.id'))                     # the newer one
+    page: Mapped[int] = mapped_column(Integer, default=1)
+    other_page: Mapped[int] = mapped_column(Integer, default=1)
+    points: Mapped[list] = mapped_column(JSON, default=list)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

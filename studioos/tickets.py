@@ -183,7 +183,7 @@ def policy(db:Session):
         try:stored=json.loads(x.value)
         except (ValueError,TypeError):pass
     rules = {t: (['admin'] if t in ('suggest_schema','propose_data_type',form_fields.RULE_TYPE,project_membership.TYPE) or t in form_fields.OWNER_ONLY_TYPES or t in UNIVERSAL_TYPES or t in FINANCE_TYPES else sorted(set(stored.get(t,['admin']))|{'admin'})) for t in ITEM_TYPES}
-    return {**rules, **dict.fromkeys(project_parties.FIELDS, ['admin', 'manager'])}
+    return {**rules, **dict.fromkeys((*project_parties.FIELDS, 'sitework_drawing_use'), ['admin', 'manager'])}
 
 # v0.10.0: a type may let managers (or accounts) approve its records and links; types, links
 # between types, reports and packs stay Admin-only.
@@ -319,8 +319,8 @@ def can_direct_save_operational(db: Session, user, item_type: str, item) -> bool
     if item_type == 'site_update':
         return user.role in roles.SITE_UPDATE_ROLES
     if item_type in SITEWORK_TYPES:
-        from .sitework_rules import allowed_role
-        return allowed_role(item_type, data, user.role)
+        from .sitework_rules import saves_directly
+        return saves_directly(item_type, data, user.role)
     if item_type in TIME_OWN_TYPES:
         return user.role in ('admin', 'manager', 'architect', 'site_engineer')
     if item_type in TIME_DECISION_TYPES:

@@ -388,6 +388,8 @@
   "POST /api/site/save",
   "POST /api/site/photos",
   "GET /api/site/photos/{photo_id}/file",
+  "GET /api/site/drawings/{drawing_id}/sheet",
+  "GET /api/site/drawings/{drawing_id}/tile",
   "GET /api/search",
   "GET /api/home",
   "GET /api/my-work",
@@ -657,7 +659,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 591,
+ "route_count": 593,
  "routes": [
   {
    "dependencies": [],
@@ -5936,6 +5938,32 @@
     "POST"
    ],
    "path": "/api/site-reports",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "drawing_sheet",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/site/drawings/{drawing_id}/sheet",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "drawing_tile",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/site/drawings/{drawing_id}/tile",
    "status_code": null
   },
   {
