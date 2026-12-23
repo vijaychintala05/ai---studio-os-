@@ -325,7 +325,7 @@ function navFillIcons() {
   if (collapse && !collapse.firstChild) collapse.innerHTML = icon('chevron', 24);
   const a = document.querySelector('.ask-icon'); if (a && !a.firstChild) a.innerHTML = icon('capture', 16);
   // the account menu's theme buttons use the same icon set as the Me page (no Unicode glyphs)
-  const themeIcons = {light: 'sun', dark: 'moon', sunlight: 'contrast'};
+  const themeIcons = {device: 'device', light: 'sun', dark: 'moon', sunlight: 'contrast'};
   document.querySelectorAll('#userMenuPanel [data-theme-set]').forEach(b => { if (!b.firstChild) b.innerHTML = icon(themeIcons[b.dataset.themeSet], 20); });
 }
 
@@ -684,15 +684,21 @@ function navRefresh() {
 /* The Me page (the phone's last tab): who you are, the colour theme, and every screen you may open, by place. */
 function navPinnedEntries() {
   if (typeof studioPins !== 'function' || !state.user) return [];
-  const entries = navEntriesFor(navRole(), navMenu());
+  const entries = navPinnable();
   return studioPins().map(view => entries.find(entry => entry.view === view && !entry.tab)).filter(Boolean);
+}
+
+// Every screen that can be pinned: the menu's screens, and the money lists that are pages of their own (moneylists.js).
+function navPinnable() {
+  const lists = navCanOpen('books') ? [['expenses', 'Expenses'], ['bills', 'All bills'], ['paid', 'Payments made'], ['contacts', 'Contacts']] : [];
+  return navEntriesFor(navRole(), navMenu()).concat(lists.map(([view, label]) => ({view, label})));
 }
 
 // The pin beside the screen name: the screen then sits at the top of the menu and first in search.
 function navPaintPinButton() {
   const b = document.getElementById('pinScreen');
   if (!b) return;
-  const entry = state.user && typeof studioPins === 'function' && navEntriesFor(navRole(), navMenu()).find(x => x.view === state.view && !x.tab);
+  const entry = state.user && typeof studioPins === 'function' && navPinnable().find(x => x.view === state.view && !x.tab);
   b.hidden = !entry;
   if (!entry) return;
   const on = studioPins().includes(entry.view);
@@ -738,7 +744,7 @@ function navMeView() {
     `<section class="panel me-panel"><div class="panel-body me-who"><span class="avatar" aria-hidden="true">${esc(name.slice(0, 1).toUpperCase())}</span>` +
     `<div><strong>${esc(name)}</strong><div class="muted">${esc(role)}</div></div></div>` +
     `<div class="panel-body me-actions"><div class="theme-switch" role="group" aria-label="Colour theme">` +
-    `${[['light', 'Light', 'sun'], ['dark', 'Dark', 'moon'], ['sunlight', 'Sunlight (high contrast)', 'contrast']].map(([k, label, ic]) => `<button class="icon-btn" type="button" data-theme-set="${k}" aria-pressed="${document.documentElement.getAttribute('data-theme') === k}" aria-label="${label} theme" title="${label}">${icon(ic, 24)}</button>`).join('')}</div>` +
+    `${[['device', 'Match device', 'device'], ['light', 'Light', 'sun'], ['dark', 'Dark', 'moon'], ['sunlight', 'Sunlight (high contrast)', 'contrast']].map(([k, label, ic]) => `<button class="icon-btn" type="button" data-theme-set="${k}" aria-pressed="${(window.studioThemeChoice ? window.studioThemeChoice() : document.documentElement.getAttribute('data-theme')) === k}" aria-label="${label} theme" title="${label}">${icon(ic, 24)}</button>`).join('')}</div>` +
     `<button type="button" class="btn btn-secondary" data-nav="refresh">Refresh data</button>` +
     `<button type="button" class="btn btn-secondary" data-view="account">My account</button>` +
     `<button type="button" class="btn btn-secondary" data-nav="signout">Sign out</button></div></section>` + find + sections;

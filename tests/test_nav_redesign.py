@@ -46,3 +46,9 @@ def test_the_right_hand_panel_keeps_the_record_for_back_to():
 def test_searches_are_kept_and_a_refused_link_says_so():
     assert "'studioos-find:'+(state.user?.username||'')" in APP                     # kept per person
     assert 'You don’t have access to this screen.' in FLOWS
+
+
+def test_the_theme_can_follow_the_device_and_money_lists_can_be_pinned():
+    theme = read('theme.js')
+    assert "localStorage.removeItem('studioos-theme')" in theme and 'data-theme-set="device"' in read('index.html')
+    assert "['bills', 'All bills']" in NAV.split('function navPinnable()')[1][:300]

@@ -59,7 +59,7 @@ def test_the_top_bar_has_an_account_menu_instead_of_loose_buttons():
     outside = bar.split('<div class="user-menu"')[0]
     assert 'data-theme-set' not in outside and 'logoutBtn' not in outside and 'Sign out' not in outside          # now inside the menu only
     panel = bar.split('id="userMenuPanel"')[1]
-    assert panel.count('data-theme-set=') == 3 and panel.count('id="logoutBtn"') == 1 and 'data-view="account"' in panel and 'hidden' in bar.split('id="userMenuPanel"')[1][:200]
+    assert panel.count('data-theme-set=') == 4 and panel.count('id="logoutBtn"') == 1 and 'data-view="account"' in panel and 'hidden' in bar.split('id="userMenuPanel"')[1][:200]
     assert HTML.count('id="logoutBtn"') == 1                                                                  # app.js binds this id
 
 

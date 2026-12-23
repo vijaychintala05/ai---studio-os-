@@ -3899,6 +3899,15 @@ def test_menus_on_a_phone(admin, browser):
         expect(pop.locator('details[open]')).to_have_count(1)
         pop.locator('[data-view="bills"]').click()
         assert page.evaluate('state.view') == 'bills'
+        page.get_by_role('button', name='Pin All bills', exact=True).click()
+        expect(page.locator('#shellPins [data-view="bills"]')).to_have_count(1)
+        page.locator('[data-shell-tab="me"]').click()
+        follow = page.locator('#mainContent [data-theme-set="device"]')
+        page.locator('#mainContent [data-theme-set="dark"]').click()
+        follow.click()
+        expect(follow).to_have_attribute('aria-pressed', 'true')
+        assert page.evaluate("localStorage.getItem('studioos-theme')") is None
+        page.locator('[data-shell-tab="books"]').click()
         page.get_by_role('button', name='Screens here').click()
         page.keyboard.press('Escape')
         expect(pop).to_be_hidden()
