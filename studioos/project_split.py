@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import NamedTuple
 
-from sqlalchemy import func, select
+from sqlalchemy import Integer, cast, func, null, select, union_all
 from sqlalchemy.orm import aliased
 
 from .db import (
@@ -69,37 +69,34 @@ class SplitCost(NamedTuple):
 def split_costs(db, *conditions, project_id=None) -> list[SplitCost]:
     """Posted bill lines (and their reversals) that carry no project although the bill names one for that account.
     `conditions` narrow GLLine, GLJournal or GLAccount; with `project_id`, only lines that project shares in."""
-    item, undo, first = aliased(FinanceDirectBillLine), aliased(FinanceReversal), aliased(GLLine)
-
-    def named(account):
-        return select(item.id).where(
-            item.bill_id == FinanceDirectBill.id, item.account_id == account,
-            item.project_id == project_id if project_id is not None else item.project_id.is_not(None)).exists()
-
-    def base(account):
-        return (select(GLLine, GLJournal, GLAccount, FinanceDirectBill.id, account)
-                .join(GLJournal, GLJournal.id == GLLine.journal_id).join(GLAccount, GLAccount.id == GLLine.account_id))
-    sources = (
-        (base(GLLine.account_id).join(FinanceDirectBill, FinanceDirectBill.journal_id == GLJournal.id), GLLine.account_id),
-        (base(GLLine.account_id).join(undo, undo.reversal_journal_id == GLJournal.id)
-         .join(FinanceDirectBill, FinanceDirectBill.journal_id == undo.original_journal_id), GLLine.account_id),
-        # The entry was moved to another account later (chart_moves): the correcting entry has the same parts.
-        (base(first.account_id).join(FinanceEntryMove, FinanceEntryMove.correcting_journal_id == GLJournal.id)
-         .join(first, first.id == FinanceEntryMove.original_line_id)
-         .join(FinanceDirectBill, FinanceDirectBill.journal_id == first.journal_id), first.account_id),
-    )
-    rows = []
-    for query, account in sources:
-        rows += db.execute(query.where(GLJournal.status == 'posted', GLLine.project_id.is_(None), named(account),
-                                       *conditions).order_by(GLLine.id)).all()
+    item, bill = aliased(FinanceDirectBillLine), FinanceDirectBill
+    # Every entry that carries a bill's cost, in one read: the bill, its reversal, and an entry that moved one of its
+    # lines to another account later (chart_moves), which has the parts of the account the line came from.
+    origin = union_all(
+        select(bill.journal_id.label('journal_id'), bill.id.label('bill_id'), cast(null(), Integer).label('account_id'))
+        .where(bill.journal_id.is_not(None)),
+        select(FinanceReversal.reversal_journal_id, bill.id, cast(null(), Integer))
+        .join(bill, bill.journal_id == FinanceReversal.original_journal_id),
+        select(FinanceEntryMove.correcting_journal_id, bill.id, FinanceEntryMove.from_account_id)
+        .join(GLLine, GLLine.id == FinanceEntryMove.original_line_id).join(bill, bill.journal_id == GLLine.journal_id),
+    ).subquery()
+    billed_to = func.coalesce(origin.c.account_id, GLLine.account_id)
+    named = select(item.id).where(
+        item.bill_id == origin.c.bill_id, item.account_id == billed_to,
+        item.project_id == project_id if project_id is not None else item.project_id.is_not(None)).exists()
+    rows = db.execute(select(GLLine, GLJournal, GLAccount, origin.c.bill_id, billed_to)
+                      .join(GLJournal, GLJournal.id == GLLine.journal_id).join(GLAccount, GLAccount.id == GLLine.account_id)
+                      .join(origin, origin.c.journal_id == GLLine.journal_id)
+                      .where(GLJournal.status == 'posted', GLLine.project_id.is_(None), named, *conditions)
+                      .order_by(GLLine.id)).all()
     parts: dict = defaultdict(dict)
     for batch in _batches({row[3] for row in rows}):
-        for bill, account, project, paise in db.execute(
+        for bill_id, account, project, paise in db.execute(
                 select(item.bill_id, item.account_id, item.project_id, func.sum(item.amount_paise))
                 .where(item.bill_id.in_(batch)).group_by(item.bill_id, item.account_id, item.project_id)):
-            parts[(bill, account)][project] = int(paise)
-    return [SplitCost(line, journal, account, share(line.amount_paise, parts[(bill, billed_to)]))
-            for line, journal, account, bill, billed_to in rows]
+            parts[(bill_id, account)][project] = int(paise)
+    return [SplitCost(line, journal, account, share(line.amount_paise, parts[(bill_id, source)]))
+            for line, journal, account, bill_id, source in rows]
 
 
 def payment_cash(db, project_id, *conditions) -> list[tuple[GLLine, GLJournal, GLAccount, int]]:
