@@ -300,7 +300,7 @@ async function queueSnagPhoto(target,path,body) {
   const at=Date.now();
   try {
     await outboxAdd({path,body,at,user:target.owner,method:'POST',photo:true,expires:at+OUTBOX_PHOTO_KEEP_MS,
-      label:'Snag #'+target.id+' · '+target.slot+' photo'});
+      label:(target.title||'Snag #'+target.id)+' · '+target.slot+' photo'});
   } catch (_) { throw new Error('Photo could not be stored. Keep the original and retry online.'); }
   if(target.session!==state.session)return;
   notify('Photo saved on this phone. It is sent when you have signal.');

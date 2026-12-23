@@ -108,6 +108,7 @@ const el=()=>new Proxy(function(){},{get:(t,p)=>p==='length'?0:p===Symbol.toPrim
 let rows=[], nextId=1, posted=[], notices=[];
 const window={}, sessionStorage={removeItem(){}}, navigator={onLine:true};
 const document={querySelectorAll:()=>[],querySelector:()=>el(),getElementById:()=>el(),addEventListener(){}};
+const siteOffHide=()=>{}, siteOffOffer=()=>{};
 const $=()=>el(), keepTyping=()=>{}, showAuthForm=()=>{}, notify=m=>notices.push(m), outboxPaint=()=>{};
 let state={user:{id:7},session:1};
 const outboxAll=async()=>rows.slice();
