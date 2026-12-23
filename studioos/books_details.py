@@ -63,10 +63,14 @@ def _record(kind: str, ref: str, rid: int, title: str, *, party: str = '', party
 
 def invoices(db: Session, day: dt.date, today: dt.date, *, late: bool) -> list[dict]:
     """Posted client invoices still owed: past due on `day` (late) or due from `day` to DUE_SOON_DAYS later."""
+    from .retention import held, terms
     from .sales_receipts import open_invoice_balances
     horizon = (day + dt.timedelta(days=DUE_SOON_DAYS)).isoformat()
     rows = []
-    for inv, owed in open_invoice_balances(db):
+    open_rows = list(open_invoice_balances(db))
+    retention = terms(db, 'sales_invoice', [inv for inv, _ in open_rows])
+    for inv, owed in open_rows:
+        owed -= held(int(owed), retention.get(inv.id), today.isoformat())
         due = (inv.due_date or '').strip()
         if owed <= 0 or not due:
             continue
@@ -93,10 +97,11 @@ def bills(db: Session, day: dt.date, today: dt.date, *, late: bool) -> list[dict
     for entity in db.scalars(select(AccountingEntity).order_by(AccountingEntity.id)):
         for row in bill_rows(db, day, entity_id=entity.id):
             due = (row.get('due_date') or '').strip()
-            if row['owed_paise'] <= 0 or not due:
+            owed = row['owed_paise'] - row.get('retention_held_paise', 0)   # retention is not due yet
+            if owed <= 0 or not due:
                 continue
             if (late and due < day.isoformat()) or (not late and day.isoformat() <= due <= horizon):
-                rows.append(row)
+                rows.append({**row, 'owed_paise': owed})
     rows.sort(key=lambda r: (r['due_date'], r['id']))
     suppliers = _names(db, Party, [r['supplier_id'] for r in rows])
     projects = _names(db, Project, [r.get('project_id') for r in rows])

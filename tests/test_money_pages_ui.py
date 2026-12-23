@@ -15,7 +15,8 @@ const url = '/api/books/expenses?include_reversed=true&limit=2000';
 replies[url] = {expenses: [x(1), x(2), x(3), x(4, {reversed: true})], truncated: false};
 replies['/api/books/expenses/2/details'] = {expense: x(2, {tax_paise: 5000}), lines: [{account: 'Materials', description: 'Paint', net_paise: 195100, tax_bps: 500, tax_paise: 5000}],
   journal: [{journal_id: 9, account: 'Materials', side: 'debit', amount_paise: 200100}, {journal_id: 9, account: 'Cash', side: 'credit', amount_paise: 200100}],
-  receipts: [], documents: [{document_id: 6, document_name: 'fictional-bill.pdf', note: ''}], history: [{text: 'Approved and saved', by: 'Fictional Owner', at: '2026-06-02', ticket_id: 12}]};
+  receipts: [], documents: [{document_id: 6, document_name: 'fictional-bill.pdf', note: ''}], history: [{text: 'Approved and saved', by: 'Fictional Owner', at: '2026-06-02', ticket_id: 12}],
+  voucher: {company: 'Fictional Studio', address: '1 Sample Road', contact: '', gstin: '29ABCDE1234F1Z5', logo: '', supplier_gstin: '', amount_words: 'Indian Rupees Two Thousand and One Only'}};
 globalThis.approvalFiles = () => ""; vm_state = state; state.view = 'expenses'; state.projects = [];
 globalThis.localStorage = {store: {}, getItem(k) { return this.store[k] ?? null; }, setItem(k, v) { this.store[k] = v; }};
 """
@@ -71,9 +72,22 @@ def test_dates_follow_the_april_to_march_year_and_are_asked_of_the_server():
 @needs_node
 def test_an_open_expense_shows_gst_proof_journal_history_and_its_actions():
     page = ui("mlState('expenses').open = 2; console.log(JSON.stringify(await settle(() => mlView('expenses'))));")
-    for words in ('fictional-bill.pdf', 'GST inside the amount', 'Journal entry', '#9', 'Approved and saved', 'Request #12',
+    for words in ('fictional-bill.pdf', 'GST inside the amount', '>Receipt</button>', '>Journal entry</button>', 'Approved and saved', 'Request #12',
                   'data-bk-expense-action="edit"', 'data-bk-expense-action="reverse"', 'data-action="bm-copy-expense"', 'Close this expense'):
         assert words in page, words
+
+
+@needs_node
+def test_the_switch_shows_the_expense_as_a_voucher_or_as_its_journal_entry():
+    voucher = ui("Object.assign(mlState('expenses'), {open: 2, mode: 'receipt'}); console.log(JSON.stringify(await settle(() => mlView('expenses'))));")
+    for words in ('Expense voucher', 'EXP-2', 'Fictional Studio', '1 Sample Road', 'GSTIN 29ABCDE1234F1Z5', 'Fictional Paints 2',
+                  'Indian Rupees Two Thousand and One Only', 'Received by', 'Approved by', 'Fictional Owner', 'Print or save as PDF'):
+        assert words in voucher, words
+    assert 'Approved and saved' not in voucher and 'ml-history' not in voucher
+    journal = ui("Object.assign(mlState('expenses'), {open: 2, mode: 'journal'}); console.log(JSON.stringify(await settle(() => mlView('expenses'))));")
+    for words in ('#9', 'Debit', 'Credit', 'Total'):
+        assert words in journal, words
+    assert 'fictional-bill.pdf' not in journal
 
 
 @needs_node

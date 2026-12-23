@@ -113,13 +113,13 @@
       $('project-name').textContent = me.project;
       document.title = me.project + ' · Client portal';
       show('loading', false); show('login', false); show('main', true);
-      loadFiles(); loadChat(true); startPolling();
+      loadFiles(); loadMoney(); loadChat(true); startPolling();
     }).catch(function (e) {
       if (e.status === 401) toLogin(''); else { show('loading', false); toLogin(e.message); }
     });
   }
   function selectTab(name) {
-    ['files', 'agreed', 'chat'].forEach(function (n) {
+    ['files', 'agreed', 'chat', 'money'].forEach(function (n) {
       $('tab-' + n).setAttribute('aria-selected', String(n === name));
       show('panel-' + n, n === name);
     });
@@ -129,6 +129,39 @@
   $('tab-files').addEventListener('click', function () { selectTab('files'); });
   $('tab-agreed').addEventListener('click', function () { selectTab('agreed'); });
   $('tab-chat').addEventListener('click', function () { selectTab('chat'); });
+  $('tab-money').addEventListener('click', function () { selectTab('money'); loadMoney(); });
+
+  /* ---------- invoices and receipts: read only, and only when the studio shows them ---------- */
+  function moneyItem(title, detail, tag, href, label) {
+    var li = el('li', 'item');
+    li.appendChild(el('h2', '', title));
+    var row = el('div', 'row');
+    if (tag) row.appendChild(tag);
+    row.appendChild(el('span', 'muted', detail));
+    li.appendChild(row);
+    var a = el('a', 'btn', label); a.href = href; a.target = '_blank'; a.rel = 'noopener';
+    li.appendChild(a);
+    return li;
+  }
+  function loadMoney() {
+    api('/money').then(function (r) {
+      show('tab-money', r.shown);
+      if (!r.shown) return;
+      $('money-due').textContent = r.due_paise > 0 ? 'Still to pay: ' + r.due : 'Nothing is due.';
+      show('money-empty', r.invoices.length === 0);
+      var inv = $('invoices'); inv.textContent = '';
+      r.invoices.forEach(function (i) {
+        var tag = i.owed_paise > 0 ? el('span', 'tag warn', i.owed + ' due by ' + day(i.due_date)) : el('span', 'tag ok', 'Paid');
+        inv.appendChild(moneyItem('Invoice ' + i.number, day(i.date) + ' · ' + i.total, tag,
+          '/portal-api/money/invoices/' + i.id + '/pdf', 'Open invoice ' + i.number));
+      });
+      var rec = $('receipts'); rec.textContent = '';
+      r.receipts.forEach(function (p) {
+        rec.appendChild(moneyItem('Payment received ' + p.amount, day(p.date) + ' · against invoice ' + p.invoice_number, null,
+          '/portal-api/money/receipts/' + p.id + '/pdf', 'Open receipt ' + p.reference));
+      });
+    }).catch(function (e) { fail(e, 'main-msg'); });
+  }
 
   /* ---------- files and approvals ---------- */
   function statusTag(a) {

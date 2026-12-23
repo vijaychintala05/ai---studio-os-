@@ -276,6 +276,29 @@
 .ml-facts,.dp-info{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:var(--space-3);margin:var(--space-4) 0}
 .ml-facts dt,.dp-info dt{font-size:12px;color:var(--muted)}
 .ml-facts dd,.dp-info dd{margin:2px 0 0;color:var(--ink);overflow-wrap:anywhere}
+.ml-pane-views{margin:var(--space-4) 0 var(--space-3)}
+.ml-pane-views .sense-filter-pill{min-height:44px}
+.ml-voucher{margin-top:var(--space-3);padding:var(--space-4);border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);overflow-wrap:anywhere}
+.ml-voucher header{display:flex;gap:var(--space-3);align-items:flex-start;padding-bottom:var(--space-3);border-bottom:2px solid var(--ink)}
+.ml-voucher header img{max-width:96px;max-height:48px}
+.ml-voucher-title{display:flex;justify-content:space-between;gap:var(--space-3);align-items:flex-start;margin-top:var(--space-3);text-align:right}
+.ml-voucher-title h3{margin:0;text-align:left}
+.ml-voucher-void{font-weight:700;border:2px solid var(--ink);padding:var(--space-2);text-align:center}
+.ml-voucher-total{display:flex;justify-content:space-between;gap:var(--space-3);align-items:baseline;padding:var(--space-3) 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.ml-voucher-total strong{font-size:22px}
+.ml-voucher-words{margin:var(--space-2) 0 0}
+.ml-signs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-3);margin-top:48px}
+.ml-sign{display:flex;flex-direction:column;justify-content:flex-end;text-align:center;min-height:40px}
+.ml-sign span{min-height:1.4em}
+.ml-sign small{border-top:1px solid var(--ink);padding-top:4px;color:var(--muted)}
+@media screen and (max-width:500px){.ml-signs{grid-template-columns:minmax(0,1fr);gap:var(--space-5)}}
+/* Printing a voucher prints only the voucher. */
+@media print{
+  body.print-voucher,body.print-voucher *:has(.ml-voucher){display:block!important;position:static!important;margin:0!important;padding:0!important;border:0!important;box-shadow:none!important;width:auto!important;max-width:none!important;height:auto!important;min-height:0!important;overflow:visible!important;transform:none!important;animation:none!important}
+  body.print-voucher *:not(:has(.ml-voucher)):not(.ml-voucher):not(.ml-voucher *){display:none!important}
+  html:has(body.print-voucher),body.print-voucher,body.print-voucher *:has(.ml-voucher),.ml-voucher{background:#fff!important;color:#1c1a19!important}
+  body.print-voucher::before,body.print-voucher::after,body.print-voucher *:has(.ml-voucher)::before,body.print-voucher *:has(.ml-voucher)::after{display:none!important}
+}
 .ml-history{list-style:none;margin:0;padding:0;display:grid;gap:var(--space-3)}
 /* A menu inside a table row opens in place, so the table's own scrolling cannot cut it off. */
 .money-row-more .money-more-menu,.ml-table .money-more-menu{position:static;box-shadow:none;min-width:0;margin-top:var(--space-1)}

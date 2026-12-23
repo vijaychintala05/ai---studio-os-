@@ -476,8 +476,12 @@ function peLeaveView() {
   const team = gkGet(`pe:team:${month}`, () => api(`/api/people/leave?month=${month}`));
   const mine = peLeaveAtMonth(me, month);
   const today = localTodayIso();
+  const askError = state.gk.ui[peDraftKey('askError')];
+  const askBusy = state.gk.ui[peDraftKey('askBusy')];
   const askForm = mine && !mine.gkError ? gkForm('ask',
-    peLeaveFields(peFields('ask'), mine, peMonthYear(month), me), 'Ask for leave') : gkWait(mine);
+    peLeaveFields(peFields('ask'), mine, peMonthYear(month), me) +
+      (askError ? `<p class="field-error" role="alert">${esc(askError)}</p>` : ''),
+    askBusy ? 'Sending…' : 'Ask for leave', askBusy ? 'aria-busy="true"' : '') : gkWait(mine);
   const myRequests = reqs && !reqs.gkError ? gkStackTable(['Request', 'From', 'To', 'Status', ''], (reqs.mine || []).map(r => [
     esc(peRequestWhat(r)), esc(dayText(r.kind === 'attendance' ? r.date : r.from_date)), esc(r.kind === 'attendance' ? '' : dayText(r.to_date)),
     pill(r.status === 'waiting' ? 'Waiting for a decision' : r.status === 'approved' ? 'Approved' : r.status === 'cancelled' ? 'Cancelled' : r.status,
@@ -530,13 +534,32 @@ gkScreen('leave', {
   change: {leaveDate: el => peRemember(el.form)},
   submit: {
     ask: async form => {
+      const ui = state.gk.ui, session = state.session;
+      const draftKey = peDraftKey('ask'), errorKey = peDraftKey('askError'), busyKey = peDraftKey('askBusy');
+      if (ui[busyKey]) return;
       const v = gkValues(form);
-      state.gk.ui[peDraftKey('ask')] = v;
+      ui[draftKey] = v;
+      delete ui[errorKey];
+      ui[busyKey] = true;
+      form.setAttribute('aria-busy', 'true');
+      const submit = form.querySelector('button[type="submit"]');
+      if (submit) submit.disabled = true;
       const body = {leave_type: v.leave_type, from_date: v.from_date, to_date: v.to_date, reason: v.reason || ''};
       if (v.half_day) body.half_day = v.half_day;
-      await gkDraft('/api/people/leave/ask', body, 'Leave asked for');
-      delete state.gk.ui[peDraftKey('ask')];
-      gkForget('pe:');
+      try {
+        await gkDraft('/api/people/leave/ask', body, 'Leave asked for');
+        if (session !== state.session) return;
+        delete ui[draftKey];
+        gkForget('pe:');
+      } catch (err) {
+        if (session !== state.session) return;
+        // Validation is recoverable in this form. Keep it beside the fields,
+        // not in a persistent message over the phone's submit button.
+        if ([400, 409, 422].includes(err.status)) ui[errorKey] = err.message;
+        else throw err;
+      } finally {
+        delete ui[busyKey];
+      }
     },
     changeLeave: async form => {
       const v = gkValues(form);
