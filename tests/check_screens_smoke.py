@@ -3140,7 +3140,7 @@ def test_site_work_on_a_phone_from_switch_to_verified(admin, browser, tmp_path, 
         page.locator('.sw-tabs').get_by_role('button', name='Drawings').click()
         page.get_by_role('button', name='Mark for site use').click()
         page.locator('#actionDialogSubmit').click()
-        expect(page.get_by_text('R1 in use on site')).to_be_visible()
+        expect(page.locator('.sv-card > .sw-chips')).to_contain_text('R1 in use on site')
         assert not screen.errors, sorted(screen.errors)
 
     person = client_for('fictional.site.walk')
