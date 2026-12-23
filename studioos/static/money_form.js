@@ -113,6 +113,9 @@ function zohoExpenseView(m, v, r) {
     itemised ? '' : row('amount', 'Amount', `<div class="zx-money"><span class="zx-cur" aria-hidden="true">INR</span>` +
       `<input class="form-input" id="zx-amount" name="amount" inputmode="decimal" autocomplete="off" placeholder="0.00" required aria-describedby="money-entry-amount-echo" value="${esc(v.amount || '')}"></div>`,
       {required: true, after: `<small class="muted amount-echo" id="money-entry-amount-echo" data-amount-for="amount" aria-live="polite">${esc(amountEcho(v.amount || ''))}</small>`}),
+    itemised ? '' : row('km', 'Or by distance', `<div class="zx-km"><input class="form-input" id="zx-km" name="km" inputmode="decimal" autocomplete="off" placeholder="Kilometres" aria-label="Kilometres travelled" value="${esc(v.km || '')}">` +
+      `<input class="form-input" name="km_rate" inputmode="decimal" autocomplete="off" placeholder="₹ per km" aria-label="Rate per kilometre in rupees" value="${esc(v.km_rate || '')}"></div>`,
+      {hint: 'For travel claims: distance times rate fills the amount and the note.'}),
     itemised ? '' : row('tax_bps', 'Tax', select('tax_bps', rateRows, v.tax_bps || '0', false, '')),
     anyTax ? row('tax_mode', 'Amount is', `<div class="zx-radios"><label class="zx-inline"><input type="radio" name="tax_mode" value="exclusive"${v.tax_mode === 'inclusive' ? '' : ' checked'}> <span>Tax Exclusive</span></label>` +
       `<label class="zx-inline"><input type="radio" name="tax_mode" value="inclusive"${v.tax_mode === 'inclusive' ? ' checked' : ''}> <span>Tax Inclusive</span></label></div>`,
@@ -359,8 +362,23 @@ function recipeEntryData(v,r,requestKey,companyId=state.coaEntity) {
   return {entity_id:companyId,recipe:r.key,project_id:Number(v.project_id)||null,slots,accounts,idempotency_key:requestKey};
 }
 
+// Mileage: kilometres times the rate per kilometre fills the amount, and says so in the note.
+function zxMileage(km, rate) {
+  const distance = Number(km), perKm = Number(rate);
+  if (!(distance > 0) || !(perKm > 0)) return null;
+  const paise = Math.round(distance * perKm * 100);
+  return {amount: `${Math.floor(paise / 100)}.${String(paise % 100).padStart(2, '0')}`, note: `Mileage: ${distance} km at ₹${perKm} per km`};
+}
+
 document.addEventListener('input',e=>{
   e.target.closest('#moneyEntryForm')?.querySelector('[data-money-error]')?.remove();
+  if((e.target.name==='km'||e.target.name==='km_rate')&&e.target.closest('#moneyEntryForm')){
+    const form=e.target.form,trip=zxMileage(form.elements.km.value,form.elements.km_rate.value);
+    if(trip){
+      form.elements.amount.value=trip.amount;form.elements.amount.dispatchEvent(new Event('input',{bubbles:true}));
+      if(!form.elements.note.value||form.elements.note.value.startsWith('Mileage: '))form.elements.note.value=trip.note;
+    }
+  }
   if(e.target.closest('#moneyEntryForm')&&state.moneyEntry)state.moneyEntry.values=Object.fromEntries(new FormData(e.target.form));
 });
 

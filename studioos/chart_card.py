@@ -57,8 +57,8 @@ def _company(db: Session):
     return sorted(ids)
 
 
-def chat_turn(db: Session, session, user, original, msg: str):
-    """None when the message is not a money sentence for the books."""
+def chat_turn(db: Session, session, user, original, msg: str, part: int = 0):
+    """None when the message is not a money sentence for the books. ``part``: one of several costs in the same message."""
     from .security import FINANCE_WRITE
     from .access import visible_project_ids, filter_projects
     if user.role not in FINANCE_WRITE:
@@ -85,6 +85,15 @@ def chat_turn(db: Session, session, user, original, msg: str):
     recipes = {r.key: r for r in coa.recipes(db, entity_id)}
     if not recipes:
         return None
+    spends = several_spends(msg, [p['name'] for p in projects]) if not part and 'expense' in recipes else []
+    if spends is None:
+        return {'reply_only': 'Please say how each expense was paid and on which day, or send each expense separately. I have not drafted these expenses.'}
+    definitions = [r.definition for r in recipes.values()]
+    if spends and all((T.choose_recipe(definitions, one, T.read_entry(one, [], coa.local_today())) or {}).get('key') == 'expense' for one in spends):
+        place = f' for {slots["project"]}' if slots.get('project') else ''
+        made = [chat_turn(db, session, user, original, one + place, number) for number, one in enumerate(spends, 1)]
+        first = made[0]['item']
+        return {'text': summary(db, first), 'item': first}
     chosen = T.choose_recipe([r.definition for r in recipes.values()], msg, slots)
     if 'expense' in recipes and re.match(r'^\s*record (?:an? )?expense\b', msg, re.I):
         chosen = recipes['expense'].definition
@@ -96,7 +105,7 @@ def chat_turn(db: Session, session, user, original, msg: str):
     project_id = next((p['id'] for p in projects if p['name'] == project), None)
     usual = None
     if chosen['key'] == 'expense':
-        direct = _direct_expense_chat(db, session, user, original, msg, entity_id, slots, project_id)
+        direct = None if part else _direct_expense_chat(db, session, user, original, msg, entity_id, slots, project_id)
         if direct is not None:
             if direct.get('item') is not None and evidence.get('date') == 'kal':
                 direct['item'].field_evidence = {**(direct['item'].field_evidence or {}), 'date': KAL_MARK}
@@ -107,7 +116,7 @@ def chat_turn(db: Session, session, user, original, msg: str):
             if usual:
                 slots['settlement'] = usual
     data = {'entity_id': entity_id, 'recipe': chosen['key'], 'slots': {k: v for k, v in slots.items() if k in T.SLOT_NAMES},
-            'accounts': {}, 'project_id': project_id, 'idempotency_key': f'text:{session.id}:{original.id}'[:120]}
+            'accounts': {}, 'project_id': project_id, 'idempotency_key': (f'text:{session.id}:{original.id}' + (f':{part}' if part else ''))[:120]}
     item = draft(db, session, data, original.id)
     marks = dict(item.field_evidence or {})
     for name, words in evidence.items():
@@ -637,6 +646,9 @@ def fill(db: Session, item: dict) -> None:
         if kind == 'choice':
             f['choices'] = [{'value': c, 'label': coa.CHOICE_LABELS[c]} for c in coa.SLOT_CHOICES[key] if c != 'unknown']
         fields.append(f)
+    supplier = _supplier_field(db, worked, marks)
+    if supplier:
+        fields = [f for f in fields if f['key'] != supplier['key']] + [supplier]
     from .main import project_data
     project = next((p for p in project_data(db) if p['id'] == after.get('project_id')), None)
     fields.append({'key': 'project_id', 'label': 'Project', 'display': project['name'] if project else 'Office (no project)',
@@ -652,11 +664,31 @@ def fill(db: Session, item: dict) -> None:
                        'raw': line['account'], 'type': 'choice', 'choices': [{'value': c['id'], 'label': c['name']} for c in choices],
                        'marker': (marks.get('accounts.' + slot) or {}).get('marker') or 'guessed', 'source': line['how']})
     item['fields'] = fields
+    item['not_ready'] = bool(plan['missing'])            # the card does not offer Approve while a detail is missing
     item['journal'] = [{'side': 'Dr' if l['side'] == 'debit' else 'Cr', 'account': l['account_name'], 'amount': coa.inr(l['amount']),
                         'new': str(l['account']).startswith('@item') or isinstance(l['account'], dict)} for l in plan['lines']]
     item['explain'] = plan['explain']
     item['line'] = f'{rec["title"]} · ' + ' · '.join(f'{j["side"]} {j["account"]} {j["amount"]}' for j in item['journal'])
     _problems(db, item, skip_missing=True)
+    if supplier and supplier.get('needed'):
+        item['not_ready'] = True
+        item['problems'] = [text for text in item['problems'] if text != NO_SUPPLIER]     # the card names it as still to fill in
+
+
+NO_SUPPLIER = 'Choose the vendor for this entry.'       # chart_of_accounts.typed_party
+
+
+def _supplier_field(db, worked, marks):
+    """Who was paid, for a typed expense. Above the no-supplier limit it cannot be saved without one, so the form offers the saved ones."""
+    from .db import Party
+    from .expense_entry import _no_vendor_limit
+    said, total = worked['slots'].get('from_party'), worked['plan']['amounts'].get('total') or 0
+    if worked['recipe'].definition['key'] != 'expense' or (not said and total < _no_vendor_limit(db)):
+        return None
+    names = db.scalars(select(Party.name).where(Party.kind == 'vendor', Party.deleted_at.is_(None)).order_by(func.lower(Party.name), Party.id)).all()
+    return {'key': 'slots.from_party', 'label': 'Supplier', 'display': said or '—', 'raw': said, 'type': 'choice',
+            'choices': [{'value': name, 'label': name} for name in dict.fromkeys(names)], 'source': None, 'needed': not said,
+            'marker': (marks.get('slots.from_party') or {}).get('marker') or ('sourced' if said else 'missing')}
 
 
 def _problems(db: Session, item: dict, skip_missing=False) -> None:
@@ -711,32 +743,160 @@ def asks(db: Session, items: list[dict]) -> list[dict]:
     return out[:4]
 
 
+def _in_words(worked) -> str:
+    """'₹500 for cement, paid in cash': the entry as a person would say it. The debit and credit lines stay on the card."""
+    slots, plan, rec = worked['slots'], worked['plan'], worked['recipe'].definition
+    total, taxable = plan['amounts'].get('total'), plan['amounts'].get('taxable')
+    if not total:
+        return rec['title'].lower()
+    amount, what = coa.inr(total), slots.get('item')
+    what = f' for {what}' if what else ''
+    how = slots.get('settlement') or rec.get('default_settlement')
+    banks = [line['account_name'] for line in plan['lines'] if line.get('slot') == 'bank']
+    paid = {'cash': 'paid in cash', 'credit': 'on credit', 'bank': f'paid from {banks[0]}' if banks else 'paid by UPI or bank'}.get(how, '')
+    party = slots.get(coa._party_slot(rec))
+    if rec['key'] == 'expense':
+        words = f'{amount}{what}, {paid}'
+    elif rec['key'] == 'purchase':
+        words = f'{amount}{what}' + (f' from {party}' if party else '') + f', {paid}'
+    elif rec['key'] == 'vendor_payment':
+        words = f'{amount} paid' + (f' to {party}' if party else '') + {'cash': ' in cash', 'bank': f' from {banks[0]}' if banks else ''}.get(how, '')
+    elif rec['key'] == 'client_receipt':
+        words = f'{amount} received' + (f' from {party}' if party else '') + {'cash': ' in cash', 'bank': f' into {banks[0]}' if banks else ''}.get(how, '')
+    elif rec['key'] == 'client_invoice':
+        words = f'{amount} invoice' + (f' to {party}' if party else '') + what
+    else:
+        words = f'{rec["title"].lower()}: {amount}{what}'
+    if taxable and total > taxable:
+        words += f', including {coa.inr(total - taxable)} GST'
+    day = slots.get('date')
+    if day and day != coa.local_today().isoformat():
+        from .validators import day_or_none
+        when = day_or_none(day)
+        words += f', on {when.day} {when:%b %Y}' if when else ''
+    return words.strip(' ,')
+
+
+def _same_message(db, item):
+    """This draft and the others still waiting that came from the same message."""
+    if item.source_message_id is None or item.status != 'pending':
+        return [item]
+    rows = db.scalars(select(ApprovalTicketItem).where(
+        ApprovalTicketItem.ticket_id == item.ticket_id, ApprovalTicketItem.item_type == 'finance_text_entry',
+        ApprovalTicketItem.status == 'pending', ApprovalTicketItem.source_message_id == item.source_message_id).order_by(ApprovalTicketItem.id)).all()
+    return rows or [item]
+
+
 def summary(db: Session, item) -> str:
-    """What the assistant says about a new or changed entry draft."""
-    after = item.after_data or {}
+    """What the assistant says about new or changed entry drafts from one message."""
+    items = _same_message(db, item)
     try:
-        worked = coa.plan_entry(db, after, item.ticket_id)
+        read = [coa.plan_entry(db, row.after_data or {}, row.ticket_id) for row in items]
     except ValueError as ex:
         return str(ex)
-    plan, rec = worked['plan'], worked['recipe'].definition
-    parts = [f'I read this as **{rec["title"].lower()}**.']
-    if plan['lines']:
-        parts.append('It would be entered as: ' + '; '.join(
-            f'{"Dr" if l["side"] == "debit" else "Cr"} {l["account_name"]} {coa.inr(l["amount"])}' for l in plan['lines']) + '.')
-    new = [l['account_name'] for l in plan['lines'] if str(l['account']).startswith('@item')]
+    if len(read) == 1:
+        parts = [f'I read this as **{_in_words(read[0])}**.']
+    else:
+        parts = [f'I read this as {len(read)} entries: ' + '; '.join(f'**{_in_words(one)}**' for one in read) + '.']
+    new = [line['account_name'] for one in read for line in one['plan']['lines'] if str(line['account']).startswith('@item')]
     if new:
         parts.append('There is no account for ' + ' or '.join(f'"{n}"' for n in dict.fromkeys(new)) +
                      ' yet, so I have suggested one for you to approve with the entry.')
-    notes = [e for e in plan['explain'] if 'assumed' in e or 'used' in e]
+    notes = list(dict.fromkeys(e for one in read for e in one['plan']['explain'] if 'assumed' in e or 'used' in e))
     if ASSUMED_CASH in notes:
         notes.remove(ASSUMED_CASH)
         parts.append('You did not say how it was paid. Cash is filled in for now: tap below how you paid.')
-    if notes:
-        parts.append(' '.join(n + '.' for n in notes))
-    if any('possible_duplicate' in str(f).casefold() for f in item.flags or []):
+    said = {'Settlement not stated; assumed credit': 'You did not say it was paid, so I took it as on credit.',
+            'Settlement not stated; assumed bank': 'You did not say how, so I took it as through the bank.'}
+    parts += [said.get(note, note + '.') for note in notes]
+    if any('possible_duplicate' in str(f).casefold() for row in items for f in row.flags or []):
         parts.append('A similar entry was posted recently; check it is not the same one.')
-    parts.append('I still need a detail before it can be posted.' if plan['missing'] else 'Nothing is posted until you approve.')
+    left_out = _left_out(db, item) if len(items) == 1 else []
+    if left_out:
+        parts.append(f'I also saw {" and ".join(left_out)} in your message. It is **not** in this entry: send it as its own message.')
+    if any(_supplier_field(db, one, {}) and not one['slots'].get('from_party') for one in read):
+        from .expense_entry import _no_vendor_limit
+        parts.append(f'An expense of {coa.inr(_no_vendor_limit(db))} or more needs a saved supplier: open the form to choose one.')
+    parts.append('I still need a detail before it can be posted.' if any(one['plan']['missing'] for one in read) else 'Nothing is posted until you approve.')
     return ' '.join(parts)
+
+
+_SPEND = re.compile(r'^\s*(?:(?:i|we|have|just)\s+)*(?:spent|paid|bought|purchased|gave)\s+', re.I)
+_SPEND_END = re.compile(r'\s+(?:diy[ae]|kharcha?(?:\s+(?:kiya|hua))?|liya|laga)\s*$', re.I)
+_HOW = re.compile(r'\b(?:by|in|through|via|from)?\s*\b(?:cash|upi|gpay|google pay|phonepe|paytm|neft|rtgs|imps|cheque|bank transfer|bank|card)\b(?:\s+se\b)?', re.I)
+_MONEY = r'(?:₹|rs\.?|inr)?\s*(\d[\d,]*(?:\.\d{1,2})?)(?:\s*(?:rs\.?|rupees|/-))?'
+_PART = (re.compile(rf'^{_MONEY}\s+(?:on|for|ka|ke|ki)\s+(?P<item>\D+)$', re.I), re.compile(rf'^(?:for\s+|on\s+)?(?P<item>\D+?)\s+(?:for\s+)?{_MONEY}$', re.I))
+
+_NOT_BOUGHT = re.compile(r'\b(?:wants?|needs?|asked|asking|owes?|gets?|will|is|was|are|due|pending|advance|balance|left|more|less|budget|bill|total|received|returned|refund|he|she|they)\b', re.I)
+
+
+def several_spends(message: str, project_names=()):
+    """['spent 5000 on cement', 'spent 2000 on sand'] for one message that lists what each thing cost; None if qualifiers are ambiguous, [] if not a list."""
+    text, _ = T._strip_projects(' '.join(str(message or '').split()).strip(' .!'), project_names)
+    if not (_SPEND.match(text) or _SPEND_END.search(text)) or re.search(r'\bgst\b|%|\b(?:from|to|ko)\s+(?!cash|bank|upi)\w', _HOW.sub(' ', text), re.I):
+        return []                                       # tax or a person paid: too much to share out between the parts
+    # Keep each clause's qualifiers before stripping them for the amount/item match.
+    day_pattern = re.compile(r'\b(?:today|yesterday|aaj|kal)\b', re.I)
+    core = _SPEND.sub('', text.strip(' ,.'))
+    core = _SPEND_END.sub('', core).strip(' ,.')
+    clauses = [_SPEND.sub('', part.strip() + ' ').strip() for part in re.split(r'\s*[;&+]\s*|\s*,\s+(?:and\s+)?|\s+(?:and|aur)\s+', core) if part.strip()]
+    found = []
+    for clause in clauses:
+        part = ' '.join(day_pattern.sub(' ', _HOW.sub(' ', clause)).split())
+        match = next(filter(None, (pattern.match(part) for pattern in _PART)), None)
+        if match is None or T._money(match[1] if match.re is _PART[0] else match[2]) < 10000:
+            return []
+        found.append((match[1] if match.re is _PART[0] else match[2], match['item'].strip()))
+    if len(found) < 2 or any(len(item.split()) > 4 or _NOT_BOUGHT.search(item) for _, item in found):
+        return []
+
+    def qualifiers(pattern, normalize):
+        matches = [list(pattern.finditer(clause)) for clause in clauses]
+        if not any(matches):
+            return [''] * len(clauses)
+        values = [list(dict.fromkeys(normalize(m[0]) for m in group)) for group in matches]
+        if any(len(group) > 1 for group in values):
+            return None
+        if all(values):
+            return [group[0] for group in values]
+        # A single leading/trailing qualifier can describe the whole list. A
+        # qualifier between a clause's amount/item, or conflicting partial
+        # qualifiers, cannot safely be assumed to describe the other entries.
+        if sum(bool(group) for group in values) == 1:
+            idx = next(i for i, group in enumerate(values) if group)
+            match = matches[idx][0]
+            other = day_pattern if pattern is _HOW else _HOW
+            if ((idx == 0 and not other.sub(' ', clauses[idx][:match.start()]).strip()) or
+                    (idx == len(clauses) - 1 and not other.sub(' ', clauses[idx][match.end():]).strip())):
+                return [values[idx][0]] * len(clauses)
+        return None
+
+    modes = qualifiers(_HOW, lambda raw: 'cash' if 'cash' in raw.casefold() else 'upi')
+    days = qualifiers(day_pattern, lambda raw: raw.casefold())
+    if modes is None or days is None:
+        return None
+    return [' '.join(filter(None, ('spent', amount, mode, 'on', item, day)))
+            for (amount, item), mode, day in zip(found, modes, days)]
+
+
+def _left_out(db, item) -> list[str]:
+    """Other money amounts in the message that this one entry does not hold, so none is dropped in silence."""
+    from .db import ChatMessage, Project
+    source = db.get(ChatMessage, item.source_message_id) if item.source_message_id else None
+    after = item.after_data or {}
+    if source is None or source.speaker != 'user':
+        return []
+    text, _ = T._strip_projects(source.content, db.scalars(select(Project.name).where(Project.deleted_at.is_(None))).all())
+    text = re.sub(r'\b\d{4}-\d{2}-\d{2}\b', ' ', text)
+    for pattern in (T.REFERENCE, T.GST_RATE, T.GST_AMOUNT, T.QUANTITY):
+        text = pattern.sub(' ', text)
+    slots = after.get('slots') or {}
+    known = {slots.get('amount'), slots.get('gst_amount')}
+    seen = [match[1] for match in T.BARE_AMOUNT.finditer(text) if len(re.sub(r'\D', '', match[1])) < 9]
+    amounts = dict.fromkeys(T._money(word) for word in seen if not re.fullmatch(r'20[2-3]\d', word))
+    if slots.get('amount') not in amounts:
+        return []                                       # corrected since: the message no longer describes this entry
+    return [coa.inr(paise) for paise in amounts if paise >= 10000 and paise not in known]
 
 
 def describe(db: Session, old: dict, new: dict) -> list[str]:

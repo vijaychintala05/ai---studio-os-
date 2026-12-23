@@ -211,6 +211,13 @@ SETTINGS: tuple[Setting, ...] = (
        'https://app.example.com.', kind='url', edit=PANEL, env='STUDIOOS_APP_URL', default=''),
     _s('jobs_hour', 'notices', 'Hour the daily jobs run', 'Morning notices, reminders and daily checks run at this hour '
        '(24-hour clock, studio time).', kind='int', edit=PANEL, env='STUDIOOS_JOBS_HOUR', default=7, low=0, high=23),
+    _s('client_email', 'notices', 'Email invoices and quotes to clients', 'When on, Books can email an invoice or quote, '
+       'as a PDF, to the address on the client\u2019s record. Needs the mail server.', kind='bool', edit=PANEL, default=False),
+    _s('client_reminders', 'notices', 'Remind clients about unpaid invoices', 'When on (with the setting above), clients are '
+       'emailed 3 days before an invoice is due, then 1, 7, 15 and 30 days after, until it is paid.', kind='bool', edit=PANEL,
+       default=False),
+    _s('portal_invoices', 'notices', 'Show invoices in the client portal', 'When on, a signed-in client sees their own project\u2019s '
+       'invoices, what is still due and their receipts. They cannot change anything.', kind='bool', edit=PANEL, default=False),
     _s('my_notices', 'notices', 'My quiet hours, email and calendar', 'Each person chooses these for themselves.',
        edit=SCREEN, view='mysettings'),
     _s('smtp_host', 'notices', 'Mail server', 'The mail server that sends notices.', env='STUDIOOS_SMTP_HOST', default=''),

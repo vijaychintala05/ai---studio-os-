@@ -168,8 +168,8 @@ function activitySummary(event) {
   }
   return event.plain || plainChangeCopy(event.description);
 }
-function activityList(limit=7,everyday=false) {
-  const list = state.activity.filter(a => !everyday || !ACTIVITY_BOOKKEEPING.has(a.action)).slice(0,limit);
+function activityList(limit=7,everyday=false,from=state.activity) {
+  const list = from.filter(a => !everyday || !ACTIVITY_BOOKKEEPING.has(a.action)).slice(0,limit);
   if (!list.length) return empty('◷','No activity','Saved actions will be recorded here.');
   return list.map(a => {
     const summary = everyday ? a.plain || plainChangeCopy(a.description) : activitySummary(a);
@@ -223,7 +223,6 @@ document.addEventListener('change',e=>{if(e.target.id==='sitePick'){state.sitePi
 function docCategorySelect(d){const list=state.docCategories.categories;return `<select class="form-input" data-doc-category="${Number(d.id)}" aria-label="Category for ${esc(d.name)}"><option value="">Uncategorized</option>${list.map(c=>`<option value="${esc(c)}"${c===d.category?' selected':''}>${esc(c)}</option>`).join('')}</select>`;}
 function documents(){const viewer=state.user?.role==='viewer';const pick=Number(state.docPick)||0;const named=(state.projects||[]).filter(p=>state.docs.some(d=>d.project_id===p.id));const shown=state.docs.filter(d=>!pick||d.project_id===pick);return head(viewer?'Project documents':'Documents',viewer?'Files indexed for your projects.':'Files found in the project folder on your NAS. StudioOS lists them and never changes them.','Scan NAS folder','index-nas')+(named.length>1?`<div class="pl-tools"><select class="form-input pl-filter" id="docPick" aria-label="Show files for"><option value="">All projects</option>${named.map(p=>`<option value="${Number(p.id)}"${p.id===pick?' selected':''}>${esc(p.name)}</option>`).join('')}</select><span class="muted pl-count">${shown.length} file${shown.length===1?'':'s'}</span></div>`:'')+`<div class="panel"><div class="panel-head"><div><div class="panel-title">Document index</div><div class="panel-sub">Click any document to open or download it. The original files stay in the project folder.</div></div>${viewer?'':pill(state.settings?.nas_configured?'Project folder connected':'Project folder not connected',state.settings?.nas_configured?'good':'warn')}</div>${shown.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Document</th><th>Category</th><th>Format</th><th>Relative path</th><th>Size</th><th>File</th></tr></thead><tbody>${shown.map(d=>`<tr tabindex="-1" data-record-type="document" data-record-id="${Number(d.id)}"><td><a class="cx-link" href="/api/documents/${Number(d.id)}/file" target="_blank" rel="noopener"><strong>${esc(d.name)}</strong></a></td><td>${isApprover()&&state.docCategories?.categories?docCategorySelect(d):pill(d.category||'Uncategorized',d.category?'ok':'gray')}</td><td>${pill(d.doc_type||'file','gray')}</td><td><span class="code">${esc(d.relative_path)}</span></td><td>${(d.size_bytes/1024).toFixed(0)} KB</td><td><a class="btn btn-secondary btn-sm" href="/api/documents/${Number(d.id)}/file" target="_blank" rel="noopener">Open</a></td></tr>`).join('')}</tbody></table></div>`:empty('▥','No documents yet',viewer?'Project files will appear here once shared.':'Ask the person who manages StudioOS to connect the project folder.')}</div>`;}
 document.addEventListener('change',e=>{if(e.target.id==='docPick'){state.docPick=e.target.value;render();}});
-function activity(){return head('Activity log','An audit trail of confirmed changes across StudioOS.')+`<section class="panel"><div class="panel-head"><div><div class="panel-title">All recorded changes</div><div class="panel-sub">See who saved each change and when.</div></div></div><div class="panel-body">${activityList(80)}</div></section>`;}
 function aiExperiencePanel(){
  const data=state.aiExperience?.provider===state.settings?.provider ? state.aiExperience : null;
  const usd=micro=>'$'+(Number(micro||0)/1e6).toFixed(4);
@@ -659,7 +658,6 @@ function agents(){const a=state.agents||{agents:[],hooks:[],write_events:0,chat_
 
 document.addEventListener('DOMContentLoaded',()=>{try{window.__pristineState=JSON.parse(JSON.stringify(state));}catch(e){}});   // every screen's starting values, taken once all scripts have loaded
 function clearSessionData(){
- if(typeof clearOfflinePhotos==='function')clearOfflinePhotos(state.user?.id).catch(()=>{});
  state.chatController?.abort();if(typeof cxCancelVoice==='function')cxCancelVoice();const keep=new Set(['sessionId','session']);for(const k of Object.keys(state)){if(!keep.has(k))delete state[k];}
  if(window.__pristineState)Object.assign(state,JSON.parse(JSON.stringify(window.__pristineState)));
  if(typeof clearUniversalSession==='function')clearUniversalSession();
@@ -744,13 +742,22 @@ $('loginForm').addEventListener('submit',async e=>{
  catch(err){if(err.data?.otp_required){$('otpField').hidden=false;$('loginOtp').focus();}$('loginError').textContent=err.message;}
  finally{if(btn){btn.disabled=false;btn.removeAttribute('aria-busy');btn.innerHTML=prev;}}
 });
+async function confirmSignOut(owner){   // photos that never reached StudioOS are named before they are deleted
+ const n=await outboxUnsentPhotos(owner).catch(()=>0);
+ if(!n)return askConfirm('Sign out of StudioOS?', 'Sign out');
+ const one=n===1,them=one?'it':'them';
+ return askConfirm(`${one?'1 photo has':n+' photos have'} not been sent. Signing out deletes ${them} from this phone. To keep ${them}, stay signed in and send first.`, 'Delete and sign out');
+}
+async function forgetSiteWork(owner){await clearOfflinePhotos(owner).catch(()=>{});}   // only at a sign-out the person confirmed: a session that ends by itself must never lose a photo
 async function signOut(){
  const session=state.session, button=$('logoutBtn');
  if(!state.user||button.disabled)return;
  button.disabled=true;
  try{
-  if(!await askConfirm('Sign out of StudioOS?', 'Sign out')||state.session!==session)return;
+  const owner=state.user.id;
+  if(!await confirmSignOut(owner)||state.session!==session)return;
   await api('/api/auth/logout',{method:'POST'});
+  await forgetSiteWork(owner);
   showLogin();
  }catch(error){if(state.session===session)notify(error.message,true);}
  finally{button.disabled=false;}
@@ -759,7 +766,7 @@ $('logoutBtn').addEventListener('click',signOut);
 window.addEventListener('popstate',()=>{
  if(!state.user&&$('loginLayer').classList.contains('hidden'))showLogin();
 });
-function render(){try{updateIdentity();const views={overview,assistant,tickets,newtypes:newTypesView,universal:universalView,ledger:ledgerView,projects,tasks,budget:budgets,site,documents,activity,settings,approvals,team,agents,account,safety:safetyView};if(state.mustSetup2fa)state.view='account';$('mainContent').innerHTML=(views[state.view]||overview)();$('breadcrumb').textContent=({overview:'Overview',assistant:'Ask StudioOS',tickets:'Change requests',newtypes:'Waiting for a place',universal:'Custom record types',ledger:'Accounting records',projects:'Projects',tasks:'Tasks',budget:'Budgets and costs',site:'Site reports',documents:'Documents',activity:'Activity log',settings:'AI settings',approvals:'Approvals',team:'Team and roles',agents:'Automatic checks',account:'My account',safety:'Data safety'})[state.view];document.querySelectorAll('.nav-link').forEach(b=>b.classList.toggle('active',b.dataset.view===state.view));if(state.view==='assistant'){const m=$('chatMessages');if(m)m.scrollTop=m.scrollHeight;}}catch(err){console.error('StudioOS render error',err);const mc=$('mainContent');if(mc)mc.innerHTML=`<section class="panel v-pad"><strong>This screen ran into a problem.</strong><p class="muted">${esc(err?.message||'Unexpected error')}</p><button type="button" class="btn btn-primary" data-view="home">Go to Home</button></section>`;}}
+function render(){try{updateIdentity();const views={overview,assistant,tickets,newtypes:newTypesView,universal:universalView,ledger:ledgerView,projects,tasks,budget:budgets,site,documents,settings,approvals,team,agents,account,safety:safetyView};if(state.mustSetup2fa)state.view='account';$('mainContent').innerHTML=(views[state.view]||overview)();$('breadcrumb').textContent=({overview:'Overview',assistant:'Ask StudioOS',tickets:'Change requests',newtypes:'Waiting for a place',universal:'Custom record types',ledger:'Accounting records',projects:'Projects',tasks:'Tasks',budget:'Budgets and costs',site:'Site reports',documents:'Documents',activity:'Activity log',settings:'AI settings',approvals:'Approvals',team:'Team and roles',agents:'Automatic checks',account:'My account',safety:'Data safety'})[state.view];document.querySelectorAll('.nav-link').forEach(b=>b.classList.toggle('active',b.dataset.view===state.view));if(state.view==='assistant'){const m=$('chatMessages');if(m)m.scrollTop=m.scrollHeight;}}catch(err){console.error('StudioOS render error',err);const mc=$('mainContent');if(mc)mc.innerHTML=`<section class="panel v-pad"><strong>This screen ran into a problem.</strong><p class="muted">${esc(err?.message||'Unexpected error')}</p><button type="button" class="btn btn-primary" data-view="home">Go to Home</button></section>`;}}
 // M3: a screen whose first load failed says so and offers Try again, instead of "Loading…" for ever. Leaving the screen forgets it.
 const loadFailed=new Set();let loadFailedWhy='';
 function loadFailure(name,err){loadFailed.add(name);loadFailedWhy=err.message;render();}   // no pop-up as well: the page says it

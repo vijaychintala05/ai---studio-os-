@@ -122,7 +122,7 @@ FIELD_LABELS = {
     'due_date': 'Due', 'progress': 'Progress', 'status': 'Status', 'kind': 'Type', 'vendor': 'Vendor',
     'payment_mode': 'Paid by', 'date': 'Date', 'gst_included': 'GST', 'category': 'Category',
     'cost_id': 'For bill', 'note': 'Note', 'record_type': 'Kind', 'data': 'Details', 'idea': 'Idea',
-    'id': 'Record', 'vendor_id': 'Vendor', 'no_vendor': 'No supplier',
+    'id': 'Record', 'vendor_id': 'Vendor', 'no_vendor': 'No supplier', 'suggested_vendor_name': 'New supplier',
     'supplier_id': 'Supplier', 'project_id': 'Project', 'entity_id': 'Company', 'company_id': 'Company',
     'expense_id': 'Original expense', 'before_amount_paise': 'Original amount',
     'paid_through_id': 'Paid through', 'expense_account_id': 'Expense account', 'receipt_id': 'Receipt',
@@ -215,7 +215,7 @@ def item_line(item: dict) -> str:
     if item.get('item_type') in ('finance_expense', 'finance_po'):
         # Books drafts hold record numbers; the line shows the names people know.
         shown = item.get('display_values') or {}
-        for key in ('amount_paise', 'note', 'vendor_id', 'no_vendor_name', 'supplier_id', 'project_id', 'paid_through_id'):
+        for key in ('amount_paise', 'note', 'vendor_id', 'no_vendor_name', 'suggested_vendor_name', 'supplier_id', 'project_id', 'paid_through_id'):
             v = after.get(key)
             if v in (None, '') or (key.endswith('_id') and not shown.get(key)):
                 continue
@@ -274,6 +274,25 @@ def _target(field, items, allowed):
         if item.get('status') == 'pending' and field in (allowed.get(item.get('item_type')) or set()):
             return item
     return None
+
+
+SHARED_ANSWERS = ('date', 'slots.date', 'due_date', 'slots.settlement')
+
+
+def ask_once(asks):
+    """The same one-tap question about several drafts is asked once, and the tap answers all of them."""
+    out, seen = [], {}
+    for ask in asks:
+        if not ask.get('tap') or ask.get('field') not in SHARED_ANSWERS:
+            out.append(ask)
+            continue
+        key = (ask['field'], ask['text'], str(ask['choices']))
+        if key in seen:
+            seen[key].setdefault('also', []).append(ask['item_id'])
+        else:
+            seen[key] = ask = {**ask}
+            out.append(ask)
+    return out
 
 
 def build_asks(questions, items, allowed_fields, visible_projects=()):

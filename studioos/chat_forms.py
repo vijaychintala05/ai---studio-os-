@@ -151,11 +151,35 @@ def day_asks(items):
     return asks
 
 
+def _day_for_one_of_several(row, message):
+    """One entry of several from the same message. The one day the message names holds for each of them, except that a task
+    with no day is left without one: it is not clear that the day was meant for it."""
+    kind = row.get('intent')
+    if kind not in ('create_task', 'record_cost', 'site_update') or _OTHER_DATE.search(str(message or '')):
+        return row
+    planned = kind == 'create_task'
+    key = 'due_date' if planned else 'date'
+    data = dict(row.get('data') or {})
+    kal = kal_day(message, planned=planned)
+    if kal:
+        data[key] = kal
+        if planned and data.get('start_date'):
+            data['start_date'] = None
+        return {**row, 'data': data, 'unsure_day': key}
+    if planned and data.get(key) and not re.search(r'\bin\s+\w+\s+(?:days?|weeks?|months?)\b|\bnext\b', message, re.I):
+        data[key] = right_weekday(message, data[key])
+    elif not planned:
+        data[key] = said_day(message, planned=False) or data.get(key)
+    return {**row, 'data': data}
+
+
 def keep_what_was_said(intent, extracted, message):
     """Fill in a day or a site note the person clearly gave but the AI left out, and drop its question about that day."""
     definitions = extracted.get('items') or []
-    if len(definitions) > 1 or intent not in ('create_task', 'record_cost', 'site_update'):
-        return extracted                                # several entries: it is not clear which one the words belong to
+    if len(definitions) > 1:
+        return {**extracted, 'items': [_day_for_one_of_several(row, message) for row in definitions]}
+    if intent not in ('create_task', 'record_cost', 'site_update'):
+        return extracted
     if definitions and definitions[0].get('intent', intent) != intent:
         return extracted
     data = dict((definitions[0].get('data') if definitions else None) or extracted.get('data') or {})

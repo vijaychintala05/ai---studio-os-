@@ -1,5 +1,6 @@
 /
 /api/activity
+/api/activity/people
 /api/agents
 /api/ai/alias-suggestions
 /api/ai/calls
@@ -14,9 +15,11 @@
 /api/auth/passkeys
 /api/auth/setup
 /api/books/attachments
+/api/books/attachments/entries
 /api/books/bank-feed/{bank_id}
 /api/books/banks/{bank_id}/brs
 /api/books/bill-options
+/api/books/contacts
 /api/books/items
 /api/books/items/{item_id}/costs
 /api/books/tds-suggest
@@ -28,6 +31,7 @@
 /api/books/bills/{bill_id}/pdf
 /api/books/home
 /api/books/expenses
+/api/books/expenses/{expense_id}/details
 /api/books/journal-options
 /api/books/journals-and-transfers
 /api/books/month-end
@@ -175,6 +179,7 @@
 /api/sales/receipts/{receipt_id}/pdf
 /api/sales/summary
 /api/sales/unbilled-expenses
+/api/sales/unbilled-time
 /api/schema-suggestions
 /api/search
 /api/settings
@@ -263,6 +268,9 @@
 /portal-api/deliverables
 /portal-api/deliverables/{record_id}/file
 /portal-api/me
+/portal-api/money
+/portal-api/money/invoices/{invoice_id}/pdf
+/portal-api/money/receipts/{receipt_id}/pdf
 /portal-api/passkey/status
 /portal-api/ui/
 /portal-api/ui/{name}

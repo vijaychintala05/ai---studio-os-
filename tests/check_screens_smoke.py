@@ -27,6 +27,7 @@ from .test_v0100_one_graph import add_user, client_for, install
 from .test_v0120_views_app import _issue
 from .test_v098_universal_accounting import finance_setup
 from .test_v0914_chart_of_accounts import books
+from .test_v098_universal_accounting import vendor
 from .test_v0910_inventory_reconciliation import evidence_doc
 
 
@@ -965,6 +966,7 @@ def test_books_sales_and_chat_open_common_forms(admin, browser, tmp_path, monkey
     try:
         screen = Screen(context, admin)
         page = screen.page
+        page.on('dialog', lambda dialog: dialog.accept())   # Close now asks before discarding the bill's chosen file
         screen.open_view('books')
         for action, selector in (
             ('bill', '#bkBillForm'), ('vendor', '#bkVendorForm'), ('client', '#senseClientForm'),
@@ -1744,6 +1746,78 @@ def test_chat_asks_how_a_typed_expense_was_paid(admin, browser):
         assert not screen.errors, sorted(screen.errors)
 
 
+@pytest.mark.parametrize('width', [390, 1280])
+def test_chat_adds_a_new_supplier_from_the_card_and_holds_approve(admin, browser, monkeypatch, width):
+    """Approve appears only once the expense can be saved, the form's questions are not asked again, and nothing covers the card."""
+    books(admin)
+    monkeypatch.setattr('studioos.main.extract', lambda *a, **kw: {
+        'intent': 'record_cost', 'provider': 'groq', 'questions': ['What payment mode was used?'], 'data': {
+            'project': 'Fictional Project A', 'amount_paise': 1500000, 'title': 'Tiling', 'vendor': 'Raju Mistri', 'date': None}})
+    with browser.new_context(service_workers='block', viewport={'width': width, 'height': 640}) as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.locator('#chatInput').fill('gave Raju Mistri 15000 for tiling, Fictional Project A')
+        page.locator('#chatSend').click()
+        card, approve = page.locator('.cx-card'), page.get_by_role('button', name='Approve and save')
+        expect(card).to_contain_text('Raju Mistri is not one of your suppliers')
+        expect(page.get_by_text('What payment mode was used?')).to_have_count(0)
+        expect(approve).to_have_count(0)
+        if os.environ.get('CX_SHOTS'):
+            page.screenshot(path=f"{os.environ['CX_SHOTS']}/supplier-{width}.png")
+        page.get_by_role('button', name='Add Raju Mistri as a supplier').click()
+        expect(card).to_contain_text('New supplier')
+        expect(approve).to_have_count(0)
+        card.get_by_role('button', name='Open form').click()
+        dialog = page.get_by_role('dialog')
+        expect(dialog.get_by_label('New supplier')).to_have_value('Raju Mistri')
+        dialog.get_by_label('Paid through').select_option('Cash in Hand')
+        dialog.get_by_role('button', name='OK').click()
+        expect(approve).to_be_visible()
+        page.locator('#chatMessages').evaluate('el => { el.scrollTop = 0; el.dispatchEvent(new Event("scroll")); }')
+        jump = page.locator('#cxJump')
+        if jump.is_visible():
+            thread, row = page.locator('#chatMessages').bounding_box(), jump.bounding_box()
+            assert row['y'] >= thread['y'] + thread['height'] - 1
+        assert card.locator('.cx-decide').evaluate('el => getComputedStyle(el).position') == 'static'
+        if os.environ.get('CX_SHOTS'):
+            page.screenshot(path=f"{os.environ['CX_SHOTS']}/ready-{width}.png")
+        for box in card.get_by_role('checkbox').all():
+            box.check()
+        approve.click()
+        expect(page.get_by_text('Saved.', exact=False).last).to_be_visible()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        assert not screen.errors, sorted(screen.errors)
+
+
+def test_chat_two_costs_are_settled_with_one_tap(admin, browser):
+    books(admin)
+    vendor(admin)
+    with browser.new_context(service_workers='block', viewport={'width': 390, 'height': 844}) as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.locator('#chatInput').fill('kal cement 5000, sand 2000 diya for Fictional Project A')
+        page.locator('#chatSend').click()
+        expect(page.locator('.cx-card .cx-item')).to_have_count(2)
+        expect(page.get_by_text('How was it paid?')).to_have_count(1)
+        if os.environ.get('CX_SHOTS'):
+            page.screenshot(path=f"{os.environ['CX_SHOTS']}/two-390.png")
+        page.get_by_role('button', name='UPI or bank').click()
+        expect(page.get_by_text('How was it paid?')).to_have_count(0)
+        page.get_by_role('button', name='Yesterday').click()
+        expect(page.get_by_text('Which day was it?')).to_have_count(0)
+        expect(page.get_by_text('2 entries')).to_be_visible()
+        approve = page.get_by_role('button', name='Approve and save')
+        for number in range(2):
+            expect(approve).to_have_count(0)
+            page.get_by_role('button', name='Open form').first.click()
+            dialog = page.get_by_role('dialog')
+            dialog.get_by_label('Supplier').select_option('ABC Fictional Suppliers')
+            dialog.get_by_role('button', name='OK').click()
+            expect(dialog).to_have_count(0)
+        expect(approve).to_be_visible()
+        assert not screen.errors, sorted(screen.errors)
+
+
 def test_chat_supplier_form_keeps_the_person_in_the_form_when_the_server_refuses(admin, browser):
     with browser.new_context(service_workers='block', viewport={'width': 390, 'height': 844}) as context:
         screen = Screen(context, admin)
@@ -2247,18 +2321,17 @@ def test_bill_details_over_the_list(admin, browser, width):
         screen = Screen(context, admin)
         screen.open_view('books')
         page = screen.page
-        page.get_by_role('button', name='All bills', exact=True).click()
-        drawer = page.locator('#senseDrawer')
-        search = drawer.get_by_label('Search supplier or bill number')
+        page.get_by_role('button', name='All bills', exact=True).click()   # a full page now, not a side panel
+        search = page.get_by_label('Search bills')
         search.fill('FICT-RESERVE')
-        drawer.get_by_role('button', name='Details', exact=True).click()
+        page.locator('[data-ml-table]').get_by_role('button', name='FICT-RESERVE', exact=True).click()
         sheet = page.get_by_role('dialog', name='Bill details')
         sheet.locator('summary').filter(has_text='Record a payment').click()
         expect(sheet.locator('[name=amount]')).to_have_value('1180.00')
         page.keyboard.press('Escape')
         expect(sheet).to_have_count(0)
         expect(search).to_have_value('FICT-RESERVE')
-        expect(drawer).to_have_class(re.compile(r'\bopen\b'))
+        expect(page.locator('[data-ml-row]')).to_have_count(1)
         assert not screen.errors, sorted(screen.errors)
 
 
@@ -2422,7 +2495,7 @@ def test_books_and_site_reports_follow_current_project(admin, browser):
         expect(page.get_by_text('The company summary covers all projects.', exact=False)).to_be_visible()
         expect(page.get_by_role('button', name='Fictional Project A', exact=True)).to_have_count(0)
         page.get_by_role('button', name='Expenses', exact=True).click()
-        expect(page.locator('#senseDrawer').get_by_text('No expenses recorded for this project.')).to_be_visible()
+        expect(page.locator('#mainContent').get_by_text('No expenses recorded for this project.')).to_be_visible()   # a full page now
         assert not screen.errors, sorted(screen.errors)
 
 
@@ -2573,8 +2646,8 @@ def test_walkthrough_log(walkthrough):
     p = walkthrough.page
     p.evaluate("""() => {
         state.tasks=[{id:51,title:'Inspect tiles'}];
-        state.activity=[{action:'ticket_commit',entity_type:'task',entity_id:51,plain:'Saved: Task',
-          description:'Ticket #1, item #1: create_task',actor:'Sample',created_at:new Date().toISOString()}];
+        state.gk.data['ac:kind=changes&limit=80']={value:[{action:'ticket_commit',entity_type:'task',entity_id:51,plain:'Saved: Task',
+          description:'Ticket #1, item #1: create_task',actor:'Sample',created_at:new Date().toISOString()}]};
         render();
     }""")
     expect(p.locator('.activity-row')).to_contain_text('Inspect tiles', timeout=1000)
@@ -2797,8 +2870,9 @@ def test_books_dashboard_widgets(admin, browser, width):
         expect(page.locator('.bk-readout')).to_contain_text('₹0')
         assert page.evaluate('document.documentElement.scrollWidth') <= width
         page.locator('.bk-summary [data-sense-new="bills"]').click()
-        expect(page.locator('#senseDrawer')).to_contain_text('WIDGET')
-        page.locator("#senseDrawerClose").click()
+        expect(page.locator('[data-ml-table]')).to_contain_text('WIDGET')   # All bills is a full page now
+        assert page.evaluate('document.documentElement.scrollWidth') <= width
+        screen.open_view('books')
         page.get_by_role("button", name="Clients owe you").click()
         expect(page.locator('[data-sales-filter="unpaid"]')).to_have_attribute("aria-pressed", "true")
         expect(page.locator("[data-sales-table]")).to_contain_text("INV-202")
@@ -3234,7 +3308,6 @@ def test_rules_photo_queue(admin,browser):
         s.open_view('projects')
         page.get_by_text('Fictional Oak',exact=True).first.click()
         page.locator('.ops-nav [data-tab=site]').click()
-        page.locator('#ppOfflinePhoto').check()
         path=f'**/api/snags/{rid}/photos'
         page.route(path,lambda route:route.abort('internetdisconnected'))
         with page.expect_file_chooser() as choice:

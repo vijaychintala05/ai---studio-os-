@@ -121,7 +121,7 @@ def test_match_and_unmatch_buttons_post_to_the_new_matching():
         "const notify = m => calls.push(['notify', m]); const bfReview = () => {}; const refresh = () => {};\n"
         "const askText = async () => reason; const bfKey = () => 'k'; const bfLoadTab = async () => {};\n"
         "const hasFinance = () => true;\n"
-        + "\n".join(_fn(BANK, n) for n in ('bfDraftMatches', 'bfUnmatch', 'bfMatchedHtml', 'bfStatementHtml'))
+        + "\n".join(_fn(BANK, n) for n in ('bfWordsHtml', 'bfDraftMatches', 'bfUnmatch', 'bfMatchedHtml', 'bfStatementHtml'))
         + "\n" + _fn(APP, 'bankBatchReview') + """
 const state = {bf: {bankId: 51, picked: {11: 31}, feed: {reconciliations: []},
   matched: {has_more: false, matches: [

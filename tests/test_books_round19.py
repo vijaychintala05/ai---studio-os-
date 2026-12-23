@@ -89,7 +89,7 @@ def _harness() -> str:
     + SALES[SALES.index('const salesOption '):SALES.index('const salesOptions ')]
     + FORMAT_JS + "\nconst salesAddDays = addDaysIso;\n"   # salesAddDays is now the shared helper from format.js
     + "\n".join(_fn(SALES, n) for n in ('salesClientTerms', 'salesTermsChoices', 'salesApplyClientTerms')) + "\n"
-    + "\n".join(_fn(BANK, n) for n in ('bfMatchedHtml', 'bfStatementHtml')) + """
+    + "\n".join(_fn(BANK, n) for n in ('bfWordsHtml', 'bfMatchedHtml', 'bfStatementHtml')) + """
 const state = {bf: {feed: {reconciliations: []},
   matched: {has_more: false, matches: [{id: 3, journal_id: 41, statement_reference: 'UTR-1', signed_amount_paise: -50000,
     booking_date: '2026-11-12', what: 'Supplier bill payment', unmatched: true}]},

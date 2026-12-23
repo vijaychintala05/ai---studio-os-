@@ -172,42 +172,82 @@ def payee_note(db, data, evidence):
     from .money_format import inr
     name = ((evidence or {}).get('vendor_id') or {}).get('payee')
     amount = data.get('amount_paise')
-    if not name or data.get('vendor_id') is not None or data.get('no_vendor') or type(amount) is not int or amount < _no_vendor_limit(db):
+    if not name or data.get('vendor_id') is not None or data.get('no_vendor') or data.get('suggested_vendor_name') or type(amount) is not int or amount < _no_vendor_limit(db):
         return None
     return (f'{name} is not one of your suppliers. An expense of {inr(_no_vendor_limit(db))} or more needs a saved supplier: '
-            'add them with New supplier (Money, then More), or choose a supplier in the form.')
+            'add them as a supplier, or choose one in the form.')
+
+
+def payee_asks(db, user, items):
+    """One tap to save the person who was paid as a new supplier together with the expense, for people who may add suppliers."""
+    from .roles import INTENT_RULES
+    if user.role not in INTENT_RULES['create_vendor'][0]:
+        return []
+    asks = []
+    for item in items:
+        if item.get('item_type') != 'finance_expense' or item.get('status') != 'pending' or item.get('revision') or not is_ask_expense(item.get('after') or {}):
+            continue
+        if payee_note(db, item['after'], item.get('field_evidence')):
+            name = item['field_evidence']['vendor_id']['payee']
+            asks.append({'id': f'payee-{item["id"]}', 'text': f'{name} is not a saved supplier yet.', 'field': 'suggested_vendor_name', 'item_id': item['id'],
+                         'free_text': False, 'tap': True, 'choices': [{'label': f'Add {name} as a supplier', 'value': name}]})
+    return asks
+
+
+def clean_new_supplier(db, user, value):
+    """The name for a supplier that is saved only when the expense is approved."""
+    from .roles import INTENT_RULES
+    name = ' '.join(str(value or '').split())
+    if user.role not in INTENT_RULES['create_vendor'][0]:
+        raise ValueError('Your role cannot add suppliers. Choose a saved supplier.')
+    if not 2 <= len(name) <= 200 or not name.isprintable():
+        raise ValueError('Enter the supplier name in 2 to 200 letters.')
+    return name
 
 
 def settle_payee(before, after):
-    """A supplier or an unregistered payee, never both: whichever the person just changed wins."""
-    name = ' '.join(str(after.get('no_vendor_name') or '').split())
-    if name and after.get('vendor_id') is not None:
-        if after.get('vendor_id') != (before or {}).get('vendor_id'):
-            name = ''
-        else:
-            after['vendor_id'] = None
-    if name:
-        after.update(no_vendor=True, no_vendor_name=name)
-    else:
-        after.pop('no_vendor', None)
-        after.pop('no_vendor_name', None)
+    """A saved supplier, a new supplier or an unregistered payee, never two of them: whichever the person just changed wins."""
+    given = {'vendor_id': after.get('vendor_id'),
+             **{key: ' '.join(str(after.get(key) or '').split()) or None for key in ('suggested_vendor_name', 'no_vendor_name')}}
+    filled = [key for key, value in given.items() if value is not None]
+    if filled:
+        chosen = next((key for key in filled if given[key] != (before or {}).get(key)), filled[-1])
+        given = {key: value if key == chosen else None for key, value in given.items()}
+        after['vendor_id'] = given['vendor_id']
+    after.pop('no_vendor', None)
+    for key in ('suggested_vendor_name', 'no_vendor_name'):
+        after.pop(key, None)
+        if given[key]:
+            after[key] = given[key]
+    if given['no_vendor_name']:
+        after['no_vendor'] = True
 
 
 def payee_fields(fields, data, evidence, waiting):
     """The card's supplier line and, next to it, who was paid when they are not a saved supplier."""
     name = data.get('no_vendor_name') if data.get('no_vendor') is True else None
+    new = data.get('suggested_vendor_name')
     out = []
     for field in fields:
-        if field['key'] in ('no_vendor', 'no_vendor_name'):
+        if field['key'] in ('no_vendor', 'no_vendor_name', 'suggested_vendor_name'):
             continue
-        if field['key'] == 'vendor_id' and name:
+        if field['key'] == 'vendor_id' and (name or new):
             field = {**field, 'marker': 'empty'}
+        elif waiting and field['key'] in _NEEDED:
+            field = {**field, 'needed': True}            # it cannot be saved without this, so the card does not offer Approve yet
         out.append(field)
-        if field['key'] == 'vendor_id' and (name or (waiting and field.get('raw') is None)):
+        if field['key'] == 'vendor_id' and new:
+            out.append({'key': 'suggested_vendor_name', 'label': 'New supplier', 'hint': 'Saved as a supplier when you approve this expense',
+                        'display': new, 'raw': new, 'type': 'text', 'source': None, 'near': True,
+                        'marker': ((evidence or {}).get('suggested_vendor_name') or {}).get('marker') or 'guessed'})
+        elif field['key'] == 'vendor_id' and (name or (waiting and field.get('raw') is None)):
             out.append({'key': 'no_vendor_name', 'label': 'Paid to', 'hint': 'Someone who is not a saved supplier, for a small expense', 'display': name or '—', 'raw': name, 'type': 'text',
                         'marker': ((evidence or {}).get('no_vendor_name') or {}).get('marker') or 'guessed' if name else 'empty',
                         'source': None, 'near': True})
     return out
+
+
+_NEEDED = {'amount_paise', 'date', 'project_id', 'vendor_id', 'paid_through_id'}
 
 
 def expense_card_fields(db, user, data):
@@ -282,7 +322,7 @@ def set_expense_account(db, actor, data):
     project = db.get(Project, project_id) if type(project_id) is int else None
     if project is None or project.deleted_at or not can_access_project(db, actor, project.id):
         raise ValueError('Choose a project you can access.')
-    if data.get('no_vendor') is not True and not any(vendor.id == data.get('vendor_id') for vendor in _visible_vendors(db, actor)):
+    if data.get('no_vendor') is not True and not data.get('suggested_vendor_name') and not any(vendor.id == data.get('vendor_id') for vendor in _visible_vendors(db, actor)):
         raise ValueError('Choose an active supplier you can access.')
     policy = db.scalar(select(AccountingPolicy).where(AccountingPolicy.entity_id == project.company_id))
     if policy is None:

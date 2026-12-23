@@ -84,3 +84,121 @@ def test_variation_prices_never_enter_offline_storage():
     for kind in ('work_variation', 'work_area'):
         body = json.dumps(json.dumps({'kind': kind, 'data': {}}))
         assert node(f'outboxQueueable("POST", "/api/work/propose", {body})') == (kind == 'work_area')
+
+
+# ---- Photos waiting on the phone survive a session that ends ------------------------------------------------
+
+APP = (STATIC / 'app.js').read_text(encoding='utf-8')
+PAGE = (STATIC / 'projectpage.js').read_text(encoding='utf-8')
+
+
+def cut(source, start):
+    """One function out of a page script, by matching its braces."""
+    i = source.index(start)
+    depth = 0
+    for j in range(source.index('{', source.index(')', i)), len(source)):
+        depth += {'{': 1, '}': -1}.get(source[j], 0)
+        if source[j] == '}' and not depth:
+            return source[i:j + 1]
+    raise AssertionError(start)
+
+
+STUBS = """
+const el=()=>new Proxy(function(){},{get:(t,p)=>p==='length'?0:p===Symbol.toPrimitive?()=>'':p===Symbol.iterator?undefined:el(),set:()=>true,apply:()=>el()});
+let rows=[], nextId=1, posted=[], notices=[];
+const window={}, sessionStorage={removeItem(){}}, navigator={onLine:true};
+const document={querySelectorAll:()=>[],querySelector:()=>el(),getElementById:()=>el(),addEventListener(){}};
+const $=()=>el(), keepTyping=()=>{}, showAuthForm=()=>{}, notify=m=>notices.push(m), outboxPaint=()=>{};
+let state={user:{id:7},session:1};
+const outboxAll=async()=>rows.slice();
+const outboxAdd=async r=>{r={...r,id:nextId++};rows.push(r);return r.id;};
+const outboxPut=async r=>{rows=rows.map(x=>x.id===r.id?r:x);};
+const outboxDelete=async id=>{rows=rows.filter(r=>r.id!==id);};
+let outboxBusy=false, reply=async()=>({});
+const _outboxApi=async(path,opts)=>{posted.push(path);return reply(path,opts);};
+const refused=(status)=>Object.assign(new Error('Refused'),{status});
+"""
+
+
+def run_queue(script):
+    body = '\n'.join(cut(APP, s) for s in ('function clearSessionData', 'function showLogin('))
+    body += '\n' + '\n'.join(re.findall(r'^const OUTBOX_PHOTO_.*$', OUTBOX, re.M))
+    body += '\n' + '\n'.join(cut(OUTBOX, s) for s in ('async function outboxFor', 'async function sendOutboxItems', 'async function clearOfflinePhotos',
+                                                   'async function queueSnagPhoto', 'async function outboxUnsentPhotos'))
+    code = STUBS + body + f'\n(async()=>{{{script}}})().then(r=>console.log(JSON.stringify(r)));'
+    out = subprocess.run(['node', '-e', code], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+SESSION_ENDS = "reply=async()=>{showLogin('Your session ended. Sign in again.');throw new DOMException('','AbortError');};"
+
+
+@pytest.mark.skipif(not NODE, reason='node is not installed')
+def test_a_session_that_ends_on_reconnect_keeps_waiting_photos():
+    """Offline for more than the idle limit: the first request after reconnecting ends the session. That used to delete the photos."""
+    left = run_queue("""
+        await queueSnagPhoto({owner:7,session:1,id:5,slot:'before'},'/api/snags/5/photos','{}');
+        await outboxAdd({user:7,path:'/api/site-reports',method:'POST',body:'{}'});
+        """ + SESSION_ENDS + """
+        await sendOutboxItems(null); await new Promise(r=>setTimeout(r,20));
+        const kept=rows.map(r=>r.path);
+        state.user={id:7}; reply=async()=>({}); await sendOutboxItems(null);
+        return [kept, rows.length];""")
+    assert left == [['/api/snags/5/photos', '/api/site-reports'], 0]
+
+
+@pytest.mark.skipif(not NODE, reason='node is not installed')
+def test_another_person_on_the_same_phone_never_sees_or_sends_them():
+    assert run_queue("""
+        await queueSnagPhoto({owner:7,session:1,id:5,slot:'after'},'/api/snags/5/photos','{}');
+        showLogin(); state.user={id:8}; await sendOutboxItems(null);
+        return [(await outboxFor(8)).length, (await outboxFor(7)).length, posted.length];""") == [0, 1, 0]
+
+
+@pytest.mark.skipif(not NODE, reason='node is not installed')
+def test_a_photo_taken_as_the_session_ends_is_still_kept_for_that_person():
+    assert run_queue("""
+        const target={owner:7,session:1,id:5,slot:'before'}; showLogin();
+        await queueSnagPhoto(target,'/api/snags/5/photos','{}');
+        return rows.map(r=>r.user);""") == [7]
+
+
+@pytest.mark.skipif(not NODE, reason='node is not installed')
+def test_photos_are_kept_seven_days_and_sign_out_counts_them_first():
+    assert run_queue("""
+        await queueSnagPhoto({owner:7,session:1,id:5,slot:'before'},'/api/snags/5/photos','{}');
+        const days=Math.round((rows[0].expires-rows[0].at)/86400000);
+        const n=await outboxUnsentPhotos(7); await clearOfflinePhotos(7);
+        return [days,n,rows.length];""") == [7, 1, 0]
+    leave = cut(APP, 'async function signOut')
+    assert leave.index('confirmSignOut(owner)') < leave.index('/api/auth/logout') < leave.index('forgetSiteWork(owner)') < leave.index('showLogin()')
+    asked = cut(APP, 'async function confirmSignOut')
+    assert asked.index('outboxUnsentPhotos') < asked.index('askConfirm')
+    assert 'clearOfflinePhotos(owner)' in cut(APP, 'async function forgetSiteWork')
+    assert 'clearOfflinePhotos' not in cut(APP, 'function clearSessionData')      # only a sign-out the person confirmed deletes photos
+
+
+@pytest.mark.skipif(not NODE, reason='node is not installed')
+def test_one_refused_or_limited_item_does_not_hold_up_the_rest():
+    """The server takes 40 photos an hour from one person: photo 41 waits, and a report behind it still goes."""
+    assert run_queue("""
+        for(const slot of ['before','after'])await queueSnagPhoto({owner:7,session:1,id:5,slot},'/api/snags/5/photos','{}');
+        await outboxAdd({user:7,path:'/api/site-reports',method:'POST',body:'{}'});
+        reply=async p=>{if(p.includes('photos'))throw refused(429);return {};};
+        await sendOutboxItems(null);
+        return [posted, rows.map(r=>[r.path,!!r.failed])];""") == [
+            ['/api/snags/5/photos', '/api/site-reports'],
+            [['/api/snags/5/photos', False], ['/api/snags/5/photos', False]]]
+
+
+def test_a_failed_photo_is_always_kept_without_ticking_a_box():
+    assert 'ppOfflinePhoto' not in PAGE
+    assert 'await queueSnagPhoto(target,path,body)' in PAGE
+
+
+def test_signing_in_sends_what_is_waiting_whatever_screen_opens():
+    """The project page replaces render(), so a person who signed back in there used to wait for the one-minute timer."""
+    hook = cut(OUTBOX, 'signedIn = function')
+    assert 'outboxFlush()' in hook and '_outboxSignedIn(r)' in hook
+    assert 'state.mustSetup2fa' in cut(OUTBOX, 'async function sendOutboxItems')   # nothing is sent, or marked refused, before sign-in is complete

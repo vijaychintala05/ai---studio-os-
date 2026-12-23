@@ -195,9 +195,9 @@ Plan: `CHAT_EVERYTHING_PLAN.md`. The rule: only what the person's role may do; s
 | Label | Routes | Meaning |
 | --- | --- | --- |
 | `ready` | 72 | Chat can do it today. |
-| `link` | 170 | Sensitive screen: chat gives a link, never a change. |
+| `link` | 175 | Sensitive screen: chat gives a link, never a change. |
 | `unsupported` | 209 | This operation is not implemented as a chat answer or proposal. |
-| `never` | 134 | Not for chat (sign-in, health, file transfer, the portal, and similar). |
+| `never` | 139 | Not for chat (sign-in, health, file transfer, the portal, and similar). |
 | `later` | 0 | Planned phase of `CHAT_EVERYTHING_PLAN.md`. |
 
 The unsupported count includes older action groups that never implemented all the operations they named. Report-specific status and inputs are in `studioos/chat_capabilities.py`.

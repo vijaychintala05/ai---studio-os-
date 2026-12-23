@@ -26,9 +26,9 @@ The monitor counts repeated steps and shows elapsed minutes in completed transit
 
 ## Check offline recovery on a private phone
 
-Enable the private-device checkbox under Site & Snags for an existing snag. Disable the network, add a before or after photo of 10 MB or less and verify the waiting indicator. Reconnect with StudioOS open. Confirm one photo appears. Repeating the identical upload for that person, snag, slot and project should return the existing photo. Test two tabs, sign-out and storage exhaustion. Keep the original until confirmed.
+Open Site & Snags for an existing snag. Disable the network, add a before or after photo and verify the waiting indicator. Photos are kept on the phone automatically. Reconnect with StudioOS open. Confirm one photo appears. Repeating the identical upload for that person, snag, slot and project should return the existing photo. Test two tabs, sign-out and storage exhaustion. Keep the original until confirmed.
 
-Photos expire at 24 hours. The app checks expiry before sending and removes expired data while running or when reopened. A closed browser cannot run cleanup on a guaranteed wall-clock schedule. The queue is limited to snag photos and existing supported text operations. It does not cover arbitrary files or reports with unsaved parents.
+Photos are kept for up to 7 days, and a session that ends by itself does not remove them. Only that person can see or send them. Signing out by hand says how many photos are unsent before deleting them. The app checks expiry before sending and removes expired data while running or when reopened. A closed browser cannot run cleanup on a guaranteed wall-clock schedule. The queue is limited to snag photos and existing supported text operations. It does not cover arbitrary files or reports with unsaved parents.
 
 ## Rollout
 

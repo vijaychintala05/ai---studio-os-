@@ -12,6 +12,7 @@ from .tax_engine import DEFAULT_GST_RATE_BPS
 from .chart_of_accounts import chart_rows
 from .quantity import line_milli, qty_number
 from .chart_rules import postable_clause
+from .money_format import inr
 from .db import (AccountingEntity, AccountingPolicy, FinanceReversal, FinanceTaxSetting, GLAccount, GLJournal,
                  Party, Project, SalesAdvance, SalesInvoice, SalesInvoiceLine, SalesQuote,
                  SalesCreditNote, SalesQuoteAcceptance, SalesQuoteLine, SalesReceipt, User)
@@ -297,32 +298,32 @@ def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINAN
         acc_map.update({a.quote_id: a for a in db.scalars(select(SalesQuoteAcceptance).where(SalesQuoteAcceptance.quote_id.in_(chunk)))})
         for line in db.scalars(select(SalesQuoteLine).where(SalesQuoteLine.quote_id.in_(chunk)).order_by(SalesQuoteLine.id)):
             lines_map.setdefault(line.quote_id, []).append(line)
-    inv_map = {}
-    if quote_ids:
-        rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())
-        for inv in db.scalars(select(SalesInvoice).where(SalesInvoice.quote_id.in_(quote_ids)).order_by(SalesInvoice.id.desc())).all():
-            if inv.journal_id and inv.journal_id not in rev_ids and inv.quote_id not in inv_map:
-                inv_map[inv.quote_id] = inv
+    from .sales_invoices import quote_billing
+    billing = quote_billing(db, quote_ids)
     out = []
     for q in quotes:
         lines = lines_map.get(q.id, [])
         acc = acc_map.get(q.id)
-        linked_inv = inv_map.get(q.id)
+        taken = billing.get(q.id) or {'billed_paise': 0, 'invoices': []}
+        linked_inv = taken['invoices'][-1] if taken['invoices'] else None
         out.append({
             'id': q.id, 'entity_id': q.entity_id, 'client_id': q.client_id, 'project_id': q.project_id,
             'quote_number': q.quote_number, 'version': q.version,
             'quote_date': q.quote_date, 'valid_until': q.valid_until,
             'subtotal_paise': q.subtotal_paise, 'tax_paise': q.tax_paise, 'total_paise': q.total_paise,
             'accepted': acc is not None, 'accepted_date': acc.accepted_date if acc else None,
-            'invoice_id': linked_inv.id if linked_inv else None,
-            'invoice_number': linked_inv.invoice_number if linked_inv else None,
+            'invoice_id': linked_inv['id'] if linked_inv else None,
+            'invoice_number': linked_inv['invoice_number'] if linked_inv else None,
+            'invoices': taken['invoices'], 'billed_paise': taken['billed_paise'],
+            'left_paise': max(q.subtotal_paise - taken['billed_paise'], 0) if linked_inv else q.subtotal_paise,
             'note': q.note,
             'lines': [{'description': l.description, 'sac_hsn': l.sac_hsn, 'quantity': qty_number(line_milli(l)),
                        'rate_paise': l.rate_paise, 'tax_rate_bps': l.tax_rate_bps,
                        'discount_bps': l.discount_bps, 'list_rate_paise': l.list_rate_paise,
                        'line_total_paise': l.line_total_paise} for l in lines],
         })
-    return {'quotes': out}
+    from .client_mail import ready
+    return {'quotes': out, 'client_email': ready(db)}
 
 
 @router.post('/quotes')
@@ -375,6 +376,9 @@ class InvoiceIn(BaseModel):
     rounding_account_id: int | None = None
     lines: list[InvoiceLineIn] = Field(min_length=1, max_length=100)
     note: str = Field(default='', max_length=400)
+    time_entry_ids: list[int] | None = Field(default=None, max_length=2000)
+    retention_paise: int | None = Field(default=None, gt=0)
+    retention_due_date: str | None = Field(default=None, max_length=10)
     request_key: str | None = Field(default=None, max_length=120)
     expense_ids: list[int] = Field(default_factory=list, max_length=100)
 
@@ -427,9 +431,14 @@ def list_invoices(entity_id: int | None = None, user: User = Depends(permit(*FIN
             lines[line.invoice_id].append(line)
     # Load every company and client on the list once and keep them held, so _invoice_dict finds them in the
     # session without another query.
-    held = [*db.scalars(select(AccountingEntity).where(AccountingEntity.id.in_({inv.entity_id for inv, _ in rows} or {-1}))),
+    kept = [*db.scalars(select(AccountingEntity).where(AccountingEntity.id.in_({inv.entity_id for inv, _ in rows} or {-1}))),
             *db.scalars(select(Party).where(Party.id.in_({inv.client_id for inv, _ in rows} or {-1})))]
-    return {'invoices': [{**_invoice_dict(db, inv, rev_ids, lines.get(inv.id, [])), 'owed_paise': max(0, int(owed or 0))}
+    from .retention import held, terms
+    retention, today = terms(db, 'sales_invoice', [inv for inv, _ in rows]), _today().isoformat()
+    return {'invoices': [{**_invoice_dict(db, inv, rev_ids, lines.get(inv.id, [])), 'owed_paise': max(0, int(owed or 0)),
+                          **({'retention_paise': retention[inv.id][0], 'retention_due_date': retention[inv.id][1],
+                              'retention_held_paise': held(max(0, int(owed or 0)), retention[inv.id], today)}
+                             if inv.id in retention else {})}
                          for inv, owed in rows]}
 
 
@@ -438,8 +447,9 @@ def create_invoice_draft(v: InvoiceIn, user: User = Depends(permit(*FINANCE_WRIT
     """M3-1: Draft a client sales invoice for approval (posts balanced GL on approval)."""
     from .main import _manual_draft
     payload = v.model_dump(exclude={'request_key'})
-    if not payload.get('expense_ids'):
-        payload.pop('expense_ids', None)
+    for key in ('expense_ids', 'time_entry_ids', 'retention_paise', 'retention_due_date'):
+        if not payload.get(key):
+            payload.pop(key, None)
     try:
         return _manual_draft(db, user, 'sales_invoice', payload,
                              evidence='Client sales invoice drafted in Sales', request_key=v.request_key)
@@ -452,29 +462,71 @@ def sales_invoice_pdf(invoice_id: int, payments: bool | None = Query(None),
                       user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     """M3-1: Download A4 GST Tax Invoice PDF. ?payments=true adds the payment history
     (left out, it follows the default chosen in Settings)."""
-    from .pdf_branding import invoice_payment_history, load_brand
-    from .sales_invoices import render_sales_invoice_pdf
     inv = db.get(SalesInvoice, invoice_id)
     if not inv:
         raise HTTPException(404, 'Invoice not found.')
+    name, pdf = invoice_pdf(db, inv, payments)
+    return Response(content=pdf, media_type='application/pdf', headers={'Content-Disposition': f'inline; filename="{name}"'})
+
+
+def invoice_pdf(db: Session, inv: SalesInvoice, payments: bool | None = None) -> tuple[str, bytes]:
+    """(file name, PDF) for one invoice, as downloaded and as emailed."""
+    from .pdf_branding import invoice_payment_history, load_brand
+    from .sales_invoices import render_sales_invoice_pdf
     rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())
     brand = load_brand(db)
     history = invoice_payment_history(db, inv.id)
     data = _invoice_dict(db, inv, rev_ids)
     data['owed_paise'] = history['owed_paise']
+    from .retention import terms
+    term = terms(db, 'sales_invoice', [inv]).get(inv.id)
+    if term:
+        line = f'Retention of {inr(term[0], always_decimals=True)} is held back and payable by {term[1]}.'
+        data['note'] = f"{data.get('note') or ''} {line}".strip()
     data['company_gstin'] = (db.scalar(select(FinanceTaxSetting.gstin).where(FinanceTaxSetting.entity_id == inv.entity_id)
                                        .order_by(FinanceTaxSetting.id.desc()).limit(1)) or '').strip()
     show = brand['show_payments_default'] if payments is None else payments
     pdf = render_sales_invoice_pdf(data, brand, history if show else None)
     safe = ''.join(c if c.isalnum() or c in ('-', '_') else '_' for c in inv.invoice_number)[:40] or 'invoice'
-    return Response(content=pdf, media_type='application/pdf',
-                    headers={'Content-Disposition': f'inline; filename="invoice_{safe}.pdf"'})
+    return f'invoice_{safe}.pdf', pdf
+
+
+def _send_to_client(db: Session, user: User, entity_type: str, record_id: int, what: str, client, subject, body, name, pdf):
+    from . import client_mail
+    from .db import add_audit
+    try:
+        to = client_mail.send_document(db, client, subject, body, name, pdf)
+    except client_mail.NotReady as exc:
+        raise HTTPException(409, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except Exception:
+        raise HTTPException(502, 'The mail server did not accept the email. Ask the owner to check the mail settings.') from None
+    add_audit(db, 'client_email', entity_type, record_id, f'Emailed {what} to the client', actor=user.username)
+    db.commit()
+    return {'sent': True, 'to': to}
+
+
+@router.post('/invoices/{invoice_id}/email')
+def email_sales_invoice(invoice_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Email this invoice to the client as a PDF. Only when the Admin has switched client email on."""
+    from .client_mail import invoice_email
+    from .pdf_branding import invoice_payment_history
+    inv = db.get(SalesInvoice, invoice_id)
+    if not inv or inv.journal_id is None or inv.journal_id in set(db.scalars(select(FinanceReversal.original_journal_id))):
+        raise HTTPException(404, 'Invoice not found.')
+    history = invoice_payment_history(db, inv.id)
+    client, subject, body = invoice_email(db, inv, history['owed_paise'], history['total_paise'], _today())
+    return _send_to_client(db, user, 'sales_invoice', inv.id, f'invoice {inv.invoice_number}', client, subject, body,
+                           *invoice_pdf(db, inv))
 
 
 @router.get('/invoices/{invoice_id}/payment-history')
 def sales_invoice_payment_history(invoice_id: int, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     """Every receipt, advance, TDS deduction and credit note applied to one invoice, with how many part-payments came in."""
     from .bookkeeping_share import compose_message, share_block
+    from .client_mail import can_send
+    from .document_details import invoice_details
     from .pdf_branding import invoice_payment_history, load_brand
     inv = db.get(SalesInvoice, invoice_id)
     if not inv:
@@ -492,7 +544,9 @@ def sales_invoice_payment_history(invoice_id: int, user: User = Depends(permit(*
         GLAccount.entity_id == inv.entity_id, GLAccount.kind == 'expense', postable_clause())), key=lambda a: ('bad debt' not in (a.name or '').lower(), a.name or ''))
     return {**hist, 'show_by_default': load_brand(db)['show_payments_default'], 'entity_id': inv.entity_id,
             'expense_accounts': [{'id': a.id, 'name': a.name} for a in expense],
-            'accounts': accounts, 'today': _today().isoformat(), 'share': share_block(client, subject, body),
+            'accounts': accounts, 'today': _today().isoformat(),
+            'share': {**share_block(client, subject, body), 'can_send': can_send(db, client)},
+            'details': invoice_details(db, inv),
             'doc_date': inv.invoice_date}   # the receipt form's earliest date: a receipt can't predate its invoice
 
 
@@ -526,11 +580,16 @@ def receipt_balance_after(db: Session, rec: SalesReceipt, inv: SalesInvoice) -> 
 @router.get('/receipts/{receipt_id}/pdf')
 def sales_receipt_pdf(receipt_id: int, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     """A4 payment receipt for one posted client receipt."""
-    from .pdf_templates import render_receipt
     rec = db.get(SalesReceipt, receipt_id)
     inv = db.get(SalesInvoice, rec.invoice_id) if rec else None
     if rec is None or inv is None or not rec.journal_id:
         raise HTTPException(404, 'Posted receipt not found.')
+    return _pdf(*reversed(receipt_pdf(db, rec, inv)))
+
+
+def receipt_pdf(db: Session, rec: SalesReceipt, inv: SalesInvoice) -> tuple[str, bytes]:
+    """(file name without .pdf, PDF) for one posted client receipt."""
+    from .pdf_templates import render_receipt
     client = db.get(Party, inv.client_id)
     deposit = db.get(GLAccount, rec.deposit_account_id)
     data = {'reference': rec.reference, 'client_name': client.name if client else '', 'client_gstin': client.gstin if client and client.gstin else '',
@@ -538,7 +597,7 @@ def sales_receipt_pdf(receipt_id: int, user: User = Depends(permit(*FINANCE_READ
             'deposit_account': deposit.name if deposit else '', 'invoice_number': inv.invoice_number,
             'invoice_total_paise': inv.total_paise, 'invoice_balance_paise': receipt_balance_after(db, rec, inv),
             'reversed': bool(db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == rec.journal_id)))}
-    return _pdf(render_receipt(data, _entity_look(db, inv.entity_id, 'payment_receipt')), f'receipt_{rec.reference}')
+    return f'receipt_{rec.reference}', render_receipt(data, _entity_look(db, inv.entity_id, 'payment_receipt'))
 
 
 @router.get('/payments-received')
@@ -612,10 +671,30 @@ def sales_credit_note_pdf(note_id: int, user: User = Depends(permit(*FINANCE_REA
 @router.get('/quotes/{quote_id}/pdf')
 def sales_quote_pdf(quote_id: int, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     """A4 quotation for one quote version."""
-    from .pdf_templates import render_quote
     q = db.get(SalesQuote, quote_id)
     if q is None:
         raise HTTPException(404, 'Quote not found.')
+    return _pdf(*reversed(quote_pdf(db, q)))
+
+
+@router.post('/quotes/{quote_id}/email')
+def email_sales_quote(quote_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Email this quote version to the client as a PDF. Only when the Admin has switched client email on."""
+    q = db.get(SalesQuote, quote_id)
+    if q is None:
+        raise HTTPException(404, 'Quote not found.')
+    client, company = db.get(Party, q.client_id), db.get(AccountingEntity, q.entity_id)
+    studio = company.name if company else 'our studio'
+    name, pdf = quote_pdf(db, q)
+    body = (f'Hello {client.name if client else ""},\n\nQuote {q.quote_number} is attached. '
+            f'It is valid until {q.valid_until}.\n\nRegards,\n{studio}')
+    return _send_to_client(db, user, 'sales_quote', q.id, f'quote {q.quote_number} version {q.version}', client,
+                           f'Quote {q.quote_number} from {studio}', body, f'{name}.pdf', pdf)
+
+
+def quote_pdf(db: Session, q: SalesQuote) -> tuple[str, bytes]:
+    """(file name without .pdf, PDF) for one quote version."""
+    from .pdf_templates import render_quote
     client = db.get(Party, q.client_id)
     proj = db.get(Project, q.project_id) if q.project_id else None
     lines = db.scalars(select(SalesQuoteLine).where(SalesQuoteLine.quote_id == q.id).order_by(SalesQuoteLine.id)).all()
@@ -626,7 +705,7 @@ def sales_quote_pdf(quote_id: int, user: User = Depends(permit(*FINANCE_READ)), 
             'accepted': db.scalar(select(SalesQuoteAcceptance.id).where(SalesQuoteAcceptance.quote_id == q.id)) is not None,
             'lines': [{'description': l.description, 'sac_hsn': l.sac_hsn, 'quantity': qty_number(line_milli(l)), 'rate_paise': l.rate_paise,
                        'line_total_paise': l.line_total_paise} for l in lines]}
-    return _pdf(render_quote(data, _entity_look(db, q.entity_id, 'quote')), f'quote_{q.quote_number}_v{q.version}')
+    return f'quote_{q.quote_number}_v{q.version}', render_quote(data, _entity_look(db, q.entity_id, 'quote'))
 
 
 class SalesReceiptIn(BaseModel):
@@ -805,6 +884,15 @@ def create_sales_credit_note_draft(v: SalesCreditNoteIn, user: User = Depends(pe
                              evidence='Client credit note drafted in Sales', request_key=v.request_key)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
+
+
+@router.get('/unbilled-time')
+def unbilled_time(project_id: int, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
+    """Approved hours on this project that are not on an active invoice yet. Hours only: no staff cost."""
+    from .access import require_project_access
+    from .time_billing import unbilled
+    require_project_access(db, user, project_id)
+    return {'people': unbilled(db, project_id)}
 
 
 @router.get('/unbilled-expenses')

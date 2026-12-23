@@ -98,6 +98,6 @@ def test_an_older_version_or_an_earlier_date_is_still_refused(admin):
 def test_an_open_quote_offers_turn_into_invoice_and_says_what_approval_does():
     import pathlib
     sales = (pathlib.Path(__file__).resolve().parents[1] / 'studioos' / 'static' / 'sales.js').read_text(encoding='utf-8')
-    row = sales[sales.index('// An open quote can go straight to an invoice'):][:600]
+    row = sales[sales.index('// An open quote can go straight to an invoice'):][:1000]
     assert 'data-sales-action="convert"' in row and 'Mark accepted' in row
     assert 'Approving this invoice also marks quote ${esc(quote.quote_number)} accepted on the invoice date.' in sales

@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 106
+LATEST_VERSION = 107
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -210,6 +210,7 @@ def _apply_migrations(engine, connection=None):
     needed_columns.setdefault('sales_quote_lines', set()).update(QUOTE_LINE_DISCOUNT_COLUMNS)
     needed_columns.setdefault('gl_account_profiles', set()).update(ACCOUNT_PROFILE_COLUMNS)
     needed_columns.setdefault('finance_bank_rules', set()).add('suggested_project_id')
+    needed_columns.setdefault('finance_bank_statement_lines', set()).add('description')
     missing_columns={t:cols-{x['name'] for x in inspector.get_columns(t)}
                      for t,cols in needed_columns.items() if t in existing}
     # Version marker advances independently from any direct CREATE TABLE.
@@ -668,6 +669,11 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 106, 'Personal project widget order', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=106)"))
+        # v107: a bank statement line keeps the bank's description beside its reference. One nullable column; no row is changed.
+        add_column('finance_bank_statement_lines', 'description', 'VARCHAR(300)')
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 107, 'Bank statement line description', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=107)"))
         # v103: AI chat V2 working state (five new tables from create_all: ai_turns, ai_turn_events, ai_drafts, ai_draft_versions,
         # chat_message_sources). Additive only; no existing table or row is changed, and none of them holds business state.
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "

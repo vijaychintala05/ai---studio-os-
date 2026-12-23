@@ -7,6 +7,22 @@ from .conftest import approved_form, write
 from .test_v0100_one_graph import add_user, client_for
 
 
+def open_tasks(screen):
+    """Open Tasks and wait for the list to stop redrawing.
+
+    Opening a screen does not wait for the last background load, which draws the list again; a tap that lands on that
+    redraw is lost, and this file used to fail now and then because of it.
+    """
+    screen.open_view('tasks')
+    screen.page.evaluate("""() => new Promise(done => {
+        const observer = new MutationObserver(() => wait());
+        let timer;
+        const wait = () => { clearTimeout(timer); timer = setTimeout(() => { observer.disconnect(); done(); }, 500); };
+        observer.observe(document.getElementById('mainContent'), {childList: true, subtree: true});
+        wait();
+    })""")
+
+
 @pytest.mark.parametrize('width', [360, 390])
 def test_request_changes_feedback(admin, browser, width):
     architect = 'fictional.feedback.architect'
@@ -21,7 +37,7 @@ def test_request_changes_feedback(admin, browser, width):
     ]
 
     def open_task(screen):
-        screen.open_view('tasks')
+        open_tasks(screen)
         screen.page.get_by_text(titles[1], exact=True).first.tap()
         return screen.page.locator('#senseDrawer')
 
@@ -97,7 +113,7 @@ def test_task_resubmission_shows_only_explicit_current_evidence(admin, browser, 
         return ticket
 
     def drawer(screen):
-        screen.open_view('tasks')
+        open_tasks(screen)
         screen.page.get_by_text(title, exact=True).first.tap()
         return screen.page.locator('#senseDrawer')
 

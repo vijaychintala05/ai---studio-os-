@@ -26,6 +26,7 @@ COST = 'G5 concealed service charge'
 MISSING = 987654321
 TYPE = 'fictional_g5_note'
 READ_QUERY = {
+    '/api/books/attachments/entries': {'entity_id': '{entity_id}'},
     '/api/search': {'q': 'G5'},
     '/api/books/reports/budget-vs-actual': {'year_month': '2026-11'},
     '/api/books/reports/export.csv': {'kind': 'pnl'},
@@ -33,12 +34,13 @@ READ_QUERY = {
     '/api/universal/documents/due': {'project_id': '{project_id}'},
     '/api/site-expenses/options': {'project_id': '{project_id}'},
     '/api/sales/unbilled-expenses': {'entity_id': '{entity_id}', 'client_id': '{client_id}'},
+    '/api/sales/unbilled-time': {'project_id': '{project_id}'},
     '/api/books/tds-suggest': {'entity_id': '{entity_id}', 'supplier_id': '{client_id}', 'section': '194C', 'taxable_paise': '5000000'},
 }
 # Missing records are intentional for resources not created by this fixture. Happy
 # paths for those resource types remain covered by their dedicated feature tests.
 ABSENT_PARAMETERS = dict.fromkeys((
-    'account_id', 'action_id', 'bank_id', 'bill_id', 'chart_index', 'inbox_id',
+    'account_id', 'action_id', 'bank_id', 'bill_id', 'chart_index', 'expense_id', 'inbox_id',
     'invoice_id', 'issue_id', 'item_id', 'manual_journal_id', 'supplier_id', 'note_id', 'obj_id', 'payment_id', 'person_id', 'photo_id', 'po_id', 'quote_id', 'receipt_id', 'task_id', 'ticket_id',
     'version', 'draft_id', 'turn_id',
 ), MISSING)

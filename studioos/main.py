@@ -10,12 +10,13 @@ from pathlib import Path
 from decimal import Decimal
 from functools import lru_cache
 from typing import Literal
-from fastapi import FastAPI, HTTPException, Depends, Request, Response
+import anyio.to_thread
+from fastapi import FastAPI, HTTPException, Depends, Query, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, Field, StrictInt, field_validator
-from sqlalchemy import case, select, func, text, delete
+from sqlalchemy import case, select, func, or_, text, delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 from .db import (SessionLocal, init_db, Project, Task, Cost, Payment, SiteReport,
@@ -373,6 +374,18 @@ class ProviderConfigIn(BaseModel):
 CONTENT_SECURITY_POLICY=("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
     "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
+def _signed_in_user(request):
+    """Who is asking. It reads the database, so it never runs on the event loop: when every database connection was
+    busy, waiting for one there stopped the whole server, including the requests that would have freed a connection."""
+    with SessionLocal() as db:
+        user,_=session_from_request(request,db)
+        db.expunge(user)
+        return user
+
+
+# Its own few threads, so people waiting to be checked never take the threads that finish the work already started.
+SIGN_IN_THREADS=anyio.CapacityLimiter(6)
+
 # CSRF-protected, session-authenticated APIs; public resources are the HTML shell,
 # login, health, and static CSS/JS only. Never put secrets into JavaScript.
 @app.middleware('http')
@@ -397,10 +410,7 @@ async def secure_api(request:Request, call_next):
     # v0.14.0: the WhatsApp webhook signs its calls instead of signing in (checked in intake_routes).
     if response is None and request.url.path.startswith('/api/') and request.url.path not in ('/api/auth/login','/api/auth/setup','/api/auth/forgot-password','/api/intake/whatsapp','/api/auth/passkey/status','/api/auth/passkey/login/options','/api/auth/passkey/login/verify','/api/auth/enrol/info','/api/auth/enrol/options','/api/auth/enrol/verify'):
         try:
-            with SessionLocal() as db:
-                user,_=session_from_request(request,db)
-                db.expunge(user)
-                request.state.authenticated_user=user
+            request.state.authenticated_user=await anyio.to_thread.run_sync(_signed_in_user,request,limiter=SIGN_IN_THREADS)
         except HTTPException as error:
             response=JSONResponse(status_code=error.status_code,content={'detail':error.detail})
     if response is None:
@@ -424,7 +434,7 @@ async def secure_api(request:Request, call_next):
         # Standalone document HTML is read-only and has no need for script execution.
         if request.url.path.startswith('/api/universal/documents/') and request.url.path.endswith('/preview.html'):
             response.headers['Content-Security-Policy']="default-src 'none'; style-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-        elif re.fullmatch(r'/api/(?:documents|intake/items|snag-photos)/[0-9]+/file|/portal-api/(?:deliverables|conversations/actions)/[0-9]+/file',request.url.path):
+        elif re.fullmatch(r'/api/(?:documents|intake/items|snag-photos)/[0-9]+/file|/portal-api/(?:deliverables|conversations/actions)/[0-9]+/file|/portal-api/money/(?:invoices|receipts)/[0-9]+/pdf',request.url.path):
             response.headers['Content-Security-Policy']="default-src 'none'; sandbox; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
         else:
             response.headers['Content-Security-Policy']=CONTENT_SECURITY_POLICY
@@ -1564,15 +1574,53 @@ def _plain_audit(x):
         m=re.fullmatch(r'Owner approved their own money entry \(ticket #\d+, ([a-z ]+)\)',x.description or '')
         kind=m.group(1).replace(' ','_') if m else ''
         return f'Owner approved their own entry: {ITEM_TITLES[kind]}' if kind in ITEM_TITLES else None
+    m=re.fullmatch(r'Approved ticket #(\d+); ([a-z_]+); journal via deterministic engine',x.description or '')
+    if m:
+        name=ITEM_TITLES.get(m.group(2)) or m.group(2).removeprefix('finance_').replace('_',' ').capitalize()
+        return f'Saved to the books: {name} (request #{m.group(1)})'
     m=re.fullmatch(r'Ticket #\d+, item #\d+: ([a-z_]+)',x.description or '') if x.action=='ticket_commit' else None
     return f'Saved: {ITEM_TITLES[m.group(1)]}' if m and m.group(1) in ITEM_TITLES else None
 
-def audit_rows(db):
-    return [{'id':x.id,'action':x.action,'entity_type':x.entity_type,'entity_id':x.entity_id,'description':x.description,'plain':_plain_audit(x),'actor':x.actor,'created_at':x.created_at.isoformat()} for x in db.scalars(select(Audit).order_by(Audit.id.desc()).limit(80)).all()]
+# Sign-ins and the integrity lines behind each approval. They stay in the log, but they are not what people look for.
+SIGN_IN_ACTIONS=('login','logout','passkey_added','recovery_code_used','change_password','reset_password','forgot_password_reset','portal_sign_in')
+BOOKKEEPING_ACTIONS=('ticket_content_fingerprint','commit_ticket','approve_ticket_item')
+ACTIVITY_PAGE=80
+
+def _activity_query(kind='all',actor=None,q=None,day_from=None,day_to=None):
+    """The audit log, newest first, narrowed to what was asked for. Reading only: the log itself never changes."""
+    query=select(Audit).order_by(Audit.id.desc())
+    if kind=='sign_in':query=query.where(Audit.action.in_(SIGN_IN_ACTIONS))
+    elif kind=='changes':query=query.where(Audit.action.not_in(SIGN_IN_ACTIONS+BOOKKEEPING_ACTIONS))
+    elif kind=='money':query=query.where(Audit.action.not_in(SIGN_IN_ACTIONS+BOOKKEEPING_ACTIONS),or_(
+        Audit.action.like('finance%'),Audit.action.like('sales%'),Audit.entity_type.in_(('cost','payment')),
+        Audit.description.like('%: finance%'),Audit.description.like('%: sales%'),Audit.action=='owner_self_approval'))
+    if actor:query=query.where(Audit.actor==actor)
+    words=(q or '').strip().replace('%','').replace('_','\\_')
+    if words:query=query.where(or_(Audit.description.ilike(f'%{words}%',escape='\\'),Audit.actor.ilike(f'%{words}%',escape='\\')))
+    if day_from:query=query.where(Audit.created_at>=_studio_day_start(day_from))
+    if day_to:query=query.where(Audit.created_at<_studio_day_start(day_to)+timedelta(days=1))
+    return query
+
+def _studio_day_start(day):
+    """Midnight at the studio on that day, as the UTC time the log keeps."""
+    from .time_rules import studio_zone
+    try:return datetime.strptime(day,'%Y-%m-%d').replace(tzinfo=studio_zone()).astimezone(timezone.utc)
+    except ValueError:raise HTTPException(422,'Choose a real date.') from None
+
+def audit_rows(db,query=None,limit=ACTIVITY_PAGE):
+    query=query if query is not None else _activity_query()
+    return [{'id':x.id,'action':x.action,'entity_type':x.entity_type,'entity_id':x.entity_id,'description':x.description,'plain':_plain_audit(x),'actor':x.actor,'created_at':x.created_at.isoformat()} for x in db.scalars(query.limit(limit)).all()]
 
 @app.get('/api/activity')
-def activity(user:User=Depends(permit(*FINANCE_READ)),db:Session=Depends(get_db)):
-    return audit_rows(db)
+def activity(kind:Literal['all','changes','money','sign_in']='all',actor:str|None=Query(None,max_length=100),q:str|None=Query(None,max_length=80),
+             day_from:str|None=Query(None,max_length=10),day_to:str|None=Query(None,max_length=10),limit:int=Query(ACTIVITY_PAGE,ge=1,le=500),
+             user:User=Depends(permit(*FINANCE_READ)),db:Session=Depends(get_db)):
+    return audit_rows(db,_activity_query(kind,actor,q,day_from,day_to),limit)
+
+@app.get('/api/activity/people')
+def activity_people(user:User=Depends(permit(*FINANCE_READ)),db:Session=Depends(get_db)):
+    """The names that appear in the log, for its Person filter."""
+    return sorted(x for x in db.scalars(select(Audit.actor).distinct()) if x)
 
 @app.get('/api/summary')
 def summary(user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -2080,6 +2128,8 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
         from .chat_forms import day_asks
         ask+=day_asks(card['items'])
         ask+=graph_card.asks(db,card['items'],user)
+        from .books_chat import payee_asks
+        ask=chat_ux.ask_once(ask+payee_asks(db,user,card['items']))
     def split_links(content):
         text,_,tail=content.partition(LINKS_MARK)
         try:
@@ -3386,8 +3436,9 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
                     known = (item.field_evidence or {}).get('vendor_id') or {'marker': 'missing', 'source_words': None}
                     item.field_evidence = {**(item.field_evidence or {}),
                                            'vendor_id': {**known, 'payee': ' '.join(said_details['vendor'].split())[:120]}}
-            if extracted.get('unsure_day') and (item.after_data or {}).get(extracted['unsure_day']):
-                item.field_evidence = {**(item.field_evidence or {}), extracted['unsure_day']: {'marker': 'guessed', 'source_words': 'kal'}}
+            unsure_day = proposal.get('unsure_day') or extracted.get('unsure_day')
+            if unsure_day and (item.after_data or {}).get(unsure_day):
+                item.field_evidence = {**(item.field_evidence or {}), unsure_day: {'marker': 'guessed', 'source_words': 'kal'}}
             if kind=='generic_record':
                 from . import note_routes
                 warning=note_routes.books_flag(db,details)
@@ -3827,6 +3878,8 @@ def _naturalize(db,user,reply):
     from .chat_forms import day_asks
     reply['ask']+=day_asks(items)
     reply['ask']+=graph_card.asks(db,items,user)
+    from .books_chat import payee_asks
+    reply['ask']=chat_ux.ask_once(reply['ask']+payee_asks(db,user,items))
     reply['ask']+=reply.get('fixed_asks') or []
     original=reply.get('reply','')
     if items and (original in chat_ux.BOILERPLATE or reply.get('pending') or reply.get('natural')):
@@ -3896,10 +3949,20 @@ class AnswerIn(BaseModel):
     field: str = Field(min_length=1,max_length=80)
     value: str | int | float | bool | None
     label: str = Field(default='',max_length=200)
+    also: list[int] = Field(default_factory=list,max_length=20)      # the other drafts from the same message that this one tap answers
 
 @app.post('/api/chat/answer')
 def chat_answer(v:AnswerIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
     """A tapped answer to the AI's question updates the DRAFT only, never business data."""
+    if v.also and v.field not in chat_ux.SHARED_ANSWERS:
+        raise HTTPException(422,'Answer each draft on its own for that detail.')
+    for ident in dict.fromkeys(v.also):
+        if ident!=v.item_id:_answer_draft(v.model_copy(update={'item_id':ident}),user,db,quiet=True)
+    return _answer_draft(v,user,db)
+
+
+def _answer_draft(v,user,db,quiet=False):
+    """One draft's answer. ``quiet``: part of a tap for several drafts, so the conversation shows the answer once."""
     session=db.get(ChatSession,v.session_id)
     if not session or session.user_id!=user.id:raise HTTPException(404,'Conversation not found')
     ticket,item=_item_for_edit(db,v.item_id,user)
@@ -3921,16 +3984,17 @@ def chat_answer(v:AnswerIn,user:User=Depends(current_user),db:Session=Depends(ge
         # v0.9.14: an answer about an entry; the draft is worked out again from its recipe.
         from . import chart_card
         said=(v.label.strip() or str(v.value))[:500]
-        db.add(ChatMessage(session_id=session.id,user_id=user.id,speaker='user',content=said));db.flush()
+        if not quiet:db.add(ChatMessage(session_id=session.id,user_id=user.id,speaker='user',content=said));db.flush()
         try:chart_card.change(db,user,ticket,item,{v.field:v.value},how='answered',said=said)
         except ValueError as ex:db.rollback();raise HTTPException(422,str(ex))
         db.commit()
+        if quiet:return None
         return enrich_chat_reply(db,user,_preview_reply(db,session,chart_card.summary(db,item),item=item))
     if item.item_type=='metadata_record' and (v.field.startswith('values.') or v.field=='project_id'):
         # v0.10.0: an answer about a universal record draft, checked for the field's type.
         from . import graph_card
         said=(v.label.strip() or str(v.value))[:500]
-        db.add(ChatMessage(session_id=session.id,user_id=user.id,speaker='user',content=said));db.flush()
+        if not quiet:db.add(ChatMessage(session_id=session.id,user_id=user.id,speaker='user',content=said));db.flush()
         try:graph_card.change(db,user,ticket,item,{v.field:v.value},how='answered',said=said)
         except ValueError as ex:db.rollback();raise HTTPException(422,str(ex))
         db.commit()
@@ -3951,7 +4015,7 @@ def chat_answer(v:AnswerIn,user:User=Depends(current_user),db:Session=Depends(ge
                 if not resolve_project(db,value):raise HTTPException(422,'Project not found')
                 check_proposal_access(db,user,item.item_type,{'project':value})
         said=v.label.strip() or chat_ux.format_value(v.field,value)
-    db.add(ChatMessage(session_id=session.id,user_id=user.id,speaker='user',content=said));db.flush()
+    if not quiet:db.add(ChatMessage(session_id=session.id,user_id=user.id,speaker='user',content=said));db.flush()
     after=dict(item.after_data or {})
     if v.field.startswith('data.'):
         data=dict(after.get('data') or {});previous=data.get(v.field[5:]);data[v.field[5:]]=value;after['data']=data
@@ -3966,14 +4030,16 @@ def chat_answer(v:AnswerIn,user:User=Depends(current_user),db:Session=Depends(ge
         try:
             actor = submitter(db, item)
             if is_ask_expense(after):
-                from .books_chat import settle_payee
+                from .books_chat import clean_new_supplier, settle_payee
+                if v.field == 'suggested_vendor_name':
+                    after[v.field] = clean_new_supplier(db, user, value)
                 settle_payee(old_after, after)
-                if v.field != 'date':
+                if v.field not in ('date', 'suggested_vendor_name'):
                     set_expense_account(db, actor, after)
             if v.field == 'date' and is_ask_expense(after):
                 from .accounting_kernel import _calendar_date
                 _calendar_date(after.get('date'), 'Expense date')     # one tap for the day, while other details may still be blank
-            else:
+            elif not (v.field == 'suggested_vendor_name' and is_ask_expense(after)):     # checked in full when it is approved
                 validate(db, after, actor)
         except ValueError as ex:
             raise HTTPException(422, str(ex)) from ex
@@ -3994,6 +4060,7 @@ def chat_answer(v:AnswerIn,user:User=Depends(current_user),db:Session=Depends(ge
     if remaining:
         session.pending={'intent':item.item_type,'data':after,'missing':remaining[0],'item_id':item.id,'source_message_id':item.source_message_id}
         db.commit()
+    if quiet:return None
     reply=_preview_reply(db,session,'Draft updated. No business record changed. Review the ticket preview.',item=item,
                          pending=bool(remaining),question=remaining[0] if remaining else None)
     return enrich_chat_reply(db,user,reply)
@@ -4696,7 +4763,9 @@ def _apply_ticket_edit(item_id, v, user, db):
         try:
             actor = submitter(db, item)
             if is_ask_expense(v.after):
-                from .books_chat import settle_payee
+                from .books_chat import clean_new_supplier, settle_payee
+                if v.after.get('suggested_vendor_name') not in (None, '', (item.after_data or {}).get('suggested_vendor_name')):
+                    v.after['suggested_vendor_name'] = clean_new_supplier(db, user, v.after['suggested_vendor_name'])
                 settle_payee(item.after_data, v.after)
                 set_expense_account(db, actor, v.after)
             validate(db, v.after, actor)
@@ -4916,6 +4985,8 @@ from .client_portal_ui import router as client_portal_ui_router
 app.include_router(client_portal_ui_router)
 from .client_portal_conversations import router as client_portal_conversations_router
 app.include_router(client_portal_conversations_router)
+from .client_portal_money import router as client_portal_money_router
+app.include_router(client_portal_money_router)
 from .client_portal_staff import router as client_portal_staff_router
 app.include_router(client_portal_staff_router)
 from .work_mgmt_routes import router as work_mgmt_router  # noqa: E402

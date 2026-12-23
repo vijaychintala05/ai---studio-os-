@@ -192,3 +192,20 @@ def test_a_books_entry_headline_uses_plain_words():
     entry = {'item_type': 'finance_text_entry', 'line': 'Expense paid · Dr Sand ₹5,000 · Cr Cash ₹5,000', 'fields': [
         {'key': 'slots.amount', 'raw': 500000, 'display': '₹5,000'}, {'key': 'slots.item', 'raw': 'sand', 'display': 'sand'}]}
     assert run_node(f"cxHeadline({json.dumps(entry)})") == '₹5,000 · sand'
+
+
+@needs_node
+def test_approve_waits_until_the_draft_can_be_saved():
+    fields = [{'label': 'Amount', 'blank': True, 'needed': True, 'marker': 'missing'}, {'label': 'Category', 'blank': True, 'marker': 'missing'}]
+    assert run_node(f"cxStillNeeded({json.dumps(fields)})") == {'must': ['Amount'], 'other': ['Category']}
+    for item, held in (({'status': 'pending', 'not_ready': True}, True), ({'status': 'pending', 'problems': ['Fictional problem']}, True),
+                       ({'status': 'pending', 'not_ready': False, 'problems': []}, False), ({'status': 'approved', 'not_ready': True}, False)):
+        assert run_node(f"cxNotReady({json.dumps(item)})") is held
+
+
+@needs_node
+def test_an_expense_is_not_asked_in_the_chat_what_its_form_asks():
+    card = {'items': [{'id': 1, 'status': 'pending', 'item_type': 'finance_expense'}]}
+    asks = [{'id': 'a', 'text': 'What payment mode was used?'}, {'id': 'kal-1', 'tap': True, 'field': 'date', 'item_id': 1, 'text': 'Which day?'},
+            {'id': 'is_this_a_new_payment', 'text': 'Is it a new one?'}]
+    assert [a['id'] for a in run_node(f"cxVisibleAsks({json.dumps(asks)}, {json.dumps(card)})")] == ['kal-1', 'is_this_a_new_payment']
