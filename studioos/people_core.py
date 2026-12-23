@@ -7,6 +7,7 @@ in and its leave policy are the owner's to give (owner decisions 5 and 7), so bo
 from __future__ import annotations
 
 import datetime as dt
+import re
 
 from . import time_rules_core as time_core
 
@@ -107,3 +108,46 @@ def cost_per_productive_hour(monthly_salary_paise, productive_minutes):
     if not productive_minutes or productive_minutes <= 0:
         return None
     return (monthly_salary_paise * 60 * 2 + productive_minutes) // (productive_minutes * 2)
+
+
+# ------------------------------------------------------------------ a person's own working days (part-time staff)
+
+WEEKDAYS = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')
+_CLOCK = re.compile(r'([01]\d|2[0-3]):[0-5]\d')
+_WEEK_DAY = re.compile(r'(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (\d\d:\d\d)-(\d\d:\d\d)')
+_WEEK_LATE = re.compile(r'late after (\d{1,3}) min')
+
+
+def clock_time(value, what):
+    """A time of day written 24-hour, like 09:30, or ValueError."""
+    if not isinstance(value, str) or not _CLOCK.fullmatch(value.strip()):
+        raise ValueError(f'{what} is a time like 09:30')
+    return value.strip()
+
+
+def work_week(text):
+    """Read "Mon 10:00-14:00, Wed 10:00-14:00, late after 30 min" as {'days': {0: ('10:00', '14:00'), ...}, 'late_after': 30}.
+    It is kept as this one readable line, so an approver sees exactly what they approve."""
+    parts = [p.strip() for p in str(text or '').split(',') if p.strip()]
+    days, late = {}, None
+    for part in parts:
+        day, minutes = _WEEK_DAY.fullmatch(part), _WEEK_LATE.fullmatch(part)
+        if minutes and late is None:
+            late = int(minutes.group(1))
+        elif day and WEEKDAYS.index(day.group(1)) not in days:
+            start, end = clock_time(day.group(2), 'The start time'), clock_time(day.group(3), 'The end time')
+            if end <= start:
+                raise ValueError(f'On {day.group(1)} the day must end after it starts')
+            days[WEEKDAYS.index(day.group(1))] = (start, end)
+        else:
+            raise ValueError('Working days are written like "Mon 10:00-14:00, Wed 10:00-14:00, late after 30 min"')
+    if not days:
+        raise ValueError('Choose at least one working day')
+    late = 30 if late is None else late
+    if late > 240:
+        raise ValueError('Late starts at most 240 minutes after the start')
+    return {'days': dict(sorted(days.items())), 'late_after': late}
+
+
+def work_week_text(week):
+    return ', '.join(f'{WEEKDAYS[d]} {a}-{b}' for d, (a, b) in week['days'].items()) + f', late after {week["late_after"]} min'

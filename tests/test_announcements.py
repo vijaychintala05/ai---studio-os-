@@ -195,7 +195,7 @@ def test_the_screen_counts_people_and_sends_the_choice():
   await GK_SCREENS.announcements.submit.send(form({title: 'Hi', body: 'x', kind: 'project', project_id: '5', urgency: 'urgent', needs_ack: 'yes', send_at: '', pin_until: ''}));
   const sent = calls.filter(c => c[1] === 'POST').pop()[2];
   assert.deepEqual([sent.audience.kind, sent.audience.project_id, sent.urgency, sent.needs_ack, sent.send_at], ['project', 5, 'urgent', true, null]);
-})().catch(err => { console.error(err); process.exitCode = 1; });
+})();
 """)
 
 

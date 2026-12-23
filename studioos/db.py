@@ -2382,7 +2382,8 @@ REVIEW_INDEXES = tuple(
     for column in columns
 )
 WORK_HISTORY_TABLES = ('project_delivery_versions', 'project_baselines', 'project_budget_revisions', 'task_comments', 'work_transition_log', 'time_entry_log', 'view_spec_versions',
-                       'site_snag_events', 'site_check_answers', 'drawing_use_log', 'drawing_pins', 'drawing_pin_reviews', 'drawing_lineups', 'photo_markups')
+                       'site_snag_events', 'site_check_answers', 'drawing_use_log', 'drawing_pins', 'drawing_pin_reviews', 'drawing_lineups', 'photo_markups',
+                       'people_checkins', 'people_checkin_decisions')
 
 
 @event.listens_for(Session, 'before_flush')
@@ -2469,6 +2470,7 @@ _TRACKED = frozenset({
     'site_report_details', 'site_photos',
     'drawing_site_use', 'drawing_use_log', 'drawing_pins', 'drawing_pin_reviews', 'drawing_lineups', 'photo_markups',
     'announcements', 'announcement_acks',
+    'people_checkins', 'people_checkin_evidence', 'people_checkin_decisions',
 })
 # These existing routes write access controls, append-only conversations,
 # reminders, or indexed file metadata. Each exception names its table and route.
@@ -2492,6 +2494,10 @@ _API_OPERATIONAL_WRITES = {
     'photo_markups': (r'api:POST /api/site/(photos|markups)',),
     # A message the Admin writes and sends themself, and each person's "Got it". The AI can write neither.
     'announcements': (r'api:POST /api/announcements(/[0-9]+/(remind|recall))?',),
+    # A person's own check-in, and the Admin's decision on it. The AI can write neither.
+    'people_checkins': (r'api:POST /api/attendance/check-in',),
+    'people_checkin_evidence': (r'api:POST /api/attendance/check-in',),
+    'people_checkin_decisions': (r'api:POST /api/attendance/decide',),
     'announcement_acks': (r'api:POST /api/announcements/[0-9]+/got-it',),
     # Work management: day-to-day site and studio records written by the person at the screen, with an audit entry each.
     'project_milestones': (r'api:(POST|PATCH) /api/work-mgmt/milestones(/[0-9]+)?',),
@@ -2502,7 +2508,7 @@ _API_OPERATIONAL_WRITES = {
 }
 
 
-_INSERT_ONLY = ('snag_photos', 'site_photos', 'photo_markups')   # evidence: a photo is added by its route, never changed or removed by it
+_INSERT_ONLY = ('snag_photos', 'site_photos', 'photo_markups', 'people_checkins', 'people_checkin_evidence', 'people_checkin_decisions')   # evidence: a photo is added by its route, never changed or removed by it
 
 
 def _requires_ticket(table, origin, ai_origin, *, inserting):
@@ -2703,5 +2709,6 @@ from . import sitework_models as _sitework_models  # noqa: E402,F401  (site work
 from . import work_mgmt_models as _work_mgmt_models  # noqa: E402,F401  (work management suite, schema v72)
 from . import passkey_models as _passkey_models  # noqa: E402,F401  (passkeys, schema v73)
 from . import people_models as _people_models  # noqa: E402,F401  (People tab, schema v89, v91 and v92)
+from . import attendance_models as _attendance_models  # noqa: E402,F401  (phone check-in, schema v112)
 from . import announcement_models as _announcement_models  # noqa: E402,F401  (messages to everyone, schema v111)
 from . import ai_turn_models as _ai_turn_models  # noqa: E402,F401  (AI chat V2 turns, drafts and reply sources, schema v103)

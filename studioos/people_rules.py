@@ -28,7 +28,7 @@ ATTENDANCE_FIX_TYPE = 'people_attendance_fix'     # phase 3
 PROFILE_KEYS = ('employee_code', 'employment_type', 'status', 'last_working_day', 'emergency_contact_name',
                 'emergency_contact_phone')
 USER_KEYS = ('display_name', 'email', 'phone', 'joining_date')   # kept on the login record, edited with the details
-JOB_KEYS = ('designation', 'department', 'manager_id', 'work_state', 'work_location', 'daily_minutes')
+JOB_KEYS = ('designation', 'department', 'manager_id', 'work_state', 'work_location', 'daily_minutes', 'work_week')
 PEOPLE_FIELDS = {
     PROFILE_TYPE: {'user_id', *PROFILE_KEYS, *USER_KEYS},
     JOB_TYPE: {'user_id', 'effective_from', 'reason', *JOB_KEYS},
@@ -67,13 +67,13 @@ def _opening_job(user):
     """A person with no dated job row keeps what was saved on their login when it was made: their opening job."""
     return {'effective_from': user.joining_date or '', 'designation': user.designation or '',
             'department': user.department or '', 'manager_id': None, 'work_state': None, 'work_location': '',
-            'daily_minutes': None, 'reason': '', 'opening': True}
+            'daily_minutes': None, 'work_week': None, 'reason': '', 'opening': True}
 
 
 def _job_out(row):
     return {'id': row.id, 'effective_from': row.effective_from, 'designation': row.designation, 'department': row.department,
             'manager_id': row.manager_id, 'work_state': row.work_state, 'work_location': row.work_location,
-            'daily_minutes': row.daily_minutes, 'reason': row.reason, 'opening': False}
+            'daily_minutes': row.daily_minutes, 'work_week': row.work_week, 'reason': row.reason, 'opening': False}
 
 
 def jobs_in_force(db, on=None):
@@ -103,6 +103,17 @@ def job_history(db, user):
 def work_state_of(db, user_id):
     user = db.get(User, user_id)
     return current_job(db, user)['work_state'] if user else None
+
+
+def own_days(db, user_id):
+    """works(day) for one person: True or False on their own working days, None when they follow the firm's week."""
+    weeks = [(row.effective_from, core.work_week(row.work_week)['days'] if row.work_week else None) for row in db.scalars(
+        select(PersonJob).where(PersonJob.user_id == user_id).order_by(PersonJob.effective_from, PersonJob.id))]
+
+    def works(day):
+        week = next((w for start, w in reversed(weeks) if start <= day.isoformat()), None)
+        return None if week is None else day.weekday() in week
+    return works
 
 
 def daily_minutes_of(db, job):
@@ -282,6 +293,8 @@ def _merged_job(db, user, d):
         if minutes is not None and (type(minutes) is not int or not 60 <= minutes <= 1440):
             raise ValueError('Working time a day is a whole number of minutes from 60 to 1440, or left empty for the firm setting')
         job['daily_minutes'] = minutes
+    if 'work_week' in d:
+        job['work_week'] = core.work_week_text(core.work_week(d['work_week'])) if d['work_week'] else None
     if 'manager_id' in d:
         manager_id = d['manager_id']
         if manager_id is not None:
