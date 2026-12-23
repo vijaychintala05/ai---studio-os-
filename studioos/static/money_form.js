@@ -136,7 +136,7 @@ function zohoExpenseView(m, v, r) {
         hint: v.customer_id ? '' : 'Choose a customer to make this expense billable.'}),
     billable ? row('markup', 'Markup', `<div class="zx-pct"><input class="form-input" id="zx-markup" name="markup" type="number" min="0" max="100" step="0.01" inputmode="decimal" placeholder="0" value="${esc(v.markup || '')}"><span aria-hidden="true">%</span></div>`,
       {hint: 'Added to the cost when it is put on the customer’s invoice.'}) : '',
-    row('project_id', 'Project', select('project_id', (state.projects || []).map(p => [p.id, p.name]), v.project_id, false, 'Office / common costs')),
+    row('project_id', 'Project', select('project_id', (state.projects || []).filter(p => !m.bankContext || Number(p.company_id) === Number(m.options.entity_id)).map(p => [p.id, p.name]), v.project_id, false, 'Office / common costs')),
     row('note', 'Notes', `<textarea class="form-input" id="zx-note" name="note" rows="3" maxlength="400">${esc(v.note || '')}</textarea>`),
   ].join('');
   const filed = r.receipts.filter(x => String(x.project_id || '') === String(v.project_id || ''));
@@ -146,7 +146,7 @@ function zohoExpenseView(m, v, r) {
     `<small class="muted">Up to 5 files · JPG, PNG or PDF · 8 MB each</small></div>` +
     `<div class="file-previews" aria-live="polite">${typeof moneyFilePreviewsHtml === 'function' ? moneyFilePreviewsHtml() : ''}</div>` +
     (filed.length ? `<div class="zx-filed"><label for="zx-receipt_id">Or one already filed with this project</label>${select('receipt_id', filed.map(x => [x.id, x.name]), v.receipt_id, false, 'None')}</div>` : '') + `</aside>`;
-  return head('New expense', 'Opens a change request. Books change only after a person reviews and approves it.') +
+  return head('New expense', (m.bankContext ? 'Company: ' + m.options.company_name + '. ' : '') + 'Opens a change request. Books change only after a person reviews and approves it.') +
     `<form id="moneyEntryForm" class="zx-page"><div class="zx-card"><div class="zx-cardhead"><span class="zx-tab" aria-current="page">Record Expense</span>` +
     `<label class="zx-type"><span class="muted">Entry type</span><select class="form-input" name="recipe" aria-label="Entry type">${opts(m.options.recipes.map(x => [x.key, x.title]), r.key)}</select></label></div>` +
     `<div class="zx-body"><div class="zx-fields">${rows}</div>${side}</div></div>` +
@@ -184,23 +184,37 @@ function moneyEntryView() {
 }
 const _moneyRender=render;
 render=function(){if(state.view==='chart'&&state.moneyEntry){updateIdentity();$('mainContent').innerHTML=moneyEntryView();$('breadcrumb').textContent=state.moneyEntry.values.recipe==='expense'?'New expense':'New money entry';return;}_moneyRender();};
-async function openMoneyEntry(projectId, prefill = null) {
+async function openMoneyEntry(projectId, prefill = null, bankContext = null) {
   const session = state.session;
   try {
     const project = (state.projects || []).find(row => row.id === projectId);
-    if (!project?.company_id && !state.coaEntity) await coaLoad();
-    const companyId = project?.company_id || state.coaEntity;
+    if (!bankContext && !project?.company_id && !state.coaEntity) await coaLoad();
+    const companyId = bankContext?.entityId || project?.company_id || state.coaEntity;
     if (!companyId) throw new Error('Set up a company in Books before recording an expense.');
     const options = await api('/api/finance-ledger/entry-form/'+companyId);
     if (state.session !== session) return;
-    const recipe = options.recipes.find(row => row.key === 'expense') || options.recipes[0];
+    if (bankContext && (state.view !== 'bankfeed' || state.bf.entityId !== bankContext.entityId || state.bf.bankId !== bankContext.bankId)) return;
+    const recipe = options.recipes.find(row => row.key === 'expense') || (!bankContext && options.recipes[0]);
     if (!recipe) throw new Error('Set up expenses for this company first.');
-    const projectValue = project?.company_id ? String(project.id) : '';
-    state.moneyEntry = {options, originalCompanyId: options.entity_id, idempotencyKey: formRequestKey(), projectId: projectValue,
+    const projectValue = project?.company_id && (!bankContext || Number(project.company_id) === Number(companyId)) ? String(project.id) : '';
+    const initial = {...(prefill || {})};
+    const notices = [];
+    if (bankContext) {
+      if (Number(options.entity_id) !== Number(companyId) || !recipe.paid_through.some(a => String(a.id) === String(initial.paid_through_id)))
+        throw new Error('This bank account is not available for the selected company. Check Books and try again.');
+      initial.project_id = projectValue;
+      if (projectId && !projectValue) notices.push('The suggested project does not belong to this company. Choose the correct project.');
+      if (initial.expense_account_id && !recipe.items.some(a => String(a.id) === String(initial.expense_account_id))) {
+        initial.expense_account_id = '';
+        notices.push('Choose an expense account for this company.');
+      }
+    }
+    state.moneyEntry = {options, originalCompanyId: options.entity_id, idempotencyKey: formRequestKey(), projectId: projectValue, bankContext,
       values: {recipe: recipe.key, project_id: projectValue, date: options.today, settlement: recipe.default_settlement,
-        gst_rate: '0', gst_mode: 'none', gst_type: 'intra', ...(prefill || {})}};
+        gst_rate: '0', gst_mode: 'none', gst_type: 'intra', ...initial}};
     if (state.view !== 'chart') state.moneyReturn = state.view;
     switchView('chart');
+    if (notices.length) notify(notices.join(' '), true);
   } catch (error) { notify(error.message, true); }
 }
 async function openBooksExpense(projectId) { return openMoneyEntry(projectId); }

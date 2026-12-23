@@ -173,7 +173,8 @@ def test_amounts_have_no_decimals_or_two_never_one():
 def test_an_expense_from_a_bank_line_keeps_the_bank_and_leaves_the_invoice_number_empty():
     source = (STATIC / 'bankfeed.js').read_text(encoding='utf-8')
     prefill = source[source.index("action === 'record-expense'"):source.index("action === 'record-expense'") + 1500]
-    assert 'paid_through_id: bfBank()?.gl_account_id' in prefill and 'reference:' not in prefill and 'line.description' in prefill
+    assert 'paid_through_id: String(bank.gl_account_id)' in prefill and 'reference:' not in prefill and 'line.description' in prefill
+    assert '{entityId: state.bf.entityId, bankId: bank.id}' in prefill
 
 
 @needs_node
@@ -228,3 +229,38 @@ def test_closing_an_expense_correction_respects_discard_confirmation():
       """)
     assert got == {'clean': None, 'keep': 7, 'discard': None, 'legacy': None,
                    'redraws': 3, 'asked': ['Discard what you typed?'] * 2}
+
+
+@needs_node
+def test_bank_expense_opener_uses_explicit_company_not_chart_and_checks_suggestions():
+    got = node(r"""
+      const calls = [], notices = [];
+      const state = {session: 1, view: 'bankfeed', coaEntity: 1, bf: {entityId: 2, bankId: 9},
+        projects: [{id: 7, company_id: 1}, {id: 8, company_id: 2}]};
+      const api = async url => {calls.push(url); return {entity_id: Number(url.split('/').pop()),
+        company_name: 'Fictional Studio', today: '2026-11-12', recipes: [{key: 'expense', default_settlement: 'bank',
+          paid_through: [{id: 91}], items: [{id: 99}]}]};};
+      const coaLoad = async () => {throw new Error('Unexpected chart load');};
+      const formRequestKey = () => 'fictional-key';
+      const switchView = v => {state.view = v;};
+      const notify = s => notices.push(s);
+      """ + function('money_form.js', 'openMoneyEntry') + r"""
+      (async () => {
+        const context = {entityId: 2, bankId: 9}, out = {};
+        const run = async (project, paid, account, ctx) => {
+          state.view = 'bankfeed'; state.moneyEntry = null;
+          await openMoneyEntry(project, {project_id: String(project || ''), paid_through_id: String(paid), expense_account_id: String(account)}, ctx);
+          const m = state.moneyEntry; return m ? [m.options.entity_id, m.values.project_id, m.values.paid_through_id, m.values.expense_account_id] : null;
+        };
+        out.office = await run(null, 91, 99, context);
+        out.compatible = await run(8, 91, 99, context);
+        out.incompatible = await run(7, 91, 13, context);
+        out.missingBank = await run(null, 1, 99, context);
+        out.ordinary = await run(7, 91, 99, null);
+        console.log(JSON.stringify({out,calls,notices}));
+      })();""")
+    assert got['out'] == {'office': [2, '', '91', '99'], 'compatible': [2, '8', '91', '99'],
+                          'incompatible': [2, '', '91', ''], 'missingBank': None, 'ordinary': [1, '7', '91', '99']}
+    assert got['calls'] == ['/api/finance-ledger/entry-form/2'] * 4 + ['/api/finance-ledger/entry-form/1']
+    assert 'suggested project' in got['notices'][0] and 'expense account' in got['notices'][0]
+    assert 'bank account is not available' in got['notices'][1]

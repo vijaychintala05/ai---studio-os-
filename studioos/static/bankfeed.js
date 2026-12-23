@@ -438,6 +438,8 @@ document.addEventListener('click', e => {
   if (action === 'record-expense') {
     const line = (state.bf.feed?.uncategorised || []).find(l => Number(l.id) === Number(t.dataset.line));
     if (line && typeof openMoneyEntry === 'function') {
+      const bank = bfBank();
+      if (!bank?.gl_account_id || !state.bf.entityId) { notify('Choose a company and bank account first.', true); return; }
       const projectId = Number(line.rule_suggestion?.suggested_project_id || 0) || null;
       openMoneyEntry(projectId, {
         ...(projectId ? {project_id: String(projectId)} : {}),
@@ -445,9 +447,9 @@ document.addEventListener('click', e => {
         amount: (Math.abs(Number(line.signed_amount_paise || 0)) / 100).toFixed(2),
         // The bank's reference is not the supplier's invoice number: it goes in the note, with the bank's own words.
         note: [line.description, line.statement_reference].filter(Boolean).join(' · ').slice(0, 300),
-        paid_through_id: bfBank()?.gl_account_id ? String(bfBank().gl_account_id) : '',
+        paid_through_id: String(bank.gl_account_id),
         expense_account_id: line.rule_suggestion?.suggested_account_id ? String(line.rule_suggestion.suggested_account_id) : '',
-      });
+      }, {entityId: state.bf.entityId, bankId: bank.id});
     }
     return;
   }
