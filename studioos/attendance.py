@@ -78,8 +78,8 @@ def set_office(db: Session, actor: User, v: dict) -> dict | None:
     row = db.get(Config, OFFICE_KEY)
     if not v.get('on', True):
         if row is not None:
-            row.value_text = ''
-        add_audit(db, 'attendance_office', 'setting', None, 'Phone check-in switched off', actor=actor.username)
+            row.value = ''
+        add_audit(db, 'attendance_office', 'setting', 0, 'Phone check-in switched off', actor=actor.username)
         return None
     old = office(db) or {}
     lat, lon = v.get('latitude'), v.get('longitude')
@@ -100,8 +100,8 @@ def set_office(db: Session, actor: User, v: dict) -> dict | None:
     if row is None:
         row = Config(key=OFFICE_KEY)
         db.add(row)
-    row.value_text = json.dumps(value)
-    add_audit(db, 'attendance_office', 'setting', None, f'Office area {v["radius_m"]} m, start {start}, late after {v["late_after"]} minutes', actor=actor.username)
+    row.value = json.dumps(value)
+    add_audit(db, 'attendance_office', 'setting', 0, f'Office area {v["radius_m"]} m, start {start}, late after {v["late_after"]} minutes', actor=actor.username)
     db.flush()
     return value
 
