@@ -68,7 +68,16 @@ a,.link-btn,.cx-link{color:var(--link)}
 .cx .cx-test,.cx .cx-flag{background:var(--warn-bg);color:var(--warn)}
 .cx .cx-confirm.attention,.cx .cx-tool.on{background:var(--bad-bg);color:var(--bad)}
 .cx .cx-msg.error .cx-text{color:var(--bad)}
-.outbox-chip{margin:var(--space-2) var(--gutter)}
+.outbox-chip{margin:var(--space-2) var(--gutter);flex-wrap:wrap}
+.ob-list{list-style:none;margin:0;padding:0;display:grid;gap:var(--space-3)}
+.ob-row{display:flex;gap:var(--space-3);align-items:flex-start;padding:var(--space-3) var(--space-4);background:var(--card);border:var(--line-width) solid var(--line);border-inline-start:4px solid var(--warn-edge);border-radius:var(--radius-control)}
+.ob-row.ob-bad{border-inline-start-color:var(--bad)}
+.ob-row.ob-info{border-inline-start-color:var(--info)}
+.ob-text{display:grid;gap:var(--space-1);min-width:0;overflow-wrap:anywhere;font-size:var(--fs-body)}
+.ob-text .muted{font-size:var(--fs-small)}
+.ob-state{font-weight:600}
+.ob-bad .ob-state{color:var(--bad)}
+.ob-thumb{width:64px;height:64px;object-fit:cover;border-radius:var(--radius-chip);flex:none}
 .pp-photos{display:flex;flex-wrap:wrap;gap:var(--space-2)}
 .pp-photo{display:block;max-width:min(100%,12rem)}
 .skip-link{position:fixed;top:var(--space-2);left:var(--space-2);z-index:1100;padding:var(--space-3);background:var(--card);transform:translateY(-150%)}

@@ -40,6 +40,39 @@ function outboxSummary(items, last) {
   return parts.join(' · ');
 }
 
+// What is on this phone, one row each: what it is, when it was saved, and exactly one state in plain words.
+function outboxState(item, offline, sendingId) {
+  if (item.failed) return ['Needs you', 'bad'];
+  if (item.id === sendingId) return ['Sending', 'info'];
+  return offline ? ['Waiting for signal', 'warn'] : ['Waiting to send', 'warn'];
+}
+function outboxWhen(at, now = Date.now()) {
+  const then = new Date(at), clock = then.toTimeString().slice(0, 5);
+  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86400000);
+  return days <= 0 ? `today ${clock}` : days === 1 ? `yesterday ${clock}` : `${days} days ago`;
+}
+// A photo is removed from the phone after a week, so from the first day the row says how long is left.
+function outboxLeft(item, now = Date.now()) {
+  if (!item.photo || !item.expires || now - item.at < 86400000) return '';
+  const days = Math.max(0, Math.ceil((item.expires - now) / 86400000));
+  return days <= 1 ? 'Deleted from this phone within a day if it is not sent' : `Kept on this phone for ${days} more days`;
+}
+function outboxRowsHtml(items, offline, sendingId, now = Date.now()) {
+  return `<ul class="ob-list">${items.map(item => {
+    const [words, tone] = outboxState(item, offline, sendingId), left = outboxLeft(item, now);
+    let thumb = '';
+    if (item.photo) {
+      try { const data = JSON.parse(item.body).base64; if (/^[A-Za-z0-9+/=]+$/.test(data)) thumb = `<img class="ob-thumb" src="data:image/jpeg;base64,${data}" alt="">`; }
+      catch (e) { /* no picture to show */ }
+    }
+    return `<li class="ob-row ob-${tone}">${thumb}<div class="ob-text"><strong>${esc(item.label || outboxLabel(item.path, item.body))}</strong>
+      <span class="muted">Saved ${esc(outboxWhen(item.at || now, now))}</span>
+      <span class="ob-state">${words}${item.failed && item.reason ? ': ' + esc(item.reason) : ''}</span>${left ? `<span class="muted">${left}</span>` : ''}
+      ${item.failed ? `<span class="row-actions"><button type="button" class="btn btn-secondary btn-sm" data-retry-draft="${Number(item.id)}">Try again</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-remove-draft="${Number(item.id)}">Discard</button></span>` : ''}</div></li>`;
+  }).join('')}</ul>`;
+}
+
 // ------------------------------------------------------------------ storage (IndexedDB, guarded)
 let outboxDb = null;
 function outboxOpen() {
@@ -103,7 +136,7 @@ api = async function (path, opts = {}) {
 };
 
 // ------------------------------------------------------------------ sending when the connection is back
-let outboxBusy = false;
+let outboxBusy = false, outboxSending = null;
 async function outboxFor(owner) {
   if(owner==null)return [];
   const rows=await outboxAll();
@@ -131,6 +164,8 @@ async function sendOutboxItems(onlyId) {
       try {
         if(it.photo && (it.expires<=Date.now() || !(await outboxFor(owner)).some(row=>row.id===it.id)))continue;
         if(session!==state.session)break;
+        outboxSending = it.id;
+        outboxListPaint();
         await _outboxApi(it.path, {method: it.method, body: it.body});
         await outboxDelete(it.id);
         if (session === state.session) state.outboxLast = Date.now();
@@ -144,11 +179,30 @@ async function sendOutboxItems(onlyId) {
       }
     }
   } catch (e) { /* storage unavailable */ }
+  outboxSending = null;
   outboxBusy = false;
   outboxPaint();
 }
 
+// The full list opens from the notice and stays current while it is open.
+async function outboxListHtml() {
+  const items = await outboxFor(state.user?.id), offline = navigator.onLine === false;
+  if (!items.length) return empty('✓', 'Everything is sent', 'Nothing is waiting on this phone.');
+  return `<p class="muted">${offline ? 'There is no signal. These are safe on this phone.' : 'Keep StudioOS open until the list is empty.'}</p>` + outboxRowsHtml(items, offline, outboxSending);
+}
+async function outboxListPaint() {
+  const box = document.getElementById('outboxList');
+  if (!box || !state.user) return;
+  try { const html = await outboxListHtml(); if (box.isConnected) box.innerHTML = html; } catch (e) { /* storage unavailable */ }
+}
+async function outboxListOpen() {
+  const html = await outboxListHtml();
+  openSenseDrawer('Waiting to send', 'Saved on this phone, not yet in StudioOS', `<div id="outboxList" aria-live="polite">${html}</div>`,
+    navigator.onLine === false ? '' : '<button type="button" class="btn btn-primary" data-outbox="flush">Send now</button>');
+}
+
 async function outboxPaint() {
+  outboxListPaint();
   let chip = document.getElementById('outboxChip');
   const owner = state.user?.id, session = state.session;
   if (owner == null) { if (chip) chip.hidden = true; return; }
@@ -169,7 +223,7 @@ async function outboxPaint() {
   const waiting = items.filter(i => !i.failed);
   const failed = items.filter(i => i.failed);
   const sendNow = !offline && waiting.length ? ' <button type="button" class="btn btn-primary btn-sm" data-outbox="flush">Send now</button>' : '';
-  chip.innerHTML = `<span>${offline ? 'Offline. ' : ''}${esc(outboxSummary(items, state.outboxLast)) || 'Nothing waiting'}</span>${sendNow}` +
+  chip.innerHTML = `<span>${offline ? 'Offline. ' : ''}${esc(outboxSummary(items, state.outboxLast)) || 'Nothing waiting'}</span>${items.length ? '<button type="button" class="btn btn-secondary btn-sm" data-outbox="list">See the list</button>' : ''}${sendNow}` +
     (failed.length ? '<ul>' + failed.map(item => `<li><strong>${esc(item.label || outboxLabel(item.path, item.body))}</strong>: ${esc(item.reason)}
       <button type="button" class="btn btn-secondary btn-sm" data-retry-draft="${Number(item.id)}">Retry</button>
       <button type="button" class="btn btn-secondary btn-sm" data-remove-draft="${Number(item.id)}">Discard draft</button></li>`).join('') +
@@ -187,6 +241,7 @@ document.addEventListener('click', async e => {
     if (session === state.session && items.some(i => i.failed && i.id === id)) await outboxDelete(id);
     return outboxPaint();
   }
+  if (e.target.closest('[data-outbox="list"]')) { outboxListOpen().catch(() => notify('This list could not be read from the phone.', true)); return; }
   const flushBtn = e.target.closest('[data-outbox="flush"]');
   if (flushBtn) {
     if (flushBtn.disabled) return;
