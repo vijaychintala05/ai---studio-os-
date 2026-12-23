@@ -19,6 +19,7 @@ from io import BytesIO
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .upi import PAY_LINK, UPI_ID
 from .db import (
     Config, FinanceDirectBill, FinanceDirectBillAllocation, FinanceDirectBillPayment,
     FinanceReversal, FinanceVendorCredit, GLAccount, SalesAdvanceAllocation, SalesCreditNote,
@@ -38,7 +39,7 @@ STYLES = ('standard', 'compact')
 DESIGNS = ('a', 'b')                 # Design A is the default look of each document, Design B the alternate
 BANK_LIMIT = 300
 DEFAULT_BRAND = {
-    'styles': {}, 'designs': {}, 'bank_details': '',
+    'styles': {}, 'designs': {}, 'bank_details': '', 'upi_id': '', 'pay_link': '',
     'display_name': '', 'address': '', 'contact': '', 'footer': '',
     'colour': DEFAULT_COLOUR, 'logo_png_base64': '',
     'show_payments_default': False,
@@ -69,6 +70,9 @@ def load_brand(db: Session | None) -> dict:
                 brand['designs'] = {k: v for k, v in saved['designs'].items() if k in DOC_KEYS and v in DESIGNS}
             if isinstance(saved.get('bank_details'), str):
                 brand['bank_details'] = saved['bank_details'][:BANK_LIMIT]
+            for key, shape in (('upi_id', UPI_ID), ('pay_link', PAY_LINK)):
+                if isinstance(saved.get(key), str) and shape.fullmatch(saved[key]):
+                    brand[key] = saved[key]
     return brand
 
 
@@ -137,6 +141,13 @@ def draft_brand(db: Session, data: dict) -> dict:
         if len(bank) > BANK_LIMIT:
             raise ValueError(f'Bank details are too long (limit {BANK_LIMIT} characters).')
         brand['bank_details'] = bank
+    for key, shape, wrong in (('upi_id', UPI_ID, 'A UPI ID looks like name@bank.'),
+                              ('pay_link', PAY_LINK, 'The pay link must be a web address starting with https://.')):
+        if data.get(key) is not None:
+            val = str(data[key]).strip()
+            if val and (len(val) > 200 or not shape.fullmatch(val)):
+                raise ValueError(wrong)
+            brand[key] = val
     if data.get('show_payments_default') is not None:
         brand['show_payments_default'] = bool(data['show_payments_default'])
     return brand

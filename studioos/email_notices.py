@@ -55,8 +55,10 @@ class MemorySender:
     def configured(self) -> bool:
         return True
 
-    def send(self, to: str, subject: str, text: str, html: str | None = None, headers: dict | None = None) -> None:
-        OUTBOX.append({'to': to, 'subject': subject, 'text': text, 'html': html, 'headers': headers or {}})
+    def send(self, to: str, subject: str, text: str, html: str | None = None, headers: dict | None = None,
+             attachments: list | tuple = ()) -> None:
+        OUTBOX.append({'to': to, 'subject': subject, 'text': text, 'html': html, 'headers': headers or {},
+                       **({'attachments': list(attachments)} if attachments else {})})
 
 
 def _testing() -> bool:
