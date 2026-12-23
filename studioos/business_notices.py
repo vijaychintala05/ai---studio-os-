@@ -252,9 +252,9 @@ def weekly_snag_lists(db: Session, today: dt.date) -> int:
         if not waiting and not check:
             continue
         late = sum(1 for s in snags if s['status'] in ('Open', 'In progress') and s['due_date'] and s['due_date'] < today.isoformat())
-        body = f"{project.name}: {_plural(waiting, 'open snag')}, {late} overdue, {check} waiting for you to check. Open the PDF to look at it or pass it on."
+        body = f"{project.name}: {_plural(waiting, 'open snag')}, {late} overdue, {check} waiting for you to check. In Site work, Snags, open the snag list as a PDF."
         for user in _people(db, APPROVER_ROLES):
-            sent += _once(db, user, f'snag-list:{project.id}:{today.isoformat()}', 'normal', 'The weekly snag list is ready', body, f'/api/site/snags.pdf?project_id={project.id}&photos=true')
+            sent += _once(db, user, f'snag-list:{project.id}:{today.isoformat()}', 'normal', 'The weekly snag list is ready', body)
     return sent
 
 
