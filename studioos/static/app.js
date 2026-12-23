@@ -670,11 +670,12 @@ function clearSessionData(){
 const AUTH_SCREENS={
  loginForm:['Welcome to StudioOS',"Sign in to your studio's private command centre.",'loginUsername'],
  setupForm:['Set up StudioOS','Create the owner account. This is done once. The setup code is in the settings you installed StudioOS with.','setupCode'],
- forgotForm:['Reset your password','You need your phone and one of the recovery codes saved when you turned on two-factor login.','forgotUsername']};
+ forgotForm:['Reset your password','You need your phone and one of the recovery codes saved when you turned on two-factor login.','forgotUsername'],
+ emailForm:['Add your email','StudioOS sends your work reminders here. You need an email address to continue.','myEmail']};
 function showAuthForm(id){
  for(const key of Object.keys(AUTH_SCREENS)){const form=$(key);form.hidden=key!==id;if(key!==id&&key!=='loginForm')form.reset();}
  const [title,intro,focus]=AUTH_SCREENS[id];$('authTitle').textContent=title;$('authIntro').textContent=intro;
- $('setupError').textContent='';$('forgotError').textContent='';$(focus).focus();
+ $('setupError').textContent='';$('forgotError').textContent='';$('emailError').textContent='';$(focus).focus();
 }
 async function offerSetup(){try{if((await api('/api/auth/setup')).needed&&!state.user)showAuthForm('setupForm');}catch(error){/* the sign-in form stays */}}
 async function authSubmit(e,errorId,busyText,send){
@@ -700,6 +701,14 @@ $('forgotForm').addEventListener('submit',e=>authSubmit(e,'forgotError','Savingâ
  showAuthForm('loginForm');$('loginUsername').value=v.username;$('loginPassword').value='';
  $('loginError').textContent=`Password changed. Wait for a new code on your phone, then sign in. Recovery codes left: ${Number(r.recovery_codes_left)}.`;
 }));
+$('emailForm').addEventListener('submit',e=>authSubmit(e,'emailError','Savingâ€¦',async v=>{
+ const email=v.email.trim();
+ if(email.toLowerCase()!==v.email_again.trim().toLowerCase())throw new Error('The two email addresses do not match.');
+ await api('/api/auth/email',{method:'POST',body:JSON.stringify({email})});
+ $('emailForm').reset();enterApp();
+ api('/api/notifications/email/test',{method:'POST'}).then(()=>notify('Email saved. We sent you a test email.')).catch(()=>notify('Email saved. A test email could not be sent yet.'));
+}));
+$('emailSignOut').addEventListener('click',signOut);
 function showLogin(message=''){
  keepTyping();
  for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();
@@ -730,7 +739,9 @@ function updateIdentity(){
  if(footAvatar)footAvatar.textContent=displayName.slice(0,1).toUpperCase();
  applyRoleMenu();
 }
-function signedIn(r){state.user=r.user;state.roles=r.roles||{};state.mustSetup2fa=!!r.two_factor_setup_required;if(state.mustSetup2fa)state.view='account';$('loginError').textContent='';$('toasts').replaceChildren();$('loginLayer').classList.add('hidden');document.querySelector('.shell').inert=false;}
+function signedIn(r){state.user=r.user;state.roles=r.roles||{};state.mustSetup2fa=!!r.two_factor_setup_required;if(state.mustSetup2fa)state.view='account';$('loginError').textContent='';$('toasts').replaceChildren();if(r.email_needed)askForEmail();else enterApp();}
+function enterApp(){$('loginLayer').classList.add('hidden');document.querySelector('.shell').inert=false;}
+function askForEmail(){document.querySelector('.shell').inert=true;$('loginLayer').classList.remove('hidden');showAuthForm('emailForm');}   // nobody goes further without an address that reminders can reach
 async function initialize(){try{let r=await api('/api/auth/me');signedIn(r);await refresh();}catch(err){if(err instanceof TypeError&&siteOffStart())return;showLogin();if(err instanceof TypeError)$('loginError').textContent='StudioOS cannot be reached. Check your connection.';offerSetup();}}   // no answer at all is not a refusal: site work can go on (offline.js)
 $('loginForm').addEventListener('submit',async e=>{
  e.preventDefault();$('loginError').textContent='';

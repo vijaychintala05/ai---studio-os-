@@ -100,6 +100,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^\w+ /portal-api/.*$', NEVER, 'The client portal is for clients, on its own address.'),
     (r'^POST /api/auth/(login|logout)$', NEVER, 'Signing in and out is not a chat action.'),
     (r'^(GET|POST) /api/auth/(setup|forgot-password)$', NEVER, 'Used on the sign-in screen, before anyone is signed in.'),
+    (r'^POST /api/auth/email$', NEVER, 'Asked for once, right after signing in, before StudioOS opens.'),
     (r'^GET /api/auth/me$', NEVER, 'The app reads this itself on load.'),
     (r'^POST /api/auth/enrol/(info|options|verify)$', NEVER, 'Used on the one-time sign-in link page, before anyone is signed in.'),
     (r'^GET /api/notifications/mine$', NEVER, 'Alerts are read on the Inbox screen; chat does not list or mark them.'),

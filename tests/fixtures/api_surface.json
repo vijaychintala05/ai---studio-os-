@@ -417,6 +417,7 @@
   "POST /api/auth/setup",
   "POST /api/auth/forgot-password",
   "GET /api/auth/me",
+  "POST /api/auth/email",
   "GET /api/auth/2fa",
   "POST /api/auth/2fa/setup",
   "POST /api/auth/2fa/enable",
@@ -682,7 +683,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 613,
+ "route_count": 614,
  "routes": [
   {
    "dependencies": [],
@@ -1230,6 +1231,18 @@
     "POST"
    ],
    "path": "/api/auth/change-password",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "save_my_email",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/email",
    "status_code": null
   },
   {
