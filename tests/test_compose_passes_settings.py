@@ -19,6 +19,14 @@ def test_every_documented_setting_is_passed_to_the_app_in_compose():
                          f'effect: {missing}. Add `NAME: ${{NAME:-default}}` under the app environment.')
 
 
+def test_the_phone_alerts_key_reaches_the_app():
+    # The runbook told the owner to set this key, but compose never passed it on, so phone alerts could not be switched on.
+    assert 'STUDIOOS_VAPID_PRIVATE_KEY' in documented_names()
+    compose = (ROOT / 'compose.yaml').read_text(encoding='utf-8')
+    app = compose.split('environment: &app_env', 1)[1].split('\n  connector:', 1)[0]
+    assert 'STUDIOOS_VAPID_PRIVATE_KEY: ${STUDIOOS_VAPID_PRIVATE_KEY:-}' in app
+
+
 def test_passkey_settings_reach_the_shared_app_environment():
     compose = (ROOT / 'compose.yaml').read_text(encoding='utf-8')
     app = compose.split('environment: &app_env', 1)[1].split('\n  connector:', 1)[0]

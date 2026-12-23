@@ -55,6 +55,64 @@
     return navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).catch(() => null);
   }
 
+  /* Phone alerts are on by default. The phone itself insists on one tap the first time, so StudioOS asks once on the page.
+     After that, every time the app opens it quietly checks this phone is still registered and repairs it if not.
+     Only "Turn off" on this phone stops that. */
+  const OFF_KEY = 'studioos-phone-alerts-off', LATER_KEY = 'studioos-phone-alerts-later', ASK_AGAIN_MS = 7 * 86400000;
+  const remember = (key, value) => { try { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key); } catch (e) { /* private browsing */ } };
+  const recall = key => { try { return localStorage.getItem(key); } catch (e) { return null; } };
+
+  async function connectPhone(reg, publicKey) {
+    const key = keyBytes(publicKey);
+    let sub = await reg.pushManager.getSubscription();
+    const used = sub && sub.options && sub.options.applicationServerKey;
+    if (used) {   // made with an older server key: it can never receive an alert, so replace it
+      const old = new Uint8Array(used);
+      if (old.length !== key.length || old.some((b, i) => b !== key[i])) { await sub.unsubscribe(); sub = null; }
+    }
+    if (!sub) sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: key});
+    await api('/api/notifications/push/subscribe', {method: 'POST', body: JSON.stringify({endpoint: sub.endpoint})});
+  }
+
+  let askBox = null;
+  function closeAsk() { if (askBox) askBox.remove(); askBox = null; }
+  function askForAlerts(text, canTurnOn) {
+    const page = document.getElementById('mainContent');
+    if (askBox || !page) return;
+    askBox = el('div', 'notify-ask'); askBox.setAttribute('role', 'region'); askBox.setAttribute('aria-label', 'Phone alerts');
+    const note = el('p', '', text); note.setAttribute('role', 'status');
+    const row = el('div', 'notify-ask-actions');
+    if (canTurnOn) {
+      const on = el('button', 'btn btn-primary btn-sm', 'Turn on phone alerts'); on.type = 'button';
+      on.addEventListener('click', async () => { on.disabled = true; const done = await turnOn(note); on.disabled = false; if (done) { row.remove(); setTimeout(closeAsk, 6000); } });
+      row.appendChild(on);
+    }
+    const later = el('button', 'btn btn-secondary btn-sm', 'Not now'); later.type = 'button';
+    later.addEventListener('click', () => { remember(LATER_KEY, String(Date.now())); closeAsk(); });
+    row.appendChild(later);
+    askBox.append(note, row);
+    page.before(askBox);
+  }
+
+  async function keepAlertsOn() {
+    try {
+      if (recall(OFF_KEY)) return;
+      const phone = window.matchMedia('(pointer: coarse)').matches;
+      const needsHomeScreen = isApple() && !standalone();
+      if (!needsHomeScreen && !('Notification' in window && 'PushManager' in window)) return;
+      const status = await api('/api/notifications/push/status');
+      if (!status.configured) return;
+      if (!needsHomeScreen && Notification.permission === 'granted') {
+        const reg = await registration();
+        if (reg) await connectPhone(reg, status.public_key);
+        return;
+      }
+      if (!phone || Date.now() - Number(recall(LATER_KEY) || 0) < ASK_AGAIN_MS) return;
+      if (needsHomeScreen) askForAlerts('Get StudioOS alerts on this phone: tap the Share button, choose Add to Home Screen, then open StudioOS from the Home Screen.', false);
+      else if (Notification.permission === 'default') askForAlerts('Get an alert on this phone when a task or approval needs you.', true);
+    } catch (e) { /* the bell still works; try again next time the app opens */ }
+  }
+
   async function turnOn(note) {
     try {
       const status = await api('/api/notifications/push/status');
@@ -63,17 +121,20 @@
       if (!reg || !('PushManager' in window)) { note.textContent = 'This browser cannot receive alerts. On an iPhone, add StudioOS to the Home Screen and open it from there.'; return; }
       const permission = await Notification.requestPermission();
       if (permission !== 'granted') { note.textContent = 'Alerts are blocked. Open Settings on your phone, find StudioOS, and allow Notifications.'; return; }
-      let sub = await reg.pushManager.getSubscription();
-      if (!sub) sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: keyBytes(status.public_key)});
-      await api('/api/notifications/push/subscribe', {method: 'POST', body: JSON.stringify({endpoint: sub.endpoint})});
-      await api('/api/notifications/push/test', {method: 'POST'});
-      note.textContent = 'Done. A test alert is on its way to this phone.';
+      await connectPhone(reg, status.public_key);
+      remember(OFF_KEY, ''); remember(LATER_KEY, '');
+      const test = await api('/api/notifications/push/test', {method: 'POST'});
+      const text = test.sent ? 'Done. A test alert is on its way to this phone.'
+        : 'This phone is ready, but the test alert could not be sent. Ask the owner to check the alert setup.';
+      note.textContent = text;
       render();
+      return true;
     } catch (e) { note.textContent = e.message || 'Could not turn on alerts. Please try again.'; }
   }
 
   async function turnOff(note) {
     try {
+      remember(OFF_KEY, '1');
       const reg = await registration();
       const sub = reg && await reg.pushManager.getSubscription();
       if (sub) { await api('/api/notifications/push/unsubscribe', {method: 'POST', body: JSON.stringify({endpoint: sub.endpoint})}); await sub.unsubscribe(); }
@@ -95,7 +156,7 @@
       note.textContent = 'Phone alerts are on for this phone.';
       const off = el('button', 'btn btn-secondary btn-sm', 'Turn off'); off.type = 'button'; off.addEventListener('click', () => turnOff(note));
       const test = el('button', 'btn btn-secondary btn-sm', 'Send me a test'); test.type = 'button';
-      test.addEventListener('click', () => api('/api/notifications/push/test', {method: 'POST'}).then(() => { note.textContent = 'Test sent.'; }).catch(e => { note.textContent = e.message; }));
+      test.addEventListener('click', () => api('/api/notifications/push/test', {method: 'POST'}).then(r => { note.textContent = r.sent ? 'Test sent.' : 'The test alert could not be sent. Ask the owner to check the alert setup.'; }).catch(e => { note.textContent = e.message; }));
       box.append(note, test, off);
     } else {
       note.textContent = status.configured ? 'Get an alert on this phone when something needs you.' : 'Phone alerts are not switched on for this StudioOS yet. Ask the owner to finish the alert setup.';
@@ -173,12 +234,13 @@
 
   function setBadge(n) { badge.textContent = n > 99 ? '99+' : String(n); badge.hidden = !n; btn.setAttribute('aria-label', n ? `Notices, ${n} unread` : 'Notices'); }
 
-  let countRefreshVersion = 0;
+  let countRefreshVersion = 0, checkedAlerts = false;
   async function refreshCount() {
     const version = ++countRefreshVersion;
     try {
       const data = await api('/api/notifications/mine');
       if (version === countRefreshVersion) setBadge(data.unread || 0);
+      if (!checkedAlerts) { checkedAlerts = true; keepAlertsOn(); }
       return data;
     } catch (e) { return null; }
   }
