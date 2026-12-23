@@ -126,6 +126,8 @@ from .period_routes import router as period_router   # v0.20.0: area locks, lega
 app.include_router(period_router)
 from .notification_routes import router as notification_router   # v0.31 R1: in-app notices, read receipts, quiet hours
 app.include_router(notification_router)
+from .announcement_routes import router as announcement_router   # Message everyone: Admin sends, everyone reads their own
+app.include_router(announcement_router)
 from .calendar_routes import router as calendar_router   # private calendar links (Google Calendar "From URL")
 app.include_router(calendar_router)
 from .budget_routes import router as budget_router   # v0.21.0: budgets, forecast, health, money view

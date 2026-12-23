@@ -60,6 +60,7 @@ const NAV_SECTIONS = [
   ]},
   {id: 'settings', label: 'Settings', icon: 'settings', tabs: [
     {view: 'team', group: 'People', label: 'Team and roles', need: 'admin', words: 'users people permissions'},
+    {view: 'announcements', group: 'People', label: 'Message everyone', need: 'admin', words: 'announcement notice broadcast send message all staff team notification'},
     {view: 'automations', group: 'Work', label: 'Automations', need: 'approver', words: 'task project automation templates workflows rules monitor execution history'},
     {view: 'settings', group: 'AI', label: 'AI settings', need: 'admin', words: 'provider model keys'},
     {view: 'pdflook', group: 'Documents', label: 'Document look', need: 'admin', words: 'pdf logo brand colour invoice bill template letterhead payment history'},

@@ -2468,6 +2468,7 @@ _TRACKED = frozenset({
     'site_settings', 'site_snags', 'site_snag_events', 'site_check_templates', 'site_checks', 'site_check_answers',
     'site_report_details', 'site_photos',
     'drawing_site_use', 'drawing_use_log', 'drawing_pins', 'drawing_pin_reviews', 'drawing_lineups', 'photo_markups',
+    'announcements', 'announcement_acks',
 })
 # These existing routes write access controls, append-only conversations,
 # reminders, or indexed file metadata. Each exception names its table and route.
@@ -2489,6 +2490,9 @@ _API_OPERATIONAL_WRITES = {
     'snag_photos': (r'api:POST /api/snags/[0-9]+/photos', r'api:POST /api/site/photos'),
     'site_photos': (r'api:POST /api/site/photos',),
     'photo_markups': (r'api:POST /api/site/(photos|markups)',),
+    # A message the Admin writes and sends themself, and each person's "Got it". The AI can write neither.
+    'announcements': (r'api:POST /api/announcements(/[0-9]+/(remind|recall))?',),
+    'announcement_acks': (r'api:POST /api/announcements/[0-9]+/got-it',),
     # Work management: day-to-day site and studio records written by the person at the screen, with an audit entry each.
     'project_milestones': (r'api:(POST|PATCH) /api/work-mgmt/milestones(/[0-9]+)?',),
     'drawing_revisions': (r'api:(POST|PATCH) /api/work-mgmt/drawings(/[0-9]+)?',),
@@ -2699,4 +2703,5 @@ from . import sitework_models as _sitework_models  # noqa: E402,F401  (site work
 from . import work_mgmt_models as _work_mgmt_models  # noqa: E402,F401  (work management suite, schema v72)
 from . import passkey_models as _passkey_models  # noqa: E402,F401  (passkeys, schema v73)
 from . import people_models as _people_models  # noqa: E402,F401  (People tab, schema v89, v91 and v92)
+from . import announcement_models as _announcement_models  # noqa: E402,F401  (messages to everyone, schema v111)
 from . import ai_turn_models as _ai_turn_models  # noqa: E402,F401  (AI chat V2 turns, drafts and reply sources, schema v103)

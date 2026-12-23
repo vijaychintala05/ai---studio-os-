@@ -75,6 +75,8 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^\w+ /api/(tickets/policy|approval-limits)(/.*)?$', LINK, 'approvalrules'),
     (r'^POST /api/time/propose-settings$', LINK, 'worktime'),   # Settings -> Working time: the whole form as one request
     (r'^\w+ /api/users.*$', LINK, 'team'),
+    (r'^(GET /api/announcements/mine|POST /api/announcements/\{announcement_id\}/got-it)$', NEVER, 'Messages shown above Home; "Got it" is a tap by the person.'),
+    (r'^(GET|POST) /api/announcements(/\{announcement_id\}/(remind|recall))?$', LINK, 'announcements'),   # only the Admin sends to everyone
     (r'^GET /api/people/calendar$', LINK, 'workcalendar'),   # People tab: a person's job, pay and contacts are sensitive
     (r'^POST /api/people/leave/ask$', READY, 'request_own_leave'),
     (r'^POST /api/people/(attendance/fix|leave/\{leave_id\}/cancel)$', READY, 'people_leave_draft'),

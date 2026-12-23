@@ -55,11 +55,17 @@ def send(db: Session, recipient_ids, *, kind: str, urgency: str, title: str, bod
     return ids
 
 
+def still_wanted(db: Session):
+    """SQL condition: the notice is not a copy of a message the Admin has taken back."""
+    from .announcements import recalled_kinds
+    return NotificationEvent.kind.not_in(recalled_kinds(db) or [''])
+
+
 def inbox(db: Session, user: User, at: dt.datetime | None = None, limit: int = 100) -> dict:
     """Alerts for this person that are due now, newest first, with read state. Nothing for anyone else."""
     when = at or now()
     rows = db.scalars(select(NotificationEvent)
-                      .where(NotificationEvent.recipient_id == user.id, NotificationEvent.deliver_at <= when)
+                      .where(NotificationEvent.recipient_id == user.id, NotificationEvent.deliver_at <= when, still_wanted(db))
                       .order_by(NotificationEvent.id.desc()).limit(limit)).all()
     read_ids = set(db.scalars(select(NotificationRead.event_id).where(NotificationRead.user_id == user.id)).all())
     items = [{'id': e.id, 'kind': e.kind, 'urgency': e.urgency, 'title': e.title, 'body': e.body, 'link': e.link,
