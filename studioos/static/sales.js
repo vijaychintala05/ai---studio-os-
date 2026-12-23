@@ -703,7 +703,7 @@ function salesForm(book) {
     if (linked && !quote.accepted) fields += `<p class="muted" data-sales-accept-note>Approving this invoice also marks quote ${esc(quote.quote_number)} accepted on the invoice date.</p>`;
     if (linked) fields += salesSelect('stage', 'How much to bill now', salesStageChoices(quote, book.form.stage || 'rest'), false) +
       `<p class="muted">Quote value before GST ${esc(salesMoney(quote.subtotal_paise))}${quote.billed_paise ? `, already billed ${esc(salesMoney(quote.billed_paise))}` : ''}.</p>`;
-    items = (invoice ? '<div data-sales-billable></div>' : '') + `<datalist id="sales-sac"><option value="998391">Interior design</option><option value="9954">Turnkey works</option></datalist>
+    items = (invoice ? '<div data-sales-billable></div><div data-sales-time></div>' : '') + `<datalist id="sales-sac"><option value="998391">Interior design</option><option value="9954">Turnkey works</option></datalist>
       <div data-sales-lines>${(book.form.kept?.lines || (linked ? salesStageLines(quote, book.form.stage || 'rest') : quote?.lines) || cloneQuote?.lines || copy?.lines || [{}]).map((ln, idx) => salesLine(ln, idx, company, invoice)).join('')}</div>
       ${salesButton('add-line', 'Add item')}`;
   } else if (type === 'accept') {
@@ -1122,6 +1122,7 @@ function salesDraft(form, book) {
     const site = value('site_state');
     const supply = site === company.state_code ? 'intra' : 'inter';
     const expenseIds = [...form.querySelectorAll('[data-sales-line][data-expense-id]')].map(row => Number(row.dataset.expenseId));
+    const timeIds = [...form.querySelectorAll('[data-sales-line][data-time-ids]')].flatMap(row => row.dataset.timeIds.split(',').map(Number));
     const lines = salesReadLines(form).map(line => ({...line, income_account_id: salesNeedAccount(
       line.income_account_id ||
       (line.sac_hsn.startsWith('9954') ? accounts.turnkey_income : line.sac_hsn === '998391' ? accounts.design_income : null) ||
@@ -1138,7 +1139,7 @@ function salesDraft(form, book) {
       igst_account_id: total.tax && supply === 'inter' ? salesNeedAccount(accounts.igst, 'output IGST') : null,
       rounding_account_id: total.rounding ? salesNeedAccount(accounts.rounding, 'rounding') : null,
       lines, note: value('note'), request_key: key,
-      ...(expenseIds.length ? {expense_ids: expenseIds} : {})}];
+      ...(expenseIds.length ? {expense_ids: expenseIds} : {}), ...(timeIds.length ? {time_entry_ids: timeIds} : {})}];
   }
   if (type === 'undo-retainer') return ['/api/universal/proposals', {kind: 'sales_reverse_advance',
     data: {advance_id: book.form.id, reason: value('reason')}, evidence: 'Client retainer undone from the customer statement'}];
@@ -1196,6 +1197,46 @@ function salesDraft(form, book) {
   return ['receipts', {invoice_id: invoice.id, deposit_account_id: id('deposit_account_id'), amount_paise: amount, tds_paise: tds,
     tds_account_id: tds ? salesNeedAccount(accounts.tds_receivable, 'TDS receivable') : null,
     receipt_date: date, reference: value('reference'), request_key: key}];
+}
+
+/* Approved hours on the chosen project that no invoice has billed yet. Ticking a person adds one line with their hours;
+   the client's hourly rate is typed on that line. */
+async function salesLoadTime(form, book) {
+  const box = form.querySelector('[data-sales-time]');
+  if (!box) return;
+  form.querySelectorAll('[data-sales-line][data-time-ids]').forEach(row => row.remove());
+  const projectId = Number(form.querySelector('[name="project_id"]')?.value) || null;
+  box.innerHTML = '';
+  if (!projectId) return;
+  try {
+    const result = await api(`/api/sales/unbilled-time?project_id=${projectId}`);
+    if (!form.isConnected) return;
+    book.unbilledTime = result.people;
+    box.innerHTML = result.people.length ? `<fieldset class="sales-billable"><legend>Approved hours not yet billed</legend>
+      <p class="muted">Tick a person to add their hours to this invoice, then type the rate per hour. Hours are billed once.</p>
+      ${result.people.map(p => `<label class="checkbox-row"><input type="checkbox" name="bill_time" value="${Number(p.user_id)}"> <span>${esc(p.name)} · <strong>${Number(p.hours)} h</strong> · ${esc(salesDay(p.from))} to ${esc(salesDay(p.to))}</span></label>`).join('')}
+      </fieldset>` : '';
+  } catch (error) {
+    if (form.isConnected) box.innerHTML = `<div class="notice warn" role="status">Could not load unbilled hours (${esc(error.message)}).</div>`;
+  }
+}
+
+function salesToggleTime(form, book, checkbox) {
+  const box = form.querySelector('[data-sales-lines]');
+  const person = (book.unbilledTime || []).find(p => String(p.user_id) === String(checkbox.value));
+  if (!person) return;
+  const ids = person.entry_ids.join(',');
+  if (!checkbox.checked) {
+    form.querySelector(`[data-sales-line][data-time-ids="${ids}"]`)?.remove();
+    if (!box.children.length) box.insertAdjacentHTML('beforeend', salesLine({}, 0, salesFormCompany(book, form), true));
+  } else {
+    [...box.children].filter(row => !row.dataset.expenseId && !row.dataset.timeIds && !row.querySelector('[name="description"]').value.trim() && !row.querySelector('[name="rate"]').value.trim())
+      .forEach(row => row.remove());
+    box.insertAdjacentHTML('beforeend', salesLine({description: `Time: ${person.name}, ${salesDay(person.from)} to ${salesDay(person.to)}`.slice(0, 250),
+      quantity: person.hours, tax_rate_bps: (typeof defaultGstRateBps === 'function' ? defaultGstRateBps() : 1800)}, box.children.length, salesFormCompany(book, form), true));
+    box.lastElementChild.dataset.timeIds = ids;
+  }
+  salesRenumberLines(form);
 }
 
 /* v64 (Zoho Books): the client's billable expenses that are not on an invoice yet. Tick one to add it as an invoice line at
@@ -1427,7 +1468,7 @@ document.addEventListener('click', event => {
     salesRenumberLines(opened);
     opened.querySelector('input, select')?.focus();
     salesPreview(opened, book);
-    if (opened.dataset.salesForm === 'invoice') salesLoadBillable(opened, book);
+    if (opened.dataset.salesForm === 'invoice') { salesLoadBillable(opened, book); salesLoadTime(opened, book); }
   }
 });
 
@@ -1497,6 +1538,12 @@ document.addEventListener('change', async event => {
       const suggested = salesDefaultLineIncome({sac_hsn: field.value}, salesFormCompany(book, form));
       if (suggested) sel.value = String(suggested);
     }
+  } else if (field.name === 'bill_time' && form) {
+    salesToggleTime(form, book, field);
+    salesPreview(form, book);
+  } else if (field.name === 'project_id' && form?.dataset.salesForm === 'invoice') {
+    await salesLoadTime(form, book);
+    salesPreview(form, book);
   } else if (field.name === 'bill_expense' && form) {
     salesToggleBillable(form, book, field);
     salesPreview(form, book);

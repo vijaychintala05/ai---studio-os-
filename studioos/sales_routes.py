@@ -376,6 +376,7 @@ class InvoiceIn(BaseModel):
     rounding_account_id: int | None = None
     lines: list[InvoiceLineIn] = Field(min_length=1, max_length=100)
     note: str = Field(default='', max_length=400)
+    time_entry_ids: list[int] | None = Field(default=None, max_length=2000)
     retention_paise: int | None = Field(default=None, gt=0)
     retention_due_date: str | None = Field(default=None, max_length=10)
     request_key: str | None = Field(default=None, max_length=120)
@@ -446,7 +447,7 @@ def create_invoice_draft(v: InvoiceIn, user: User = Depends(permit(*FINANCE_WRIT
     """M3-1: Draft a client sales invoice for approval (posts balanced GL on approval)."""
     from .main import _manual_draft
     payload = v.model_dump(exclude={'request_key'})
-    for key in ('expense_ids', 'retention_paise', 'retention_due_date'):
+    for key in ('expense_ids', 'time_entry_ids', 'retention_paise', 'retention_due_date'):
         if not payload.get(key):
             payload.pop(key, None)
     try:
@@ -883,6 +884,15 @@ def create_sales_credit_note_draft(v: SalesCreditNoteIn, user: User = Depends(pe
                              evidence='Client credit note drafted in Sales', request_key=v.request_key)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
+
+
+@router.get('/unbilled-time')
+def unbilled_time(project_id: int, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
+    """Approved hours on this project that are not on an active invoice yet. Hours only: no staff cost."""
+    from .access import require_project_access
+    from .time_billing import unbilled
+    require_project_access(db, user, project_id)
+    return {'people': unbilled(db, project_id)}
 
 
 @router.get('/unbilled-expenses')

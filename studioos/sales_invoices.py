@@ -41,7 +41,7 @@ SALES_INVOICE_FIELDS = {
     'sales_invoice': {'entity_id', 'client_id', 'project_id', 'quote_id', 'invoice_number',
                       'invoice_date', 'due_date', 'place_of_supply', 'supply_type',
                       'ar_account_id', 'cgst_account_id', 'sgst_account_id', 'igst_account_id',
-                      'rounding_account_id', 'lines', 'note', 'expense_ids', 'retention_paise', 'retention_due_date'},
+                      'rounding_account_id', 'lines', 'note', 'expense_ids', 'time_entry_ids', 'retention_paise', 'retention_due_date'},
     'sales_reverse_invoice': {'invoice_id', 'reason'},
 }
 
@@ -248,6 +248,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
 
         from .retention import check as check_retention
         check_retention(d, total_paise, due_date)
+        from .time_billing import check as check_time
+        check_time(db, proj_id, d.get('time_entry_ids'))   # again at approval, so two drafts cannot bill the same hours
         return {
             'entity_id': ent_id, 'client_id': client.id, 'project_id': proj_id, 'quote_id': quote_id,
             'invoice_number': inv_no, 'invoice_date': inv_date, 'due_date': due_date,

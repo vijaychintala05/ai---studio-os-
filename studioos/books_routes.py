@@ -2245,7 +2245,7 @@ RECURRING_SOURCES = {'direct_bill': (FinanceDirectBill, 'invoice_number', 'bill_
                      'expense': ('FinanceExpense', 'reference_number', 'date', 'amount_paise', 'Expense')}
 ONE_OFF_KEYS = ('idempotency_key', 'request_key', 'quote_id', 'expense_ids', 'po_id', 'attachment_id', 'document_id',
                 'receipt_id', 'receipt_ids', 'receipt_intake_id', 'suggested_vendor_name', 'site_expense', 'personal_payment',
-                'retention_paise', 'retention_due_date')
+                'retention_paise', 'retention_due_date', 'time_entry_ids')
 
 
 def _source_model(kind: str):
