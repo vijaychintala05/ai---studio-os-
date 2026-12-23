@@ -595,6 +595,8 @@ function bkBillFormHtml() {
     `<label class="g-field"><span>Bill date *</span><input type="date" name="bill_date" class="form-input" required value="${esc(today)}" max="${esc(today)}"></label>` +
     `<label class="g-field"><span>Payment terms (days) *</span><input type="number" name="payment_terms_days" class="form-input" min="0" max="365" required value="${(typeof defaultTermsDays === 'function' ? defaultTermsDays() : 30)}"></label>` +
     `<label class="g-field"><span>Due date *</span><input type="date" name="due_date" class="form-input" required value="${esc(due)}"></label>` +
+    `<label class="g-field"><span>Retention held back (₹, optional)</span><input name="retention_amount" class="form-input" inputmode="decimal"></label>` +
+    `<label class="g-field"><span>Retention due on</span><input type="date" name="retention_due_date" class="form-input"></label>` +
     `</div></fieldset><fieldset class="form-section"><legend>Tax</legend><div class="form-section-body">` +
     `<label class="g-field"><span>Supply type</span><select name="supply_type" class="form-input"><option value="intra">Intra-state (CGST + SGST)</option><option value="inter">Inter-state (IGST)</option></select></label>` +
     `<label class="g-field"><span>Reverse charge (optional)</span><select name="rcm_kind" class="form-input"><option value="">Not under reverse charge</option><option value="gta_unregistered">Goods transport agency (5%)</option><option value="legal_advocate">Legal services from an advocate (18%)</option><option value="import_of_services">Import of services (18%)</option><option value="commercial_rent_unreg">Commercial rent from an unregistered landlord (18%)</option></select><small class="muted" id="bkGstNote"></small></label>` +
@@ -2359,6 +2361,8 @@ document.addEventListener('submit', async e => {
       tds_paise,
       amount_paise,
       lines,
+      retention_paise: form.retention_amount.value.trim() ? bkParsePaise(form.retention_amount.value) : null,
+      retention_due_date: form.retention_due_date.value || null,
       note: form.note.value.trim(),
       attachment_id: form.attachment_id.value ? Number(form.attachment_id.value) : null,
       receipt_ids: typeof formReceiptIds === 'function' ? formReceiptIds(form) : [],

@@ -342,11 +342,13 @@
   "GET /api/sales/invoices",
   "POST /api/sales/invoices",
   "GET /api/sales/invoices/{invoice_id}/pdf",
+  "POST /api/sales/invoices/{invoice_id}/email",
   "GET /api/sales/invoices/{invoice_id}/payment-history",
   "GET /api/sales/receipts/{receipt_id}/pdf",
   "GET /api/sales/payments-received",
   "GET /api/sales/credit-notes/{note_id}/pdf",
   "GET /api/sales/quotes/{quote_id}/pdf",
+  "POST /api/sales/quotes/{quote_id}/email",
   "POST /api/sales/receipts",
   "POST /api/sales/advances",
   "POST /api/sales/advances/allocate",
@@ -354,6 +356,7 @@
   "GET /api/sales/clients/{client_id}/statement.pdf",
   "POST /api/sales/vendor-credits",
   "POST /api/sales/credit-notes",
+  "GET /api/sales/unbilled-time",
   "GET /api/sales/unbilled-expenses",
   "GET /api/settings/pdf-branding",
   "PUT /api/settings/pdf-branding",
@@ -560,6 +563,9 @@
   "POST /api/portal/{project_id}/conversations/{record_id}/add-items",
   "GET /portal-api/conversations",
   "GET /portal-api/conversations/actions/{action_id}/file",
+  "GET /portal-api/money",
+  "GET /portal-api/money/invoices/{invoice_id}/pdf",
+  "GET /portal-api/money/receipts/{receipt_id}/pdf",
   "GET /api/portal/{project_id}/status",
   "GET /api/portal/{project_id}/inbox",
   "POST /api/portal/{project_id}/inbox/seen",
@@ -634,6 +640,9 @@
   "GET /portal-api/deliverables",
   "GET /portal-api/deliverables/{record_id}/file",
   "GET /portal-api/me",
+  "GET /portal-api/money",
+  "GET /portal-api/money/invoices/{invoice_id}/pdf",
+  "GET /portal-api/money/receipts/{receipt_id}/pdf",
   "GET /portal-api/passkey/status",
   "GET /portal-api/ui/",
   "GET /portal-api/ui/{name}",
@@ -659,7 +668,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 593,
+ "route_count": 599,
  "routes": [
   {
    "dependencies": [],
@@ -5508,6 +5517,19 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "email_sales_invoice",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/sales/invoices/{invoice_id}/email",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "sales_invoice_payment_history",
    "methods": [
     "GET"
@@ -5599,6 +5621,19 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "email_sales_quote",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/sales/quotes/{quote_id}/email",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "sales_quote_pdf",
    "methods": [
     "GET"
@@ -5656,6 +5691,19 @@
     "GET"
    ],
    "path": "/api/sales/unbilled-expenses",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "unbilled_time",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/sales/unbilled-time",
    "status_code": null
   },
   {
@@ -7891,6 +7939,39 @@
     "GET"
    ],
    "path": "/portal-api/me",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "portal_context"
+   ],
+   "handler": "portal_money",
+   "methods": [
+    "GET"
+   ],
+   "path": "/portal-api/money",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "portal_context"
+   ],
+   "handler": "portal_invoice_pdf",
+   "methods": [
+    "GET"
+   ],
+   "path": "/portal-api/money/invoices/{invoice_id}/pdf",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "portal_context"
+   ],
+   "handler": "portal_receipt_pdf",
+   "methods": [
+    "GET"
+   ],
+   "path": "/portal-api/money/receipts/{receipt_id}/pdf",
    "status_code": null
   },
   {

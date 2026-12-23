@@ -215,7 +215,7 @@ class SmtpSender:
     def configured(self):
         return bool(self.host and self.sender)
 
-    def send(self, to, subject, text, html=None, headers=None):
+    def send(self, to, subject, text, html=None, headers=None, attachments=()):
         """Plain text always; with html, the same email also carries a card version that mail apps show instead.
         headers adds X-StudioOS-* lines (ids and fixed words) that a program can filter on; anything else is dropped."""
         import smtplib
@@ -230,6 +230,8 @@ class SmtpSender:
         m.set_content(text)
         if html:
             m.add_alternative(html, subtype='html')
+        for name, content in attachments:   # PDF documents only (client_mail.py)
+            m.add_attachment(content, maintype='application', subtype='pdf', filename=name)
         with smtplib.SMTP(self.host, self.port, timeout=20) as s:
             s.starttls(context=ssl.create_default_context())
             if self.user:

@@ -27,7 +27,7 @@ DIRECT_BILL_FIELDS = {
         'entity_id', 'supplier_id', 'invoice_number', 'bill_date', 'due_date',
         'payment_terms_days', 'amount_paise', 'lines', 'note', 'attachment_id', 'receipt_ids', 'request_key',
         'supply_type', 'tds_section', 'tds_paise', 'tds_account_id', 'rcm_kind',
-        'cgst_account_id', 'sgst_account_id', 'igst_account_id', 'po_id',
+        'cgst_account_id', 'sgst_account_id', 'igst_account_id', 'po_id', 'retention_paise', 'retention_due_date',
     },
     'finance_reverse_direct_bill': {'bill_id', 'reason'},
     'finance_direct_bill_payment': {
@@ -365,6 +365,8 @@ def validate(db: Session, kind: str, data: dict, actor=None):
     inv = required_text(data.get('invoice_number'), 'Supplier invoice number', 120)
     _check_bill_dates(db, ent.id, data)
     positive_minor(data.get('amount_paise'))
+    from .retention import check as check_retention
+    check_retention(data, data['amount_paise'], str(data.get('due_date') or ''))
 
     # Enforce duplicate invoice number per vendor across BOTH PO bills and direct bills.
     # Case and surrounding spaces are ignored; a reversed bill's number is free for the corrected bill.

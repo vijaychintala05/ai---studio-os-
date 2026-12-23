@@ -105,6 +105,7 @@ class Look:
         self.contact = brand.get('contact') or ''
         self.footer = brand.get('footer') or ''
         self.bank = (brand.get('bank_details') or '').strip()
+        self.upi_id, self.pay_link = brand.get('upi_id') or '', brand.get('pay_link') or ''
         self.gstin = gstin or ''
         self.logo = logo_bytes(brand)
 
