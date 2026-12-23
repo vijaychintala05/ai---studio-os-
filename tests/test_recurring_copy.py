@@ -68,3 +68,25 @@ def test_the_form_sends_the_entry_to_copy_and_not_a_bare_amount():
     form = js[js.index('id="rpRecurringForm"'):js.index('Send repeating entry for approval')]   # the button was 'Send template for approval'
     assert 'name="copy_from_id"' in form and 'name="amount"' not in form
     assert 'copy_from_id: copyFromId' in js and '/api/books/recurring/sources?' in js
+
+
+def test_an_expense_can_be_repeated_every_month(admin):
+    """Rent, internet and the like: copy a saved expense, and each month's draft goes through approval as usual."""
+    from tests.test_finance_expense import expense_data
+    from tests.test_money_document_dates import draft as propose
+    from tests.test_v098_universal_accounting import finance_setup, save
+    company = finance_setup(admin)
+    posted = save(admin, propose(admin, 'finance_expense', expense_data(admin, company, amount_paise=45_000, date='2026-09-05')).json())
+    [src] = admin.get(f'/api/books/recurring/sources?entity_id={company}&entry_kind=expense').json()['sources']
+    assert src['id'] == posted['id'] and src['label'].startswith('Expense ')
+    tpl = write(admin, 'post', '/api/books/recurring', {'entity_id': company, 'entry_kind': 'expense', 'title': 'Fictional internet',
+                'cadence': 'monthly', 'next_run_date': '2026-10-05', 'copy_from_id': src['id']})
+    assert tpl.status_code == 200, tpl.text
+    assert write(admin, 'post', f'/api/tickets/{tpl.json()["ticket_id"]}/approve-and-save', APPROVE).status_code == 200
+    with SessionLocal() as db:
+        entry = db.scalar(select(FinanceRecurringEntry).where(FinanceRecurringEntry.entity_id == company))
+    made = write(admin, 'post', f'/api/books/recurring/{entry.id}/generate-draft', {})
+    assert made.status_code == 200, made.text
+    assert write(admin, 'post', f'/api/tickets/{made.json()["ticket_id"]}/approve-and-save', APPROVE).status_code == 200
+    rows = admin.get('/api/books/expenses').json()['expenses']
+    assert sorted((r['date'], r['amount_paise']) for r in rows) == [('2026-09-05', 45_000), ('2026-10-05', 45_000)]

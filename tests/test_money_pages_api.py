@@ -35,6 +35,8 @@ def test_one_expense_opens_with_its_journal_and_history_and_stays_findable_after
     assert sum(x['amount_paise'] for x in page['journal'] if x['side'] == 'credit') == 12_345
     assert [x['text'] for x in page['history']] == ['Sent for approval', 'Approved and saved']
     assert all(x['by'] and x['at'] for x in page['history'])
+    voucher = page['voucher']
+    assert voucher['company'] and voucher['amount_words'] == 'Indian Rupees One Hundred Twenty Three and Forty Five Paise Only'
 
     save(admin, draft(admin, 'finance_reverse_expense', {'expense_id': posted['id'], 'reason': 'Fictional duplicate'}).json())
     assert admin.get('/api/books/expenses').json()['expenses'] == []
