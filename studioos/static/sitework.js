@@ -76,6 +76,7 @@ async function siteStoreClear() {
 
 // ------------------------------------------------------------------ state and loading
 const sw = {data: null, pid: null, tab: 'today', filter: 'open', loading: false, error: '', keptAt: 0, host: null, owner: null, waiting: swWaiting([], 0), photos: [], request: 0};
+const swMore = {tabs: {}, snag: () => '', photo: null};          // the drawing and markup screens add their parts here
 const swProject = () => sw.data?.project;
 const swOffline = () => !state.user;                                   // the no-signal screen: nobody is signed in
 const swHost = () => sw.host?.isConnected ? sw.host : state.user && state.view === 'sitework' ? $('mainContent') : null;
@@ -187,7 +188,7 @@ function swView() {
   if (!p.on) return `<div class="sw-page">${head}<section class="panel panel-body sw-off"><h2>Site work is off for ${esc(p.name)}</h2>
     <p>Switch it on to report snags with photos, check fixes, fill in checklists and write daily reports for this site. Nothing already saved changes, and you can switch it off again.</p>
     ${d.can_manage ? '<button type="button" class="btn btn-primary" data-sw="switch" data-on="1">Switch on for this site</button>' : '<p class="muted">Ask a manager to switch it on.</p>'}</section></div>`;
-  const part = {today: swToday, snags: swSnags, checks: swChecks, reports: swReports, ...(typeof swExtraTabs === 'object' ? swExtraTabs : {})}[sw.tab] || swToday;
+  const part = {today: swToday, snags: swSnags, checks: swChecks, reports: swReports, ...swMore.tabs}[sw.tab] || swToday;
   return `<div class="sw-page">${head}${sw.error ? `<div class="notice fail" role="alert"><span>${esc(sw.error)}</span></div>` : ''}
     ${sw.keptAt && !offline ? `<p class="sw-note" role="status">No signal. This is the copy from ${esc(outboxWhen(sw.keptAt))}. What you save waits on this phone.</p>` : ''}
     <nav class="sw-tabs" aria-label="Site work">${SW_TABS.map(([k, w]) => `<button type="button" data-sw="tab" data-key="${k}"${sw.tab === k ? ' aria-current="page"' : ''}>${w}</button>`).join('')}</nav>
@@ -334,7 +335,7 @@ async function swSnagOpen(id) {
     ${s.status === 'Resolved' && own && d.can_manage ? '<p class="sw-note">You marked this fixed, so somebody else checks it.</p>' : ''}
     ${s.photos.length ? `<div class="sw-gallery">${s.photos.map(ph => `<button type="button" class="sw-shot" data-sw="photo" data-url="${esc(ph.url)}" data-kind="snag" data-id="${Number(ph.id)}">${swThumb(ph, 'sw-photo')}<small>${ph.slot === 'after' ? 'After' : ph.slot === 'before' ? 'Before' : 'Photo'}</small></button>`).join('')}</div>` : '<p class="sw-none">No photos yet.</p>'}
     ${s.detail ? `<p>${esc(s.detail)}</p>` : ''}<dl class="sw-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
-    ${typeof swSnagExtra === 'function' ? swSnagExtra(s) : ''}
+    ${swMore.snag(s)}
     ${full ? `<section class="sw-part"><h3>History</h3><ol class="sw-steps">${full.steps.map(x => `<li><strong>${SW_STEP_WORDS[x.step]}</strong> <span class="muted">${esc([x.by, swTime(x.at)].filter(Boolean).join(' · '))}</span>${x.note ? `<p>${esc(x.note)}</p>` : ''}</li>`).join('')}</ol></section>`
       : '<p class="muted">The history needs signal.</p>'}`, foot);
   box.dataset.snag = id;
@@ -454,7 +455,7 @@ document.addEventListener('click', async e => {
   if (act === 'take' || act === 'pick') { swFileFor = {item: b.dataset.item, slot: b.dataset.slot}; $(act === 'take' ? 'swFile' : 'swFiles').click(); }
   if (act === 'drop') { swSheetPhotos.splice(Number(b.dataset.n), 1); swStrips(); }
   if (act === 'photo') {
-    if (typeof swPhotoOpen === 'function' && b.dataset.kind) swPhotoOpen(b);
+    if (swMore.photo && b.dataset.kind) swMore.photo(b);
     else window.open(b.dataset.url, '_blank', 'noopener');
   }
   if (act === 'step') {
