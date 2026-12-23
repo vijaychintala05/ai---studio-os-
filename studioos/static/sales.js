@@ -1205,19 +1205,27 @@ async function salesLoadTime(form, book) {
   const box = form.querySelector('[data-sales-time]');
   if (!box) return;
   form.querySelectorAll('[data-sales-line][data-time-ids]').forEach(row => row.remove());
+  const lines = form.querySelector('[data-sales-lines]');
+  if (!lines.children.length) lines.insertAdjacentHTML('beforeend', salesLine({}, 0, salesFormCompany(book, form), true));
+  salesRenumberLines(form);
   const projectId = Number(form.querySelector('[name="project_id"]')?.value) || null;
+  const request = {};
+  book.timeRequest = request;
+  book.unbilledTime = [];
+  const current = () => form.isConnected && book.timeRequest === request &&
+    Number(form.querySelector('[name="project_id"]')?.value) === projectId;
   box.innerHTML = '';
   if (!projectId) return;
   try {
     const result = await api(`/api/sales/unbilled-time?project_id=${projectId}`);
-    if (!form.isConnected) return;
+    if (!current()) return;
     book.unbilledTime = result.people;
     box.innerHTML = result.people.length ? `<fieldset class="sales-billable"><legend>Approved hours not yet billed</legend>
       <p class="muted">Tick a person to add their hours to this invoice, then type the rate per hour. Hours are billed once.</p>
       ${result.people.map(p => `<label class="checkbox-row"><input type="checkbox" name="bill_time" value="${Number(p.user_id)}"> <span>${esc(p.name)} · <strong>${Number(p.hours)} h</strong> · ${esc(salesDay(p.from))} to ${esc(salesDay(p.to))}</span></label>`).join('')}
       </fieldset>` : '';
   } catch (error) {
-    if (form.isConnected) box.innerHTML = `<div class="notice warn" role="status">Could not load unbilled hours (${esc(error.message)}).</div>`;
+    if (current()) box.innerHTML = `<div class="notice warn" role="status">Could not load unbilled hours (${esc(error.message)}).</div>`;
   }
 }
 
@@ -1490,6 +1498,7 @@ document.addEventListener('change', async event => {
   if (field.name === 'project_id' && form) {
     syncSalesProject(form, book);
     if (form.dataset.salesForm === 'credit' && !book.form.vendor) await salesSyncCreditInvoices(form, book);
+    if (form.dataset.salesForm === 'invoice') await salesLoadTime(form, book);
     if (!form.isConnected) return;
     salesRememberQuote(form, book);
     salesPreview(form, book);
@@ -1545,9 +1554,6 @@ document.addEventListener('change', async event => {
     }
   } else if (field.name === 'bill_time' && form) {
     salesToggleTime(form, book, field);
-    salesPreview(form, book);
-  } else if (field.name === 'project_id' && form?.dataset.salesForm === 'invoice') {
-    await salesLoadTime(form, book);
     salesPreview(form, book);
   } else if (field.name === 'bill_expense' && form) {
     salesToggleBillable(form, book, field);
