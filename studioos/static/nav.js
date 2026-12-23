@@ -31,7 +31,7 @@ const NAV_SECTIONS = [
     {view: 'planbudget', label: 'Plan and budget', words: 'baseline slip schedule'},
     {view: 'work', label: 'Records and workflows', words: 'work stages dependencies work plan packs'},
     {view: 'projectstatus', label: 'Status and links', need: 'approver', parent: 'projects', words: 'health documents due links'},
-    {view: 'sitework', label: 'Site work', parent: 'site', words: 'snags defects punch list checklists daily report site supervisor photos verify'},
+    {view: 'sitework', label: 'Site work', parent: 'projects', words: 'snags defects punch list checklists daily report site supervisor photos verify'},
     {view: 'savedviews', label: 'Saved views', parent: 'tasks', words: 'filters views'},
     {view: 'workmgmt', label: 'Drawings and milestones', parent: 'planbudget', words: 'work hub milestones drawings revision rfi boq capacity leave'},
     {view: 'recycle', label: 'Templates and recycle bin', need: 'approver', parent: 'work', words: 'deleted restore templates recycle'},
