@@ -31,6 +31,8 @@ class PdfBrandingIn(BaseModel):
     styles: dict[str, str] | None = None          # {document key: 'standard' or 'compact'}
     designs: dict[str, str] | None = None         # {document key: 'a' or 'b'}
     bank_details: str | None = Field(default=None, max_length=300)
+    upi_id: str | None = Field(default=None, max_length=120)
+    pay_link: str | None = Field(default=None, max_length=200)
 
 
 def _public(brand: dict) -> dict:
