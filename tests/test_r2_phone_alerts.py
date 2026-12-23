@@ -159,3 +159,18 @@ def test_the_app_can_be_installed_and_the_worker_handles_pushes(client):
     assert 'rel="manifest"' in page and 'apple-touch-icon' in page and '/static/notify.js' in page
     worker = client.get('/sw.js').text
     assert "addEventListener('push'" in worker and "addEventListener('notificationclick'" in worker
+
+
+def test_the_push_contact_is_the_staff_address_when_there_is_no_public_host(key, monkeypatch):
+    import json
+    monkeypatch.delenv('STUDIOOS_VAPID_SUBJECT', raising=False)
+    monkeypatch.delenv('STUDIOOS_PUBLIC_HOST', raising=False)
+    monkeypatch.setenv('STUDIOOS_APP_URL', 'https://app.example.com')
+    token = web_push._vapid_header(APPLE, dt.datetime.now(dt.timezone.utc)).split('t=')[1].split(',')[0]
+    assert json.loads(web_push._unb64(token.split('.')[1]))['sub'] == 'https://app.example.com'
+
+
+def test_the_page_keeps_phone_alerts_on():
+    import subprocess
+    from pathlib import Path
+    subprocess.run(['node', '--test', str(Path(__file__).with_name('phone_alerts_default.test.cjs'))], check=True)
