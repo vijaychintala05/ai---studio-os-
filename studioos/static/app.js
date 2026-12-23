@@ -650,7 +650,6 @@ function agents(){const a=state.agents||{agents:[],hooks:[],write_events:0,chat_
 
 document.addEventListener('DOMContentLoaded',()=>{try{window.__pristineState=JSON.parse(JSON.stringify(state));}catch(e){}});   // every screen's starting values, taken once all scripts have loaded
 function clearSessionData(){
- if(typeof clearOfflinePhotos==='function')clearOfflinePhotos(state.user?.id).catch(()=>{});
  state.chatController?.abort();if(typeof cxCancelVoice==='function')cxCancelVoice();const keep=new Set(['sessionId','session']);for(const k of Object.keys(state)){if(!keep.has(k))delete state[k];}
  if(window.__pristineState)Object.assign(state,JSON.parse(JSON.stringify(window.__pristineState)));
  if(typeof clearUniversalSession==='function')clearUniversalSession();
@@ -706,6 +705,7 @@ function showLogin(message=''){
  $('toasts').replaceChildren();
  $('loginError').textContent=message;
  $('loginLayer').classList.remove('hidden');
+ siteOffHide();siteOffOffer(navigator.onLine===false);
  showAuthForm('loginForm');
 }
 function updateIdentity(){
@@ -723,7 +723,7 @@ function updateIdentity(){
  applyRoleMenu();
 }
 function signedIn(r){state.user=r.user;state.roles=r.roles||{};state.mustSetup2fa=!!r.two_factor_setup_required;if(state.mustSetup2fa)state.view='account';$('loginError').textContent='';$('toasts').replaceChildren();$('loginLayer').classList.add('hidden');document.querySelector('.shell').inert=false;}
-async function initialize(){try{let r=await api('/api/auth/me');signedIn(r);await refresh();}catch(err){showLogin();offerSetup();}}
+async function initialize(){try{let r=await api('/api/auth/me');signedIn(r);await refresh();}catch(err){if(err instanceof TypeError&&siteOffStart())return;showLogin();if(err instanceof TypeError)$('loginError').textContent='StudioOS cannot be reached. Check your connection.';offerSetup();}}   // no answer at all is not a refusal: site work can go on (offline.js)
 $('loginForm').addEventListener('submit',async e=>{
  e.preventDefault();$('loginError').textContent='';
  const btn=$('loginForm').querySelector('.auth-submit');
@@ -732,16 +732,25 @@ $('loginForm').addEventListener('submit',async e=>{
  if(btn){btn.disabled=true;btn.setAttribute('aria-busy','true');btn.textContent='Signing in…';}
  try{let r=await api('/api/auth/login',{method:'POST',body:JSON.stringify({username:$('loginUsername').value,password:$('loginPassword').value,otp:$('loginOtp').value})});
   $('loginPassword').value='';$('loginOtp').value='';$('otpField').hidden=true;state.view=homeViewFor(r.user&&r.user.role);signedIn(r);await refresh();switchView(state.view);}
- catch(err){if(err.data?.otp_required){$('otpField').hidden=false;$('loginOtp').focus();}$('loginError').textContent=err.message;}
+ catch(err){if(err.data?.otp_required){$('otpField').hidden=false;$('loginOtp').focus();}$('loginError').textContent=err.message;siteOffOffer(err instanceof TypeError);}
  finally{if(btn){btn.disabled=false;btn.removeAttribute('aria-busy');btn.innerHTML=prev;}}
 });
+async function confirmSignOut(owner){   // photos that never reached StudioOS are named before they are deleted
+ const n=await outboxUnsentPhotos(owner).catch(()=>0);
+ if(!n)return askConfirm('Sign out of StudioOS?', 'Sign out');
+ const one=n===1,them=one?'it':'them';
+ return askConfirm(`${one?'1 photo has':n+' photos have'} not been sent. Signing out deletes ${them} from this phone. To keep ${them}, stay signed in and send first.`, 'Delete and sign out');
+}
+async function forgetSiteWork(owner){sitePackClear();await siteStoreClear().catch(()=>{});await clearOfflinePhotos(owner).catch(()=>{});}   // only at a sign-out the person confirmed: a session that ends by itself must never lose a photo
 async function signOut(){
  const session=state.session, button=$('logoutBtn');
  if(!state.user||button.disabled)return;
  button.disabled=true;
  try{
-  if(!await askConfirm('Sign out of StudioOS?', 'Sign out')||state.session!==session)return;
+  const owner=state.user.id;
+  if(!await confirmSignOut(owner)||state.session!==session)return;
   await api('/api/auth/logout',{method:'POST'});
+  await forgetSiteWork(owner);
   showLogin();
  }catch(error){if(state.session===session)notify(error.message,true);}
  finally{button.disabled=false;}

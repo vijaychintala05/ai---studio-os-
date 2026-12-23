@@ -116,8 +116,8 @@ function plainRequestError(status, detail) {
 }
 
 const ROLE_MENU = {
-  site_engineer: ['home', 'assistant', 'projects', 'inbox', 'mywork', 'tickets', 'work', 'today', 'mytime', 'myclaims', 'tasks', 'site', 'documents', 'people', 'leave', 'workcalendar', 'person', 'account'],
-  architect: ['home', 'assistant', 'projects', 'inbox', 'mywork', 'tickets', 'work', 'today', 'mytime', 'myclaims', 'tasks', 'site', 'documents', 'savedviews', 'people', 'leave', 'workcalendar', 'person', 'account'],
+  site_engineer: ['home', 'assistant', 'projects', 'inbox', 'mywork', 'tickets', 'work', 'today', 'mytime', 'myclaims', 'tasks', 'site', 'sitework', 'documents', 'people', 'leave', 'workcalendar', 'person', 'account'],
+  architect: ['home', 'assistant', 'projects', 'inbox', 'mywork', 'tickets', 'work', 'today', 'mytime', 'myclaims', 'tasks', 'site', 'sitework', 'documents', 'savedviews', 'people', 'leave', 'workcalendar', 'person', 'account'],
   accounts: ['home', 'assistant', 'projects', 'inbox', 'mywork', 'tickets', 'chart', 'ledger', 'books', 'expenses', 'bills', 'paid', 'contacts', 'bankfeed', 'monthend', 'myclaims', 'findetail', 'taxrules', 'periodclose', 'moneyfiles', 'sales', 'receipts', 'reports', 'taxtools', 'budget', 'activity', 'people', 'leave', 'workcalendar', 'person', 'account'],
   viewer: ['home', 'assistant', 'projects', 'tasks', 'documents', 'account'],
 };
