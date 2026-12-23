@@ -206,7 +206,7 @@ function homeShortcuts() {
   const destinations = [
     ['mywork', 'My work', 'task'], ['projects', 'Projects', 'projects'], ['tasks', 'Tasks', 'task'],
     ['inbox', 'Files to sort', 'attach'], ['people', 'People', 'gang'], ['mytime', 'My time', 'overdue'],
-    ['insights', 'Dashboards', 'moodboard'], ['myclaims', 'My claims', 'payment'], ['site', 'Site reports', 'report'],
+    ['insights', 'Dashboards', 'moodboard'], ['myclaims', 'My claims', 'payment'], ['site', 'Site reports', 'report'], ['sitework', 'Site work', 'snag'],
     ['tickets', 'Change requests', 'inbox'], ['books', 'Books', 'books'], ['today', 'Today', 'overdue'],
   ];
   const pins = studioPins();

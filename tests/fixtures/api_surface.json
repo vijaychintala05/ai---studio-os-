@@ -386,6 +386,15 @@
   "GET /api/snags/{record_id}/photos",
   "POST /api/snags/{record_id}/photos",
   "GET /api/snag-photos/{photo_id}/file",
+  "GET /api/site/home",
+  "GET /api/site/snags.pdf",
+  "GET /api/site/snags/{record_id}",
+  "POST /api/site/save",
+  "POST /api/site/photos",
+  "POST /api/site/markups",
+  "GET /api/site/photos/{photo_id}/file",
+  "GET /api/site/drawings/{drawing_id}/sheet",
+  "GET /api/site/drawings/{drawing_id}/tile",
   "GET /api/search",
   "GET /api/home",
   "GET /api/my-work",
@@ -661,7 +670,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 592,
+ "route_count": 601,
  "routes": [
   {
    "dependencies": [],
@@ -5979,6 +5988,122 @@
     "POST"
    ],
    "path": "/api/site-reports",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "drawing_sheet",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/site/drawings/{drawing_id}/sheet",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "drawing_tile",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/site/drawings/{drawing_id}/tile",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "site_home",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/site/home",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "mark_photo",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/site/markups",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "add_site_photo",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/site/photos",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "site_photo_file",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/site/photos/{photo_id}/file",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "site_save",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/site/save",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "snag_list_pdf",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/site/snags.pdf",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "site_snag",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/site/snags/{record_id}",
    "status_code": null
   },
   {

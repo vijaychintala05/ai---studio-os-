@@ -3113,6 +3113,84 @@ def test_operations_place_drawing_pin(admin, browser, tmp_path, monkeypatch):
         assert not screen.errors, sorted(screen.errors)
 
 
+def test_site_work_on_a_phone_from_switch_to_verified(admin, browser, tmp_path, monkeypatch):
+    """The whole path on the real server: switch on, mark a drawing for site use, report a snag on it with a marked photo, fix it, check it."""
+    from .test_intake_document_files import _up, propose, save
+    from .test_sitework import sheet_pdf
+    monkeypatch.setenv('STUDIOOS_INTAKE_DIR', str(tmp_path / 'files' / 'intake'))
+    install(admin, 'work')
+    p = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Site House'}).json()
+    upload = _up(admin, 'ceiling.pdf', sheet_pdf()).json()
+    doc = save(admin, propose(admin, 'intake_file_accept', {'intake_id': upload['id'], 'name': 'ceiling.pdf', 'project_id': p['id']}))['id']
+    assert write(admin, 'post', '/api/work-mgmt/drawings', {'project_id': p['id'], 'drawing_no': 'A-1', 'title': 'Ceiling', 'revision': 'R1',
+                                                            'status': 'approved', 'document_id': doc}).status_code == 200
+    site_id = add_user(admin, 'fictional.site.walk', 'site_engineer')
+    assert write(admin, 'put', f"/api/projects/{p['id']}/members", {'user_ids': [site_id]}).status_code == 200
+    from PIL import Image
+    picture = tmp_path / 'gap.jpg'
+    Image.new('RGB', (800, 600), (172, 124, 86)).save(picture)
+
+    phone = dict(viewport={'width': 390, 'height': 844}, service_workers='block', reduced_motion='reduce')
+    with browser.new_context(**phone) as context:
+        screen = Screen(context, admin, timeout=20000)
+        page = screen.page
+        screen.open_view('sitework')
+        page.locator('#swProject').select_option(str(p['id']))
+        page.get_by_role('button', name='Switch on for this site').click()
+        page.locator('.sw-tabs').get_by_role('button', name='Drawings').click()
+        page.get_by_role('button', name='Mark for site use').click()
+        page.locator('#actionDialogSubmit').click()
+        expect(page.locator('.sv-card > .sw-chips')).to_contain_text('R1 in use on site')
+        assert not screen.errors, sorted(screen.errors)
+
+    person = client_for('fictional.site.walk')
+    with browser.new_context(**phone) as context:
+        screen = Screen(context, person, timeout=20000)
+        page = screen.page
+        screen.open_view('sitework')
+        page.locator('.sw-tabs').get_by_role('button', name='Drawings').click()
+        page.get_by_role('button', name='Open R1').click()
+        expect(page.locator('.sv-page image').first).to_be_attached()
+        page.get_by_role('button', name='Report a snag here').click()
+        box = page.locator('.sv-page').bounding_box()
+        page.mouse.click(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
+        page.get_by_role('button', name='Use this place').click()
+        page.locator('#swFile').set_input_files(str(picture))
+        page.get_by_role('button', name='Draw on photo 1').click()
+        area = page.locator('#mkPage').bounding_box()
+        page.mouse.move(area['x'] + 60, area['y'] + 60)
+        page.mouse.down()
+        page.mouse.move(area['x'] + 200, area['y'] + 160, steps=5)
+        page.mouse.up()
+        page.get_by_role('button', name='Save marks').click()
+        page.locator('#sw-title').fill('Fictional gap at the beam')
+        page.get_by_role('button', name='Save snag').click()
+        expect(page.locator('[data-sv-pin]')).to_have_count(1)
+        page.get_by_role('button', name='Close the drawing').click()
+        page.locator('.sw-tabs').get_by_role('button', name='Snags').click()
+        page.locator('.sw-card', has_text='Fictional gap at the beam').click()
+        expect(page.locator('#swSheet .mk-over')).to_have_count(1)
+        page.get_by_role('button', name='Mark fixed').click()
+        page.locator('#swFile').set_input_files(str(picture))
+        expect(page.locator('#swSheet .sw-drop')).to_have_count(1)
+        page.get_by_role('button', name='Save as fixed').click()
+        expect(page.locator('#swSheet[open]')).to_have_count(0)
+        assert not screen.errors, sorted(screen.errors)
+
+    with browser.new_context(**phone) as context:
+        screen = Screen(context, admin, timeout=20000)
+        page = screen.page
+        screen.open_view('sitework')
+        page.locator('.sw-card', has_text='Fictional gap at the beam').click()
+        page.get_by_role('button', name='Verify fix').click()
+        expect(page.locator('#swSheet[open]')).to_have_count(0)
+        page.locator('.sw-tabs').get_by_role('button', name='Snags').click()
+        expect(page.get_by_role('button', name='Verified 1')).to_be_visible()
+        assert page.locator('#mainContent [style]:not([style=""])').count() == 0
+        assert not screen.errors, sorted(screen.errors)
+    person.close()
+
+
 def open_automations_from_settings(page):
     page.locator('#mainNav [data-section=settings]').click()
     settings = page.get_by_role('dialog', name='Settings', exact=True)
@@ -3308,7 +3386,6 @@ def test_rules_photo_queue(admin,browser):
         s.open_view('projects')
         page.get_by_text('Fictional Oak',exact=True).first.click()
         page.locator('.ops-nav [data-tab=site]').click()
-        page.locator('#ppOfflinePhoto').check()
         path=f'**/api/snags/{rid}/photos'
         page.route(path,lambda route:route.abort('internetdisconnected'))
         with page.expect_file_chooser() as choice:

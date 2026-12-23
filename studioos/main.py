@@ -148,6 +148,8 @@ from .projectchat import router as project_chat_router   # one shared chat per p
 app.include_router(project_chat_router)
 from .snag_photos import router as snag_photos_router   # photos of defects, kept as evidence
 app.include_router(snag_photos_router)
+from .sitework_routes import router as sitework_router   # site work: the switch, snags in two steps, checklists, reports
+app.include_router(sitework_router)
 from .client_portal_routes import is_portal_host   # client portal (own address per project); its routers are included at the end of this file
 from .search_routes import router as search_router   # search overlay: scoped and role-safe
 app.include_router(search_router)
@@ -434,7 +436,7 @@ async def secure_api(request:Request, call_next):
         # Standalone document HTML is read-only and has no need for script execution.
         if request.url.path.startswith('/api/universal/documents/') and request.url.path.endswith('/preview.html'):
             response.headers['Content-Security-Policy']="default-src 'none'; style-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-        elif re.fullmatch(r'/api/(?:documents|intake/items|snag-photos)/[0-9]+/file|/portal-api/(?:deliverables|conversations/actions)/[0-9]+/file|/portal-api/money/(?:invoices|receipts)/[0-9]+/pdf',request.url.path):
+        elif re.fullmatch(r'/api/(?:documents|intake/items|snag-photos)/[0-9]+/file|/api/site/photos/[0-9]+/file|/portal-api/(?:deliverables|conversations/actions)/[0-9]+/file|/portal-api/money/(?:invoices|receipts)/[0-9]+/pdf',request.url.path):
             response.headers['Content-Security-Policy']="default-src 'none'; sandbox; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
         else:
             response.headers['Content-Security-Policy']=CONTENT_SECURITY_POLICY
@@ -624,7 +626,7 @@ def _manual_draft(db, user, kind, data, evidence='Typed form reviewed as a draft
     session_id=_form_session_id(user,kind,request_key) if request_key else str(uuid.uuid4())
     def replay():
         result = _first_ticket_for(db, session_id)
-        if result and (kind.startswith('work_') or kind == 'time_log'):
+        if result and (kind.startswith(('work_', 'sitework_')) or kind == 'time_log'):
             source_text = db.scalar(select(ChatMessage.content).where(
                 ChatMessage.session_id == session_id, ChatMessage.speaker == 'user').order_by(ChatMessage.id))
             if source_text != evidence + '\n' + json.dumps(data, ensure_ascii=False, sort_keys=True):
@@ -4347,7 +4349,7 @@ POLICY_GROUPS=(('Projects and clients',('create_project','update_project','proje
                ('Tasks and plans',('create_task','update_task','task_','work_')),
                ('Money and sales',('record_cost','update_cost','record_payment','sales_','budget_','legacy_money','tax_rule','period_area')),
                ('People, time and leave',('person_','people_','leave_','holiday_','time_','rate_set')),
-               ('Files, notes and views',('document_','intake_','site_update','generic_record','view_','legal_hold')))
+               ('Files, notes and views',('document_','intake_','site_update','sitework_','generic_record','view_','legal_hold')))
 
 @app.get('/api/tickets/policy/kinds')
 def get_ticket_policy_kinds(user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
