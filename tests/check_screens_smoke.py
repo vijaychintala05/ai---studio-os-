@@ -733,6 +733,7 @@ def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser,
 
 def test_chat_stops_a_live_reply_over_plain_http(admin, browser, ai, monkeypatch):
     make_records(admin)
+    give_email(admin)
     body = ProviderBody(groq_delta('{"intent":"answer","reply":"Here is the fictional'), pause=True)
     use_provider(monkeypatch, body)
     before = tickets()
@@ -1479,7 +1480,7 @@ def test_email_address_is_needed_before_studioos_opens(admin, browser):
         page.get_by_role('button', name='Save and continue').click()
         expect(page.locator('#loginLayer')).not_to_be_visible()
         page.reload()
-        expect(page.locator('#mainContent h1').first).to_be_visible()
+        expect(page.locator('#mainContent :is(h1, #chatInput)').first).to_be_visible()
         expect(page.locator('#loginLayer')).not_to_be_visible()
         assert not screen.errors, sorted(screen.errors)
 
