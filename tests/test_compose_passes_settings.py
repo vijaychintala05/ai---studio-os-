@@ -45,11 +45,12 @@ def test_every_server_setting_the_settings_screen_names_reaches_a_container():
     assert not sorted(n for n in named if not re.search(rf'^\s+{n}:', compose, re.M))
 
 
-def test_phone_alerts_and_the_new_chat_can_be_switched_on_but_start_off():
+def test_phone_alerts_can_be_switched_on_and_the_new_chat_extras_start_off():
     compose = (ROOT / 'compose.yaml').read_text(encoding='utf-8')
     app = compose.split('environment: &app_env', 1)[1].split('\n  connector:', 1)[0]
     assert 'STUDIOOS_VAPID_PRIVATE_KEY: ${STUDIOOS_VAPID_PRIVATE_KEY:-}' in app
-    for name in ('CHAT_V2', 'CHAT_AUTOMATIONS', 'CHAT_SCHEDULED_BRIEF', 'CHAT_LEAVE_CONFLICTS', 'CHAT_SITE_BLOCKERS'):
+    assert 'STUDIOOS_CHAT_V2: "true"' in app      # the owner made the new chat the only one
+    for name in ('CHAT_AUTOMATIONS', 'CHAT_SCHEDULED_BRIEF', 'CHAT_LEAVE_CONFLICTS', 'CHAT_SITE_BLOCKERS'):
         assert f'STUDIOOS_{name}: ${{STUDIOOS_{name}:-false}}' in app
     assert 'STUDIOOS_CHAT_APPROVE:' not in app      # approving from chat is still the owner's decision
 
@@ -63,3 +64,9 @@ def test_no_setting_is_written_twice():
     for name in ('env.live.example', 'env.test.example'):
         keys = re.findall(r'^([A-Z][A-Z0-9_]+)=', (ROOT / name).read_text(encoding='utf-8'), re.M)
         assert len(keys) == len(set(keys)), name
+
+
+def test_the_ai_spending_limits_reach_the_app():
+    compose = (ROOT / 'compose.yaml').read_text(encoding='utf-8')
+    for name in ('STUDIOOS_USER_DAILY_USD_CAP', 'STUDIOOS_TURN_USD_CAP'):
+        assert f'{name}: ${{{name}:-}}' in compose, name

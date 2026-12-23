@@ -2333,6 +2333,15 @@ def _still_asking(pending) -> bool:
 _TRIAL_BALANCE = re.compile(r'\btrial[\s-]*balance\b', re.I)
 
 
+def _ordinary_chat_can_answer(msg: str) -> bool:
+    """True when the built-in chat can do something with this message without the AI: draft a money or work entry, give
+    the trial balance, or list what is pending."""
+    from .providers import offline_parse
+    from .views_core import classify
+    return bool(_TRIAL_BALANCE.search(msg) or classify(msg)['kind'] == 'entry'
+                or offline_parse(msg, [])['data'].get('with_approvals'))
+
+
 def _books_without_ai(db, user, session, msg, source_id):
     """M30: with the AI unreachable, a trial-balance question is still answered by the Books report itself."""
     if not _TRIAL_BALANCE.search(msg):
@@ -2386,9 +2395,9 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
                                          sink=sink, source_id=f'm{original_id}' if v2 else uuid.uuid4().hex, message_id=original_id,
                                          history=history)
     except AgentError:
-        if v2 and not _TRIAL_BALANCE.search(msg):
+        if v2 and not _ordinary_chat_can_answer(msg):
             return ('I could not complete this request. Try a smaller step or open the relevant screen.', [], None, {})
-        return None
+        return None             # the ordinary chat answers instead, so the person still gets an answer or a form
     except Exception as error:      # the cost cap, a provider error: say so plainly, change nothing
         if _TRIAL_BALANCE.search(msg):
             return None             # M30: the Books report answers this one without the AI
@@ -2404,7 +2413,7 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
         if links:
             extra['links'] = links
     proposals = sink.get('proposals') or []
-    if not proposals and not v2 and text == agent_loop.LIMIT_REPLY and not blocks:
+    if not proposals and text == agent_loop.LIMIT_REPLY and not blocks and (not v2 or _ordinary_chat_can_answer(msg)):
         return None                     # it ran out of lookups with nothing to show: the ordinary chat answers instead
     if not proposals:
         return (agent_pilot.without_false_claim(text, False, agent_chat.drafts_enabled()) if v2 else text), blocks, None, extra
@@ -2422,7 +2431,7 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
     except HTTPException as error:
         return (f'{error.detail} No record changed.', blocks, None, extra)
     except ValueError as error:
-        if not v2 and [proposal['kind'] for proposal in proposals] == ['finance_expense']:
+        if [proposal['kind'] for proposal in proposals] == ['finance_expense']:
             return None                 # a detail is missing: the ordinary chat drafts it with a form to fill in, not a dead end
         return (f'{error} No record changed.', blocks, None, extra)
 
