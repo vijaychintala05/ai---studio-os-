@@ -686,7 +686,7 @@ function salesForm(book) {
       termsSelect +
       salesInput('until', invoice ? 'Due date' : 'Valid until', book.form.kept?.until ?? defaultDue, 'date') +
       (invoice ? salesInput('retention_pct', 'Retention held back (%, optional)', '', 'number', ' min="0.01" max="50" step="0.01"') +
-        salesInput('retention_date', 'Retention due on (if any is held)', '', 'date') : '');
+        salesInput('retention_date', 'Retention due on (if any is held)', '', 'date', '') : '');
     if (invoice) {
       // With no state known (no client state, no company state), the person chooses: a wrong state charges the wrong GST.
       const stateOptions = salesOption('', 'Choose a state', initialSiteState || '') +
