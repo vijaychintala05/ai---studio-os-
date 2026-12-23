@@ -86,6 +86,8 @@ def chat_turn(db: Session, session, user, original, msg: str, part: int = 0):
     if not recipes:
         return None
     spends = several_spends(msg, [p['name'] for p in projects]) if not part and 'expense' in recipes else []
+    if spends is None:
+        return {'reply_only': 'Please say how each expense was paid and on which day, or send each expense separately. I have not drafted these expenses.'}
     definitions = [r.definition for r in recipes.values()]
     if spends and all((T.choose_recipe(definitions, one, T.read_entry(one, [], coa.local_today())) or {}).get('key') == 'expense' for one in spends):
         place = f' for {slots["project"]}' if slots.get('project') else ''
@@ -829,27 +831,52 @@ _NOT_BOUGHT = re.compile(r'\b(?:wants?|needs?|asked|asking|owes?|gets?|will|is|w
 
 
 def several_spends(message: str, project_names=()):
-    """['spent 5000 on cement', 'spent 2000 on sand'] for one message that lists what each thing cost, else []."""
+    """['spent 5000 on cement', 'spent 2000 on sand'] for one message that lists what each thing cost; None if qualifiers are ambiguous, [] if not a list."""
     text, _ = T._strip_projects(' '.join(str(message or '').split()).strip(' .!'), project_names)
     if not (_SPEND.match(text) or _SPEND_END.search(text)) or re.search(r'\bgst\b|%|\b(?:from|to|ko)\s+(?!cash|bank|upi)\w', _HOW.sub(' ', text), re.I):
         return []                                       # tax or a person paid: too much to share out between the parts
-    how = _HOW.search(text)
-    core = _HOW.sub(' ', text)
-    core = re.sub(r'\b(?:today|yesterday|aaj|kal)\b', ' ', core, flags=re.I)
-    core = _SPEND.sub('', ' '.join(core.split()).strip(' ,.'))
+    # Keep each clause's qualifiers before stripping them for the amount/item match.
+    day_pattern = re.compile(r'\b(?:today|yesterday|aaj|kal)\b', re.I)
+    core = _SPEND.sub('', text.strip(' ,.'))
     core = _SPEND_END.sub('', core).strip(' ,.')
-    parts = [_SPEND.sub('', part.strip() + ' ').strip() for part in re.split(r'\s*[;&+]\s*|\s*,\s+(?:and\s+)?|\s+(?:and|aur)\s+', core) if part.strip()]
+    clauses = [_SPEND.sub('', part.strip() + ' ').strip() for part in re.split(r'\s*[;&+]\s*|\s*,\s+(?:and\s+)?|\s+(?:and|aur)\s+', core) if part.strip()]
     found = []
-    for part in parts:
+    for clause in clauses:
+        part = ' '.join(day_pattern.sub(' ', _HOW.sub(' ', clause)).split())
         match = next(filter(None, (pattern.match(part) for pattern in _PART)), None)
         if match is None or T._money(match[1] if match.re is _PART[0] else match[2]) < 10000:
             return []
         found.append((match[1] if match.re is _PART[0] else match[2], match['item'].strip()))
     if len(found) < 2 or any(len(item.split()) > 4 or _NOT_BOUGHT.search(item) for _, item in found):
         return []
-    day = re.search(r'\b(?:today|yesterday|aaj|kal)\b', message, re.I)
-    settle = '' if not how else 'cash' if 'cash' in how[0].casefold() else 'upi'
-    return [' '.join(filter(None, ('spent', amount, settle, 'on', item, day[0] if day else ''))) for amount, item in found]
+
+    def qualifiers(pattern, normalize):
+        matches = [list(pattern.finditer(clause)) for clause in clauses]
+        if not any(matches):
+            return [''] * len(clauses)
+        values = [list(dict.fromkeys(normalize(m[0]) for m in group)) for group in matches]
+        if any(len(group) > 1 for group in values):
+            return None
+        if all(values):
+            return [group[0] for group in values]
+        # A single leading/trailing qualifier can describe the whole list. A
+        # qualifier between a clause's amount/item, or conflicting partial
+        # qualifiers, cannot safely be assumed to describe the other entries.
+        if sum(bool(group) for group in values) == 1:
+            idx = next(i for i, group in enumerate(values) if group)
+            match = matches[idx][0]
+            other = day_pattern if pattern is _HOW else _HOW
+            if ((idx == 0 and not other.sub(' ', clauses[idx][:match.start()]).strip()) or
+                    (idx == len(clauses) - 1 and not other.sub(' ', clauses[idx][match.end():]).strip())):
+                return [values[idx][0]] * len(clauses)
+        return None
+
+    modes = qualifiers(_HOW, lambda raw: 'cash' if 'cash' in raw.casefold() else 'upi')
+    days = qualifiers(day_pattern, lambda raw: raw.casefold())
+    if modes is None or days is None:
+        return None
+    return [' '.join(filter(None, ('spent', amount, mode, 'on', item, day)))
+            for (amount, item), mode, day in zip(found, modes, days)]
 
 
 def _left_out(db, item) -> list[str]:
