@@ -271,7 +271,7 @@ function rpAgeingHtml(d, tab) {
   const tiles = `<div class="v-tiles">${tile(total, isAr ? 'Clients owe you' : 'Open supplier bills')}${tile(a.not_due, 'Not due yet')}${tile(late, 'Overdue', late > 0)}${tile(a.over_90, '90+ days late', Number(a.over_90 || 0) > 0)}</div>`;
   const heads = RP_AGE_COLS.map(([, l]) => `<th class="num">${esc(l)}</th>`).join('');
   const who = isAr ? 'Client' : 'Supplier';
-  return tiles + (isAr ? '' : bkCreditBalanceHtml(total, d.available_supplier_credit_paise)) + `<p class="muted">Aged from each ${isAr ? 'invoice' : 'bill'}'s due date, as of ${esc(d.as_of || '')}.</p>` +
+  return tiles + (isAr ? '' : bkCreditBalanceHtml(total, d.available_supplier_credit_paise)) + `<p class="muted">Aged from each ${isAr ? 'invoice' : 'bill'}'s due date (including separate retention dates), as of ${esc(d.as_of || '')}.</p>` +
     (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>${who}</th>${heads}<th class="num">Total</th></tr></thead><tbody>${rows}</tbody>${foot}</table></div>`
       : `<p class="muted">No open ${isAr ? 'client invoices' : 'supplier bills'}.</p>`);
 }
