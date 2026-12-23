@@ -110,6 +110,7 @@ function dpPaintActions(root, ctx) {
   const isBill = ctx.kind === 'bill';
   const links = [
     share.whatsapp_url ? `<a class="btn btn-secondary btn-sm" href="${esc(share.whatsapp_url)}" target="_blank" rel="noopener">WhatsApp ${esc(share.party_name)}</a>` : '',
+    share.can_send ? '<button type="button" class="btn btn-primary btn-sm" data-dp-send>Send with PDF</button>' : '',
     share.email_url ? `<a class="btn btn-secondary btn-sm" href="${esc(share.email_url)}">Email ${esc(share.party_name)}</a>` : '',
     share.message ? '<button type="button" class="btn btn-secondary btn-sm" data-dp-copy>Copy message</button>' : '',
   ].filter(Boolean).join(' ');
@@ -382,6 +383,15 @@ document.addEventListener('submit', e => {
 });
 
 document.addEventListener('click', e => {
+  const send = e.target.closest('[data-dp-send]');
+  const sheet = send && send.closest('#dpSheet');
+  if (sheet && sheet.dpCtx) {
+    send.disabled = true;
+    api(`${dpBase(sheet.dpCtx.kind, sheet.dpCtx.id)}/email`, {method: 'POST', body: '{}'})
+      .then(out => { notify(`Sent to ${out.to}.`); send.textContent = 'Sent'; })
+      .catch(err => { notify(err.message, true); send.disabled = false; });
+    return;
+  }
   const party = e.target.closest('[data-dp-party]');
   if (party) { dpClose(); openParty(party.dataset.dpParty); return; }
   const copy = e.target.closest('[data-dp-copy]');

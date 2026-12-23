@@ -321,7 +321,8 @@ def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINAN
                        'discount_bps': l.discount_bps, 'list_rate_paise': l.list_rate_paise,
                        'line_total_paise': l.line_total_paise} for l in lines],
         })
-    return {'quotes': out}
+    from .client_mail import ready
+    return {'quotes': out, 'client_email': ready(db)}
 
 
 @router.post('/quotes')
@@ -451,11 +452,17 @@ def sales_invoice_pdf(invoice_id: int, payments: bool | None = Query(None),
                       user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     """M3-1: Download A4 GST Tax Invoice PDF. ?payments=true adds the payment history
     (left out, it follows the default chosen in Settings)."""
-    from .pdf_branding import invoice_payment_history, load_brand
-    from .sales_invoices import render_sales_invoice_pdf
     inv = db.get(SalesInvoice, invoice_id)
     if not inv:
         raise HTTPException(404, 'Invoice not found.')
+    name, pdf = invoice_pdf(db, inv, payments)
+    return Response(content=pdf, media_type='application/pdf', headers={'Content-Disposition': f'inline; filename="{name}"'})
+
+
+def invoice_pdf(db: Session, inv: SalesInvoice, payments: bool | None = None) -> tuple[str, bytes]:
+    """(file name, PDF) for one invoice, as downloaded and as emailed."""
+    from .pdf_branding import invoice_payment_history, load_brand
+    from .sales_invoices import render_sales_invoice_pdf
     rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())
     brand = load_brand(db)
     history = invoice_payment_history(db, inv.id)
@@ -466,14 +473,44 @@ def sales_invoice_pdf(invoice_id: int, payments: bool | None = Query(None),
     show = brand['show_payments_default'] if payments is None else payments
     pdf = render_sales_invoice_pdf(data, brand, history if show else None)
     safe = ''.join(c if c.isalnum() or c in ('-', '_') else '_' for c in inv.invoice_number)[:40] or 'invoice'
-    return Response(content=pdf, media_type='application/pdf',
-                    headers={'Content-Disposition': f'inline; filename="invoice_{safe}.pdf"'})
+    return f'invoice_{safe}.pdf', pdf
+
+
+def _send_to_client(db: Session, user: User, entity_type: str, record_id: int, what: str, client, subject, body, name, pdf):
+    from . import client_mail
+    from .db import add_audit
+    try:
+        to = client_mail.send_document(db, client, subject, body, name, pdf)
+    except client_mail.NotReady as exc:
+        raise HTTPException(409, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except Exception:
+        raise HTTPException(502, 'The mail server did not accept the email. Ask the owner to check the mail settings.') from None
+    add_audit(db, 'client_email', entity_type, record_id, f'Emailed {what} to the client', actor=user.username)
+    db.commit()
+    return {'sent': True, 'to': to}
+
+
+@router.post('/invoices/{invoice_id}/email')
+def email_sales_invoice(invoice_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Email this invoice to the client as a PDF. Only when the Admin has switched client email on."""
+    from .client_mail import invoice_email
+    from .pdf_branding import invoice_payment_history
+    inv = db.get(SalesInvoice, invoice_id)
+    if not inv or inv.journal_id is None or inv.journal_id in set(db.scalars(select(FinanceReversal.original_journal_id))):
+        raise HTTPException(404, 'Invoice not found.')
+    history = invoice_payment_history(db, inv.id)
+    client, subject, body = invoice_email(db, inv, history['owed_paise'], history['total_paise'], _today())
+    return _send_to_client(db, user, 'sales_invoice', inv.id, f'invoice {inv.invoice_number}', client, subject, body,
+                           *invoice_pdf(db, inv))
 
 
 @router.get('/invoices/{invoice_id}/payment-history')
 def sales_invoice_payment_history(invoice_id: int, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     """Every receipt, advance, TDS deduction and credit note applied to one invoice, with how many part-payments came in."""
     from .bookkeeping_share import compose_message, share_block
+    from .client_mail import can_send
     from .document_details import invoice_details
     from .pdf_branding import invoice_payment_history, load_brand
     inv = db.get(SalesInvoice, invoice_id)
@@ -492,7 +529,8 @@ def sales_invoice_payment_history(invoice_id: int, user: User = Depends(permit(*
         GLAccount.entity_id == inv.entity_id, GLAccount.kind == 'expense', postable_clause())), key=lambda a: ('bad debt' not in (a.name or '').lower(), a.name or ''))
     return {**hist, 'show_by_default': load_brand(db)['show_payments_default'], 'entity_id': inv.entity_id,
             'expense_accounts': [{'id': a.id, 'name': a.name} for a in expense],
-            'accounts': accounts, 'today': _today().isoformat(), 'share': share_block(client, subject, body),
+            'accounts': accounts, 'today': _today().isoformat(),
+            'share': {**share_block(client, subject, body), 'can_send': can_send(db, client)},
             'details': invoice_details(db, inv),
             'doc_date': inv.invoice_date}   # the receipt form's earliest date: a receipt can't predate its invoice
 
@@ -613,10 +651,30 @@ def sales_credit_note_pdf(note_id: int, user: User = Depends(permit(*FINANCE_REA
 @router.get('/quotes/{quote_id}/pdf')
 def sales_quote_pdf(quote_id: int, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     """A4 quotation for one quote version."""
-    from .pdf_templates import render_quote
     q = db.get(SalesQuote, quote_id)
     if q is None:
         raise HTTPException(404, 'Quote not found.')
+    return _pdf(*reversed(quote_pdf(db, q)))
+
+
+@router.post('/quotes/{quote_id}/email')
+def email_sales_quote(quote_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Email this quote version to the client as a PDF. Only when the Admin has switched client email on."""
+    q = db.get(SalesQuote, quote_id)
+    if q is None:
+        raise HTTPException(404, 'Quote not found.')
+    client, company = db.get(Party, q.client_id), db.get(AccountingEntity, q.entity_id)
+    studio = company.name if company else 'our studio'
+    name, pdf = quote_pdf(db, q)
+    body = (f'Hello {client.name if client else ""},\n\nQuote {q.quote_number} is attached. '
+            f'It is valid until {q.valid_until}.\n\nRegards,\n{studio}')
+    return _send_to_client(db, user, 'sales_quote', q.id, f'quote {q.quote_number} version {q.version}', client,
+                           f'Quote {q.quote_number} from {studio}', body, f'{name}.pdf', pdf)
+
+
+def quote_pdf(db: Session, q: SalesQuote) -> tuple[str, bytes]:
+    """(file name without .pdf, PDF) for one quote version."""
+    from .pdf_templates import render_quote
     client = db.get(Party, q.client_id)
     proj = db.get(Project, q.project_id) if q.project_id else None
     lines = db.scalars(select(SalesQuoteLine).where(SalesQuoteLine.quote_id == q.id).order_by(SalesQuoteLine.id)).all()
@@ -627,7 +685,7 @@ def sales_quote_pdf(quote_id: int, user: User = Depends(permit(*FINANCE_READ)), 
             'accepted': db.scalar(select(SalesQuoteAcceptance.id).where(SalesQuoteAcceptance.quote_id == q.id)) is not None,
             'lines': [{'description': l.description, 'sac_hsn': l.sac_hsn, 'quantity': qty_number(line_milli(l)), 'rate_paise': l.rate_paise,
                        'line_total_paise': l.line_total_paise} for l in lines]}
-    return _pdf(render_quote(data, _entity_look(db, q.entity_id, 'quote')), f'quote_{q.quote_number}_v{q.version}')
+    return f'quote_{q.quote_number}_v{q.version}', render_quote(data, _entity_look(db, q.entity_id, 'quote'))
 
 
 class SalesReceiptIn(BaseModel):

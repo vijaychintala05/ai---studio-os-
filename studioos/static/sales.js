@@ -125,7 +125,7 @@ async function salesLoad(book, view) {
         api('/api/sales/summary' + entity + '&include_details=true'),
       ]);
       if (!current()) return;
-      Object.assign(book, {quotes: quotes.quotes, invoices: invoices.invoices, summary});
+      Object.assign(book, {clientEmail: Boolean(quotes.client_email), quotes: quotes.quotes, invoices: invoices.invoices, summary});
     } else {
       // Every payment and retainer the company received, so one can be found without first picking the client.
       const [received] = await Promise.all([api('/api/sales/payments-received' + entity),
@@ -284,6 +284,7 @@ function salesRegisterTableHtml(book) {
         // An open quote can go straight to an invoice: approving the invoice also marks the quote accepted.
         ? `<button type="button" class="btn btn-primary btn-sm" data-sales-action="convert" data-id="${Number(quote.id)}">Turn into invoice</button>` : '');
       const more = `<a href="/api/sales/quotes/${Number(quote.id)}/pdf" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">Open PDF</a>` +
+        (book.clientEmail ? `<button type="button" class="btn btn-secondary btn-sm" data-sales-action="email-quote" data-id="${Number(quote.id)}">Email to client</button>` : '') +
         (st.active && !quote.accepted && !quote.invoice_id ? `<button type="button" class="btn btn-secondary btn-sm" data-sales-action="revise" data-id="${Number(quote.id)}">Revise</button><button type="button" class="btn btn-secondary btn-sm" data-sales-action="accept" data-id="${Number(quote.id)}">Mark accepted</button>` : '') +
         `<button type="button" class="btn btn-secondary btn-sm" data-sales-action="clone-quote" data-id="${Number(quote.id)}">Clone</button>`;
       const status = st.key === 'invoiced'
@@ -1386,6 +1387,13 @@ document.addEventListener('click', event => {
   }
   if (action === 'retry-credit-invoices' && form) {
     salesSyncCreditInvoices(form, book);
+    return;
+  }
+  if (action === 'email-quote') {
+    button.disabled = true;
+    api(`/api/sales/quotes/${Number(button.dataset.id)}/email`, {method: 'POST', body: '{}'})
+      .then(out => { notify(`Sent to ${out.to}.`); button.textContent = 'Sent'; })
+      .catch(err => { notify(err.message, true); button.disabled = false; });
     return;
   }
   if (action === 'retry') {
