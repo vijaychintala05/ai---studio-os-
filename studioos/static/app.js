@@ -705,6 +705,7 @@ function showLogin(message=''){
  $('toasts').replaceChildren();
  $('loginError').textContent=message;
  $('loginLayer').classList.remove('hidden');
+ siteOffHide();siteOffOffer(navigator.onLine===false);
  showAuthForm('loginForm');
 }
 function updateIdentity(){
@@ -722,7 +723,7 @@ function updateIdentity(){
  applyRoleMenu();
 }
 function signedIn(r){state.user=r.user;state.roles=r.roles||{};state.mustSetup2fa=!!r.two_factor_setup_required;if(state.mustSetup2fa)state.view='account';$('loginError').textContent='';$('toasts').replaceChildren();$('loginLayer').classList.add('hidden');document.querySelector('.shell').inert=false;}
-async function initialize(){try{let r=await api('/api/auth/me');signedIn(r);await refresh();}catch(err){showLogin();offerSetup();}}
+async function initialize(){try{let r=await api('/api/auth/me');signedIn(r);await refresh();}catch(err){if(err instanceof TypeError&&siteOffStart())return;showLogin();if(err instanceof TypeError)$('loginError').textContent='StudioOS cannot be reached. Check your connection.';offerSetup();}}   // no answer at all is not a refusal: site work can go on (offline.js)
 $('loginForm').addEventListener('submit',async e=>{
  e.preventDefault();$('loginError').textContent='';
  const btn=$('loginForm').querySelector('.auth-submit');
@@ -731,7 +732,7 @@ $('loginForm').addEventListener('submit',async e=>{
  if(btn){btn.disabled=true;btn.setAttribute('aria-busy','true');btn.textContent='Signing in…';}
  try{let r=await api('/api/auth/login',{method:'POST',body:JSON.stringify({username:$('loginUsername').value,password:$('loginPassword').value,otp:$('loginOtp').value})});
   $('loginPassword').value='';$('loginOtp').value='';$('otpField').hidden=true;state.view=homeViewFor(r.user&&r.user.role);signedIn(r);await refresh();switchView(state.view);}
- catch(err){if(err.data?.otp_required){$('otpField').hidden=false;$('loginOtp').focus();}$('loginError').textContent=err.message;}
+ catch(err){if(err.data?.otp_required){$('otpField').hidden=false;$('loginOtp').focus();}$('loginError').textContent=err.message;siteOffOffer(err instanceof TypeError);}
  finally{if(btn){btn.disabled=false;btn.removeAttribute('aria-busy');btn.innerHTML=prev;}}
 });
 async function confirmSignOut(owner){   // photos that never reached StudioOS are named before they are deleted
@@ -740,7 +741,7 @@ async function confirmSignOut(owner){   // photos that never reached StudioOS ar
  const one=n===1,them=one?'it':'them';
  return askConfirm(`${one?'1 photo has':n+' photos have'} not been sent. Signing out deletes ${them} from this phone. To keep ${them}, stay signed in and send first.`, 'Delete and sign out');
 }
-async function forgetSiteWork(owner){await clearOfflinePhotos(owner).catch(()=>{});}   // only at a sign-out the person confirmed: a session that ends by itself must never lose a photo
+async function forgetSiteWork(owner){sitePackClear();await clearOfflinePhotos(owner).catch(()=>{});}   // only at a sign-out the person confirmed: a session that ends by itself must never lose a photo
 async function signOut(){
  const session=state.session, button=$('logoutBtn');
  if(!state.user||button.disabled)return;
