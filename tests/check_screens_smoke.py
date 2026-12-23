@@ -81,7 +81,15 @@ def test_home_hub_opens_project_and_covers_home_tabs(admin, browser, width):
         expect(drawer).to_be_hidden()
 
         tabs = page.get_by_role('navigation', name='Home screens')
-        tabs.get_by_role('button', name='Today', exact=True).click()
+
+        def home_screen(name):                # a phone lists an area's screens from the round button, not along the top
+            if width < 600:
+                page.get_by_role('button', name='Screens here').click()
+                page.locator('#subMenu').get_by_role('button', name=name, exact=True).click()
+            else:
+                tabs.get_by_role('button', name=name, exact=True).click()
+
+        home_screen('Today')
         agenda = page.get_by_role('group', name='Filter agenda')
         page.get_by_role('textbox', name='Your evening status').fill('Fictional update to keep')
         agenda.get_by_role('button', name='Overdue 1').click()
@@ -93,12 +101,12 @@ def test_home_hub_opens_project_and_covers_home_tabs(admin, browser, width):
         page.locator('#senseDrawerClose').click()
         agenda.get_by_role('button', name='Due today 0').click()
         expect(task).to_have_count(0)
-        tabs.get_by_role('button', name='Home', exact=True).click()
+        home_screen('Home')
         page.get_by_role('button', name='Finish evening update').click()
         expect(page.get_by_role('textbox', name='Your evening status')).to_have_value('Fictional update to keep')
 
         with page.expect_response(lambda response: urlsplit(response.url).path == '/api/time/entries') as entries:
-            tabs.get_by_role('button', name='My time', exact=True).click()
+            home_screen('My time')
         assert parse_qs(urlsplit(entries.value.url).query)['user_id'] == [str(admin.get('/api/auth/me').json()['user']['id'])]
         expect(page.get_by_role('region', name='Time summary')).to_be_visible()
         expect(page.get_by_role('button', name='Start timer')).to_be_visible()
@@ -107,9 +115,9 @@ def test_home_hub_opens_project_and_covers_home_tabs(admin, browser, width):
         expect(page.get_by_role('heading', name='My claims', exact=True)).to_be_visible()
 
         expect(tabs.get_by_role('button', name='Overview', exact=True)).to_have_count(0)   # Overview was folded into Home
-        tabs.get_by_role('button', name='Home', exact=True).click()
+        home_screen('Home')
         expect(page.get_by_role('region', name='Studio snapshot')).to_be_visible()
-        tabs.get_by_role('button', name='Dashboards', exact=True).click()
+        home_screen('Dashboards')
         expect(page.get_by_role('heading', name='Ask about your records')).to_be_visible()
         with page.expect_response(lambda response: urlsplit(response.url).path == '/api/views/ask') as response:
             page.get_by_role('button', name='Open issues by owner', exact=True).click()
@@ -132,8 +140,15 @@ def test_home_shortcuts_are_reachable_across_screen_sizes(admin, browser, width)
         trigger = rail.get_by_role('button', name='Quick actions', exact=True)
         expect(trigger).to_be_in_viewport()
         tabs = page.get_by_role('navigation', name='Home screens')
-        expect(tabs.get_by_role('button', name='Dashboards')).to_be_in_viewport()
-        assert tabs.evaluate('strip => strip.scrollWidth <= strip.clientWidth')
+        if width < 600:                       # no tabs along the top of a phone: the round button lists the Home screens
+            expect(tabs).to_be_hidden()
+            page.get_by_role('button', name='Screens here').click()
+            expect(page.locator('#subMenu').get_by_role('button', name='Dashboards')).to_be_in_viewport()
+            page.keyboard.press('Escape')
+            expect(page.locator('#subMenu')).to_be_hidden()
+        else:
+            expect(tabs.get_by_role('button', name='Dashboards')).to_be_in_viewport()
+            assert tabs.evaluate('strip => strip.scrollWidth <= strip.clientWidth')
         expect(page.locator('.hub-metric').first).to_be_in_viewport()
         if width <= 430:
             assert rail.evaluate('el => el.offsetHeight <= 60')
@@ -2894,8 +2909,8 @@ def test_books_register_shortcuts_and_pdf_download(admin, browser, width):
         sc.open_view('books')
         menu = p.locator('#sectionTabs')
         if width == 390:
-            menu.locator('[data-directory=money]').click()
-            menu = p.locator('dialog.workspace-directory')
+            p.get_by_role('button', name='Screens here').click()
+            menu = p.locator('#subMenu')
         menu.locator('summary').filter(has_text='Sales').click()
         menu.get_by_role('button', name='Invoices', exact=True).click()
         expect(p.locator('[data-sales-action=invoices]')).to_have_attribute('aria-selected', 'true')
