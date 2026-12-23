@@ -132,6 +132,8 @@ RULES: tuple[tuple[str, str, object], ...] = (
     # Payments received across all clients: a list to read on the Receipts screen, so chat links to it.
     (r'^GET /api/sales/payments-received$', LINK, 'sales'),
     (r'^GET /api/sales/unbilled-expenses$', LINK, 'sales'),
+    (r'^GET /api/sales/unbilled-time$', LINK, 'sales'),   # hours to put on an invoice, ticked on the invoice form
+    (r'^POST /api/sales/(invoices|quotes)/\{(invoice|quote)_id\}/email$', LINK, 'sales'),   # sending to a client is a person's button
     (r'^GET /api/sales/clients/\{client_id\}/statement$', READY, 'open_client_statement'),
     (r'^POST /api/sales/quotes(/\{quote_id\}/accept)?$', READY, 'draft_sales_quote'),
     (r'^POST /api/sales/invoices$', READY, 'draft_sales_invoice'),

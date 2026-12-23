@@ -179,6 +179,7 @@
 /api/sales/receipts/{receipt_id}/pdf
 /api/sales/summary
 /api/sales/unbilled-expenses
+/api/sales/unbilled-time
 /api/schema-suggestions
 /api/search
 /api/settings
@@ -272,6 +273,9 @@
 /portal-api/deliverables
 /portal-api/deliverables/{record_id}/file
 /portal-api/me
+/portal-api/money
+/portal-api/money/invoices/{invoice_id}/pdf
+/portal-api/money/receipts/{receipt_id}/pdf
 /portal-api/passkey/status
 /portal-api/ui/
 /portal-api/ui/{name}

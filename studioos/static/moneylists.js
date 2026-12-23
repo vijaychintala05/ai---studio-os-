@@ -229,6 +229,31 @@ function mlData(kind) {
 
 /* ------------------------------------------------------------------ one expense */
 const mlFact = (label, html) => (html ? `<div><dt>${esc(label)}</dt><dd>${html}</dd></div>` : '');
+const ML_PANE_VIEWS = [['details', 'Details'], ['receipt', 'Receipt'], ['journal', 'Journal entry']];
+
+/* The expense as a one-page voucher, to print, save as PDF or have signed. */
+function mlVoucher(d) {
+  const x = d.expense, v = d.voucher || {};
+  const approver = d.history.find(h => h.text === 'Approved and saved')?.by || '';
+  const line = text => (text ? `<div class="muted">${esc(text)}</div>` : '');
+  const several = d.lines.length > 1 ? gkTable(['For', 'Before GST', 'GST'], d.lines.map(l => [esc(l.description || l.account), esc(mlRs(l.net_paise)), l.tax_paise ? esc(mlRs(l.tax_paise)) : '—']), '') : '';
+  const sign = (label, name) => `<div class="ml-sign"><span>${esc(name)}</span><small>${esc(label)}</small></div>`;
+  return `<div class="money-row-actions">${gkButton('mlPrint', 'Print or save as PDF')}</div><article class="ml-voucher" aria-label="Expense voucher">` +
+    `<header>${v.logo ? `<img src="data:image/png;base64,${esc(v.logo)}" alt="">` : ''}<div><strong>${esc(v.company || x.company)}</strong>${line(v.address)}${line(v.contact)}${line(v.gstin ? 'GSTIN ' + v.gstin : '')}</div></header>` +
+    `<div class="ml-voucher-title"><h3>Expense voucher</h3><div>No. EXP-${Number(x.id)}<div class="muted">${esc(mlDay(x.date))}</div></div></div>` +
+    (x.reversed ? '<p class="ml-voucher-void">Reversed. This expense is no longer counted.</p>' : '') +
+    `<dl class="ml-facts">${mlFact('Paid to', esc(x.vendor || 'Not recorded') + line(v.supplier_gstin ? 'GSTIN ' + v.supplier_gstin : ''))}${mlFact('For', esc([x.expense_account, x.note].filter(Boolean).join(': ')))}` +
+    `${mlFact('Paid through', esc(x.paid_through))}${mlFact('Project', esc(x.project || 'Office / common costs'))}${mlFact('Client', esc(x.customer))}${mlFact('Invoice#', esc(x.reference_number))}</dl>${several}` +
+    `<div class="ml-voucher-total"><span>Amount${x.tax_paise ? ` (includes GST ${esc(mlRs(x.tax_paise))})` : ''}</span><strong>${esc(mlRs(x.amount_paise))}</strong></div>` +
+    `<p class="ml-voucher-words">${esc(v.amount_words || '')}</p><div class="ml-signs">${sign('Prepared by', x.submitted_by)}${sign('Approved by', approver)}${sign('Received by', '')}</div></article>`;
+}
+
+function mlJournalView(d) {
+  const total = side => d.journal.filter(j => j.side === side).reduce((sum, j) => sum + Number(j.amount_paise), 0);
+  const rows = d.journal.map(j => [`#${Number(j.journal_id)}`, esc(j.account), j.side === 'debit' ? esc(mlRs(j.amount_paise)) : '', j.side === 'credit' ? esc(mlRs(j.amount_paise)) : '']);
+  if (rows.length) rows.push(['', '<strong>Total</strong>', `<strong>${esc(mlRs(total('debit')))}</strong>`, `<strong>${esc(mlRs(total('credit')))}</strong>`]);
+  return gkTable(['Entry', 'Account', 'Debit', 'Credit'], rows, 'No journal entry.');
+}
 
 function mlExpensePane(id) {
   const st = mlState('expenses'), d = gkGet(`ml:expense:${id}`, () => api(`/api/books/expenses/${Number(id)}/details`));
@@ -247,14 +272,16 @@ function mlExpensePane(id) {
   const proof = approvalFiles({attachments: d.receipts}) + (docs ? `<ul>${docs}</ul>` : '') || '<p class="muted">No receipt kept with this expense.</p>';
   const lines = d.lines.length > 1 || d.lines.some(l => l.tax_paise) ? '<h3 class="w-sub">Lines and GST</h3>' + gkTable(['Account', 'Before GST', 'GST'], d.lines.map(l => [
     esc(l.account) + (l.description ? `<div class="muted">${esc(l.description)}</div>` : ''), esc(mlRs(l.net_paise)), l.tax_paise ? `${esc(mlRs(l.tax_paise))} <span class="muted">${Number(l.tax_bps) / 100}%</span>` : '—']), '') : '';
-  const journal = gkTable(['Entry', 'Account', 'Debit', 'Credit'], d.journal.map(j => [`#${Number(j.journal_id)}`, esc(j.account),
-    j.side === 'debit' ? esc(mlRs(j.amount_paise)) : '', j.side === 'credit' ? esc(mlRs(j.amount_paise)) : '']), 'No journal entry.');
   const history = d.history.map(h => `<li><strong>${esc(h.text)}</strong><div class="muted">${[h.by, h.at ? time(h.at) : '', h.ticket_id ? `Request #${Number(h.ticket_id)}` : ''].filter(Boolean).map(esc).join(' · ')}</div></li>`).join('');
-  return `<section class="panel ml-pane" aria-label="Expense details"><div class="panel-head"><div><h2 class="panel-title" tabindex="-1" data-ml-pane-title>${esc(x.vendor || x.note || 'Expense')}</h2>` +
-    `<div class="panel-sub">Expense #${Number(x.id)} · ${esc(mlDay(x.date))}</div></div>${back}</div><div class="panel-body"><p class="ml-amount">${esc(mlRs(x.amount_paise))}</p><p>${mlExpenseState(x) === '—' ? '' : mlExpenseState(x)}</p>${actions}` +
-    `<dl class="ml-facts">${mlFact('Expense account', esc(x.expense_account))}${mlFact('Paid through', esc(x.paid_through))}${mlFact('Project', esc(x.project || 'Office / common costs'))}` +
+  const mode = ML_PANE_VIEWS.some(([key]) => key === st.mode) ? st.mode : 'details';
+  const switcher = `<div class="sense-filter-bar ml-pane-views" role="group" aria-label="How to see this expense">` + ML_PANE_VIEWS.map(([key, label]) =>
+    `<button type="button" class="sense-filter-pill${mode === key ? ' active' : ''}" data-gk-click="mlPaneView" data-id="${key}" aria-pressed="${mode === key}">${label}</button>`).join('') + '</div>';
+  const details = () => `<dl class="ml-facts">${mlFact('Expense account', esc(x.expense_account))}${mlFact('Paid through', esc(x.paid_through))}${mlFact('Project', esc(x.project || 'Office / common costs'))}` +
     `${mlFact('Invoice#', esc(x.reference_number))}${mlFact('GST inside the amount', x.tax_paise ? esc(mlRs(x.tax_paise)) : '')}${mlFact('Client', esc(x.customer))}${mlFact('Company', esc(x.company))}${mlFact('Added by', esc(x.submitted_by))}` +
-    `${mlFact('Notes', x.vendor ? esc(x.note) : '')}</dl><h3 class="w-sub">Receipt</h3>${proof}${lines}<h3 class="w-sub">Journal entry</h3>${journal}<h3 class="w-sub">History</h3><ul class="ml-history">${history || '<li class="muted">No history kept.</li>'}</ul></div></section>`;
+    `${mlFact('Notes', x.vendor ? esc(x.note) : '')}</dl><h3 class="w-sub">Attached bill or proof</h3>${proof}${lines}<h3 class="w-sub">History</h3><ul class="ml-history">${history || '<li class="muted">No history kept.</li>'}</ul>`;
+  return `<section class="panel ml-pane" aria-label="Expense details"><div class="panel-head"><div><h2 class="panel-title" tabindex="-1" data-ml-pane-title>${esc(x.vendor || x.note || 'Expense')}</h2>` +
+    `<div class="panel-sub">Expense #${Number(x.id)} · ${esc(mlDay(x.date))}</div></div>${back}</div><div class="panel-body"><p class="ml-amount">${esc(mlRs(x.amount_paise))}</p><p>${mlExpenseState(x) === '—' ? '' : mlExpenseState(x)}</p>${actions}${switcher}` +
+    `${mode === 'receipt' ? mlVoucher(d) : mode === 'journal' ? mlJournalView(d) : details()}</div></section>`;
 }
 
 function mlTools() {
@@ -313,6 +340,8 @@ const ML_CLICKS = {
     setTimeout(() => document.querySelector('[data-gk-click="mlFilters"]')?.focus(), 0); },
   mlClear: () => { Object.assign(mlState(mlKindNow()), {q: '', view: '', period: '', from: '', to: '', pick: {}}); },
   mlRetry: () => gkForget('ml:'), mlExport: mlDownload,
+  mlPaneView: el => { mlState('expenses').mode = el.dataset.id; setTimeout(() => document.querySelector(`.ml-pane-views [data-id="${el.dataset.id}"]`)?.focus(), 0); },
+  mlPrint: () => { document.body.classList.add('print-voucher'); window.print(); },
   mlAttach: el => { state.gk.ui.atEntity = Number(el.dataset.entity); state.gk.ui.atPick = {kind: 'expense', id: Number(el.dataset.id)}; switchView('moneyfiles'); },
   mlTools: async () => {
     state.ml.tools = !state.ml.tools;
@@ -354,6 +383,8 @@ document.addEventListener('click', e => {
   if (!row || e.target.closest('button, a, summary, details, input, label') || String(globalThis.getSelection?.() || '')) return;
   row.querySelector('.ml-open')?.click();
 });
+
+globalThis.addEventListener?.('afterprint', () => document.body.classList.remove('print-voucher'));
 
 /* A background refresh must not empty a Change form somebody is filling in. */
 const _mlRender = render;
