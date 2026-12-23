@@ -1,5 +1,5 @@
 'use strict';
-/* Theme choice: light (default), dark or sunlight. Loaded in <head> so the theme is set before the page paints.
+/* Theme choice: match the device (until one is picked), light, dark or sunlight. Loaded in <head> so the theme is set before the page paints.
    The choice is kept in this browser only; storage may be blocked, so every access is guarded. */
 (function () {
   var THEMES = ['light', 'dark', 'sunlight'];
@@ -13,23 +13,38 @@
     } catch (e) { /* storage unavailable */ }
     return systemTheme();
   }
+  function choice() {
+    try {
+      var v = localStorage.getItem('studioos-theme');
+      if (THEMES.indexOf(v) >= 0) return v;
+    } catch (e) { /* storage unavailable */ }
+    return 'device';
+  }
+  window.studioThemeChoice = choice;
   function apply(t) { document.documentElement.setAttribute('data-theme', THEMES.indexOf(t) >= 0 ? t : 'light'); }
-  function syncButtons(t) {
+  function syncButtons() {
+    var t = choice();
     var b = document.querySelectorAll('[data-theme-set]');
     for (var i = 0; i < b.length; i++) b[i].setAttribute('aria-pressed', String(b[i].getAttribute('data-theme-set') === t));
   }
   window.setStudioTheme = function (t) {
-    if (THEMES.indexOf(t) < 0) return;
-    apply(t);
-    try { localStorage.setItem('studioos-theme', t); } catch (e) { /* the choice just lasts until the page closes */ }
-    syncButtons(t);
+    if (t !== 'device' && THEMES.indexOf(t) < 0) return;
+    apply(t === 'device' ? systemTheme() : t);
+    try {
+      if (t === 'device') localStorage.removeItem('studioos-theme');
+      else localStorage.setItem('studioos-theme', t);
+    } catch (e) { /* the choice just lasts until the page closes */ }
+    syncButtons();
   };
+  try {                                             // follow the device while nothing else is picked
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () { if (choice() === 'device') apply(systemTheme()); });
+  } catch (e) { /* older browser: it is read again on the next visit */ }
   apply(read());
   window.addEventListener('storage', function (e) {
     if (e.key === 'studioos-theme') {
       var t = read();
       apply(t);
-      syncButtons(t);
+      syncButtons();
     }
   });
   document.addEventListener('click', function (e) {
@@ -39,6 +54,6 @@
   document.addEventListener('DOMContentLoaded', function () {
     var t = read();
     apply(t);
-    syncButtons(t);
+    syncButtons();
   });
 }());

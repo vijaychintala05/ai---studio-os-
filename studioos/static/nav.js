@@ -234,6 +234,53 @@ function navMeSections(role, menu) {
 /* --- page wiring (not run by the node tests) --- */
 
 const NAV_RAIL_KEY = 'studioos-menu-narrow';
+const NAV_WIDE = '(min-width: 1024px)';      // a computer: an area's screens can sit in a second panel beside the menu
+
+/* One menu at a time (owner's design): picking an area with several screens opens them in a second panel and the main menu
+   shrinks to icons. Pointing at the icons (or tabbing into them) opens the full menu over the page. Closing the panel brings the
+   full menu back. Money and Settings already had this panel; it now does the same for every area. */
+function navWide() { return window.matchMedia(NAV_WIDE).matches; }
+function navSetAutoRail(on) {
+  const bar = document.getElementById('sidebar');
+  if (!bar) return;
+  bar.classList.toggle('auto-rail', on);
+  if (!on) bar.classList.remove('peek');
+}
+function navSyncRail() {
+  const strip = document.getElementById('sectionTabs'), page = strip?.parentElement;
+  if (!page) return;
+  const money = page.classList.contains('has-settings-index') && !page.classList.contains('index-closed');
+  navSetAutoRail(navWide() && !strip.hidden && (money || page.classList.contains('has-side-panel')));
+}
+
+(() => {
+  let timer = 0, shut = false;                   // shut: just clicked, so stay closed until the pointer leaves
+  const bar = () => document.getElementById('sidebar');
+  const peek = on => { clearTimeout(timer); const b = bar(); if (b) b.classList.toggle('peek', on && b.classList.contains('auto-rail')); };
+  const wait = (on, ms) => { clearTimeout(timer); timer = setTimeout(() => peek(on), ms); };
+  document.addEventListener('mouseover', e => { if (!shut && e.target.closest?.('#sidebar.auto-rail:not(.peek)') && !e.relatedTarget?.closest?.('#sidebar')) wait(true, 120); });
+  document.addEventListener('mouseout', e => { if (e.target.closest?.('#sidebar') && !e.relatedTarget?.closest?.('#sidebar')) { shut = false; wait(false, 180); } });
+  document.addEventListener('focusin', e => { if (e.target.closest?.('#sidebar') && e.target.matches(':focus-visible')) { shut = false; peek(true); } });
+  document.addEventListener('focusout', e => { if (e.target.closest?.('#sidebar') && e.relatedTarget && !e.relatedTarget.closest('#sidebar')) peek(false); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') peek(false); });
+  document.addEventListener('click', e => {
+    if (e.target.closest('#sidebar.auto-rail .nav-link:not(.nav-collapse)') && e.detail) { shut = true; peek(false); }
+  });
+})();
+
+// Clicking an area opens its panel. On the area you are already in, a closed panel only opens: the screen does not change.
+document.addEventListener('click', e => {
+  const close = e.target.closest('[data-side-close]');
+  if (close) { state.sidePanel = false; navRefresh(); document.querySelector('#mainNav [aria-current="page"]')?.focus(); return; }
+  const btn = e.target.closest('#mainNav [data-section]');
+  if (!btn || !state.user || !navWide() || btn.dataset.section === 'settings') return;
+  const page = document.getElementById('sectionTabs')?.parentElement;
+  const closed = !state.sidePanel || page?.classList.contains('index-closed');
+  state.sidePanel = true;
+  page?.classList.remove('index-closed');
+  if (closed && btn.getAttribute('aria-current') === 'page') { e.preventDefault(); e.stopImmediatePropagation(); navRefresh(); }
+}, true);
+window.matchMedia?.(NAV_WIDE).addEventListener('change', () => { if (state.user) navRefresh(); });
 
 function navRole() { return state.user && state.user.role; }
 // What is waiting for this person across Inbox: change requests plus money approvals. Read by the sidebar, the phone tab and the tabs.
@@ -255,7 +302,7 @@ function navUpdateTabFade(strip) {
 // Where the More list shows (tablets and phones), tabs that do not fit are left to that list, so no name is cut or covered.
 // The open screen's tab always stays.
 function navFitTabs(strip) {
-  if (!strip || strip.hidden) return;
+  if (!strip || strip.hidden || strip.parentElement?.classList.contains('has-side-panel')) return;
   const tabs = [...strip.querySelectorAll('.section-tab')];
   tabs.forEach(tab => { tab.hidden = false; });
   const more = strip.querySelector('.shell-more');
@@ -279,7 +326,7 @@ function navFillIcons() {
   if (collapse && !collapse.firstChild) collapse.innerHTML = icon('chevron', 24);
   const a = document.querySelector('.ask-icon'); if (a && !a.firstChild) a.innerHTML = icon('capture', 16);
   // the account menu's theme buttons use the same icon set as the Me page (no Unicode glyphs)
-  const themeIcons = {light: 'sun', dark: 'moon', sunlight: 'contrast'};
+  const themeIcons = {device: 'device', light: 'sun', dark: 'moon', sunlight: 'contrast'};
   document.querySelectorAll('#userMenuPanel [data-theme-set]').forEach(b => { if (!b.firstChild) b.innerHTML = icon(themeIcons[b.dataset.themeSet], 20); });
 }
 
@@ -380,6 +427,17 @@ function destinationCurrent(t) {
   return t.view === state.view;
 }
 
+// The screens of the area you are in, for the phone's round menu button: null when the area has only one.
+function navAreaMenu() {
+  if (!state.user || ['assistant', 'me', 'account'].includes(state.view)) return null;
+  const id = navSectionOf(state.view, state.ntTab), section = NAV_SECTIONS.find(s => s.id === id);
+  if (!section) return null;
+  const grouped = ['money', 'settings'].includes(id);
+  const groups = grouped ? workspaceGroups(id, section, navRole(), navMenu()) : [{name: '', tabs: navTabsFor(section, navRole(), navMenu())}];
+  if (groups.reduce((n, g) => n + g.tabs.length, 0) < 2) return null;
+  return {view: id, label: section.label, groups, current: t => grouped ? destinationCurrent(t) : t.view === state.view && (!t.tab || t.tab === (state.ntTab || 'waiting'))};
+}
+
 function openDirectory(id) {
   const section = NAV_SECTIONS.find(s => s.id === id);
   const groups = workspaceGroups(id, section, navRole(), navMenu());
@@ -422,7 +480,7 @@ function openDirectory(id) {
 }
 
 document.addEventListener('click', event => {
-  const target = event.target.closest('#sectionTabs button, .workspace-directory button');
+  const target = event.target.closest('#sectionTabs button, .workspace-directory button, #subMenu button');
   if (target?.dataset.pdfSection) state.gk.ui.plSection = target.dataset.pdfSection;
   if (target?.dataset.register) {
     const book = salesBook();
@@ -521,6 +579,7 @@ function navRefresh() {
   }
   if (dash) dash.hidden = !sec || same;
   navPaintPins();
+  navPaintPinButton();
   const environment = document.getElementById('envLabel');
   if (environment) environment.title = document.getElementById('envText')?.textContent || '';
   const ask = document.getElementById('askBtn');
@@ -545,8 +604,11 @@ function navRefresh() {
   const indexed = Boolean(sec && ['settings','money'].includes(sec.id) && tabs.length > 1 && state.view !== 'assistant');
   if (strip.parentElement) strip.parentElement.classList.toggle('has-settings-index', indexed);   // Settings lists its screens down the side
   let subStrip = document.getElementById('sectionSubTabs');
+  const side = Boolean(sec && !indexed && state.sidePanel && navWide() && tabs.length > 1 && !['assistant', 'project'].includes(state.view));
+  strip.parentElement.classList.toggle('has-side-panel', side);
   if (!sec || tabs.length < 2 || state.view === 'assistant' || state.view === 'project') {
     strip.hidden = true; strip.innerHTML = '';
+    navSyncRail();
     if (subStrip) { subStrip.hidden = true; subStrip.innerHTML = ''; }
     return;
   }
@@ -567,15 +629,17 @@ function navRefresh() {
     const collapsed = strip.parentElement.classList.contains('index-closed');
     const title = sec.id === 'money' ? 'Books menu' : 'Settings';
     strip.innerHTML = `<button type="button" class="directory-trigger" data-directory="${sec.id}" aria-label="${title}">${icon('menu',18)}<span>${title}</span></button>` +
-      `<button type="button" class="index-toggle" aria-expanded="${!collapsed}" aria-label="${collapsed ? 'Expand' : 'Collapse'} sidebar">${icon('chevron',18)}<span>Collapse sidebar</span></button>` +
+      `<button type="button" class="index-toggle" aria-expanded="${!collapsed}" aria-label="${collapsed ? 'Expand' : 'Collapse'} sidebar"><span>${sec.label}</span>${icon('chevron',18)}</button>` +
       sidebarGroups(groups, strip, tabButton);
     strip.querySelector('.index-toggle').addEventListener('click', event => {
       const closed = strip.parentElement.classList.toggle('index-closed');
       event.currentTarget.setAttribute('aria-expanded', String(!closed));
       event.currentTarget.setAttribute('aria-label', closed ? 'Expand sidebar' : 'Collapse sidebar');
+      navSyncRail();
     });
-  } else strip.innerHTML = tabs.map(tabButton).join('');
-  if (!indexed && tabs.length > 3 && sec.id !== 'home') {
+  } else strip.innerHTML = (side ? `<div class="side-head"><strong>${esc(sec.label)}</strong><button type="button" class="side-close" data-side-close aria-label="Close this panel" title="Close this panel">${icon('chevron', 18)}</button></div>` : '') +
+      tabs.map(tabButton).join('');
+  if (!indexed && !side && tabs.length > 3 && sec.id !== 'home') {
     strip.insertAdjacentHTML('beforeend', `<select class="shell-more" aria-label="More ${esc(sec.label)} screens">
       <option value="">More</option>${tabs.map((tab, index) => `<option value="${index}">${esc(tab.label)}</option>`).join('')}
     </select>`);
@@ -593,7 +657,8 @@ function navRefresh() {
   const activeTab = strip.querySelector('[aria-current="page"]');
   if (focusedView) [...strip.querySelectorAll('button')].find(tab => tab.dataset.view === focusedView)?.focus({preventScroll: true});
   navFitTabs(strip);
-  if (!indexed && activeTab && typeof activeTab.scrollIntoView === 'function') activeTab.scrollIntoView({inline: 'nearest', block: 'nearest'});
+  navSyncRail();
+  if (!indexed && !side && activeTab && typeof activeTab.scrollIntoView === 'function') activeTab.scrollIntoView({inline: 'nearest', block: 'nearest'});
   const subs = navSubTabsFor(sec, state.view, role, menu);
   if (!indexed && subs.length > 1) {
     if (!subStrip) {
@@ -620,9 +685,37 @@ function navRefresh() {
 /* The Me page (the phone's last tab): who you are, the colour theme, and every screen you may open, by place. */
 function navPinnedEntries() {
   if (typeof studioPins !== 'function' || !state.user) return [];
-  const entries = navEntriesFor(navRole(), navMenu());
+  const entries = navPinnable();
   return studioPins().map(view => entries.find(entry => entry.view === view && !entry.tab)).filter(Boolean);
 }
+
+// Every screen that can be pinned: the menu's screens, and the money lists that are pages of their own (moneylists.js).
+function navPinnable() {
+  const lists = navCanOpen('books') ? [['expenses', 'Expenses'], ['bills', 'All bills'], ['paid', 'Payments made'], ['contacts', 'Contacts']] : [];
+  return navEntriesFor(navRole(), navMenu()).concat(lists.map(([view, label]) => ({view, label})));
+}
+
+// The pin beside the screen name: the screen then sits at the top of the menu and first in search.
+function navPaintPinButton() {
+  const b = document.getElementById('pinScreen');
+  if (!b) return;
+  const entry = state.user && typeof studioPins === 'function' && navPinnable().find(x => x.view === state.view && !x.tab);
+  b.hidden = !entry;
+  if (!entry) return;
+  const on = studioPins().includes(entry.view);
+  b.dataset.pinScreen = entry.view;
+  b.setAttribute('aria-pressed', String(on));
+  b.setAttribute('aria-label', on ? `Unpin ${entry.label}` : `Pin ${entry.label}`);
+  b.title = on ? 'Pinned to the menu' : 'Pin to the menu';
+  if (!b.firstChild) b.innerHTML = icon('pin', 18);
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('#pinScreen');
+  if (!b || !state.user) return;
+  const view = b.dataset.pinScreen, pins = studioPins();
+  studioSavePins(pins.includes(view) ? pins.filter(v => v !== view) : [...pins, view]);
+  navPaintPinButton();
+});
 
 function navPaintPins() {
   const holder = document.getElementById('shellPins');
@@ -641,16 +734,18 @@ function navMeView() {
   // Each place is one folded row with a count (the page used to list all ~60 screens open, about 3,900px tall for an admin).
   // The place holding the screen you came from starts open; the find box below opens every group with a match.
   const from = state.meFrom || '';
-  const sections = navMeSections(navRole(), navMenu()).map(sec => `<details class="panel me-panel me-group" data-me-group="${esc(sec.id)}"${sec.items.some(i => i.view === from) ? ' open' : ''}>` +
-    `<summary class="me-group-head"><span class="me-group-name">${esc(sec.label)}</span><span class="me-group-count muted">${sec.items.length}</span></summary>` +
+  const onBar = typeof shellTabs === 'function' && u.role && window.matchMedia('(max-width:599px)').matches ? shellTabs(u.role, navMenu()).map(t => t.key === 'books' ? 'money' : t.key) : [];
+  const waiting = navInboxWaiting();
+  const sections = navMeSections(navRole(), navMenu()).map(sec => `<details class="panel me-panel me-group" data-me-group="${esc(sec.id)}"${sec.items.some(i => i.view === from) ? ' open' : ''}${onBar.includes(sec.id) ? ' data-on-bar hidden' : ''}>` +
+    `<summary class="me-group-head"><span class="me-group-name">${esc(sec.label)}</span><span class="me-group-count muted">${sec.id === 'inbox' && waiting ? `${waiting} waiting` : sec.items.length}</span></summary>` +
     `<div class="panel-body me-list">${sec.id === 'settings' ? '<button class="btn btn-secondary" type="button" data-directory="settings">Settings</button>' : ''}${sec.items.map(i => `<button type="button" class="me-link" data-view="${esc(i.view)}"${i.tab ? ` data-tab="${esc(i.tab)}"` : ''}>${esc(i.label)}</button>`).join('')}</div></details>`).join('');
   const find = `<label class="me-find"><span class="sr-only">Find a screen</span><input class="form-input" type="search" id="meFind" placeholder="Find a screen" autocomplete="off"></label>` +
     `<p class="muted me-find-none" id="meFindNone" hidden>No screen has that name.</p>`;
-  return head('Me', 'Your account, the colour theme and every screen you can open.') +
+  return head('More', 'Your account, the colour theme and the places that are not on the bar. Find a screen reaches all of them.') +
     `<section class="panel me-panel"><div class="panel-body me-who"><span class="avatar" aria-hidden="true">${esc(name.slice(0, 1).toUpperCase())}</span>` +
     `<div><strong>${esc(name)}</strong><div class="muted">${esc(role)}</div></div></div>` +
     `<div class="panel-body me-actions"><div class="theme-switch" role="group" aria-label="Colour theme">` +
-    `${[['light', 'Light', 'sun'], ['dark', 'Dark', 'moon'], ['sunlight', 'Sunlight (high contrast)', 'contrast']].map(([k, label, ic]) => `<button class="icon-btn" type="button" data-theme-set="${k}" aria-pressed="${document.documentElement.getAttribute('data-theme') === k}" aria-label="${label} theme" title="${label}">${icon(ic, 24)}</button>`).join('')}</div>` +
+    `${[['device', 'Match device', 'device'], ['light', 'Light', 'sun'], ['dark', 'Dark', 'moon'], ['sunlight', 'Sunlight (high contrast)', 'contrast']].map(([k, label, ic]) => `<button class="icon-btn" type="button" data-theme-set="${k}" aria-pressed="${(window.studioThemeChoice ? window.studioThemeChoice() : document.documentElement.getAttribute('data-theme')) === k}" aria-label="${label} theme" title="${label}">${icon(ic, 24)}</button>`).join('')}</div>` +
     `<button type="button" class="btn btn-secondary" data-nav="refresh">Refresh data</button>` +
     `<button type="button" class="btn btn-secondary" data-view="account">My account</button>` +
     `<button type="button" class="btn btn-secondary" data-nav="signout">Sign out</button></div></section>` + find + sections;
@@ -667,7 +762,7 @@ function navMeFilter(text) {
       link.hidden = !hit;
       if (hit) hits += 1;
     });
-    group.hidden = !hits;
+    group.hidden = !hits || (!q && group.hasAttribute('data-on-bar'));
     if (q) group.open = hits > 0;
     shown += hits;
   });
@@ -680,7 +775,7 @@ function navPaintMe() {
   document.body.classList.remove('chat-mode');
   updateIdentity();
   $('mainContent').innerHTML = navMeView();
-  $('breadcrumb').textContent = 'Me';
+  $('breadcrumb').textContent = 'More';
   ovChrome();
   outboxPaint();
 }
