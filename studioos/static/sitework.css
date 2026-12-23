@@ -90,3 +90,51 @@
   .sw-sheet-head{padding-top:calc(var(--space-3) + env(safe-area-inset-top))}
 }
 @media (min-width:600px){.sw-actions{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}}
+
+/* Drawings */
+.sv-card{display:grid;gap:var(--space-3);padding:var(--space-4);background:var(--card);border:var(--line-width) solid var(--line);border-radius:var(--radius-card)}
+.sv-top{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--space-3)}
+.sv-top>div{min-width:0;overflow-wrap:anywhere}
+.sv-top .btn{flex:none}
+.sv-revs{list-style:none;margin:0;padding:0}
+.sv-rev{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:var(--space-2);padding:var(--space-3) 0;border-top:var(--line-width) solid var(--line)}
+.sv-rev small{display:block}
+.sv{width:100vw;max-width:none;height:100dvh;max-height:none;margin:0;padding:0;border:0;background:var(--page);color:var(--ink);overflow:hidden}
+.sv[open]{display:flex;flex-direction:column}
+.sv-head{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--space-3);padding:calc(var(--space-3) + env(safe-area-inset-top)) var(--space-4) var(--space-3);background:var(--card);border-bottom:var(--line-width) solid var(--line)}
+.sv-head h2,.sv-head p{margin:0}
+.sv-head h2{font-size:var(--fs-title-s);line-height:var(--lh-title-s)}
+.sv-head h2:focus{outline:none}
+.sv-head h2 span{font-weight:400}
+.sv-say{padding:var(--space-2) var(--space-4);background:var(--info-bg);color:var(--info);font-size:var(--fs-small)}
+.sv-say:empty{display:none}
+.sv-area{position:relative;flex:1;min-height:0;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);background:var(--subtle)}
+.sv-area.sv-two{grid-template:repeat(2,minmax(0,1fr))/minmax(0,1fr);gap:var(--space-1)}
+.sv-area>.notice,.sv-area>.loading{align-self:center;margin:var(--space-4)}
+.sv-page{display:block;width:100%;height:100%;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;background:var(--subtle)}
+.sv-page:focus-visible{outline:3px solid var(--brand);outline-offset:-3px}
+.sv-paper{fill:var(--paper)}
+.sv-zoom{position:absolute;right:var(--space-3);bottom:var(--space-3);display:grid;gap:var(--space-2)}
+.sv-zoom button{display:grid;place-items:center;width:44px;height:44px;border:var(--line-width) solid var(--edge);border-radius:var(--radius-control);background:var(--card);color:var(--ink);font-size:22px;cursor:pointer}
+.sv-foot{display:grid;gap:var(--space-3);padding:var(--space-3) var(--space-4) calc(var(--space-3) + env(safe-area-inset-bottom));background:var(--card);border-top:var(--line-width) solid var(--line)}
+.sv-foot p{margin:0}
+.sv-foot:empty{display:none}
+.sv-acts{display:flex;flex-wrap:wrap;gap:var(--space-3)}
+.sv-acts .btn{flex:1 1 auto;min-height:48px;justify-content:center}
+.sv-pages{display:flex;align-items:center;justify-content:center;gap:var(--space-3)}
+.sv-pages .btn{min-width:48px;min-height:44px;justify-content:center;font-size:20px}
+.sv-slide{display:flex;align-items:center;gap:var(--space-3)}
+.sv-slide input{flex:1;accent-color:var(--action);min-height:44px}
+.sv-key{display:flex;gap:var(--space-4);font-size:var(--fs-small)}
+.sv-key span::before{content:"";display:inline-block;width:14px;height:14px;margin-inline-end:var(--space-2);border-radius:3px;vertical-align:-2px}
+.sv-old::before{background:var(--compare-old)}.sv-new::before{background:var(--compare-new)}.sv-same::before{background:var(--compare-same)}
+.sv-pin{cursor:pointer;color:var(--info)}
+.sv-pin-bad{color:var(--bad)}.sv-pin-warn{color:var(--warn-edge)}.sv-pin-ok{color:var(--ok)}
+.sv-pin-ghost,.sv-pin-mark{color:var(--action)}
+.sv-drop{fill:currentColor;stroke:var(--card);stroke-width:2}
+.sv-dot{fill:var(--card)}
+.sv-hit{fill:transparent}
+.sv-cross,.sv-ring{fill:none;stroke:var(--bad);stroke-width:2}
+.sv-pin:focus{outline:none}
+.sv-pin:focus-visible .sv-drop{stroke:var(--brand);stroke-width:4}
+@media (min-width:900px){.sv-area.sv-two{grid-template:minmax(0,1fr)/repeat(2,minmax(0,1fr))}.sv-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end}.sv-foot .sw-choice{min-width:360px}.sv-slide{min-width:320px}}

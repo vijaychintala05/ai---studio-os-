@@ -10,10 +10,11 @@ from sqlalchemy import func, select
 
 from .db import (ApprovalTicket, FlexibleRecord, Project, ProjectParty, RecordType, SiteReport, TicketRecordEvent, TicketRecordLink,
                  UniversalRecordRevision, User, add_audit, now)
-from .roles import APPROVER_ROLES, SITE_UPDATE_ROLES, WORK_ROLES
-from .sitework_models import (CHECK_RESULTS, SiteCheck, SiteCheckAnswer, SiteCheckTemplate, SiteReportDetail, SiteSetting, SiteSnag,
+from .roles import APPROVER_ROLES, PORTAL_STAFF_ROLES, SITE_UPDATE_ROLES, WORK_ROLES
+from .sitework_models import (CHECK_RESULTS, PIN_DECISIONS, PIN_SCALE, DrawingLineup, DrawingPin, DrawingPinReview, DrawingSiteUse, DrawingUseLog, SiteCheck, SiteCheckAnswer, SiteCheckTemplate, SiteReportDetail, SiteSetting, SiteSnag,
                               SiteSnagEvent)
 from .validators import day_or_none
+from .work_mgmt_models import DrawingRevision
 from .work_models import ProjectArea
 
 SNAG = 'work_issue'
@@ -22,11 +23,15 @@ MAX_CHECK_ITEMS = 60
 SITEWORK_FIELDS = {
     'sitework_setting': {'project_id', 'enabled'},
     'sitework_snag': {'project_id', 'title', 'detail', 'severity', 'room_id', 'trade_id', 'place', 'contractor_id', 'owner', 'due_date',
-                      'source', 'source_id', 'source_item'},
+                      'source', 'source_id', 'source_item', 'pin'},
     'sitework_snag_step': {'project_id', 'record_id', 'step', 'note'},
     'sitework_checklist': {'name', 'trade', 'items', 'retired'},
     'sitework_check': {'project_id', 'check_id', 'template_id', 'room_id', 'place', 'answers'},
     'sitework_report': {'project_id', 'date', 'work_done', 'people', 'materials', 'problems', 'tomorrow'},
+    'sitework_drawing_use': {'project_id', 'drawing_id'},
+    'sitework_pin': {'project_id', 'record_id', 'pin'},
+    'sitework_pin_review': {'project_id', 'drawing_id', 'decisions'},
+    'sitework_lineup': {'project_id', 'drawing_id', 'other_id', 'page', 'other_page', 'points'},
 }
 SITEWORK_TYPES = frozenset(SITEWORK_FIELDS)
 # step -> (statuses it may start from, status it leaves the snag in, roles that may take it)
@@ -48,7 +53,14 @@ def allowed_role(kind, data, role) -> bool:
         return bool(step) and role in step[2]
     if kind == 'sitework_report':
         return role in SITE_UPDATE_ROLES
+    if kind == 'sitework_drawing_use':
+        return role in PORTAL_STAFF_ROLES        # an architect may ask; see saves_directly
     return kind in SITEWORK_TYPES and role in WORK_ROLES
+
+
+def saves_directly(kind, data, role) -> bool:
+    """Whether the person's own tap saves it. An architect's "for site use" waits for a manager or the owner in the Inbox."""
+    return allowed_role(kind, data, role) and (kind != 'sitework_drawing_use' or role in APPROVER_ROLES)
 
 
 def enabled(db, project_id) -> bool:
@@ -172,7 +184,7 @@ def _validate_snag(db, d, user):
         raise ValueError('Snags are not set up yet. The owner can add the Work pack in Records and workflows')
     rt, values = validate_record_item(db, {'type_key': SNAG, 'project_id': project.id, 'values': values})
     return dict(rt=rt, values=values, detail=detail, room=room, place=place, trade=trade, contractor=contractor, source=source,
-                source_id=sid, source_item=line)
+                source_id=sid, source_item=line, pin=_pin(db, project.id, d['pin']) if d.get('pin') is not None else None)
 
 
 def _reachable_owner(db, pid, uid):
@@ -313,6 +325,123 @@ def report_note(v) -> str:
     return '\n'.join(f'{label}: {text}' for label, text in rows if text)
 
 
+# ---------------------------------------------------------------- drawings
+
+def drawing_key(number) -> str:
+    """The same drawing number however it was typed: "a-101 " and "A-101" are one drawing."""
+    return ' '.join(str(number or '').casefold().split())[:80]
+
+
+def drawing_row(db, pid, drawing_id):
+    row = db.get(DrawingRevision, drawing_id) if type(drawing_id) is int else None
+    if row is None or row.project_id != pid:
+        raise ValueError('That drawing is not in this project')
+    return row
+
+
+def in_site_use(db, drawing) -> bool:
+    return db.scalar(select(DrawingSiteUse.id).where(DrawingSiteUse.drawing_id == drawing.id)) is not None
+
+
+def guard_drawing_edit(db, before_status, drawing, changed) -> str:
+    """Used by the older drawing form. With site work on, "issued" is only ever set by marking a revision for site use, and the revision in
+    use keeps its number, file and status: a change to it is a new revision. Returns the reason, or '' when the edit is fine."""
+    if not enabled(db, drawing.project_id):
+        return ''
+    if drawing.id is not None and in_site_use(db, drawing) and changed & {'drawing_no', 'revision', 'status', 'document_id', 'file_link', 'send_for_revision'}:
+        return 'This revision is in use on site. Add the change as a new revision'
+    if drawing.status == 'issued_gfc' and before_status != 'issued_gfc':
+        return 'Save it as approved, then mark it for site use on the Site work screen'
+    return ''
+
+
+def _validate_drawing_use(db, d, user):
+    project = _project(db, user, d)
+    row = drawing_row(db, project.id, d.get('drawing_id'))
+    if not row.document_id:
+        raise ValueError('Add the drawing file to this revision first')
+    if row.status == 'revision_requested':
+        raise ValueError('This revision was sent back for changes')
+    if in_site_use(db, row):
+        raise ValueError('This revision is already in use on site')
+    return row
+
+
+def _pin(db, pid, pin):
+    if not isinstance(pin, dict) or set(pin) != {'drawing_id', 'page', 'x', 'y'} or any(type(v) is not int for v in pin.values()):
+        raise ValueError('Choose the place on the drawing again')
+    row = drawing_row(db, pid, pin['drawing_id'])
+    if not row.document_id or not 1 <= pin['page'] <= 10000 or not all(0 <= pin[k] <= PIN_SCALE for k in ('x', 'y')):
+        raise ValueError('Choose the place on the drawing again')
+    return dict(pin)
+
+
+def _validate_pin(db, d, user):
+    project = _project(db, user, d)
+    record = snag_row(db, project.id, d.get('record_id'))
+    if (record.data or {}).get('issue_status') == 'Closed':
+        raise ValueError('This snag is verified. Reopen it first')
+    pin = _pin(db, project.id, d.get('pin'))
+    if db.scalar(select(DrawingPin.id).where(DrawingPin.drawing_id == pin['drawing_id'], DrawingPin.record_id == record.id)):
+        raise ValueError('This snag already has a place on this drawing')
+    return record, pin
+
+
+def pins_to_review(db, pid):
+    """{revision in use: its older pins nobody has decided about}. Only snags that are not finished yet need a decision."""
+    drawings = {x.id: x for x in db.scalars(select(DrawingRevision).where(DrawingRevision.project_id == pid))}
+    use = {u.drawing_key: u.drawing_id for u in db.scalars(select(DrawingSiteUse).where(DrawingSiteUse.project_id == pid))}
+    pins = db.scalars(select(DrawingPin).where(DrawingPin.project_id == pid).order_by(DrawingPin.id)).all()
+    newest = {(p.record_id, drawing_key(drawings[p.drawing_id].drawing_no)): p for p in pins}      # one snag, one drawing number: its latest place
+    decided = {(r.pin_id, r.drawing_id) for r in db.scalars(select(DrawingPinReview).where(DrawingPinReview.pin_id.in_([p.id for p in pins] or [-1])))}
+    closed = {r.id for r in db.scalars(select(FlexibleRecord).where(FlexibleRecord.id.in_({p.record_id for p in pins} or {-1})))
+              if r.deleted_at or (r.data or {}).get('issue_status') == 'Closed'}
+    out = {}
+    for (record_id, key), pin in newest.items():
+        now_used = use.get(key)
+        if now_used and pin.drawing_id != now_used and pin.drawing_id < now_used and record_id not in closed and (pin.id, now_used) not in decided:
+            out.setdefault(now_used, []).append(pin)
+    return out
+
+
+def _validate_pin_review(db, d, user):
+    project = _project(db, user, d)
+    row = drawing_row(db, project.id, d.get('drawing_id'))
+    waiting = {p.id: p for p in pins_to_review(db, project.id).get(row.id, [])}
+    decisions, out = d.get('decisions'), []
+    if not isinstance(decisions, list) or not decisions:
+        raise ValueError('Decide about at least one pin')
+    for x in decisions:
+        if not isinstance(x, dict) or set(x) - {'pin_id', 'decision', 'page', 'x', 'y'} or x.get('decision') not in PIN_DECISIONS:
+            raise ValueError('Choose Same place, Move or Leave')
+        old = waiting.pop(x.get('pin_id'), None) if type(x.get('pin_id')) is int else None
+        if old is None:
+            raise ValueError('Somebody has already decided about one of these pins. Refresh to see the latest')
+        place = None
+        if x['decision'] == 'same':
+            place = dict(drawing_id=row.id, page=old.page, x=old.x, y=old.y)
+        elif x['decision'] == 'move':
+            place = _pin(db, project.id, {'drawing_id': row.id, 'page': x.get('page'), 'x': x.get('x'), 'y': x.get('y')})
+        out.append((old, x['decision'], place))
+    return row, out
+
+
+def _validate_lineup(db, d, user):
+    project = _project(db, user, d)
+    a, b = drawing_row(db, project.id, d.get('drawing_id')), drawing_row(db, project.id, d.get('other_id'))
+    points = d.get('points')
+    if a.id == b.id or not a.document_id or not b.document_id:
+        raise ValueError('Choose two revisions that both have a file')
+    if any(type(d.get(k)) is not int or not 1 <= d[k] <= 10000 for k in ('page', 'other_page')):
+        raise ValueError('Choose a valid page')
+    if (not isinstance(points, list) or len(points) != 4 or any(not isinstance(p, list) or len(p) != 2 or any(
+            type(v) not in (int, float) or not 0 <= v <= 1 for v in p) for p in points)):
+        raise ValueError('Mark two points on each drawing')
+    if any((points[i][0] - points[i + 1][0]) ** 2 + (points[i][1] - points[i + 1][1]) ** 2 < 0.0025 for i in (0, 2)):
+        raise ValueError('Choose two points that are further apart')
+    return a, b, [[round(float(v), 6) for v in p] for p in points]
+
+
 # ---------------------------------------------------------------- apply
 
 def apply(db, item, actor):
@@ -361,6 +490,8 @@ def _apply_snag(db, d, user, item, actor):
         from .work_models import ProjectClassification   # the project's room and trade filter reads this
         db.add(ProjectClassification(project_id=record.project_id, source='snag', source_id=record.id, room_ids=[v['room'].id] if v['room'] else [],
                                      trade_id=v['trade'].id if v['trade'] else None, whole_project=False))
+    if v['pin']:
+        db.add(DrawingPin(project_id=record.project_id, record_id=record.id, user_id=user.id, **v['pin']))
     return 'flexible_record', record.id, 'create'
 
 
@@ -411,3 +542,42 @@ def _apply_report(db, d, user, item, actor):
     db.add(SiteReportDetail(report_id=row.id, created_by=user.id, **values))
     return 'site_report', row.id, 'create'
 
+
+
+def _apply_drawing_use(db, d, user, item, actor):
+    row = _validate_drawing_use(db, d, user)
+    key = drawing_key(row.drawing_no)
+    use = db.scalar(select(DrawingSiteUse).where(DrawingSiteUse.project_id == row.project_id, DrawingSiteUse.drawing_key == key).with_for_update())
+    replaced = use.drawing_id if use else None
+    if use is None:
+        db.add(DrawingSiteUse(project_id=row.project_id, drawing_key=key, drawing_id=row.id, issued_by=user.id))
+    else:
+        use.drawing_id, use.issued_by, use.issued_at = row.id, user.id, now()
+    row.status, row.send_for_revision, row.revision_assignee_id = 'issued_gfc', False, None
+    db.add(DrawingUseLog(project_id=row.project_id, drawing_key=key, drawing_id=row.id, replaced_id=replaced, user_id=user.id, ticket_id=item.ticket_id))
+    return 'drawing', row.id, 'update'
+
+
+def _apply_pin(db, d, user, item, actor):
+    record, pin = _validate_pin(db, d, user)
+    row = DrawingPin(project_id=record.project_id, record_id=record.id, user_id=user.id, **pin)
+    db.add(row)
+    db.flush()
+    return 'drawing_pin', row.id, 'create'
+
+
+def _apply_pin_review(db, d, user, item, actor):
+    row, decisions = _validate_pin_review(db, d, user)
+    for old, decision, place in decisions:
+        db.add(DrawingPinReview(pin_id=old.id, drawing_id=row.id, decision=decision, user_id=user.id, ticket_id=item.ticket_id))
+        if place:
+            db.add(DrawingPin(project_id=row.project_id, record_id=old.record_id, carried_from_id=old.id, user_id=user.id, **place))
+    return 'drawing', row.id, 'update'
+
+
+def _apply_lineup(db, d, user, item, actor):
+    a, b, points = _validate_lineup(db, d, user)
+    row = DrawingLineup(project_id=a.project_id, drawing_id=a.id, other_id=b.id, page=d['page'], other_page=d['other_page'], points=points, user_id=user.id)
+    db.add(row)
+    db.flush()
+    return 'drawing_lineup', row.id, 'create'
