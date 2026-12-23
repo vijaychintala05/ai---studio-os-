@@ -813,6 +813,8 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 .toasts[popover]{top:auto;left:auto;margin:0;border:0;padding:0;width:auto;height:auto;overflow:visible;background:transparent;color:inherit}
 
 .sales-screen .v-tiles{margin-bottom:var(--space-3)}
+/* On a phone a very large amount takes a row of its own instead of running out of its half-width tile. */
+@media (max-width:480px){.sales-screen .v-tiles{display:flex;flex-wrap:wrap}.sales-screen .v-tile{flex:1 1 130px;min-width:auto;max-width:100%}}
 /* Card rows still hide when the list search filters them out, and the search box keeps clear of the panel edge. */
 .team-table tbody tr[hidden],.budget-table tbody tr[hidden]{display:none}
 .panel>.table-search{display:block;width:calc(100% - 28px);margin:12px 14px 10px}

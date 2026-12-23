@@ -40,7 +40,7 @@ function flowTicketIsHighRisk(t) {
   });
 }
 function flowInboxSplit(rows) {
-  const done = t => ['committed', 'reversed', 'rejected'].includes(t.review_status || t.status);
+  const done = t => ['committed', 'reversed', 'rejected', 'replaced'].includes(t.review_status || t.status);
   return {needs: rows.filter(t => !done(t)), updates: rows.filter(done)};
 }
 

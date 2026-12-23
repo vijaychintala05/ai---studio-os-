@@ -10,7 +10,7 @@ touched by one supplier's open orders, and the orders not yet fully billed. Rule
 """
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from . import po_rules_core as core
 from .access import visible_project_ids
@@ -18,6 +18,7 @@ from .db import FinancePurchaseOrder, Party, Project
 from .direct_bills import po_billed_paise
 from .money_format import inr_with_paise as rs
 from .po_models import PoLine
+from .po_rules import boq_ordered
 from .work_mgmt_models import BoqItem
 
 REPORTS = ('boq_balance', 'last_rates', 'supplier_exposure', 'open_orders')
@@ -148,9 +149,7 @@ def boq_balance(db, user, project):
     items = list(db.scalars(select(BoqItem).where(BoqItem.project_id == found[0].id).order_by(BoqItem.id)))
     if not items:
         return _reply(f'{found[0].name} has no BOQ items yet.')
-    ordered = {row[0]: row[1] for row in db.execute(select(PoLine.boq_item_id, func.coalesce(func.sum(PoLine.qty), 0)).join(
-        FinancePurchaseOrder, FinancePurchaseOrder.id == PoLine.po_id).where(
-        PoLine.boq_item_id.in_([b.id for b in items]), FinancePurchaseOrder.status == 'approved').group_by(PoLine.boq_item_id))}
+    ordered = boq_ordered(db, [b.id for b in items])
     lines = [f'BOQ for {found[0].name} (quantities ordered on approved orders):']
     for b in items[:LINES_SHOWN]:
         got = int(ordered.get(b.id, 0))

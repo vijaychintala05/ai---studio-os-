@@ -88,6 +88,12 @@ if dc exec -T app test -d /app/data/new_type_uploads 2>/dev/null; then
   dc cp app:/app/data/new_type_uploads/. "$FILES_DIR/new_type_uploads/" || fail "Could not copy attached files out of the old app. Nothing was changed."
   say "Attached files copied to $FILES_DIR/new_type_uploads"
 fi
+# M39: task files uploaded before the files folder was used are still inside the old app. Copy them too, so their links keep opening.
+if dc exec -T app test -d /app/uploads/task_evidence 2>/dev/null; then
+  mkdir -p "$FILES_DIR/task_evidence" || fail "Cannot create $FILES_DIR/task_evidence. Nothing was changed."
+  dc cp app:/app/uploads/task_evidence/. "$FILES_DIR/task_evidence/" || fail "Could not copy older task files out of the old app. Nothing was changed."
+  say "Older task files copied to $FILES_DIR/task_evidence"
+fi
 
 # v0.9.5 (review F12): from here on, ANY failure switches back. Before, a failed
 # "docker compose up" stopped the script (set -e) before the switch-back could run.

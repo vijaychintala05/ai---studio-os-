@@ -360,7 +360,8 @@ def find_sop(db, ws, args: dict, sink: dict) -> dict:
     found = rank_sop_candidates(candidates, args.get('query'))
     if not found:
         return {'found': 0, 'looked_for_statuses': statuses,
-                'note': 'No current approved SOP matches. Say so; do not answer from memory.'}
+                'note': ('No current approved SOP matches. Say so; do not answer from memory. This does not mean none is '
+                         'saved: a draft, one in review or one not yet in effect can still be opened in Records.')}
     results = []
     for row in found[:MAX_SOPS]:
         revision = versions[row['id']]
@@ -374,7 +375,9 @@ def find_sop(db, ws, args: dict, sink: dict) -> dict:
                 entry[field] = str(row[field])[:MAX_SOP_TEXT]
         results.append(entry)
     return {'found': len(found), 'shown': len(results), 'sops': results,
-            'instruction': 'Answer only from these records and name the source (code, title, version) in the answer.'}
+            'instruction': ('Answer only from these records and name the source (code, title, version) in the answer. '
+                            'The numbered steps are not part of this lookup: for steps, say to open the SOP in Records. '
+                            'Never say that no step is saved.')}
 
 
 # ---- 3. show a client balance -------------------------------------------------------------------------------------

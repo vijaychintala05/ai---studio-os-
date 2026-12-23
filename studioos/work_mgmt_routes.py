@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from .access import can_access_project, visible_project_ids
 from .db import Document, Project, Task, User, add_audit
 from .deps import get_db
+from .po_rules import boq_ordered
 from .security import current_user, permit
 from .work_rules_core import CLOSED_TASK_STATUSES
 from .work_mgmt_models import BoqItem, DrawingRevision, LeaveRequest, ProjectMilestone, ProjectRfi
@@ -626,12 +627,13 @@ def list_boq(project_id: int | None = None, user: User = Depends(current_user), 
         q = q.where(BoqItem.project_id.not_in(gone))
     pnames = {p.id: p.name for p in db.scalars(select(Project))}
     rows = list(db.scalars(q.order_by(BoqItem.id.desc())))
+    ordered = boq_ordered(db, [b.id for b in rows])
     return {'boq': [
         {'id': b.id, 'project_id': b.project_id, 'project_name': pnames.get(b.project_id, ''),
          'item_code': b.item_code, 'description': b.description, 'unit': b.unit,
          'planned_qty': b.planned_qty, 'completed_qty': b.completed_qty,
          'pct': round(min(100.0, (b.completed_qty / b.planned_qty) * 100.0), 1) if b.planned_qty else 0.0,
-         'rate_paise': int(b.rate_paise or 0)}
+         'rate_paise': int(b.rate_paise or 0), 'ordered_qty': ordered.get(b.id, 0)}
         for b in rows
     ]}
 
