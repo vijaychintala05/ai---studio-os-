@@ -216,6 +216,8 @@ SETTINGS: tuple[Setting, ...] = (
     _s('client_reminders', 'notices', 'Remind clients about unpaid invoices', 'When on (with the setting above), clients are '
        'emailed 3 days before an invoice is due, then 1, 7, 15 and 30 days after, until it is paid.', kind='bool', edit=PANEL,
        default=False),
+    _s('portal_invoices', 'notices', 'Show invoices in the client portal', 'When on, a signed-in client sees their own project\u2019s '
+       'invoices, what is still due and their receipts. They cannot change anything.', kind='bool', edit=PANEL, default=False),
     _s('my_notices', 'notices', 'My quiet hours, email and calendar', 'Each person chooses these for themselves.',
        edit=SCREEN, view='mysettings'),
     _s('smtp_host', 'notices', 'Mail server', 'The mail server that sends notices.', env='STUDIOOS_SMTP_HOST', default=''),

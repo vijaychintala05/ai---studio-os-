@@ -565,11 +565,16 @@ def receipt_balance_after(db: Session, rec: SalesReceipt, inv: SalesInvoice) -> 
 @router.get('/receipts/{receipt_id}/pdf')
 def sales_receipt_pdf(receipt_id: int, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     """A4 payment receipt for one posted client receipt."""
-    from .pdf_templates import render_receipt
     rec = db.get(SalesReceipt, receipt_id)
     inv = db.get(SalesInvoice, rec.invoice_id) if rec else None
     if rec is None or inv is None or not rec.journal_id:
         raise HTTPException(404, 'Posted receipt not found.')
+    return _pdf(*reversed(receipt_pdf(db, rec, inv)))
+
+
+def receipt_pdf(db: Session, rec: SalesReceipt, inv: SalesInvoice) -> tuple[str, bytes]:
+    """(file name without .pdf, PDF) for one posted client receipt."""
+    from .pdf_templates import render_receipt
     client = db.get(Party, inv.client_id)
     deposit = db.get(GLAccount, rec.deposit_account_id)
     data = {'reference': rec.reference, 'client_name': client.name if client else '', 'client_gstin': client.gstin if client and client.gstin else '',
@@ -577,7 +582,7 @@ def sales_receipt_pdf(receipt_id: int, user: User = Depends(permit(*FINANCE_READ
             'deposit_account': deposit.name if deposit else '', 'invoice_number': inv.invoice_number,
             'invoice_total_paise': inv.total_paise, 'invoice_balance_paise': receipt_balance_after(db, rec, inv),
             'reversed': bool(db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == rec.journal_id)))}
-    return _pdf(render_receipt(data, _entity_look(db, inv.entity_id, 'payment_receipt')), f'receipt_{rec.reference}')
+    return f'receipt_{rec.reference}', render_receipt(data, _entity_look(db, inv.entity_id, 'payment_receipt'))
 
 
 @router.get('/payments-received')
