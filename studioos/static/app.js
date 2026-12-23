@@ -650,7 +650,6 @@ function agents(){const a=state.agents||{agents:[],hooks:[],write_events:0,chat_
 
 document.addEventListener('DOMContentLoaded',()=>{try{window.__pristineState=JSON.parse(JSON.stringify(state));}catch(e){}});   // every screen's starting values, taken once all scripts have loaded
 function clearSessionData(){
- if(typeof clearOfflinePhotos==='function')clearOfflinePhotos(state.user?.id).catch(()=>{});
  state.chatController?.abort();if(typeof cxCancelVoice==='function')cxCancelVoice();const keep=new Set(['sessionId','session']);for(const k of Object.keys(state)){if(!keep.has(k))delete state[k];}
  if(window.__pristineState)Object.assign(state,JSON.parse(JSON.stringify(window.__pristineState)));
  if(typeof clearUniversalSession==='function')clearUniversalSession();
@@ -735,13 +734,22 @@ $('loginForm').addEventListener('submit',async e=>{
  catch(err){if(err.data?.otp_required){$('otpField').hidden=false;$('loginOtp').focus();}$('loginError').textContent=err.message;}
  finally{if(btn){btn.disabled=false;btn.removeAttribute('aria-busy');btn.innerHTML=prev;}}
 });
+async function confirmSignOut(owner){   // photos that never reached StudioOS are named before they are deleted
+ const n=await outboxUnsentPhotos(owner).catch(()=>0);
+ if(!n)return askConfirm('Sign out of StudioOS?', 'Sign out');
+ const one=n===1,them=one?'it':'them';
+ return askConfirm(`${one?'1 photo has':n+' photos have'} not been sent. Signing out deletes ${them} from this phone. To keep ${them}, stay signed in and send first.`, 'Delete and sign out');
+}
+async function forgetSiteWork(owner){await clearOfflinePhotos(owner).catch(()=>{});}   // only at a sign-out the person confirmed: a session that ends by itself must never lose a photo
 async function signOut(){
  const session=state.session, button=$('logoutBtn');
  if(!state.user||button.disabled)return;
  button.disabled=true;
  try{
-  if(!await askConfirm('Sign out of StudioOS?', 'Sign out')||state.session!==session)return;
+  const owner=state.user.id;
+  if(!await confirmSignOut(owner)||state.session!==session)return;
   await api('/api/auth/logout',{method:'POST'});
+  await forgetSiteWork(owner);
   showLogin();
  }catch(error){if(state.session===session)notify(error.message,true);}
  finally{button.disabled=false;}

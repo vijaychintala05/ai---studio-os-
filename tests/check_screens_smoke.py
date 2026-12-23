@@ -3308,7 +3308,6 @@ def test_rules_photo_queue(admin,browser):
         s.open_view('projects')
         page.get_by_text('Fictional Oak',exact=True).first.click()
         page.locator('.ops-nav [data-tab=site]').click()
-        page.locator('#ppOfflinePhoto').check()
         path=f'**/api/snags/{rid}/photos'
         page.route(path,lambda route:route.abort('internetdisconnected'))
         with page.expect_file_chooser() as choice:

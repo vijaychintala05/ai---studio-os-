@@ -6,6 +6,7 @@
    Loaded after app.js and the screen modules. No inline styles (strict CSP). */
 
 const OUTBOX_PATHS = [/^\/api\/site-reports$/, /^\/api\/site-expenses$/, /^\/api\/tasks$/, /^\/api\/time\/propose$/, /^\/api\/work\/propose$/, /^\/api\/rhythm\/status\/reply$/];
+const OUTBOX_PHOTO_KEEP_MS = 7 * 24 * 60 * 60 * 1000;   // owner decision, 23 Dec 2026: an unsent photo stays on the phone for up to 7 days
 const OUTBOX_LABELS = {
   '/api/site-reports': 'Site report',
   '/api/site-expenses': 'Site expense',
@@ -118,13 +119,15 @@ async function outboxFlush(onlyId = null) {
 }
 
 async function sendOutboxItems(onlyId) {
-  if (outboxBusy || !state.user) return;
+  if (outboxBusy || !state.user || state.mustSetup2fa) return;
   const owner = state.user.id, session = state.session;
   outboxBusy = true;
+  let photosFull = false;
   try {
     const items = (await outboxFor(owner)).filter(i => onlyId == null ? !i.failed : i.failed && i.id === onlyId).sort((a, b) => a.id - b.id);
     for (const it of items) {
       if (session !== state.session) break;
+      if (it.photo && photosFull) continue;
       try {
         if(it.photo && (it.expires<=Date.now() || !(await outboxFor(owner)).some(row=>row.id===it.id)))continue;
         if(session!==state.session)break;
@@ -132,7 +135,9 @@ async function sendOutboxItems(onlyId) {
         await outboxDelete(it.id);
         if (session === state.session) state.outboxLast = Date.now();
       } catch (err) {
-        if (session !== state.session || err instanceof TypeError || [401, 429, 502, 503, 504].includes(err?.status)) break; // retry transient failures later
+        if (session !== state.session || err instanceof TypeError || err?.status === 401) break;   // no signal or no session: nothing else can go either
+        if (it.photo && err?.status === 429) { photosFull = true; continue; }                       // the hourly photo limit: reports and tasks still go
+        if ([429, 502, 503, 504].includes(err?.status)) continue;                                   // busy: this one is tried again on the next pass
         if(it.photo && !(await outboxFor(owner)).some(row=>row.id===it.id))continue;
         if(session!==state.session)break;
         await outboxPut({...it, failed: true, reason: String(err.message || 'Refused').slice(0, 200)});   // the server said no: show it, do not retry
@@ -212,8 +217,21 @@ render = function () {
   if (!state.outboxStarted && state.user) { state.outboxStarted = true; outboxFlush(); }
 };
 
+// Signing in is the moment waiting drafts can go. The project page draws itself without the render above, so it cannot be relied on.
+const _outboxSignedIn = signedIn;
+signedIn = function (r) {
+  _outboxSignedIn(r);
+  state.outboxStarted = true;
+  outboxFlush();
+};
+
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
   window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => { /* the app works without it */ }); });
+}
+
+// Photos still waiting on this phone for this person. Sign out asks about them; a session that ends by itself leaves them alone.
+async function outboxUnsentPhotos(owner) {
+  return (await outboxFor(owner)).filter(row => row.photo).length;
 }
 
 async function clearOfflinePhotos(owner) {
@@ -221,16 +239,17 @@ async function clearOfflinePhotos(owner) {
   for(const row of await outboxAll())if(row.photo&&row.user===owner)await outboxDelete(row.id);
 }
 
+// The photo belongs to the person who took it. It is kept even if their session ended while it was being sent: only they can see or send it.
 async function queueSnagPhoto(target,path,body) {
-  if(target.session!==state.session)return;
+  if(target.owner==null)return;
   const at=Date.now();
   try {
-    const id=await outboxAdd({path,body,at,user:target.owner,method:'POST',photo:true,expires:at+86400000,
+    await outboxAdd({path,body,at,user:target.owner,method:'POST',photo:true,expires:at+OUTBOX_PHOTO_KEEP_MS,
       label:'Snag #'+target.id+' · '+target.slot+' photo'});
-    if(target.session!==state.session){await outboxDelete(id);return;}
-    notify('Photo saved on this device for up to 24 hours. Reconnect before signing out.');
-    outboxPaint();
   } catch (_) { throw new Error('Photo could not be stored. Keep the original and retry online.'); }
+  if(target.session!==state.session)return;
+  notify('Photo saved on this phone. It is sent when you have signal.');
+  outboxPaint();
 }
 
 setInterval(()=>outboxPaint(),60000);
