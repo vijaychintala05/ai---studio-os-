@@ -167,7 +167,7 @@ def test_leave_screen_asks_cancels_and_shows_balances():
 (async () => {
   const page = await settle(peLeaveView);
   const s = GK_SCREENS.leave;
-  await s.submit.ask({values: {leave_type: 'Earned', from_date: '2026-07-13', to_date: '2026-07-14', reason: 'Fictional trip'}});
+  await s.submit.ask({setAttribute() {}, querySelector() {return null;}, values: {leave_type: 'Earned', from_date: '2026-07-13', to_date: '2026-07-14', reason: 'Fictional trip'}});
   await s.click.cancelLeave({dataset: {id: '7'}});
   await GK_SCREENS.person.submit.adjust({dataset: {id: '2', year: '2026'}, values: {leave_type: 'Earned', days: '-1.5', note: 'Fictional correction'}});
   let bad = '';
@@ -208,7 +208,7 @@ def test_leave_screen_half_days_fixes_and_comp_off_notes():
   replies['/api/people/attendance/fix'] = {ticket_id: 95};
   const page = await settle(peLeaveView);
   const s = GK_SCREENS.leave.submit;
-  await s.ask({values: {leave_type: 'Casual', from_date: '2026-07-13', to_date: '2026-07-13', half_day: 'second', reason: ''}});
+  await s.ask({setAttribute() {}, querySelector() {return null;}, values: {leave_type: 'Casual', from_date: '2026-07-13', to_date: '2026-07-13', half_day: 'second', reason: ''}});
   await s.fix({dataset: {id: '1'}, values: {date: '2026-06-02', status: 'present', note: 'Fictional site day'}});
   await GK_SCREENS.person.submit.fix({dataset: {id: '2'}, values: {date: '2026-06-02', status: 'absent', note: 'Fictional absence'}});
   console.log(JSON.stringify({page, ask: sent('/api/people/leave/ask'), fix: sent('/api/people/attendance/fix')}));
@@ -270,3 +270,47 @@ def test_attendance_rejection_keeps_the_date_and_note_until_success():
     assert 'value="2026-06-14"' in got['afterRejection']
     assert 'value="Fictional site notes"' in got['afterRejection']
     assert 'value="Fictional site notes"' not in got['afterSuccess']
+
+
+@needs_node
+def test_leave_validation_stays_in_form_and_corrected_retry_is_single():
+    got = run(['people.js'], SETUP + r"""
+(async () => {
+  await settle(peLeaveView);
+  const button = {disabled: false};
+  const form = {setAttribute() {}, querySelector() {return button;}, values: {
+    leave_type: 'Casual', from_date: '2026-06-15', to_date: '2026-06-15', half_day: '', reason: 'Fictional appointment'}};
+  const normalApi = api;
+  let attempts = 0, allow;
+  api = async (url, opts) => {
+    if (url !== '/api/people/leave/ask') return normalApi(url, opts);
+    attempts++;
+    if (attempts === 1) throw Object.assign(new Error('Time is already logged <check date>'), {status: 400});
+    await new Promise(resolve => { allow = resolve; });
+    return normalApi(url, opts);
+  };
+  const ask = GK_SCREENS.leave.submit.ask;
+  await ask(form);
+  const invalid = peLeaveView(), retained = peFields('ask');
+  form.values = {...form.values, from_date: '2026-06-16', to_date: '2026-06-16', half_day: 'second'};
+  button.disabled = false;
+  const pending = ask(form);
+  const busy = peLeaveView(), disabled = button.disabled;
+  await ask(form);   // even if a render replaced the original button, do not submit twice
+  allow();
+  await pending;
+  const after = await settle(peLeaveView);
+  console.log(JSON.stringify({invalid, retained, busy, disabled, attempts, after, draft:peFields('ask'),
+                              sent:sent('/api/people/leave/ask'), notices:calls.filter(c => c[0] === 'notify')}));
+})();
+""")
+    assert 'role="alert">Time is already logged &lt;check date>' in got['invalid']
+    assert got['retained']['reason'] == 'Fictional appointment'
+    assert got['retained']['from_date'] == '2026-06-15'
+    assert 'aria-busy="true"' in got['busy'] and got['disabled']
+    assert 'Time is already logged' not in got['busy']
+    assert got['attempts'] == 2
+    assert len(got['sent']) == 1 and got['sent'][0]['half_day'] == 'second'
+    assert got['sent'][0]['from_date'] == '2026-06-16'
+    assert got['draft'] == {} and 'Time is already logged' not in got['after']
+    assert not [n for n in got['notices'] if n[2]]
