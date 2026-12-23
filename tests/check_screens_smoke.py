@@ -231,8 +231,9 @@ def test_compact_shell_navigation(admin, browser, width):
         page.keyboard.press('Escape')
         if width < 600:
             page.locator('[data-shell-tab="projects"]').click()
-            page.get_by_role('combobox', name='More Projects screens').select_option(label='Site reports')
-            expect(page.locator('#sectionTabs [aria-current="page"]')).to_have_text('Site reports')
+            page.get_by_role('button', name='Screens here').click()
+            page.locator('#subMenu [data-view="site"]').click()
+            expect(page.locator('#breadcrumb')).to_have_text('Site reports')
             assert page.locator('#tabBar').evaluate('el => el.offsetHeight === 56')
             page.locator('[data-shell-tab="me"]').click()
             expect(page.locator('.me-actions')).to_be_visible()
@@ -2749,10 +2750,15 @@ def test_books_directory_and_settings_search(admin, browser, width):
         page = screen.page
         screen.open_view('books')
         expect(page.locator('#sectionTabs [data-directory="settings"]')).to_have_count(0)
-        page.locator('#sectionTabs [data-directory="money"]').click()
-        dialog = page.get_by_role('dialog', name='Books menu')
-        dialog.get_by_role('searchbox').fill('reconcile')
-        dialog.get_by_role('button', name='Banking and controls').click()
+        if width == 390:                                  # a phone lists the screens from the round button instead
+            page.get_by_role('button', name='Screens here').click()
+            page.locator('#subMenu summary').filter(has_text='Banking').click()
+            page.locator('#subMenu').get_by_role('button', name='Banking and controls').click()
+        else:
+            page.locator('#sectionTabs [data-directory="money"]').click()
+            dialog = page.get_by_role('dialog', name='Books menu')
+            dialog.get_by_role('searchbox').fill('reconcile')
+            dialog.get_by_role('button', name='Banking and controls').click()
         expect(page.locator('#mainContent h1').first).to_be_visible()
         assert page.evaluate('state.view') == 'bankfeed'
         def open_settings():
@@ -3830,3 +3836,56 @@ def test_manual_time_retry_reuses_the_original_save(admin, browser, width, case)
         assert third.value.ok and third.value.json()['direct_saved']
         assert third.value.request.post_data_json['request_key'] != calls[0]['request_key']
         assert sorted(e['minutes'] for e in entries()) == ([90, 120] if case == 'changed' else [90, 90])
+
+
+def test_menus_on_a_computer(admin, browser):
+    approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Courtyard'})
+    with browser.new_context(viewport={'width': 1440, 'height': 900}, service_workers='block', reduced_motion='reduce') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('home')
+        sidebar, panel = page.locator('#sidebar'), page.locator('#sectionTabs')
+        page.locator('#mainNav [data-section="projects"]').click()
+        expect(sidebar).to_have_class(re.compile('auto-rail'))
+        expect(panel.locator('[data-view="documents"]')).to_be_visible()
+        assert sidebar.evaluate('el => el.offsetWidth') == 64
+        page.mouse.move(900, 500)
+        page.mouse.move(30, 500)
+        expect(sidebar).to_have_class(re.compile('peek'))
+        page.mouse.move(900, 500)
+        expect(sidebar).not_to_have_class(re.compile('peek'))
+        page.get_by_role('button', name='Pin Projects', exact=True).click()
+        expect(page.get_by_role('button', name='Unpin Projects', exact=True)).to_have_attribute('aria-pressed', 'true')
+        page.get_by_role('button', name='Close this panel').click()
+        expect(sidebar).not_to_have_class(re.compile('auto-rail'))
+        expect(page.locator('#shellPins [data-view="projects"]')).to_be_visible()
+        expect(panel.locator('[data-view="documents"]')).to_be_visible()             # the screens are now along the top
+        assert not screen.errors, sorted(screen.errors)
+
+
+def test_menus_on_a_phone(admin, browser):
+    finance_setup(admin)
+    with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block', reduced_motion='reduce') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('projects')
+        expect(page.locator('#tabBar .tab-label')).to_have_text(['Home', 'Money', 'Sense AI', 'Projects', 'More'])
+        expect(page.locator('#sectionTabs')).to_be_hidden()
+        page.get_by_role('button', name='Screens here').click()
+        pop = page.locator('#subMenu')
+        expect(pop.locator('[data-view="books"]')).to_have_count(0)                   # only the area you are in
+        pop.locator('[data-view="documents"]').click()
+        expect(pop).to_be_hidden()
+        assert page.evaluate('state.view') == 'documents'
+        page.locator('[data-shell-tab="books"]').click()
+        expect(page.locator('#sectionTabs')).to_be_hidden()
+        page.get_by_role('button', name='Screens here').click()
+        pop.locator('summary').filter(has_text='Purchases').click()
+        expect(pop.locator('details[open]')).to_have_count(1)
+        pop.locator('[data-view="bills"]').click()
+        assert page.evaluate('state.view') == 'bills'
+        page.get_by_role('button', name='Screens here').click()
+        page.keyboard.press('Escape')
+        expect(pop).to_be_hidden()
+        assert page.evaluate('document.documentElement.scrollWidth') <= 390
+        assert not screen.errors, sorted(screen.errors)

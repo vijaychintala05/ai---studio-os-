@@ -79,6 +79,8 @@ function openSenseDrawer(title, subtitle, bodyHtml, footHtml = '', kind = null) 
   SENSE_DRAWER.generation += 1;
   SENSE_DRAWER.open = true;
   SENSE_DRAWER.kind = kind;
+  if (kind !== 'ask') SENSE_DRAWER.held = null;
+  senseDrawerHeadButtons();
   drawer.classList.toggle('sense-drawer-ask', kind === 'ask');
   if (typeof uiSheetReset === 'function') uiSheetReset(kind === 'ask');          // on a phone it opens at its own height (the Ask panel opens full)
   senseDrawerLayout();
@@ -100,6 +102,36 @@ function openSenseDrawer(title, subtitle, bodyHtml, footHtml = '', kind = null) 
   });
 }
 
+/* The right-hand panel shows one record or Sense AI, never both. Asking from a record sets the record aside, whole (what was typed in
+   it included), and "Back to …" puts it back. */
+const SENSE_RECORDS = ['mywork', 'task-detail'];
+function senseDrawerHeadButtons() {
+  const ask = $('senseDrawerAsk'), back = $('senseDrawerBack');
+  if (ask) ask.hidden = !SENSE_RECORDS.includes(SENSE_DRAWER.kind);
+  if (!back) return;
+  const held = SENSE_DRAWER.kind === 'ask' ? SENSE_DRAWER.held : null;
+  back.hidden = !held;
+  back.textContent = held ? '‹ Back to ' + held.title : '';
+}
+function senseHoldRecord() {
+  if (!SENSE_DRAWER.open || !SENSE_RECORDS.includes(SENSE_DRAWER.kind) || $('senseDrawerBody').querySelector('.loading')) return null;
+  const set = el => { const f = document.createDocumentFragment(); f.append(...el.childNodes); return f; };
+  return {kind: SENSE_DRAWER.kind, view: state.view, title: $('senseDrawerTitle').textContent, sub: $('senseDrawerSub').textContent, body: set($('senseDrawerBody')), foot: set($('senseDrawerFoot'))};
+}
+function senseBackToRecord() {
+  const held = SENSE_DRAWER.held;
+  if (!held) return;
+  openSenseDrawer(held.title, held.sub, '', '', held.kind);
+  $('senseDrawerBody').replaceChildren(held.body);
+  const foot = $('senseDrawerFoot');
+  foot.hidden = !held.foot.childNodes.length;
+  foot.replaceChildren(held.foot);
+}
+document.addEventListener('click', e => {
+  if (e.target.closest('#senseDrawerAsk')) senseOpenAskDrawer();
+  else if (e.target.closest('#senseDrawerBack')) senseBackToRecord();
+});
+
 /* Close, Escape and a tap outside ask first when something was typed; a form that was sent closes without asking. */
 function senseLeaveDrawer() {
   const form = document.querySelector('#senseDrawer form[data-edited]');
@@ -114,6 +146,7 @@ function closeSenseDrawer() {
   if (!drawer || !scrim) return;
   SENSE_DRAWER.open = false;
   SENSE_DRAWER.kind = null;
+  SENSE_DRAWER.held = null;
   SENSE_DRAWER.ticketId = null;
   SENSE_DRAWER.review = null;
   senseDrawerLayout();
@@ -620,6 +653,10 @@ function senseOpenAskDrawer() {
   // Renders the unified full-view Chat component (which posts to /api/chat) inside the side drawer.
   const foot = `<button type="button" class="btn btn-secondary btn-sm" data-sense-full-chat="1">Open full view</button>
     <button type="button" class="btn btn-secondary btn-sm" data-ask-width>${SENSE_AI.wide ? 'Narrower' : 'Wider'}</button>`;
+  // A form being filled in is not swapped away without asking; a record is kept for "Back to".
+  const held = SENSE_DRAWER.held || senseHoldRecord();
+  if (!held && SENSE_DRAWER.open && SENSE_DRAWER.kind !== 'ask' && !senseLeaveDrawer()) return;
+  SENSE_DRAWER.held = held;
   openSenseDrawer('Ask StudioOS', 'Drafts require approval before anything is saved.', senseAiDrawerBodyHtml(), foot, 'ask');
   if (typeof state.scope?.name === 'string' && state.scope.name) {
     $('senseDrawerSub').textContent = state.scope.name + ' · Drafts require approval.';

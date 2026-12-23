@@ -54,7 +54,7 @@ def test_the_tab_bar_and_the_fixed_meanings_each_have_an_icon():
 def test_the_shell_and_overlays_use_icons_not_text_glyphs():
     for glyph in '⌂⇣✦₹▤◉⌕◎＋⚲◐✕':
         assert glyph not in SHELL and glyph not in OVERLAYS, glyph
-    assert SHELL.count("${icon(t.icon, 24)}") == 1 and "icon: 'home'" in SHELL and "icon: 'me'" in SHELL
+    assert SHELL.count("${icon(t.icon, 24)}") == 1 and "icon: 'home'" in SHELL and "icon: 'more'" in SHELL
     assert OVERLAYS.count('${icon(') >= 6 and 'aria-label="Search"' in OVERLAYS and 'aria-label="Close"' in OVERLAYS       # an icon-only button keeps its name
     assert 'tab-label' in SHELL                                                                                         # tab icons always show their label
 
