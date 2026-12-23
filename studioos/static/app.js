@@ -741,7 +741,7 @@ async function confirmSignOut(owner){   // photos that never reached StudioOS ar
  const one=n===1,them=one?'it':'them';
  return askConfirm(`${one?'1 photo has':n+' photos have'} not been sent. Signing out deletes ${them} from this phone. To keep ${them}, stay signed in and send first.`, 'Delete and sign out');
 }
-async function forgetSiteWork(owner){sitePackClear();await clearOfflinePhotos(owner).catch(()=>{});}   // only at a sign-out the person confirmed: a session that ends by itself must never lose a photo
+async function forgetSiteWork(owner){sitePackClear();await siteStoreClear().catch(()=>{});await clearOfflinePhotos(owner).catch(()=>{});}   // only at a sign-out the person confirmed: a session that ends by itself must never lose a photo
 async function signOut(){
  const session=state.session, button=$('logoutBtn');
  if(!state.user||button.disabled)return;

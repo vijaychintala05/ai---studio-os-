@@ -4,7 +4,8 @@
    open snags, the daily site report and snag photos. Nothing else of StudioOS opens: no money, approvals, clients or other people.
    Nobody is signed in here. What is saved goes to the outbox (outbox.js) under that person and is sent after they sign in again,
    when the server checks access as always. The phone's own lock protects this screen.
-   Owner decision 9, 23 Dec 2026 (site work plan). Loaded after outbox.js and projectpage.js. No inline styles (strict CSP). */
+   Owner decision 9, 23 Dec 2026 (site work plan). A site with site work switched on
+   opens that screen from the copy on this phone (sitework.js). Loaded after outbox.js, projectpage.js and sitework.js. No inline styles (strict CSP). */
 
 const SITE_PACK_KEY = 'studioos-site-pack';
 const SITE_PACK_MS = 24 * 60 * 60 * 1000;
@@ -60,7 +61,7 @@ refresh = async function (...args) {
 const _siteSignedIn = signedIn;
 signedIn = function (r) {
   const kept = sitePackRead();
-  if (kept && kept.user.id !== Number(r.user?.id)) sitePackClear();   // one person's site list is never left for the next
+  if (kept && kept.user.id !== Number(r.user?.id)) { sitePackClear(); siteStoreClear().catch(() => {}); }   // one person's site list is never left for the next
   siteOffHide();
   _siteSignedIn(r);
 };
@@ -107,11 +108,22 @@ function siteOffReportForm(values) {
     <button type="button" class="btn btn-secondary off-main" data-off="form-close">Close, keep my draft</button></form>`;
 }
 
+// The short screen, for a site whose full copy is not on this phone.
+function siteOffShort(draft, snags, online) {
+  return `${siteOff.form ? siteOffReportForm(draft) : `<button type="button" class="btn ${online ? 'btn-secondary' : 'btn-primary'} off-main" data-off="form">${draft ? 'Continue the daily report' : 'Write the daily report'}</button>`}
+    <section class="off-card"><h2>Your open snags here</h2>${snags.length ? snags.map(s => `<div class="off-snag"><strong>${esc(s.title)}</strong>
+      ${s.due ? `<span class="muted">Due ${esc(dayText(s.due))}</span>` : ''}
+      <div class="off-pair"><button type="button" class="btn btn-secondary" data-off="photo" data-id="${s.id}" data-slot="before">Photo before</button>
+      <button type="button" class="btn btn-secondary" data-off="photo" data-id="${s.id}" data-slot="after">Photo after</button></div></div>`).join('')
+      : '<p class="muted">None were assigned to you when this list was saved.</p>'}</section>`;
+}
+
 async function siteOffDraw() {
   const box = siteOffBox(), pack = siteOff.pack;
   if (!box || !pack) return;
-  let waiting = [], readable = true;
+  let waiting = [], readable = true, kept = null;
   try { waiting = await outboxFor(pack.user.id); } catch (e) { readable = false; }
+  try { kept = await sitePackFor(pack.user.id, siteOff.projectId); } catch (e) { /* the short list below still works */ }
   if (siteOff.pack !== pack) return;
   const online = navigator.onLine !== false;
   const snags = pack.snags.filter(s => s.project_id === siteOff.projectId);
@@ -127,15 +139,16 @@ async function siteOffDraw() {
     <div class="field"><label for="offProject">Site</label><select class="form-input" id="offProject">${pack.projects.map(p =>
       `<option value="${p.id}"${p.id === siteOff.projectId ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
     ${siteOff.saved ? `<p class="off-saved" role="status">${esc(siteOff.saved)}</p>` : ''}${siteOff.error ? `<p class="auth-error" role="alert">${esc(siteOff.error)}</p>` : ''}
-    ${siteOff.form ? siteOffReportForm(draft) : `<button type="button" class="btn ${online ? 'btn-secondary' : 'btn-primary'} off-main" data-off="form">${draft ? 'Continue the daily report' : 'Write the daily report'}</button>`}
-    <section class="off-card"><h2>Your open snags here</h2>${snags.length ? snags.map(s => `<div class="off-snag"><strong>${esc(s.title)}</strong>
-      ${s.due ? `<span class="muted">Due ${esc(dayText(s.due))}</span>` : ''}
-      <div class="off-pair"><button type="button" class="btn btn-secondary" data-off="photo" data-id="${s.id}" data-slot="before">Photo before</button>
-      <button type="button" class="btn btn-secondary" data-off="photo" data-id="${s.id}" data-slot="after">Photo after</button></div></div>`).join('')
-      : '<p class="muted">None were assigned to you when this list was saved.</p>'}</section>
+    ${kept ? '<div id="siteOffWork"></div>' : siteOffShort(draft, snags, online)}
     <section class="off-card"><h2>Waiting to send${waiting.length ? ` · ${waiting.length}` : ''}</h2>${waiting.length ? outboxRowsHtml(waiting.map(w => ({...w, failed: false})), !online, null) : '<p class="muted">Nothing yet.</p>'}</section>
     <button type="button" class="btn btn-secondary off-main" data-off="signin">Go to sign in</button>
     <input type="file" id="offPhoto" class="newtype-file-input" accept="image/jpeg,image/png" capture="environment" aria-label="Choose a photo" hidden></div>`;
+  if (kept) await swMountKept(document.getElementById('siteOffWork'), kept, pack.user.id);
+}
+// Site work saved something while there is no signal: say so and show it in the waiting list.
+function siteOffSaid(words) {
+  siteOff.saved = words;
+  siteOffDraw();
 }
 
 document.addEventListener('click', e => {

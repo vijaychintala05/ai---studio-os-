@@ -1,0 +1,534 @@
+'use strict';
+/* Site work: what a site supervisor and the manager do on site. One screen per project with four parts: Today, Snags, Checklists and
+   Reports. It is off for every project until a manager switches it on, and the older screens stay as they were.
+   The same screen works with no signal: it draws from the copy kept on this phone for 24 hours (sitestore below), and what is saved
+   waits in the outbox (outbox.js) under the person who saved it. The server checks every save again (sitework_rules.py).
+   Loaded after outbox.js, projectpage.js and before offline.js. No inline styles (strict CSP). */
+
+const SW_KEEP_MS = 24 * 60 * 60 * 1000;
+const SW_RESULTS = {pass: 'Pass', fail: 'Fail', na: 'Not needed'};
+const SW_STEP_WORDS = {reported: 'Reported', started: 'Started', fixed: 'Marked fixed', sent_back: 'Sent back', verified: 'Verified', reopened: 'Reopened'};
+const SW_TONES = {'Open': 'warn', 'In progress': 'info', 'Resolved': 'info', 'Closed': 'ok'};
+const SW_TABS = [['today', 'Today'], ['snags', 'Snags'], ['checks', 'Checklists'], ['reports', 'Reports']];
+
+// ------------------------------------------------------------------ what the lists show (pure, tested with node)
+function swSort(snags, today) {   // overdue first, then by date, then by how serious
+  const rank = {Critical: 0, High: 1, Medium: 2, Low: 3};
+  return [...snags].sort((a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999') || rank[a.severity] - rank[b.severity] || b.id - a.id);
+}
+function swFilter(snags, filter, me) {
+  if (filter === 'mine') return snags.filter(s => s.owner === me && ['Open', 'In progress'].includes(s.status));
+  if (filter === 'open') return snags.filter(s => ['Open', 'In progress'].includes(s.status));
+  if (filter === 'check') return snags.filter(s => s.status === 'Resolved');
+  if (filter === 'done') return snags.filter(s => s.status === 'Closed');
+  return snags;
+}
+function swCheckCount(check) {
+  const done = check.items.filter(i => i.result).length, failed = check.items.filter(i => i.result === 'fail').length;
+  return {done, failed, total: check.items.length, words: `${done} of ${check.items.length} done${failed ? ` · ${failed} failed` : ''}`};
+}
+// What is still waiting on the phone, read from the outbox rows, so a list never pretends a change has reached StudioOS.
+function swWaiting(rows, pid) {
+  const out = {snags: [], steps: {}, reports: 0, checks: {}, newChecks: 0};
+  for (const row of rows) {
+    if (row.path !== '/api/site/save') continue;
+    let body;
+    try { body = JSON.parse(row.body); } catch (e) { continue; }
+    if (body.data?.project_id !== pid) continue;
+    if (body.kind === 'snag') out.snags.push({title: body.data.title, place: body.data.place || '', failed: !!row.failed});
+    if (body.kind === 'snag_step') out.steps[body.data.record_id] = body.data.step;
+    if (body.kind === 'report') out.reports += 1;
+    if (body.kind === 'check') { if (body.data.check_id) out.checks[body.data.check_id] = true; else out.newChecks += 1; }
+  }
+  return out;
+}
+function swUsable(kept, now) { return !!(kept && kept.data && now - kept.at >= 0 && now - kept.at < SW_KEEP_MS); }
+
+// ------------------------------------------------------------------ the copy kept on this phone (IndexedDB, one per person and project)
+let siteStoreDb = null;
+function siteStoreOpen() {
+  if (siteStoreDb) return Promise.resolve(siteStoreDb);
+  return new Promise((resolve, reject) => {
+    if (!window.indexedDB) { reject(new Error('no storage')); return; }
+    const req = indexedDB.open('studioos-site', 1);
+    req.onupgradeneeded = () => { req.result.createObjectStore('packs'); req.result.createObjectStore('sheets'); };
+    req.onsuccess = () => { siteStoreDb = req.result; resolve(siteStoreDb); };
+    req.onerror = () => reject(req.error);
+  });
+}
+function siteStoreTx(store, mode, fn) {
+  return siteStoreOpen().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction(store, mode), req = fn(tx.objectStore(store));
+    tx.oncomplete = () => resolve(req?.result);
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error('Phone storage failed'));
+  }));
+}
+const sitePackKeep = (owner, pid, data) => siteStoreTx('packs', 'readwrite', s => s.put({at: Date.now(), data}, `${owner}:${pid}`));
+async function sitePackFor(owner, pid) {
+  const kept = await siteStoreTx('packs', 'readonly', s => s.get(`${owner}:${pid}`));
+  if (swUsable(kept, Date.now())) return kept;
+  if (kept) await siteStoreTx('packs', 'readwrite', s => s.delete(`${owner}:${pid}`));
+  return null;
+}
+async function siteStoreClear() {
+  for (const name of ['packs', 'sheets']) await siteStoreTx(name, 'readwrite', s => s.clear());
+}
+
+// ------------------------------------------------------------------ state and loading
+const sw = {data: null, pid: null, tab: 'today', filter: 'open', loading: false, error: '', keptAt: 0, host: null, owner: null, waiting: swWaiting([], 0), photos: [], request: 0};
+const swProject = () => sw.data?.project;
+const swOffline = () => !state.user;                                   // the no-signal screen: nobody is signed in
+const swHost = () => sw.host?.isConnected ? sw.host : state.user && state.view === 'sitework' ? $('mainContent') : null;
+
+async function swReadWaiting() {
+  try { sw.waiting = swWaiting(await outboxFor(sw.owner), sw.pid); } catch (e) { sw.waiting = swWaiting([], 0); }
+}
+async function swLoad(pid = sw.pid) {
+  const session = state.session, turn = ++sw.request;
+  sw.loading = true;
+  sw.error = '';
+  sw.owner = state.user.id;
+  try {
+    const data = await api('/api/site/home' + (pid ? '?project_id=' + Number(pid) : ''));
+    if (session !== state.session || turn !== sw.request) return;
+    sw.data = data;
+    sw.keptAt = 0;
+    sw.pid = data.project?.id || null;
+    if (data.project?.on) sitePackKeep(state.user.id, sw.pid, data).catch(() => { /* no room: the screen still works with signal */ });
+  } catch (err) {
+    if (session !== state.session || turn !== sw.request) return;
+    const kept = err instanceof TypeError && pid ? await sitePackFor(sw.owner, pid).catch(() => null) : null;
+    if (kept) { sw.data = kept.data; sw.keptAt = kept.at; sw.pid = pid; }
+    else if (!sw.data || sw.data.project?.id !== pid) { sw.data = null; sw.error = err instanceof TypeError ? 'There is no signal and this site is not on this phone yet.' : err.message; }
+    else sw.error = err instanceof TypeError ? '' : err.message;
+  }
+  await swReadWaiting();
+  if (turn !== sw.request) return;
+  sw.loading = false;
+  swPaint();
+}
+// The no-signal screen lends its own box and the copy on the phone.
+async function swMountKept(host, kept, owner) {
+  Object.assign(sw, {host, data: kept.data, keptAt: kept.at, pid: kept.data.project.id, owner, error: '', loading: false});
+  await swReadWaiting();
+  swPaint();
+}
+function swPaint() {
+  const host = swHost();
+  if (!host) return;
+  host.innerHTML = swView();
+}
+
+// ------------------------------------------------------------------ the screen
+const swChip = (words, tone) => `<span class="sw-chip sw-${tone}">${esc(words)}</span>`;
+function swThumb(photo, cls = 'sw-thumb') {
+  return `<img class="${cls}" src="${esc(photo.url)}" alt="${photo.slot === 'after' ? 'After' : photo.slot === 'before' ? 'Before' : 'Photo'}" loading="lazy">`;
+}
+function swSnagCard(s) {
+  const late = s.due_date && s.due_date < sw.data.today && ['Open', 'In progress'].includes(s.status), waits = sw.waiting.steps[s.id];
+  const pic = [...s.photos].reverse().find(p => p.slot !== 'after') || s.photos[0];
+  const facts = [s.place, s.trade, s.contractor].filter(Boolean).join(' · ');
+  return `<li><button type="button" class="sw-card" data-sw="snag" data-id="${Number(s.id)}">${pic ? swThumb(pic) : `<span class="sw-thumb sw-nothumb">${icon('snag', 22)}</span>`}
+    <span class="sw-card-text"><strong>${esc(s.title)}</strong>${facts ? `<span class="muted">${esc(facts)}</span>` : ''}
+    <span class="sw-chips">${waits ? swChip(`${SW_STEP_WORDS[waits]}, not sent yet`, 'warn') : swChip(s.status_word, SW_TONES[s.status] || 'info')}
+    ${['High', 'Critical'].includes(s.severity) ? swChip(s.severity, 'bad') : ''}${s.due_date && ['Open', 'In progress'].includes(s.status) ? `<span class="sw-due${late ? ' sw-late' : ''}">${late ? 'Overdue ' : 'By '}${esc(dayText(s.due_date))}</span>` : ''}</span>
+    ${s.sent_back ? `<span class="sw-back">Sent back: ${esc(s.sent_back)}</span>` : ''}</span></button></li>`;
+}
+const swList = (rows, none) => rows.length ? `<ul class="sw-list">${rows.map(swSnagCard).join('')}</ul>` : `<p class="sw-none">${none}</p>`;
+function swNewSnags() {
+  return sw.waiting.snags.length ? `<ul class="sw-list">${sw.waiting.snags.map(s => `<li class="sw-card sw-wait"><span class="sw-thumb sw-nothumb">${icon('offline', 22)}</span>
+    <span class="sw-card-text"><strong>${esc(s.title)}</strong>${s.place ? `<span class="muted">${esc(s.place)}</span>` : ''}<span class="sw-chips">${swChip(s.failed ? 'Needs you: open Waiting to send' : 'On this phone, not sent yet', s.failed ? 'bad' : 'warn')}</span></span></li>`).join('')}</ul>` : '';
+}
+
+function swToday(p) {
+  const d = sw.data, mine = swSort(swFilter(p.snags, 'mine', d.me), d.today), check = swSort(swFilter(p.snags, 'check'), d.today);
+  const sent = p.reports.some(r => r.date === d.today), waiting = sw.waiting.reports > 0;
+  return `<div class="sw-actions"><button type="button" class="btn btn-primary sw-big" data-sw="new-snag">${icon('snag', 22)} Report a snag</button>
+    ${d.can_report ? `<button type="button" class="btn btn-secondary sw-big" data-sw="new-report">${icon('report', 22)} <span>Daily report<small>${sent ? 'Sent today' : waiting ? 'On this phone, not sent yet' : 'Not sent today'}</small></span></button>` : ''}</div>
+    ${swNewSnags()}
+    ${d.can_manage || check.length ? `<section class="sw-part"><h2>${d.can_manage ? 'To check' : 'Waiting for a manager to check'} <span class="sw-count">${check.length}</span></h2>
+      ${swList(check, d.can_manage ? 'No fixes are waiting for you.' : '')}</section>` : ''}
+    <section class="sw-part"><h2>Yours to fix <span class="sw-count">${mine.length}</span></h2>${swList(mine, 'Nothing is waiting for you on this site.')}</section>`;
+}
+function swSnags(p) {
+  const pills = [['open', 'Open'], ['check', 'To check'], ['done', 'Verified'], ['mine', 'Mine']];
+  const rows = swSort(swFilter(p.snags, sw.filter, sw.data.me), sw.data.today);
+  return `<div class="sw-actions"><button type="button" class="btn btn-primary sw-big" data-sw="new-snag">${icon('snag', 22)} Report a snag</button></div>
+    <div class="sw-pills" role="group" aria-label="Show">${pills.map(([k, w]) => `<button type="button" class="sw-pill" data-sw="filter" data-key="${k}" aria-pressed="${sw.filter === k}">${w} ${swFilter(p.snags, k, sw.data.me).length}</button>`).join('')}</div>
+    ${sw.filter === 'open' ? swNewSnags() : ''}${swList(rows, 'No snags here.')}`;
+}
+function swChecks(p) {
+  const cards = p.checks.map(c => { const n = swCheckCount(c);
+    return `<li><button type="button" class="sw-card" data-sw="check" data-id="${Number(c.id)}"><span class="sw-card-text"><strong>${esc(c.name)}</strong>
+      <span class="muted">${esc([c.place, swTime(c.created_at), c.by].filter(Boolean).join(' · '))}</span>
+      <span class="sw-chips">${swChip(n.words, n.failed ? 'bad' : n.done === n.total ? 'ok' : 'info')}${sw.waiting.checks[c.id] ? swChip('Changes not sent yet', 'warn') : ''}</span></span></button></li>`; }).join('');
+  return `<section class="sw-part"><h2>Start a checklist</h2>${p.checklists.length ? `<div class="sw-grid">${p.checklists.map(t =>
+      `<button type="button" class="btn btn-secondary sw-pick" data-sw="start-check" data-id="${Number(t.id)}"><span>${esc(t.name)}<small>${t.items.length} lines${t.trade ? ' · ' + esc(t.trade) : ''}</small></span></button>`).join('')}</div>`
+      : `<p class="sw-none">${sw.data.can_manage ? 'Add the first checklist, for example False ceiling or Painting.' : 'A manager has not added any checklists yet.'}</p>`}
+    ${sw.data.can_manage && !swOffline() ? `<div class="row-actions"><button type="button" class="btn btn-secondary" data-sw="edit-list">Add a checklist</button>${p.checklists.length ? `<label class="sw-inline">Change one
+      <select class="form-input" data-sw-edit-list><option value="">Choose…</option>${p.checklists.map(t => `<option value="${Number(t.id)}">${esc(t.name)}</option>`).join('')}</select></label>` : ''}</div>` : ''}</section>
+    <section class="sw-part"><h2>Done on this site</h2>${sw.waiting.newChecks ? `<p class="sw-note">${sw.waiting.newChecks} on this phone, not sent yet.</p>` : ''}${cards ? `<ul class="sw-list">${cards}</ul>` : '<p class="sw-none">None yet.</p>'}</section>`;
+}
+function swReports(p) {
+  const rows = p.reports.map(r => `<li class="sw-report"><h3>${esc(dayText(r.date))}${r.by ? ` <span class="muted">${esc(r.by)}</span>` : ''}</h3><p>${esc(r.note)}</p>
+    ${r.photos.length ? `<div class="sw-strip">${r.photos.map(ph => `<button type="button" class="sw-shot" data-sw="photo" data-url="${esc(ph.url)}">${swThumb(ph)}</button>`).join('')}</div>` : ''}
+    ${r.problems ? `<button type="button" class="btn btn-secondary" data-sw="snag-from-report" data-id="${Number(r.id)}">Make a snag from the problem</button>` : ''}</li>`).join('');
+  return `${sw.data.can_report ? `<div class="sw-actions"><button type="button" class="btn btn-primary sw-big" data-sw="new-report">${icon('report', 22)} Write today's report</button></div>` : ''}
+    ${sw.waiting.reports ? `<p class="sw-note">${sw.waiting.reports} on this phone, not sent yet.</p>` : ''}<ul class="sw-list">${rows || '<li class="sw-none">No reports yet.</li>'}</ul>`;
+}
+
+function swView() {
+  const d = sw.data, p = d?.project, offline = swOffline();
+  const choices = (d?.projects || []).filter(x => x.on || d.can_manage || x.id === p?.id);
+  const head = offline ? '' : `<header class="sw-head"><h1>Site work</h1>${choices.length ? `<div class="field"><label for="swProject">Site</label><select class="form-input" id="swProject">
+    ${p ? '' : '<option value="">Choose a site…</option>'}${choices.map(x => `<option value="${Number(x.id)}"${x.id === p?.id ? ' selected' : ''}>${esc(x.name)}${x.on ? '' : ' (off)'}</option>`).join('')}</select></div>` : ''}</header>`;
+  if (!d) return `<div class="sw-page">${head}${sw.error ? `<div class="notice fail" role="alert"><span>${esc(sw.error)}</span><button type="button" class="btn btn-secondary" data-sw="reload">Try again</button></div>` : uiLoading(4)}</div>`;
+  if (!p) return `<div class="sw-page">${head}${empty('', 'No site is switched on yet', d.can_manage ? 'Choose a site above and switch site work on.' : 'A manager switches site work on for each site.')}</div>`;
+  if (!p.on) return `<div class="sw-page">${head}<section class="panel panel-body sw-off"><h2>Site work is off for ${esc(p.name)}</h2>
+    <p>Switch it on to report snags with photos, check fixes, fill in checklists and write daily reports for this site. Nothing already saved changes, and you can switch it off again.</p>
+    ${d.can_manage ? '<button type="button" class="btn btn-primary" data-sw="switch" data-on="1">Switch on for this site</button>' : '<p class="muted">Ask a manager to switch it on.</p>'}</section></div>`;
+  const part = {today: swToday, snags: swSnags, checks: swChecks, reports: swReports, ...(typeof swExtraTabs === 'object' ? swExtraTabs : {})}[sw.tab] || swToday;
+  return `<div class="sw-page">${head}${sw.error ? `<div class="notice fail" role="alert"><span>${esc(sw.error)}</span></div>` : ''}
+    ${sw.keptAt && !offline ? `<p class="sw-note" role="status">No signal. This is the copy from ${esc(outboxWhen(sw.keptAt))}. What you save waits on this phone.</p>` : ''}
+    <nav class="sw-tabs" aria-label="Site work">${SW_TABS.map(([k, w]) => `<button type="button" data-sw="tab" data-key="${k}"${sw.tab === k ? ' aria-current="page"' : ''}>${w}</button>`).join('')}</nav>
+    ${part(p)}
+    ${d.can_manage && !offline ? '<details class="sw-more"><summary>Site work settings</summary><p>Switching off hides these screens for this site. Everything saved stays.</p><button type="button" class="btn btn-secondary" data-sw="switch" data-on="0">Switch off for this site</button></details>' : ''}</div>`;
+}
+
+// ------------------------------------------------------------------ sheets (one dialog, used by every form here)
+let swSheetPhotos = [];           // [{blob, url, item, slot}] chosen on the open form
+let swSheetKey = '';              // one key for one form, so a double tap or a retry saves once
+let swSheetDone = null;           // what the form does when it is sent
+function swSheet(title, body, foot, onSubmit) {
+  let box = document.getElementById('swSheet');
+  if (!box) {
+    box = document.createElement('dialog');
+    box.id = 'swSheet';
+    box.className = 'sw-sheet';
+    box.setAttribute('aria-labelledby', 'swSheetTitle');
+    document.body.append(box);
+    box.addEventListener('cancel', e => { e.preventDefault(); swSheetClose(); });
+  }
+  swSheetPhotos = [];
+  swSheetKey = formRequestKey();
+  swSheetDone = onSubmit || null;
+  for (const k of ['edited', 'draft', 'snag', 'after']) delete box.dataset[k];
+  box.innerHTML = `<form id="swForm" novalidate><header class="sw-sheet-head"><h2 id="swSheetTitle" tabindex="-1">${esc(title)}</h2>
+    <button type="button" class="sw-close" data-sw="close" aria-label="Close">${icon('close', 22)}</button></header>
+    <div class="sw-sheet-body">${body}<p class="auth-error" id="swError" role="alert" tabindex="-1"></p></div>${foot ? `<footer class="sw-sheet-foot">${foot}</footer>` : ''}
+    <input type="file" id="swFile" accept="image/jpeg,image/png" capture="environment" hidden aria-label="Take a photo"><input type="file" id="swFiles" accept="image/jpeg,image/png" multiple hidden aria-label="Choose photos"></form>`;
+  const camera = box.querySelector('[data-sw="take"]');
+  swFileFor = {item: camera?.dataset.item || '', slot: camera?.dataset.slot || ''};
+  if (!box.open) box.showModal();
+  document.getElementById('swSheetTitle').focus();
+  return box;
+}
+async function swSheetClose(force = false) {
+  const box = document.getElementById('swSheet');
+  if (!box?.open) return;
+  if (!force && box.dataset.edited && !await askConfirm('Close without saving?', 'Close')) return;
+  box.close();
+  box.replaceChildren();
+  swSheetPhotos = [];
+}
+function swFail(message, field) {
+  const line = document.getElementById('swError');
+  if (!line) { notify(message, true); return; }
+  line.textContent = message;
+  (field || line).focus();
+}
+const swField = (label, name, inner) => `<div class="field"><label for="sw-${name}">${label}</label>${inner}</div>`;
+const swInput = (label, name, attrs = '', value = '') => swField(label, name, `<input class="form-input" id="sw-${name}" name="${name}" value="${esc(value)}" ${attrs}>`);
+const swArea = (label, name, attrs = '', value = '') => swField(label, name, `<textarea class="form-input" id="sw-${name}" name="${name}" rows="2" ${attrs}>${esc(value)}</textarea>`);
+const swSelect = (label, name, rows, blank, value) => swField(label, name, `<select class="form-input" id="sw-${name}" name="${name}">${blank ? `<option value="">${blank}</option>` : ''}${rows.map(r =>
+  `<option value="${esc(r.id)}"${r.id === value ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select>`);
+const swPhotoPick = (words, item = '', slot = '') => `<div class="sw-photos" data-sw-photos="${item}"><button type="button" class="btn btn-secondary sw-camera" data-sw="take" data-item="${item}" data-slot="${slot}">${icon('camera', 20)} ${words}</button>
+  <button type="button" class="btn btn-secondary" data-sw="pick" data-item="${item}" data-slot="${slot}">From gallery</button><div class="sw-strip"></div></div>`;
+let swFileFor = {item: '', slot: ''};
+function swStrips() {
+  document.querySelectorAll('#swSheet [data-sw-photos]').forEach(box => {
+    box.querySelector('.sw-strip').innerHTML = swSheetPhotos.map((p, n) => String(p.item) === box.dataset.swPhotos
+      ? `<span class="sw-shot"><img class="sw-thumb" src="${p.url}" alt="Photo ${n + 1}"><button type="button" class="sw-drop" data-sw="drop" data-n="${n}" aria-label="Remove photo ${n + 1}">${icon('close', 16)}</button></span>` : '').join('');
+  });
+}
+
+// ------------------------------------------------------------------ saving, with or without signal
+// Returns {id} when StudioOS has it, {queued: true} when it waits on this phone.
+async function swSave(kind, data, key, queue = false) {
+  const path = '/api/site/save', body = JSON.stringify({kind, data, request_key: key});
+  if (swOffline() || queue) {
+    await outboxAdd({path, method: 'POST', body, label: outboxLabel(path, body), at: Date.now(), user: sw.owner});
+    return {queued: true};
+  }
+  const r = await api(path, {method: 'POST', body});
+  if (!r.queued && !r.saved) throw new Error('This was sent for approval and is not saved yet. See Inbox, Change requests.');
+  return r;
+}
+// A photo that cannot go now is kept on the phone. It names its snag, report or checklist by number, or by the key it was saved with.
+async function swSendPhoto(target, photo) {
+  const path = '/api/site/photos', body = JSON.stringify({project_id: sw.pid, owner_kind: target.kind, ...(target.id ? {owner_id: target.id} : {owner_key: target.key}),
+    ...(photo.item === '' ? {} : {item_no: Number(photo.item)}), slot: photo.slot || '', filename: 'site-photo.jpg', base64: await ppBase64(photo.blob)});
+  if (!swOffline() && target.id) {
+    try { await api(path, {method: 'POST', body}); return true; }
+    catch (err) { if (!(err instanceof TypeError) && ![401, 425, 429, 502, 503, 504].includes(err.status)) throw err; }
+  }
+  await outboxAdd({path, method: 'POST', body, photo: true, at: Date.now(), expires: Date.now() + OUTBOX_PHOTO_KEEP_MS, user: sw.owner, label: `${target.title} · photo`});
+  return false;
+}
+async function swFinish(r, words, photosWaiting = 0) {
+  await swSheetClose(true);
+  const said = r.queued ? `${words} on this phone. It is sent when you have signal.` : photosWaiting ? `${words}. ${photosWaiting === 1 ? '1 photo is' : photosWaiting + ' photos are'} still waiting to send.` : `${words}.`;
+  if (state.user) { notify(said); outboxPaint(); await swLoad(); }
+  else { await swReadWaiting(); swPaint(); if (typeof siteOffSaid === 'function') siteOffSaid(said); }
+}
+async function swSendPhotos(target) {
+  let waiting = 0;
+  for (const p of [...swSheetPhotos]) if (!await swSendPhoto(target, p)) waiting += 1;
+  return waiting;
+}
+
+// ------------------------------------------------------------------ report a snag
+function swSnagForm(start = {}) {
+  const p = swProject(), d = sw.data, due = start.due_date || '';
+  const who = p.people.some(x => x.id === d.me) ? d.me : p.people[0]?.id;
+  swSheet('Report a snag', `${swPhotoPick('Take a photo', '', 'before')}
+    ${swArea('What is wrong', 'title', 'maxlength="200" required placeholder="e.g. Wardrobe shutter gap, left side"', start.title || '')}
+    ${p.rooms.length ? swSelect('Room', 'room_id', p.rooms, 'Choose a room…') : ''}
+    ${swInput(p.rooms.length ? 'Where in the room (optional)' : 'Where', 'place', `maxlength="80" placeholder="e.g. ${p.rooms.length ? 'Near the window' : 'Master bedroom, near the window'}"`, start.place || '')}
+    <fieldset class="sw-choice"><legend>How serious</legend>${['Low', 'Medium', 'High', 'Critical'].map(x => `<label><input type="radio" name="severity" value="${x}"${x === 'Medium' ? ' checked' : ''}><span>${x}</span></label>`).join('')}</fieldset>
+    ${swSelect('Who will get it fixed', 'owner', p.people, '', who)}
+    <details class="sw-more"><summary>Date, trade and contractor</summary>${swInput('Fix by', 'due_date', `type="date" min="${esc(d.today)}"`, due)}
+      ${p.trades.length ? swSelect('Trade', 'trade_id', p.trades, 'Not chosen') : ''}${p.contractors.length ? swSelect('Contractor', 'contractor_id', p.contractors, 'Not chosen') : ''}
+      ${swArea('More details', 'detail', 'maxlength="2000"')}</details>`,
+    '<button type="submit" class="btn btn-primary sw-big">Save snag</button>', async v => {
+      if (!v.title.trim()) { swFail('Say what is wrong.', document.getElementById('sw-title')); return; }
+      if (!v.room_id && !v.place.trim()) { swFail('Say where it is.', document.getElementById(v.room_id === undefined ? 'sw-place' : 'sw-room_id')); return; }
+      const data = {project_id: sw.pid, title: v.title.trim(), severity: v.severity, owner: Number(v.owner)};
+      for (const k of ['place', 'detail', 'due_date']) if (v[k]?.trim()) data[k] = v[k].trim();
+      for (const k of ['room_id', 'trade_id', 'contractor_id']) if (v[k]) data[k] = Number(v[k]);
+      for (const k of ['source', 'source_id', 'source_item']) if (start[k] !== undefined) data[k] = start[k];
+      const key = swSheetKey, r = await swSave('snag', data, key);
+      if (!r.queued && start.pin) await start.pin(r.id);
+      const waiting = await swSendPhotos({kind: 'snag', id: r.id, key, title: data.title});
+      await swFinish(r, 'Snag saved', waiting);
+    });
+}
+
+// ------------------------------------------------------------------ one snag
+async function swSnagOpen(id) {
+  const kept = swProject().snags.find(s => s.id === id);
+  let full = null;
+  if (state.user) {
+    try { full = await api(`/api/site/snags/${Number(id)}`); }
+    catch (err) { if (!(err instanceof TypeError)) { notify(err.message, true); return; } }
+  }
+  const s = full?.snag || kept, d = sw.data, waits = sw.waiting.steps[id];
+  if (!s) return;
+  const facts = [['Where', s.place], ['Trade', s.trade], ['Contractor', s.contractor], ['Fixing it', s.owner_name], ['Fix by', s.due_date ? dayText(s.due_date) : ''], ['Reported by', s.raised_by], ['Fixed by', s.fixed_by_name], ['Checked by', s.verified_by_name]].filter(f => f[1]);
+  const open = ['Open', 'In progress'].includes(s.status), own = s.fixed_by === d.me;
+  const foot = waits ? '' : open ? '<button type="button" class="btn btn-primary sw-big" data-sw="fix">Mark fixed</button>'
+    : s.status === 'Resolved' && d.can_manage && !own ? '<button type="button" class="btn btn-secondary sw-big" data-sw="step" data-step="sent_back">Send back</button><button type="button" class="btn btn-primary sw-big" data-sw="step" data-step="verified">Verify fix</button>'
+    : s.status === 'Closed' && d.can_manage ? '<button type="button" class="btn btn-secondary sw-big" data-sw="step" data-step="reopened">Reopen</button>' : '';
+  const box = swSheet(s.title, `<p class="sw-chips">${swChip(waits ? `${SW_STEP_WORDS[waits]}, not sent yet` : s.status_word, waits ? 'warn' : SW_TONES[s.status] || 'info')}${swChip(s.severity, ['High', 'Critical'].includes(s.severity) ? 'bad' : 'info')}</p>
+    ${s.sent_back ? `<p class="sw-back">Sent back: ${esc(s.sent_back)}</p>` : ''}
+    ${s.status === 'Resolved' && own && d.can_manage ? '<p class="sw-note">You marked this fixed, so somebody else checks it.</p>' : ''}
+    ${s.photos.length ? `<div class="sw-gallery">${s.photos.map(ph => `<button type="button" class="sw-shot" data-sw="photo" data-url="${esc(ph.url)}" data-kind="snag" data-id="${Number(ph.id)}">${swThumb(ph, 'sw-photo')}<small>${ph.slot === 'after' ? 'After' : ph.slot === 'before' ? 'Before' : 'Photo'}</small></button>`).join('')}</div>` : '<p class="sw-none">No photos yet.</p>'}
+    ${s.detail ? `<p>${esc(s.detail)}</p>` : ''}<dl class="sw-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+    ${typeof swSnagExtra === 'function' ? swSnagExtra(s) : ''}
+    ${full ? `<section class="sw-part"><h3>History</h3><ol class="sw-steps">${full.steps.map(x => `<li><strong>${SW_STEP_WORDS[x.step]}</strong> <span class="muted">${esc([x.by, swTime(x.at)].filter(Boolean).join(' · '))}</span>${x.note ? `<p>${esc(x.note)}</p>` : ''}</li>`).join('')}</ol></section>`
+      : '<p class="muted">The history needs signal.</p>'}`, foot);
+  box.dataset.snag = id;
+  box.dataset.after = full?.has_after_photo ? '1' : '';
+}
+const swTime = iso => iso ? time(iso) : '';
+function swFixForm(id, hasAfter) {
+  const s = swProject().snags.find(x => x.id === id);
+  swSheet('Mark fixed', `<p>${esc(s?.title || '')}</p>${swPhotoPick(hasAfter ? 'Take another photo' : 'Take a photo of the fix', '', 'after')}${hasAfter ? '<p class="muted">A photo of the fix is already here.</p>' : ''}
+    ${swArea('What was done (optional)', 'note', 'maxlength="1000"')}`, '<button type="submit" class="btn btn-primary sw-big">Save as fixed</button>', async v => {
+    if (!swSheetPhotos.length && !hasAfter) { swFail('Take a photo of the finished fix.', document.querySelector('#swSheet [data-sw="take"]')); return; }
+    const waiting = await swSendPhotos({kind: 'snag', id, title: s?.title || 'Snag #' + id});       // the photo goes first: the server asks for it
+    const r = await swSave('snag_step', {project_id: sw.pid, record_id: id, step: 'fixed', ...(v.note.trim() ? {note: v.note.trim()} : {})}, swSheetKey, waiting > 0 && !hasAfter);
+    await swFinish(r, 'Marked fixed');
+  });
+}
+function swStepForm(id, step) {
+  const s = swProject().snags.find(x => x.id === id), back = step === 'sent_back';
+  swSheet(back ? 'Send back' : 'Reopen', `<p>${esc(s?.title || '')}</p>${swArea(back ? 'What still needs doing' : 'Why it is open again', 'note', 'maxlength="1000" required')}`,
+    `<button type="submit" class="btn btn-primary sw-big">${back ? 'Send back' : 'Reopen snag'}</button>`, async v => {
+      if (!v.note.trim()) { swFail('Give the reason, so it can be put right.', document.getElementById('sw-note')); return; }
+      await swFinish(await swSave('snag_step', {project_id: sw.pid, record_id: id, step, note: v.note.trim()}, swSheetKey), back ? 'Sent back' : 'Reopened');
+    });
+}
+
+// ------------------------------------------------------------------ the daily report
+const swDraftKey = () => `studioos-sitework-report:${sw.owner}:${sw.pid}`;
+function swDraft(value) {   // a half-written report stays on this phone until it is saved
+  try {
+    if (value === undefined) return JSON.parse(localStorage.getItem(swDraftKey()) || 'null') || {};
+    if (value) localStorage.setItem(swDraftKey(), JSON.stringify(value)); else localStorage.removeItem(swDraftKey());
+  } catch (e) { /* storage unavailable */ }
+  return {};
+}
+function swReportForm() {
+  const v = swDraft(), today = localTodayIso();
+  const box = swSheet('Daily report', `${swInput('Date', 'date', `type="date" max="${today}" required`, today)}
+    ${swArea('Work done today', 'work_done', 'maxlength="4000" required placeholder="e.g. Ceiling framing finished in the living room"', v.work_done)}
+    ${swInput('People on site (number)', 'people', 'type="number" inputmode="numeric" min="0" max="9999" step="1" required', v.people)}
+    ${swPhotoPick('Take a photo')}
+    ${swArea('Delays or problems (optional)', 'problems', 'maxlength="2000"', v.problems)}${swArea('Materials received (optional)', 'materials', 'maxlength="2000"', v.materials)}
+    ${swArea('Plan for tomorrow (optional)', 'tomorrow', 'maxlength="2000"', v.tomorrow)}`, '<button type="submit" class="btn btn-primary sw-big">Save report</button>', async f => {
+    if (!f.date || f.date > localTodayIso()) { swFail('Choose today or an earlier date.', document.getElementById('sw-date')); return; }
+    if (!f.work_done.trim()) { swFail('Say what work was done today.', document.getElementById('sw-work_done')); return; }
+    if (!/^\d+$/.test(f.people)) { swFail('Enter the number of people on site.', document.getElementById('sw-people')); return; }
+    const data = {project_id: sw.pid, date: f.date, work_done: f.work_done.trim(), people: Number(f.people)};
+    for (const k of ['problems', 'materials', 'tomorrow']) if (f[k].trim()) data[k] = f[k].trim();
+    const key = swSheetKey, r = await swSave('report', data, key);
+    swDraft(null);
+    const waiting = await swSendPhotos({kind: 'report', id: r.id, key, title: 'Daily report ' + dayText(f.date)});
+    await swFinish(r, 'Report saved', waiting);
+  });
+  box.dataset.draft = '1';
+}
+
+// ------------------------------------------------------------------ checklists
+function swCheckForm(template, check) {
+  const items = check ? check.items : template.items.map((text, no) => ({no, text, result: '', note: ''}));
+  const p = swProject();
+  const line = i => `<fieldset class="sw-line" data-line="${i.no}"><legend>${esc(i.text)}</legend><div class="sw-choice">${Object.entries(SW_RESULTS).map(([k, w]) =>
+    `<label><input type="radio" name="r${i.no}" value="${k}"${i.result === k ? ' checked' : ''}><span>${w}</span></label>`).join('')}</div>
+    <div class="sw-line-more"${i.result === 'fail' || i.note ? '' : ' hidden'}>${swInput('What is wrong', `n${i.no}`, 'maxlength="300"', i.note)}${swPhotoPick('Photo', String(i.no))}</div>
+    ${i.by ? `<p class="muted">${esc(i.by)} · ${esc(swTime(i.at))}</p>` : ''}
+    ${check && i.result === 'fail' ? (i.snag_id ? `<p class="muted">Snag #${Number(i.snag_id)} was made from this line.</p>` : `<button type="button" class="btn btn-secondary" data-sw="snag-from-check" data-check="${Number(check.id)}" data-item="${i.no}">Make a snag</button>`) : ''}</fieldset>`;
+  const shots = (check?.photos || []).map(ph => `<button type="button" class="sw-shot" data-sw="photo" data-url="${esc(ph.url)}">${swThumb(ph)}</button>`).join('');
+  swSheet(check ? check.name : template.name, `${check ? `<p class="muted">${esc([check.place, swTime(check.created_at), check.by].filter(Boolean).join(' · '))}</p>` : `${p.rooms.length ? swSelect('Room', 'room_id', p.rooms, 'Choose a room…') : ''}${swInput(p.rooms.length ? 'Where in the room (optional)' : 'Where', 'place', 'maxlength="80"')}`}
+    ${shots ? `<div class="sw-strip">${shots}</div>` : ''}${items.map(line).join('')}`, '<button type="submit" class="btn btn-primary sw-big">Save checklist</button>', async v => {
+    if (!check && !v.room_id && !v.place.trim()) { swFail('Say where this was checked.', document.getElementById(p.rooms.length ? 'sw-room_id' : 'sw-place')); return; }
+    const answers = [];
+    for (const i of items) {
+      const result = v['r' + i.no], note = result === 'na' || !result ? '' : (v['n' + i.no] || '').trim();
+      if (!result) continue;
+      if (result === 'fail' && !note) { swFail(`Say what is wrong: ${i.text}`, document.getElementById('sw-n' + i.no)); return; }
+      if (result !== i.result || note !== i.note) answers.push({item: i.no, result, note});
+    }
+    if (!answers.length && !(check && swSheetPhotos.length)) { swFail(check ? 'Nothing has changed.' : 'Mark at least one line.'); return; }
+    const key = swSheetKey, data = {project_id: sw.pid, answers, ...(check ? {check_id: check.id} : {template_id: template.id, ...(v.room_id ? {room_id: Number(v.room_id)} : {}), ...(v.place.trim() ? {place: v.place.trim()} : {})})};
+    const r = answers.length ? await swSave('check', data, key) : {id: check.id};
+    const waiting = await swSendPhotos({kind: 'check', id: check?.id || r.id, key, title: check?.name || template.name});
+    await swFinish(r, 'Checklist saved', waiting);
+  });
+}
+function swListForm(t) {
+  swSheet(t ? 'Change a checklist' : 'Add a checklist', `${t ? `<p class="sw-note">Checks already done keep the lines they were done with.</p><input type="hidden" name="name" value="${esc(t.name)}"><p><strong>${esc(t.name)}</strong></p>` : swInput('Name', 'name', 'maxlength="80" required placeholder="e.g. False ceiling"')}
+    ${swInput('Trade (optional)', 'trade', 'maxlength="80"', t?.trade)}${swField('Lines, one on each row', 'items', `<textarea class="form-input" id="sw-items" name="items" rows="10" required>${esc((t?.items || []).join('\n'))}</textarea>`)}
+    ${t ? '<label class="sw-tick"><input type="checkbox" name="retired"> Stop using this checklist</label>' : ''}`, '<button type="submit" class="btn btn-primary sw-big">Save checklist</button>', async v => {
+    const items = v.items.split('\n').map(x => x.trim()).filter(Boolean);
+    if (!v.name.trim()) { swFail('Give the checklist a name.', document.getElementById('sw-name')); return; }
+    if (!t && swProject().checklists.some(x => x.name.toLowerCase() === v.name.trim().toLowerCase())) { swFail('A checklist with this name exists. Change that one instead.', document.getElementById('sw-name')); return; }
+    if (!items.length) { swFail('Write at least one line.', document.getElementById('sw-items')); return; }
+    await swFinish(await swSave('checklist', {name: v.name.trim(), trade: v.trade.trim(), items, ...(v.retired ? {retired: true} : {})}, swSheetKey), 'Checklist saved');
+  });
+}
+
+// ------------------------------------------------------------------ taps
+document.addEventListener('click', async e => {
+  if (e.target.closest('[data-view="sitework"]')) { if (sw.data && !sw.loading) swLoad(); return; }      // opened again: show it at once, then read it fresh
+  const b = e.target.closest('[data-sw]');
+  if (!b || !b.closest('.sw-page, #swSheet')) return;
+  const act = b.dataset.sw, p = swProject(), id = Number(b.dataset.id);
+  if (act === 'tab') { sw.tab = b.dataset.key; swPaint(); swHost()?.querySelector('.sw-tabs [aria-current]')?.focus(); }
+  if (act === 'filter') { sw.filter = b.dataset.key; swPaint(); swHost()?.querySelector('.sw-pill[aria-pressed="true"]')?.focus(); }
+  if (act === 'reload') { sw.data = null; sw.error = ''; swPaint(); swLoad(); }
+  if (act === 'close') swSheetClose();
+  if (act === 'new-snag') swSnagForm();
+  if (act === 'new-report') swReportForm();
+  if (act === 'snag') swSnagOpen(id);
+  if (act === 'fix') swFixForm(Number($('swSheet').dataset.snag), !!$('swSheet').dataset.after);
+  if (act === 'start-check') swCheckForm(p.checklists.find(t => t.id === id));
+  if (act === 'check') { const c = p.checks.find(x => x.id === id); swCheckForm(null, c); }
+  if (act === 'edit-list') swListForm();
+  if (act === 'snag-from-report') { const r = p.reports.find(x => x.id === id); swSnagForm({title: r.problems.slice(0, 200), source: 'report', source_id: id}); }
+  if (act === 'snag-from-check') {
+    const c = p.checks.find(x => x.id === Number(b.dataset.check)), i = c.items[Number(b.dataset.item)];
+    swSnagForm({title: (i.note || i.text).slice(0, 200), place: c.place.slice(0, 80), source: 'check', source_id: c.id, source_item: i.no});
+  }
+  if (act === 'take' || act === 'pick') { swFileFor = {item: b.dataset.item, slot: b.dataset.slot}; $(act === 'take' ? 'swFile' : 'swFiles').click(); }
+  if (act === 'drop') { swSheetPhotos.splice(Number(b.dataset.n), 1); swStrips(); }
+  if (act === 'photo') {
+    if (typeof swPhotoOpen === 'function' && b.dataset.kind) swPhotoOpen(b);
+    else window.open(b.dataset.url, '_blank', 'noopener');
+  }
+  if (act === 'step') {
+    const step = b.dataset.step, snag = Number($('swSheet').dataset.snag);
+    if (step !== 'verified') { swStepForm(snag, step); return; }
+    b.disabled = true;
+    try { await swFinish(await swSave('snag_step', {project_id: sw.pid, record_id: snag, step}, swSheetKey), 'Fix verified'); }
+    catch (err) { b.disabled = false; swFail(err.message); }
+  }
+  if (act === 'switch') {
+    const on = b.dataset.on === '1';
+    if (!on && !await askConfirm(`Switch site work off for ${p.name}? Everything saved stays.`, 'Switch off')) return;
+    b.disabled = true;
+    try { await swSave('setting', {project_id: p.id, enabled: on}, formRequestKey()); notify(on ? 'Site work is on for this site.' : 'Site work is off for this site.'); await swLoad(p.id); }
+    catch (err) { b.disabled = false; notify(err.message, true); }
+  }
+});
+document.addEventListener('change', async e => {
+  const t = e.target;
+  if (t.id === 'swProject' && t.value) { sw.pid = Number(t.value); sw.data = null; swPaint(); swLoad(sw.pid); return; }
+  if (t.matches?.('[data-sw-edit-list]') && t.value) { swListForm(swProject().checklists.find(x => x.id === Number(t.value))); t.value = ''; return; }
+  if (t.closest?.('.sw-line') && t.type === 'radio') t.closest('.sw-line').querySelector('.sw-line-more').hidden = t.value !== 'fail';
+  if (t.id !== 'swFile' && t.id !== 'swFiles') return;
+  const files = [...t.files], {item, slot} = swFileFor, key = swSheetKey;
+  t.value = '';
+  for (const file of files.slice(0, 20)) {
+    try {
+      const blob = await ppShrink(file), url = 'data:image/jpeg;base64,' + await ppBase64(blob);
+      if (key !== swSheetKey) return;                                // the form was closed meanwhile
+      swSheetPhotos.push({blob, url, item, slot});
+      $('swSheet').dataset.edited = '1';
+    } catch (err) { swFail(err.message); }
+  }
+  swStrips();
+});
+document.addEventListener('input', e => {
+  const form = e.target.closest?.('#swForm');
+  if (!form || e.target.type === 'file') return;
+  const box = $('swSheet');
+  box.dataset.edited = '1';
+  $('swError').textContent = '';
+  if (box.dataset.draft && box.open && document.getElementById('sw-work_done')) {
+    const f = Object.fromEntries(new FormData(form));
+    swDraft({work_done: f.work_done, people: f.people, problems: f.problems, materials: f.materials, tomorrow: f.tomorrow});
+  }
+});
+document.addEventListener('submit', async e => {
+  if (e.target.id !== 'swForm') return;
+  e.preventDefault();
+  const button = e.target.querySelector('.sw-sheet-foot [type=submit]');
+  if (!swSheetDone || !button || button.disabled) return;
+  const words = button.textContent;
+  button.disabled = true;
+  button.textContent = 'Saving…';
+  try { await swSheetDone(Object.fromEntries(new FormData(e.target))); }
+  catch (err) { swFail(swOffline() || err.name === 'QuotaExceededError' ? 'This phone could not save it. Free some space and try again. Your typing is still here.' : err.message); }
+  finally { if (button.isConnected) { button.disabled = false; button.textContent = words; } }
+});
+// A photo that cannot be shown (no signal) becomes a plain box, never a broken picture.
+document.addEventListener('error', e => {
+  if (e.target.matches?.('.sw-page img, #swSheet img')) { const box = document.createElement('span'); box.className = e.target.className + ' sw-nothumb'; box.textContent = 'Photo needs signal'; e.target.replaceWith(box); }
+}, true);
+document.addEventListener('studioos-outbox-sent', () => { if (state.user && state.view === 'sitework' && !$('swSheet')?.open) swLoad(); });
+
+const _swRender = render;
+render = function () {
+  if (state.view !== 'sitework') { _swRender(); return; }
+  document.body.classList.remove('chat-mode');
+  updateIdentity();
+  sw.host = null;
+  if (sw.owner !== state.user?.id) Object.assign(sw, {data: null, pid: null, tab: 'today'});
+  $('breadcrumb').textContent = 'Site work';
+  if (state.scope?.project_id && !sw.data) sw.pid = state.scope.project_id;
+  swPaint();
+  if (typeof navRefresh === 'function') navRefresh();
+  if (!sw.data && !sw.loading) swLoad();
+};

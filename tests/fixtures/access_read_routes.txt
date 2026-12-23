@@ -189,6 +189,9 @@
 /api/settings/pdf-branding/preview.pdf
 /api/site-expenses/options
 /api/site-reports
+/api/site/home
+/api/site/photos/{photo_id}/file
+/api/site/snags/{record_id}
 /api/snag-photos/{photo_id}/file
 /api/snags/{record_id}/photos
 /api/summary

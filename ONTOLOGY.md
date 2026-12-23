@@ -27,6 +27,7 @@
 - **Task (`tasks`, `project_stages`, `task_structure`, `task_links`, `work_templates`, `work_workflows`)**: Project tasks, turnkey stages, dependencies, and workflow transitions.
 - **Time & budgets (`time_entries`, `cost_rates`, `work_budgets`, `budget_breaches`)**: Logged hours, rates, and project/stage/task budgets.
 - **Site report (`site_reports`)**: Daily free-text site update tied to a project and date.
+- **Site work** (a project's switch: `site_settings`, off until a manager turns it on). A snag stays one `work_issue` record; `site_snags` holds its place, trade, contractor and who fixed and checked it, and `site_snag_events` its append-only steps (Resolved is shown as Fixed, Closed as Verified). `site_check_templates` (one row per version), `site_checks` and `site_check_answers` are checklists; `site_report_details` holds the separate fields of a `site_reports` row; `site_photos` the photos of reports and checklist lines.
 - **Snag photo (`snag_photos`)**: Immutable JPEG/PNG evidence (`before` / `after` slots) attached to a `work_issue` record.
 - **File / Document (`documents`)**: Metadata for NAS-indexed or intake-accepted files.
   - `doc_type` stores the **file format/extension** (`pdf`, `csv`, `xlsx`, `bank_statement`) and is used by Books bank-statement checks — **never reused for business categories**.
@@ -369,7 +370,7 @@ must not add a further copy, and a report must say which one it counts.
 ## 7. Every table
 
 <!-- table-index:start -->
-223 tables. Generated from the models by `python -m studioos.ontology_tables --write`; do not edit by hand. A table listed here but not described above is still part of StudioOS: describe it above when it holds business records.
+231 tables. Generated from the models by `python -m studioos.ontology_tables --write`; do not edit by hand. A table listed here but not described above is still part of StudioOS: describe it above when it holds business records.
 
 | Module | Tables |
 | --- | --- |
@@ -382,6 +383,7 @@ must not add a further copy, and a report must say which one it counts.
 | `studioos/period_models.py` | `legal_holds`, `party_tax_profiles`, `period_area_locks` |
 | `studioos/po_models.py` | `finance_po_lines` |
 | `studioos/projectchat.py` | `project_chat_messages` |
+| `studioos/sitework_models.py` | `site_check_answers`, `site_check_templates`, `site_checks`, `site_photos`, `site_report_details`, `site_settings`, `site_snag_events`, `site_snags` |
 | `studioos/snag_photos.py` | `snag_photos` |
 | `studioos/taxdata.py` | `tax_rules` |
 | `studioos/time_models.py` | `cost_rates`, `staff_salaries`, `task_estimates`, `time_entries`, `time_entry_log`, `time_timers`, `work_holidays`, `work_leave` |
