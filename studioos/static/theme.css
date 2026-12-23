@@ -68,7 +68,16 @@ a,.link-btn,.cx-link{color:var(--link)}
 .cx .cx-test,.cx .cx-flag{background:var(--warn-bg);color:var(--warn)}
 .cx .cx-confirm.attention,.cx .cx-tool.on{background:var(--bad-bg);color:var(--bad)}
 .cx .cx-msg.error .cx-text{color:var(--bad)}
-.outbox-chip{margin:var(--space-2) var(--gutter)}
+.outbox-chip{margin:var(--space-2) var(--gutter);flex-wrap:wrap}
+.ob-list{list-style:none;margin:0;padding:0;display:grid;gap:var(--space-3)}
+.ob-row{display:flex;gap:var(--space-3);align-items:flex-start;padding:var(--space-3) var(--space-4);background:var(--card);border:var(--line-width) solid var(--line);border-inline-start:4px solid var(--warn-edge);border-radius:var(--radius-control)}
+.ob-row.ob-bad{border-inline-start-color:var(--bad)}
+.ob-row.ob-info{border-inline-start-color:var(--info)}
+.ob-text{display:grid;gap:var(--space-1);min-width:0;overflow-wrap:anywhere;font-size:var(--fs-body)}
+.ob-text .muted{font-size:var(--fs-small)}
+.ob-state{font-weight:600}
+.ob-bad .ob-state{color:var(--bad)}
+.ob-thumb{width:64px;height:64px;object-fit:cover;border-radius:var(--radius-chip);flex:none}
 .pp-photos{display:flex;flex-wrap:wrap;gap:var(--space-2)}
 .pp-photo{display:block;max-width:min(100%,12rem)}
 .skip-link{position:fixed;top:var(--space-2);left:var(--space-2);z-index:1100;padding:var(--space-3);background:var(--card);transform:translateY(-150%)}
@@ -123,3 +132,21 @@ html{scrollbar-gutter:stable}
   .w-table-stack td .btn{min-height:40px}
 }
 .tab-more{display:inline-block;margin-left:6px;padding:0 5px;border-radius:999px;border:var(--line-width) solid var(--line);color:var(--muted);font-size:var(--fs-caption);line-height:1.5;font-weight:500}
+/* Working without signal (offline.js): one hand, outdoors. Main buttons 56px, body text 16px. */
+.offline-layer{position:fixed;inset:0;z-index:1000;overflow-y:auto;background:var(--page);color:var(--ink);font-size:16px;line-height:var(--lh-body)}
+.offline-layer[hidden]{display:none}
+.off-page{max-width:560px;margin:0 auto;display:grid;gap:var(--space-4);padding:calc(var(--space-5) + env(safe-area-inset-top)) var(--space-4) calc(var(--space-8) + env(safe-area-inset-bottom))}
+.off-page h1{margin:0;font-size:var(--fs-title);line-height:var(--lh-title)}
+.off-page h1:focus{outline:none}
+.off-page h2{margin:0;font-size:var(--fs-title-s);line-height:var(--lh-title-s)}
+.off-page p{margin:0}
+.off-page .form-input{font-size:16px;min-height:48px}
+.off-page .field label{font-size:var(--fs-small)}
+.off-main{min-height:56px;width:100%;font-size:16px;justify-content:center}
+.off-note{padding:var(--space-3) var(--space-4);border-radius:var(--radius-control);background:var(--warn-bg);color:var(--warn)}
+.off-note.off-online{background:var(--info-bg);color:var(--info)}
+.off-saved{padding:var(--space-3) var(--space-4);border-radius:var(--radius-control);background:var(--ok-bg);color:var(--ok);font-weight:600}
+.off-card{display:grid;gap:var(--space-4);padding:var(--space-4);background:var(--card);border:var(--line-width) solid var(--line);border-radius:var(--radius-card)}
+.off-snag{display:grid;gap:var(--space-2);padding-top:var(--space-3);border-top:var(--line-width) solid var(--line);overflow-wrap:anywhere}
+.off-pair{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-3)}
+.off-pair .btn{min-height:48px;justify-content:center}

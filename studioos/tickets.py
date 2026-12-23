@@ -42,6 +42,7 @@ from . import task_controls
 from .work_rules_core import CLOSED_TASK_STATUSES
 from .work_rules import WORK_TYPES,WORK_FIELDS   # v0.17: work rules travel on the same approval path
 from .time_rules import TIME_TYPES,TIME_FIELDS   # v0.18: time, calendar, rates and estimates on the same path
+from .sitework_rules import SITEWORK_TYPES,SITEWORK_FIELDS   # site work: snags, checklists and reports from the site
 from .people_rules import PEOPLE_TYPES,PEOPLE_FIELDS   # v0.88: People tab phase 1, a person's record and the work calendar
 from .period_rules import PERIOD_TYPES,PERIOD_FIELDS   # v0.20: area locks, legal holds, party registration type
 from .budget_rules import BUDGET_TYPES,BUDGET_FIELDS   # v0.21: budgets and breach acknowledgements
@@ -60,7 +61,7 @@ FINANCE_TYPES={'finance_setup','finance_po','finance_bill','finance_payment','fi
              *CHART_TYPES,
              'finance_open_petty_cash','finance_enable_cash','finance_expense','finance_reverse_expense','finance_correct_expense',
              'finance_reimburse_staff','finance_reverse_staff_payment',TOPUP,REVERSE_TOPUP,CATEGORY_TYPE,CATEGORY_RETIRE_TYPE,FIN_ITEM_TYPE,FIN_ITEM_RETIRE_TYPE} | RETIRED_TRACKER_FINANCE_KINDS | DIRECT_BILL_TYPES | TRANSFER_JOURNAL_TYPES | BANK_FEED_TYPES | ATTACHMENT_TYPES | SALES_QUOTE_TYPES | SALES_INVOICE_TYPES | SALES_RECEIPT_TYPES | NOTE_TYPES | TAX_SETTING_TYPES | RECURRING_BUDGET_TYPES | BOOKS_EXTRA_TYPES
-ITEM_TYPES={work_hub_tickets.TYPE}|UNIVERSAL_TYPES|FINANCE_TYPES|WORK_TYPES|TIME_TYPES|PEOPLE_TYPES|PERIOD_TYPES|BUDGET_TYPES|TAX_TYPES|VIEW_TYPES|CONVERSATION_TYPES|set(project_parties.FIELDS)|project_budget.PROJECT_BUDGET_TYPES|{project_membership.TYPE,task_controls.TASK_CONTROLS_TYPE,task_controls.TASK_TEMPLATE_CREATE_TYPE,task_controls.TASK_TEMPLATE_DELETE_TYPE,DOC_CATEGORY_TYPE,'create_project','update_project','create_client','update_client','create_vendor','update_vendor',
+ITEM_TYPES={work_hub_tickets.TYPE}|UNIVERSAL_TYPES|FINANCE_TYPES|WORK_TYPES|SITEWORK_TYPES|TIME_TYPES|PEOPLE_TYPES|PERIOD_TYPES|BUDGET_TYPES|TAX_TYPES|VIEW_TYPES|CONVERSATION_TYPES|set(project_parties.FIELDS)|project_budget.PROJECT_BUDGET_TYPES|{project_membership.TYPE,task_controls.TASK_CONTROLS_TYPE,task_controls.TASK_TEMPLATE_CREATE_TYPE,task_controls.TASK_TEMPLATE_DELETE_TYPE,DOC_CATEGORY_TYPE,'create_project','update_project','create_client','update_client','create_vendor','update_vendor',
             'create_task','update_task','task_comment','record_cost','update_cost','record_payment','legacy_money_action','reverse_saved_ticket',
             'site_update','generic_record','suggest_schema','propose_data_type',form_fields.RULE_TYPE} | form_fields.OWNER_ONLY_TYPES
 DEFAULT_POLICY={name:['admin'] for name in ITEM_TYPES}
@@ -160,6 +161,7 @@ ALLOWED_FIELDS={
  'finance_reconcile_bank':{'statement_line_id','journal_id'}}
 ALLOWED_FIELDS.update(CHART_FIELDS)   # chart item fields: owned by chart_of_accounts.py
 ALLOWED_FIELDS.update(WORK_FIELDS)
+ALLOWED_FIELDS.update(SITEWORK_FIELDS)
 ALLOWED_FIELDS.update(TIME_FIELDS)
 ALLOWED_FIELDS.update(PEOPLE_FIELDS)
 ALLOWED_FIELDS.update(PERIOD_FIELDS)
@@ -181,7 +183,7 @@ def policy(db:Session):
         try:stored=json.loads(x.value)
         except (ValueError,TypeError):pass
     rules = {t: (['admin'] if t in ('suggest_schema','propose_data_type',form_fields.RULE_TYPE,project_membership.TYPE) or t in form_fields.OWNER_ONLY_TYPES or t in UNIVERSAL_TYPES or t in FINANCE_TYPES else sorted(set(stored.get(t,['admin']))|{'admin'})) for t in ITEM_TYPES}
-    return {**rules, **dict.fromkeys(project_parties.FIELDS, ['admin', 'manager'])}
+    return {**rules, **dict.fromkeys((*project_parties.FIELDS, 'sitework_drawing_use'), ['admin', 'manager'])}
 
 # v0.10.0: a type may let managers (or accounts) approve its records and links; types, links
 # between types, reports and packs stay Admin-only.
@@ -283,7 +285,7 @@ def visible_ticket_query(user):
 # save in one step. The time rules still check who may do what; nothing here widens them.
 TIME_OWN_TYPES = frozenset({'time_log', 'time_edit', 'time_submit'})
 TIME_DECISION_TYPES = frozenset({'time_approve', 'time_reject', 'time_send_back'})
-DIRECT_SAVE_OPERATIONAL_TYPES = frozenset({'create_task', 'update_task', 'site_update'}) | TIME_OWN_TYPES | TIME_DECISION_TYPES
+DIRECT_SAVE_OPERATIONAL_TYPES = frozenset({'create_task', 'update_task', 'site_update'}) | TIME_OWN_TYPES | TIME_DECISION_TYPES | SITEWORK_TYPES
 BATCH_BLOCKING_FLAGS = ('possible_duplicate', 'near_match_existing', 'unusually_high_amount', 'amount_from_file')
 
 
@@ -316,6 +318,9 @@ def can_direct_save_operational(db: Session, user, item_type: str, item) -> bool
         return user.role in roles.TASK_UPDATE_ROLES
     if item_type == 'site_update':
         return user.role in roles.SITE_UPDATE_ROLES
+    if item_type in SITEWORK_TYPES:
+        from .sitework_rules import saves_directly
+        return saves_directly(item_type, data, user.role)
     if item_type in TIME_OWN_TYPES:
         return user.role in ('admin', 'manager', 'architect', 'site_engineer')
     if item_type in TIME_DECISION_TYPES:
@@ -647,6 +652,9 @@ def validate_item(db:Session,item):
     if item.item_type in WORK_TYPES:
         from .work_rules import validate as validate_work
         return validate_work(db,item)
+    if item.item_type in SITEWORK_TYPES:
+        from .sitework_rules import validate as validate_sitework
+        return validate_sitework(db,item)
     if item.item_type in TIME_TYPES:
         from .time_rules import validate as validate_time
         return validate_time(db,item)
@@ -921,6 +929,9 @@ def apply_item(db:Session,item,actor):
     if item.item_type in WORK_TYPES:
         from .work_rules import apply as apply_work
         return apply_work(db,item,actor)
+    if item.item_type in SITEWORK_TYPES:
+        from .sitework_rules import apply as apply_sitework
+        return apply_sitework(db,item,actor)
     if item.item_type in TIME_TYPES:
         from .time_rules import apply as apply_time
         return apply_time(db,item,actor)

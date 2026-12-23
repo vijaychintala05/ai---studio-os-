@@ -13,7 +13,7 @@ function shellTabs(role, menu) {
   const inbox = {key: 'inbox', label: 'Inbox', icon: 'inbox', top: 'tickets', views: ['tickets', 'approvals', 'inbox', 'newtypes', 'timesheets']};
   const ai = {key: 'capture', label: 'Sense AI', icon: 'capture', top: 'assistant', views: ['assistant']};
   const money = {key: 'books', label: role === 'accounts' ? 'Books' : 'Money', icon: 'books', top: 'books', views: SHELL_MONEY};
-  const projects = {key: 'projects', label: 'Projects', icon: 'projects', top: 'projects', views: ['projects', 'project', 'planbudget', 'tasks', 'work', 'site', 'documents', 'recycle', 'savedviews', 'projectstatus', 'workmgmt']};
+  const projects = {key: 'projects', label: 'Projects', icon: 'projects', top: 'projects', views: ['projects', 'project', 'planbudget', 'tasks', 'work', 'site', 'sitework', 'documents', 'recycle', 'savedviews', 'projectstatus', 'workmgmt']};
   const more = {key: 'me', label: 'More', icon: 'more', top: 'me', views: ['me', 'account', 'settings', 'automations', 'team', 'agents', 'aireader', 'restructure', 'selfcheck', 'safety', 'universal']};
   const tabs = role === 'admin' ? [home, money, ai, projects, more] : role === 'accounts' ? [home, inbox, ai, money, more] : [home, inbox, ai, projects, more];
   return menu && !menu.includes('tickets') ? tabs.filter(t => t.key !== 'inbox') : tabs;
