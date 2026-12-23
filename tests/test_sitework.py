@@ -218,10 +218,10 @@ def test_the_new_tables_come_with_an_upgrade_of_an_older_database(admin):
 
     from studioos.migrations import LATEST_VERSION, apply_migrations
     names = {'site_settings', 'site_snags', 'site_snag_events', 'site_check_templates', 'site_checks', 'site_check_answers', 'site_report_details', 'site_photos',
-             'drawing_site_use', 'drawing_use_log', 'drawing_pins', 'drawing_pin_reviews', 'drawing_lineups'}
+             'drawing_site_use', 'drawing_use_log', 'drawing_pins', 'drawing_pin_reviews', 'drawing_lineups', 'photo_markups'}
     fresh = {n: {c['name'] for c in inspect(engine).get_columns(n)} for n in names}
     with engine.begin() as conn:
-        for name in ('drawing_pin_reviews', 'drawing_pins', 'drawing_lineups', 'drawing_use_log', 'drawing_site_use', 'site_check_answers', 'site_checks', 'site_check_templates', 'site_snag_events', 'site_snags', 'site_settings', 'site_report_details', 'site_photos'):
+        for name in ('photo_markups', 'drawing_pin_reviews', 'drawing_pins', 'drawing_lineups', 'drawing_use_log', 'drawing_site_use', 'site_check_answers', 'site_checks', 'site_check_templates', 'site_snag_events', 'site_snags', 'site_settings', 'site_report_details', 'site_photos'):
             conn.execute(text(f'DROP TABLE {name}'))
         conn.execute(text('DELETE FROM schema_migrations WHERE version >= 108'))
     apply_migrations(engine)
@@ -349,5 +349,39 @@ def test_pages_are_served_only_to_the_project_and_a_comparison_can_be_lined_up(d
     try:
         for path in ('/sheet', '/tile?level=0&col=0&row=0'):
             assert off.get(base + path).status_code == 404
+    finally:
+        off.close()
+
+
+# ---------------------------------------------------------------- drawing over a photo
+
+ARROW = {'t': 'arrow', 'c': 0, 'p': [100, 100, 500, 400]}
+
+
+def test_a_drawing_is_kept_beside_the_photo_and_never_changes_it(site):
+    sup, mgr, pid = site['sup'], site['mgr'], site['pid']
+    rid = report_snag(site)
+    sent = photo(sup, pid, 'snag', 40, owner_id=rid, slot='before', markup={'height': 750, 'shapes': [ARROW]}).json()
+    before = sup.get(sent['url']).content
+    shown = lambda: home(sup, pid)['project']['snags'][0]['photos'][0]['markup']  # noqa: E731
+    assert shown() == {'height': 750, 'shapes': [ARROW]}
+    mark = lambda who, shapes, kind='snag', pic=None, height=750: write(who, 'post', '/api/site/markups', {'photo_kind': kind, 'photo_id': pic or sent['id'], 'markup': {'height': height, 'shapes': shapes}})  # noqa: E731
+    word = {'t': 'text', 'c': 1, 'p': [10, 20], 's': ' Seal this gap '}
+    assert mark(mgr, [ARROW, word]).status_code == 200
+    assert shown()['shapes'][1]['s'] == 'Seal this gap' and sup.get(sent['url']).content == before
+    for bad in ([{**ARROW, 't': 'script'}], [{**ARROW, 'c': 9}], [{**ARROW, 'p': [0, 0, 1001, 5]}], [{**ARROW, 'p': [0, 0, 5, 751]}], [{**ARROW, 'p': [1.5, 0, 2, 2]}],
+                [{**word, 's': 'x' * 61}], [{**ARROW, 's': 'words'}], [{**ARROW, 'extra': 1}], [ARROW] * 41, 'none'):
+        assert mark(sup, bad).status_code == 422, bad
+    assert mark(sup, []).status_code == 200 and shown() is None                                  # taken away again; the earlier ones stay in history
+    from studioos.sitework_models import PhotoMarkup
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count(PhotoMarkup.id))) == 3
+    assert photo(sup, pid, 'snag', 41, owner_id=rid, slot='after').status_code == 200
+    ok(save(sup, 'snag_step', {'project_id': pid, 'record_id': rid, 'step': 'fixed'}))
+    ok(save(mgr, 'snag_step', {'project_id': pid, 'record_id': rid, 'step': 'verified'}))
+    assert mark(sup, [ARROW]).status_code == 409                                                  # a verified snag is settled
+    off, _ = staff(site['admin'], 'off.mark', 'site_engineer')
+    try:
+        assert mark(off, [ARROW]).status_code == 404
     finally:
         off.close()

@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from .db import (ApprovalTicket, FlexibleRecord, Project, ProjectParty, RecordType, SiteReport, TicketRecordEvent, TicketRecordLink,
                  UniversalRecordRevision, User, add_audit, now)
 from .roles import APPROVER_ROLES, PORTAL_STAFF_ROLES, SITE_UPDATE_ROLES, WORK_ROLES
-from .sitework_models import (CHECK_RESULTS, PIN_DECISIONS, PIN_SCALE, DrawingLineup, DrawingPin, DrawingPinReview, DrawingSiteUse, DrawingUseLog, SiteCheck, SiteCheckAnswer, SiteCheckTemplate, SiteReportDetail, SiteSetting, SiteSnag,
+from .sitework_models import (CHECK_RESULTS, MARK_SHAPES, PIN_DECISIONS, PIN_SCALE, DrawingLineup, DrawingPin, DrawingPinReview, DrawingSiteUse, DrawingUseLog, SiteCheck, SiteCheckAnswer, SiteCheckTemplate, SiteReportDetail, SiteSetting, SiteSnag,
                               SiteSnagEvent)
 from .validators import day_or_none
 from .work_mgmt_models import DrawingRevision
@@ -323,6 +323,39 @@ def report_note(v) -> str:
     rows = (('Work done today', v['work_done']), ('People on site', str(v['people'])), ('Materials received', v['materials']),
             ('Delays or problems', v['problems']), ('Plan for tomorrow', v['tomorrow']))
     return '\n'.join(f'{label}: {text}' for label, text in rows if text)
+
+
+# ---------------------------------------------------------------- drawing over a photo
+
+MAX_SHAPES = 40
+MAX_LINE_POINTS = 200
+
+
+def clean_markup(value):
+    """{'height', 'shapes'} with only known shapes, colours and whole numbers on the photo. An empty list of shapes takes the drawing away."""
+    if not isinstance(value, dict) or set(value) != {'height', 'shapes'} or type(value['height']) is not int or not 100 <= value['height'] <= 10000:
+        raise ValueError('The drawing on this photo could not be read')
+    shapes, out = value['shapes'], []
+    if not isinstance(shapes, list) or len(shapes) > MAX_SHAPES:
+        raise ValueError(f'At most {MAX_SHAPES} marks fit on one photo')
+    for s in shapes:
+        if not isinstance(s, dict) or set(s) - {'t', 'c', 'p', 's'} or s.get('t') not in MARK_SHAPES or s.get('c') not in (0, 1, 2) or type(s['c']) is not int:
+            raise ValueError('The drawing on this photo could not be read')
+        points, words = s.get('p'), s.get('s')
+        count = {'text': 2, 'line': None}.get(s['t'], 4)
+        if (not isinstance(points, list) or any(type(v) is not int for v in points) or len(points) % 2
+                or (len(points) != count if count else not 4 <= len(points) <= MAX_LINE_POINTS * 2)
+                or any(not 0 <= v <= (value['height'] if i % 2 else 1000) for i, v in enumerate(points))):
+            raise ValueError('The drawing on this photo could not be read')
+        if s['t'] == 'text':
+            if not isinstance(words, str) or not words.strip() or len(words.strip()) > 60:
+                raise ValueError('Words on a photo can be 1 to 60 characters')
+            out.append({'t': 'text', 'c': s['c'], 'p': points, 's': words.strip()})
+        elif words is not None:
+            raise ValueError('The drawing on this photo could not be read')
+        else:
+            out.append({'t': s['t'], 'c': s['c'], 'p': points})
+    return {'height': value['height'], 'shapes': out}
 
 
 # ---------------------------------------------------------------- drawings

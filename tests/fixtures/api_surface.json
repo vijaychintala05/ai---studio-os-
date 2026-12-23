@@ -387,6 +387,7 @@
   "GET /api/site/snags/{record_id}",
   "POST /api/site/save",
   "POST /api/site/photos",
+  "POST /api/site/markups",
   "GET /api/site/photos/{photo_id}/file",
   "GET /api/site/drawings/{drawing_id}/sheet",
   "GET /api/site/drawings/{drawing_id}/tile",
@@ -659,7 +660,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 593,
+ "route_count": 594,
  "routes": [
   {
    "dependencies": [],
@@ -5977,6 +5978,19 @@
     "GET"
    ],
    "path": "/api/site/home",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "mark_photo",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/site/markups",
    "status_code": null
   },
   {

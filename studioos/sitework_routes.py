@@ -24,7 +24,7 @@ from .db import (ApprovalTicket, ApprovalTicketItem, Document, FlexibleRecord, P
 from .deps import get_db
 from .roles import ALL_PROJECTS_ROLES, APPROVER_ROLES, SITE_UPDATE_ROLES, WORK_ROLES
 from .security import current_user, permit
-from .sitework_models import (CHECK_RESULTS, PIN_SCALE, SITE_PHOTO_OWNERS, DrawingLineup, DrawingPin, DrawingSiteUse, SiteCheck, SiteCheckTemplate, SitePhoto, SiteReportDetail, SiteSetting,
+from .sitework_models import (CHECK_RESULTS, PIN_SCALE, SITE_PHOTO_OWNERS, DrawingLineup, DrawingPin, DrawingSiteUse, PhotoMarkup, SiteCheck, SiteCheckTemplate, SitePhoto, SiteReportDetail, SiteSetting,
                               SiteSnag, SiteSnagEvent)
 from .snag_photos import IMAGE_TYPES, PER_SNAG, SLOTS, SnagPhoto, photo_root
 from .work_mgmt_models import DrawingRevision
@@ -53,6 +53,13 @@ class PhotoIn(BaseModel):
     slot: str = ''
     filename: str = Field(default='photo.jpg', max_length=120)
     base64: str = Field(min_length=8, max_length=12_000_000)
+    markup: dict[str, Any] | None = None         # drawn on the phone before the photo was sent
+
+
+class MarkupIn(BaseModel):
+    photo_kind: Literal['snag', 'site']
+    photo_id: int
+    markup: dict[str, Any]
 
 
 def _names(db):
@@ -70,12 +77,20 @@ def _project_or_404(db, user, project_id):
     return project
 
 
-def _photos(db, project_id):
+def markups(db, project_id):
+    """{(kind, photo): the newest drawing over it}. A drawing that was taken away again is not in it."""
     out = {}
+    for m in db.scalars(select(PhotoMarkup).where(PhotoMarkup.project_id == project_id).order_by(PhotoMarkup.id)):
+        out[(m.photo_kind, m.photo_id)] = {'height': m.height, 'shapes': m.shapes}
+    return {k: v for k, v in out.items() if v['shapes']}
+
+
+def _photos(db, project_id):
+    out, marks = {}, markups(db, project_id)
     for p in db.scalars(select(SnagPhoto).where(SnagPhoto.project_id == project_id).order_by(SnagPhoto.id)):
-        out.setdefault(('snag', p.record_id), []).append({'id': p.id, 'slot': p.slot, 'url': f'/api/snag-photos/{p.id}/file'})
+        out.setdefault(('snag', p.record_id), []).append({'id': p.id, 'slot': p.slot, 'url': f'/api/snag-photos/{p.id}/file', 'markup': marks.get(('snag', p.id))})
     for p in db.scalars(select(SitePhoto).where(SitePhoto.project_id == project_id).order_by(SitePhoto.id)):
-        out.setdefault((p.owner_kind, p.owner_id), []).append({'id': p.id, 'item_no': p.item_no, 'url': f'/api/site/photos/{p.id}/file'})
+        out.setdefault((p.owner_kind, p.owner_id), []).append({'id': p.id, 'item_no': p.item_no, 'url': f'/api/site/photos/{p.id}/file', 'markup': marks.get(('site', p.id))})
     return out
 
 
@@ -229,7 +244,8 @@ def site_snag(record_id: int, user: User = Depends(permit(*WORK_ROLES)), db: Ses
     events = db.scalars(select(SiteSnagEvent).where(SiteSnagEvent.record_id == r.id).order_by(SiteSnagEvent.id)).all()
     steps += [{'step': e.step, 'by': names.get(e.user_id, ''), 'at': _iso(e.created_at), 'note': e.note} for e in events]
     back = events[-1].note if events and events[-1].step in ('sent_back', 'reopened') else ''
-    photos = [{'id': p.id, 'slot': p.slot, 'url': f'/api/snag-photos/{p.id}/file', 'by': names.get(p.user_id, ''), 'at': _iso(p.created_at)}
+    marks = markups(db, r.project_id)
+    photos = [{'id': p.id, 'slot': p.slot, 'markup': marks.get(('snag', p.id)), 'url': f'/api/snag-photos/{p.id}/file', 'by': names.get(p.user_id, ''), 'at': _iso(p.created_at)}
               for p in db.scalars(select(SnagPhoto).where(SnagPhoto.record_id == r.id).order_by(SnagPhoto.id))]
     return {'snag': snag_out(r, side, names, {contractor.id: contractor.name} if contractor else {}, photos, back), 'steps': steps,
             'project_id': r.project_id, 'has_after_photo': R.has_after_photo(db, r.id)}
@@ -295,6 +311,10 @@ def add_site_photo(v: PhotoIn, user: User = Depends(permit(*WORK_ROLES)), db: Se
             raise HTTPException(404, 'The record this photo belongs to was not found')
         model, mine = SitePhoto, (SitePhoto.owner_kind == v.owner_kind) & (SitePhoto.owner_id == owner_id)
     try:
+        markup = R.clean_markup(v.markup) if v.markup else None
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    try:
         data = base64.b64decode(v.base64, validate=True)
         info = I.check_file(data, v.filename)
     except (binascii.Error, ValueError, I.IntakeError) as e:
@@ -317,9 +337,31 @@ def add_site_photo(v: PhotoIn, user: User = Depends(permit(*WORK_ROLES)), db: Se
             owner_kind=v.owner_kind, owner_id=owner_id, item_no=v.item_no, **common)
         db.add(row)
         db.flush()
+        if markup and markup['shapes']:
+            db.add(PhotoMarkup(project_id=v.project_id, photo_kind='snag' if model is SnagPhoto else 'site', photo_id=row.id, user_id=user.id, **markup))
         add_audit(db, 'site_photo', v.owner_kind, owner_id, f'Photo #{row.id} added', actor=user.username)
         db.commit()
     return {'id': row.id, 'owner_id': owner_id, 'url': f'/api/snag-photos/{row.id}/file' if model is SnagPhoto else f'/api/site/photos/{row.id}/file'}
+
+
+@router.post('/markups')
+def mark_photo(v: MarkupIn, user: User = Depends(permit(*WORK_ROLES)), db: Session = Depends(get_db)):
+    """Draw over a photo that is already saved. The photo stays as it is and earlier drawings are kept; a verified snag's photos are settled."""
+    photo = db.get(SnagPhoto if v.photo_kind == 'snag' else SitePhoto, v.photo_id)
+    if photo is None or photo.project_id is None or not can_access_project(db, user, photo.project_id) or not R.enabled(db, photo.project_id):
+        raise HTTPException(404, 'Photo not found')
+    if v.photo_kind == 'snag' and ((db.get(FlexibleRecord, photo.record_id).data or {}).get('issue_status')) == 'Closed':
+        raise HTTPException(409, 'This snag is verified. Reopen it before drawing on its photos')
+    try:
+        clean = R.clean_markup(v.markup)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    row = PhotoMarkup(project_id=photo.project_id, photo_kind=v.photo_kind, photo_id=photo.id, user_id=user.id, **clean)
+    db.add(row)
+    db.flush()
+    add_audit(db, 'photo_markup', f'{v.photo_kind}_photo', photo.id, f'Drawing #{row.id} over the photo, {len(clean["shapes"])} marks', actor=user.username)
+    db.commit()
+    return {'id': row.id, 'markup': clean if clean['shapes'] else None}
 
 
 @router.get('/photos/{photo_id}/file')
