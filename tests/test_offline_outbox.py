@@ -114,7 +114,7 @@ const outboxAll=async()=>rows.slice();
 const outboxAdd=async r=>{r={...r,id:nextId++};rows.push(r);return r.id;};
 const outboxPut=async r=>{rows=rows.map(x=>x.id===r.id?r:x);};
 const outboxDelete=async id=>{rows=rows.filter(r=>r.id!==id);};
-let outboxBusy=false, reply=async()=>({});
+let outboxBusy=false, outboxSending=null, outboxListPaint=()=>{}, reply=async()=>({});
 const _outboxApi=async(path,opts)=>{posted.push(path);return reply(path,opts);};
 const refused=(status)=>Object.assign(new Error('Refused'),{status});
 """
@@ -202,3 +202,32 @@ def test_signing_in_sends_what_is_waiting_whatever_screen_opens():
     hook = cut(OUTBOX, 'signedIn = function')
     assert 'outboxFlush()' in hook and '_outboxSignedIn(r)' in hook
     assert 'state.mustSetup2fa' in cut(OUTBOX, 'async function sendOutboxItems')   # nothing is sent, or marked refused, before sign-in is complete
+
+
+# ---- "Waiting to send": one plain state for each item --------------------------------------------------------
+
+ESC = "const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/\"/g,'&quot;');"
+
+
+@pytest.mark.skipif(not NODE, reason='node is not installed')
+@pytest.mark.parametrize('item,offline,sending,want', [
+    ({'id': 1}, True, None, 'Waiting for signal'), ({'id': 1}, False, None, 'Waiting to send'),
+    ({'id': 1}, False, 1, 'Sending'), ({'id': 1, 'failed': True}, True, None, 'Needs you'),
+])
+def test_each_waiting_item_has_one_plain_state(item, offline, sending, want):
+    assert node(f'outboxState({json.dumps(item)},{json.dumps(offline)},{json.dumps(sending)})[0]') == want
+
+
+@pytest.mark.skipif(not NODE, reason='node is not installed')
+def test_the_list_escapes_text_and_warns_before_a_photo_is_deleted():
+    now, day = 1_800_000_000_000, 86_400_000
+    old = {'id': 1, 'photo': True, 'at': now - 3 * day, 'expires': now + 4 * day, 'label': 'Snag <b>', 'body': '{"base64":"QUJD"}'}
+    bad = {'id': 2, 'at': now, 'label': 'Site report', 'failed': True, 'reason': 'You are <not> on this project.'}
+    pure = OUTBOX.split('// ------------------------------------------------------------------ storage')[0].replace("'use strict';", '')
+    out = subprocess.run(['node', '-e', ESC + pure + f'\nconsole.log(outboxRowsHtml({json.dumps([old, bad])},false,null,{now}))'],
+                         capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    html = out.stdout
+    assert 'Snag &lt;b>' in html and '<not>' not in html
+    assert 'Kept on this phone for 4 more days' in html and 'data:image/jpeg;base64,QUJD' in html
+    assert html.count('data-remove-draft') == 1                          # only a refused item can be thrown away from here
