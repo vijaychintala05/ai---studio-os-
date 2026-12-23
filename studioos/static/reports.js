@@ -24,6 +24,7 @@ const RP_EVENT_LABELS = {
   client_advance: 'Client retainer received',
   bank_transfer: 'Bank / cash transfer',
   manual_journal: 'Manual journal adjustment',
+  expense: 'Expense',
   petty_cash_topup: 'Petty cash top-up',
   staff_reimbursement: 'Staff reimbursement',
 };
@@ -520,7 +521,7 @@ function rpTaxToolsView() {
     `<form id="rpRecurringForm" data-request-key="${esc(formRequestKey())}"><fieldset class="form-section"><legend>What to repeat</legend><div class="form-section-body">` +
     `<label class="g-field"><span>Company</span><select name="entity_id" class="form-input" required>${compOpts}</select></label>` +
     `<label class="g-field"><span>Title</span><input name="title" class="form-input" required minlength="2" maxlength="120" placeholder="e.g. Monthly office rent"></label>` +
-    `<label class="g-field"><span>Entry type</span><select name="entry_kind" class="form-input" required><option value="direct_bill">Supplier bill</option><option value="sales_invoice">Client invoice</option><option value="manual_journal">Manual journal</option></select></label>` +
+    `<label class="g-field"><span>Entry type</span><select name="entry_kind" class="form-input" required><option value="direct_bill">Supplier bill</option><option value="sales_invoice">Client invoice</option><option value="manual_journal">Manual journal</option><option value="expense">Expense</option></select></label>` +
     `</div></fieldset><fieldset class="form-section"><legend>When</legend><div class="form-section-body"><label class="g-field"><span>How often</span><select name="cadence" class="form-input" required><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="yearly">Yearly</option></select></label>` +
     `<label class="g-field"><span>First draft date</span><input type="date" name="next_run_date" class="form-input" required value="${esc(localTodayIso())}"></label>` +
     `<label class="g-field"><span>Repeat this saved entry</span><select name="copy_from_id" class="form-input" data-find required><option value="">Loading…</option></select></label>` +

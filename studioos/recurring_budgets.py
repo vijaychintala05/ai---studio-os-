@@ -24,6 +24,7 @@ ENTRY_KIND_TO_ITEM = {
     'direct_bill': 'finance_direct_bill',
     'sales_invoice': 'sales_invoice',
     'manual_journal': 'finance_manual_journal',
+    'expense': 'finance_expense',
 }
 CADENCES = ('monthly', 'quarterly', 'yearly')
 
@@ -35,7 +36,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             raise ValueError('Choose a valid company.')
         kind = str(d.get('entry_kind') or '').strip().lower()
         if kind not in ENTRY_KIND_TO_ITEM:
-            raise ValueError('Entry kind must be direct_bill, sales_invoice, or manual_journal.')
+            raise ValueError('Entry kind must be direct_bill, sales_invoice, manual_journal or expense.')
         title = str(d.get('title') or '').strip()
         if len(title) < 2:
             raise ValueError('Title is required.')
@@ -54,7 +55,9 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         if kind == 'sales_invoice' and project is not None and project.client_id is not None:
             client = project_client(db, project, payload.get('client_id'))
             payload = {**payload, 'client_id': client.id}
-        lines = payload.get('lines', [])
+        lines = payload.get('lines') or []
+        if kind == 'expense' and not lines and payload.get('amount_paise') and payload.get('expense_account_id'):
+            lines = [payload]   # a one-line expense keeps its amount and account on itself
         if not isinstance(lines, list) or not lines:
             raise ValueError('Add the lines to repeat. The easiest way is to copy a saved bill, invoice or journal.')
         for line in lines:
