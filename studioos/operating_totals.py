@@ -4,8 +4,7 @@ from collections import defaultdict
 from sqlalchemy import String, case, cast, func, select
 
 from .db import (
-    AccountingPolicy, FinanceDirectBill, FinanceDirectBillLine, FinanceDirectBillPayment,
-    FinancePurchaseOrder, FinanceReversal,
+    AccountingPolicy, FinancePurchaseOrder, FinanceReversal,
     GLAccount, GLJournal, GLLine,
 )
 
@@ -77,7 +76,16 @@ def _posted_expense_totals(db, project_id):
     query = _posted_expenses(GLLine.project_id, func.sum(_NET_DEBIT)).group_by(GLLine.project_id)
     if project_id is not None:
         query = query.where(GLLine.project_id == project_id)
-    return {pid: int(total) for pid, total in db.execute(query)}
+    totals = {pid: int(total) for pid, total in db.execute(query)}
+    # A bill that puts several projects on one account posts one line with no project: give each project its part.
+    from .project_split import split_costs
+    for cost in split_costs(db, GLAccount.kind == 'expense', project_id=project_id):
+        for pid in cost.parts:
+            if project_id is None or pid == project_id:
+                totals[pid] = totals.get(pid, 0) + cost.net(pid)
+        if project_id is None:
+            totals[None] = totals.get(None, 0) - sum(cost.net(pid) for pid in cost.parts)
+    return totals
 
 
 def project_expense(db, project_id):
@@ -89,15 +97,19 @@ def period_expense(db, start, end, project_ids=None):
     """Net posted expense accounts for [start, end), using the journal date."""
     day = func.coalesce(GLJournal.entry_date, cast(func.date(GLJournal.posted_at), String))
     query = _posted_expenses(func.sum(_NET_DEBIT)).where(day >= start, day < end)
-    if project_ids is not None:
-        query = query.where(GLLine.project_id.in_(project_ids))
-    return int(db.scalar(query) or 0)
+    if project_ids is None:
+        return int(db.scalar(query) or 0)
+    from .project_split import split_costs
+    shared = split_costs(db, GLAccount.kind == 'expense', day >= start, day < end)
+    return (int(db.scalar(query.where(GLLine.project_id.in_(project_ids))) or 0)
+            + sum(cost.net(pid) for cost in shared for pid in cost.parts if pid in project_ids and pid is not None))
 
 
 def project_supplier_totals(db, project_id):
-    """Return posted supplier outflow and AP, including bills wholly assigned to this project."""
+    """(paid to suppliers, still owed to them) on this project. A bill shared between projects counts by each one's share."""
     from .accounting_kernel import SUPPLIER_CASH_ADVANCE_EVENT, SUPPLIER_CASH_PAYMENT_EVENT
     from .expense_entry import EXPENSE_EVENT
+    from .project_split import project_bills
 
     posted = (select(func.sum(GLLine.amount_paise)).select_from(GLLine)
               .join(GLJournal, GLJournal.id == GLLine.journal_id)
@@ -109,24 +121,15 @@ def project_supplier_totals(db, project_id):
                                    'SUPPLIER_ADVANCE_PAID', SUPPLIER_CASH_ADVANCE_EVENT))
         | ((GLJournal.source_event == 'TEXT_ENTRY_POSTED') & GLLine.supplier_id.is_not(None))
     )) or 0
+    # Payables posted with the project on them (order bills, typed entries). Direct bills are added from the bills
+    # themselves, which already take off supplier credits, so the credit's own ledger line is left out here.
     payable = db.scalar(select(func.sum(-_NET_DEBIT)).select_from(GLLine)
                         .join(GLJournal, GLJournal.id == GLLine.journal_id)
                         .join(AccountingPolicy, AccountingPolicy.payable_account_id == GLLine.account_id)
-                        .where(GLJournal.status == 'posted', GLLine.project_id == project_id)) or 0
-
-    lines = select(FinanceDirectBillLine.id).where(FinanceDirectBillLine.bill_id == FinanceDirectBill.id)
-    direct = (select(FinanceDirectBill.id, FinanceDirectBill.amount_paise)
-              .join(GLJournal, GLJournal.id == FinanceDirectBill.journal_id)
-              .where(GLJournal.status == 'posted', GLJournal.id.not_in(select(FinanceReversal.original_journal_id)),
-                     lines.where(FinanceDirectBillLine.project_id == project_id).exists(),
-                     ~lines.where(FinanceDirectBillLine.project_id.is_distinct_from(project_id)).exists())
-              .subquery())
-    bill_total = db.scalar(select(func.sum(direct.c.amount_paise))) or 0
-    paid_direct = db.scalar(select(func.sum(FinanceDirectBillPayment.amount_paise))
-                           .join(direct, direct.c.id == FinanceDirectBillPayment.bill_id)
-                           .join(GLJournal, GLJournal.id == FinanceDirectBillPayment.journal_id)
-                           .where(GLJournal.status == 'posted', GLJournal.id.not_in(select(FinanceReversal.original_journal_id)))) or 0
-    return int(paid + paid_direct), int(payable + bill_total - paid_direct)
+                        .where(GLJournal.status == 'posted', GLLine.project_id == project_id,
+                               GLJournal.source_event.not_in(('VENDOR_CREDIT_POSTED', 'VENDOR_CREDIT_REVERSED')))) or 0
+    bills = project_bills(db, project_id)
+    return int(paid) + bills['paid_paise'], int(payable) + bills['owed_paise']
 
 
 def migration_totals(db, project_id=None):

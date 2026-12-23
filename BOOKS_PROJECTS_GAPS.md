@@ -111,6 +111,19 @@ Every fixed gap has a test in `tests/test_books_projects_one_truth.py` that crea
 | G1 | Fixed (owner decision: one project budget) | The Work budget for the whole project is the approved budget. Changing either one changes both (`project_budget.set_approved_budget` and `sync_work_budget`), and retiring the Work project budget leaves the approved budget not decided. |
 | New: salary | Built (owner decision) | The owner sets a monthly salary on each person (Team screen → "Set salary"). Once approved, it adds the hourly cost rate: salary ÷ hours worked in a month (a setting, default 26 days × 8 hours = 208). Only the owner sees salaries. Salary drafts are hidden from managers, and everyone else sees only the hourly cost. Salaries are kept in a new `staff_salaries` table (an additive schema change). |
 
+## Third pass (23 Dec 2026): supplier bills shared between projects
+
+One reader, `studioos/project_split.py`, works out each project's part from the bill's own lines. Posted entries are not
+changed, so bills and payments saved before the fix read correctly too. Tests: `tests/test_project_split_bills.py`.
+
+| # | Status | What changed |
+|---|--------|--------------|
+| J1 | Fixed | A bill that put two projects on the same account posted one ledger line with no project, so the cost went to Office / Overhead. Each project now carries its part on every screen and report. |
+| J2 | Fixed | A payment of a supplier bill is posted without a project, so the project's "Paid out" and "Cash position" left it out. Each project now shows its share. |
+| J3 | Fixed | "Owed to suppliers" ignored shared bills, and ignored advances and credits applied to a bill. It now matches "Supplier bills: Owed", and the connector counts shares too. |
+| J4 | Fixed | The chat's project accounting summary gave posted costs only. It now gives the project page's figures. |
+| J5 | Open | A supplier bill that takes a project over budget is not logged as a budget breach when it is approved (`budget_rules.log_posted_breaches` needs a journal number that the bill's result does not carry). The Budget screen still shows it as over budget. |
+
 ## Suggested order of fixes (updated)
 
 1. **E1.** Make `_outstanding_orders` subtract direct bills with a `po_id`, by reusing `po_billed_paise` so there is one reader. This doubles costs on every PO billed through the current form.

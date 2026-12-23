@@ -164,6 +164,12 @@ def budget_vs_actual(db: Session, entity_id: int, year_month: str, project_id: i
         else:
             actuals[r.id] += r.amount_paise if r.side == 'debit' else -r.amount_paise
 
+    if project_id is not None:
+        from .project_split import split_costs
+        for cost in split_costs(db, GLJournal.entity_id == entity_id, GLLine.account_id.in_(list(latest) or [-1]), project_id=project_id):
+            if cost.day[:7] == year_month:
+                actuals[cost.account.id] += cost.net(project_id)
+
     items = []
     for aid, b in latest.items():
         acc = db.get(GLAccount, aid)
