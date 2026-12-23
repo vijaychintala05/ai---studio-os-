@@ -1238,7 +1238,7 @@
     "current_user",
     "get_db"
    ],
-   "handler": "studioos.auth_routes.save_my_email",
+   "handler": "save_my_email",
    "methods": [
     "POST"
    ],
