@@ -19,7 +19,12 @@ from . import drawing_sheets
 from . import intake_core as I
 from . import sitework_rules as R
 from .access import can_access_project, visible_project_ids
+<<<<<<< HEAD
 from .db import (ApprovalTicket, ApprovalTicketItem, Document, FlexibleRecord, Party, Project, ProjectMember, ProjectParty, SiteReport, Task, TicketRecordEvent, User, add_audit)
+=======
+from .chart_of_accounts import local_date
+from .db import (ApprovalTicket, FlexibleRecord, Party, Project, ProjectMember, ProjectParty, SiteReport, TicketRecordEvent, User, add_audit)
+>>>>>>> claude/site-records
 from .deps import get_db
 from .roles import ALL_PROJECTS_ROLES, APPROVER_ROLES, SITE_UPDATE_ROLES, WORK_ROLES
 from .security import current_user, permit
@@ -200,7 +205,7 @@ def site_home(project_id: int | None = None, user: User = Depends(permit(*WORK_R
     out['project'].update(
         snags=site_snags(db, project.id, names),
         checks=_checks(db, project.id, names, photos, made),
-        reports=[{'id': r.id, 'date': r.report_date or r.created_at.date().isoformat(), 'note': r.note, 'photos': photos.get(('report', r.id), []),
+        reports=[{'id': r.id, 'date': r.report_date or local_date(r.created_at).isoformat(), 'note': r.note, 'photos': photos.get(('report', r.id), []),
                   'by': names.get(details[r.id].created_by, '') if r.id in details else '', 'people': details[r.id].people if r.id in details else None,
                   'problems': details[r.id].problems if r.id in details else ''} for r in reports],
         rooms=[{'id': a.id, 'name': ' / '.join(x for x in (a.zone, a.name) if x)} for a in areas if a.kind == 'room'],
