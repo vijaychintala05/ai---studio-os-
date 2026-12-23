@@ -182,9 +182,17 @@ def _place_and_time(allowed, project, start, end):
     return where, f' from {start.day} {start:%b %Y} to {end.day} {end:%b %Y}'
 
 
-def paid_to(db, supplier, project_ids=None, start=None, end=None):
+def _typed_payment_owner(party_id, journal_parties):
+    """The approved identity wins; a legacy record can use an unambiguous ledger link."""
+    if party_id is not None:
+        return party_id
+    return next(iter(journal_parties)) if len(journal_parties) == 1 else None
+
+
+def paid_to(db, supplier, project_ids=None, start=None, end=None, unlinked=None):
     """[(what, paise, how many)] of money that went to one saved supplier: bill payments from their own account statement,
-    advances, expenses and payments typed as text. An advance used on a bill is counted once, when it was paid."""
+    advances, expenses and payments typed as text. An advance used on a bill is counted once, when it was paid.
+    If supplied, unlinked receives legacy journal IDs with no unambiguous supplier identity."""
     from .db import FinanceSupplierAdvance, FinanceSupplierCashAdvance, GLPostingRecipe
     from .supplier_account import supplier_account
     first, last = (start.isoformat(), end.isoformat()) if start else (None, None)
@@ -208,9 +216,25 @@ def paid_to(db, supplier, project_ids=None, start=None, end=None):
         .join(GLPostingRecipe, GLPostingRecipe.id == FinanceTextEntry.recipe_id).where(
             GLPostingRecipe.key == 'expense', FinanceTextEntry.party_id == supplier.id,
             standing(FinanceTextEntry.journal_id)), FinanceTextEntry.entry_date, FinanceTextEntry.project_id)).all()
-    typed = db.execute(within(select(FinanceTextEntry.total_paise, FinanceTextEntry.slots).join(GLPostingRecipe, GLPostingRecipe.id == FinanceTextEntry.recipe_id).where(
-        GLPostingRecipe.key == 'vendor_payment', standing(FinanceTextEntry.journal_id)), FinanceTextEntry.entry_date, FinanceTextEntry.project_id)).all()
-    found['typed payments'] = [paise for paise, slots in typed if str((slots or {}).get('to_party') or '').strip().casefold() == supplier.name.strip().casefold()]
+    typed = db.execute(within(select(FinanceTextEntry.total_paise, FinanceTextEntry.party_id, FinanceTextEntry.journal_id)
+        .join(GLPostingRecipe, GLPostingRecipe.id == FinanceTextEntry.recipe_id).where(
+            GLPostingRecipe.key == 'vendor_payment', standing(FinanceTextEntry.journal_id)),
+        FinanceTextEntry.entry_date, FinanceTextEntry.project_id)).all()
+    legacy = {journal for _, party, journal in typed if party is None}
+    links = {}
+    if legacy:
+        for journal, vendor_id, party_id in db.execute(select(GLLine.journal_id, GLLine.supplier_id, GLLine.party_id)
+                                                      .where(GLLine.journal_id.in_(legacy))):
+            links.setdefault(journal, set()).update(p for p in (vendor_id, party_id) if p is not None)
+    found['typed payments'] = []
+    for paise, party, journal in typed:
+        owner = _typed_payment_owner(party, links.get(journal, set()))
+        if owner == supplier.id:
+            found['typed payments'].append(paise)
+        elif owner is None and unlinked is not None:
+            # The name in the original message is not proof of identity after
+            # a rename or re-use. Report this limitation rather than guess.
+            unlinked.append(journal)
     return [(what, int(sum(rows)), len(rows)) for what, rows in found.items() if rows]
 
 
@@ -231,10 +255,14 @@ def _paid_answer(db, user, message, projects, allowed, today):
     ids = [ident for ident, name in projects if name == asked['project']] if asked['project'] else None if allowed is None else sorted(allowed)
     start, end = _dates(asked['period'], today)
     where, when = _place_and_time(allowed, asked['project'], start, end)
-    found = paid_to(db, supplier, ids, start, end)
+    unlinked = []
+    found = paid_to(db, supplier, ids, start, end, unlinked=unlinked)
     tail = ' Drafts waiting for approval and bills not yet paid are not counted. Refunds from a supplier are not taken off.'
+    if unlinked:
+        tail += ' Some older typed payments in this scope have no confirmed supplier link, so they are not included. Check the ledger.'
     if not found:
-        return f'No saved payment to {supplier.name}{where}{when}.' + tail
+        qualifier = 'confirmed' if unlinked else 'saved'
+        return f'No {qualifier} payment to {supplier.name}{where}{when}.' + tail
     text = f'{inr(sum(paise for _, paise, _ in found))} paid to {supplier.name}{where}{when}'
     return text + ': ' + ', '.join(f'{inr(paise)} in {what} ({count})' for what, paise, count in found) + '.' + tail
 
