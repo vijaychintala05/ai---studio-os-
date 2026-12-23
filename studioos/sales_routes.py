@@ -297,25 +297,24 @@ def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINAN
         acc_map.update({a.quote_id: a for a in db.scalars(select(SalesQuoteAcceptance).where(SalesQuoteAcceptance.quote_id.in_(chunk)))})
         for line in db.scalars(select(SalesQuoteLine).where(SalesQuoteLine.quote_id.in_(chunk)).order_by(SalesQuoteLine.id)):
             lines_map.setdefault(line.quote_id, []).append(line)
-    inv_map = {}
-    if quote_ids:
-        rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())
-        for inv in db.scalars(select(SalesInvoice).where(SalesInvoice.quote_id.in_(quote_ids)).order_by(SalesInvoice.id.desc())).all():
-            if inv.journal_id and inv.journal_id not in rev_ids and inv.quote_id not in inv_map:
-                inv_map[inv.quote_id] = inv
+    from .sales_invoices import quote_billing
+    billing = quote_billing(db, quote_ids)
     out = []
     for q in quotes:
         lines = lines_map.get(q.id, [])
         acc = acc_map.get(q.id)
-        linked_inv = inv_map.get(q.id)
+        taken = billing.get(q.id) or {'billed_paise': 0, 'invoices': []}
+        linked_inv = taken['invoices'][-1] if taken['invoices'] else None
         out.append({
             'id': q.id, 'entity_id': q.entity_id, 'client_id': q.client_id, 'project_id': q.project_id,
             'quote_number': q.quote_number, 'version': q.version,
             'quote_date': q.quote_date, 'valid_until': q.valid_until,
             'subtotal_paise': q.subtotal_paise, 'tax_paise': q.tax_paise, 'total_paise': q.total_paise,
             'accepted': acc is not None, 'accepted_date': acc.accepted_date if acc else None,
-            'invoice_id': linked_inv.id if linked_inv else None,
-            'invoice_number': linked_inv.invoice_number if linked_inv else None,
+            'invoice_id': linked_inv['id'] if linked_inv else None,
+            'invoice_number': linked_inv['invoice_number'] if linked_inv else None,
+            'invoices': taken['invoices'], 'billed_paise': taken['billed_paise'],
+            'left_paise': max(q.subtotal_paise - taken['billed_paise'], 0) if linked_inv else q.subtotal_paise,
             'note': q.note,
             'lines': [{'description': l.description, 'sac_hsn': l.sac_hsn, 'quantity': qty_number(line_milli(l)),
                        'rate_paise': l.rate_paise, 'tax_rate_bps': l.tax_rate_bps,

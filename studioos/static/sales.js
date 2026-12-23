@@ -238,6 +238,7 @@ function salesQuoteGroups(quotes) {
 
 function salesQuoteStatus(quote, group, today) {
   const active = !group.accepted && group.latest.id === quote.id;
+  if (quote.invoice_id && quote.left_paise > 0) return {key: 'part', label: `Part billed · ${salesMoney(quote.left_paise)} left`, tone: 'warn', active: false};
   if (quote.invoice_id) return {key: 'invoiced', label: `Invoiced${quote.invoice_number ? ` · ${quote.invoice_number}` : ''}`, tone: 'success', active: false};
   if (quote.accepted) return {key: 'accepted', label: 'Accepted', tone: 'success', active};
   if (!active) return {key: 'earlier', label: 'Earlier version', tone: '', active};
@@ -276,7 +277,8 @@ function salesRegisterTableHtml(book) {
     }).map(quote => {
       const group = groups.get(quote.quote_number);
       const st = salesQuoteStatus(quote, group, today);
-      const actions = (quote.invoice_id
+      const actions = (quote.invoice_id && quote.left_paise > 0
+        ? `<button type="button" class="btn btn-primary btn-sm" data-sales-action="convert" data-id="${Number(quote.id)}">Bill next stage</button>` : '') + (quote.invoice_id
         ? `<button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="invoice" data-dp-id="${Number(quote.invoice_id)}" data-dp-title="${esc(quote.invoice_number || 'Invoice')}">View invoice</button>`
         : quote.accepted ? `<button type="button" class="btn btn-primary btn-sm" data-sales-action="convert" data-id="${Number(quote.id)}">Turn into invoice</button>` : st.active
         // An open quote can go straight to an invoice: approving the invoice also marks the quote accepted.
@@ -284,7 +286,7 @@ function salesRegisterTableHtml(book) {
       const more = `<a href="/api/sales/quotes/${Number(quote.id)}/pdf" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">Open PDF</a>` +
         (st.active && !quote.accepted && !quote.invoice_id ? `<button type="button" class="btn btn-secondary btn-sm" data-sales-action="revise" data-id="${Number(quote.id)}">Revise</button><button type="button" class="btn btn-secondary btn-sm" data-sales-action="accept" data-id="${Number(quote.id)}">Mark accepted</button>` : '') +
         `<button type="button" class="btn btn-secondary btn-sm" data-sales-action="clone-quote" data-id="${Number(quote.id)}">Clone</button>`;
-      const status = quote.invoice_id
+      const status = st.key === 'invoiced'
         ? `<span class="sales-quote-status-desktop">${pill(st.label, st.tone)}</span><span class="sales-quote-status-mobile"><span>${pill('Invoiced', st.tone)}</span><span class="sales-quote-invoice-ref">${esc(quote.invoice_number || '')}</span></span>`
         : pill(st.label, st.tone);
       const total = esc(salesMoney(quote.total_paise));
@@ -366,7 +368,7 @@ function salesRegister(book) {
     </div>
     <div class="money-toolbar-group">${salesCreateButtons(book.tab)}</div></div>`;
   const filterChoices = book.tab === 'quotes'
-    ? [['all', 'All'], ['open', 'Open'], ['accepted', 'Accepted'], ['invoiced', 'Invoiced'], ['expired', 'Expired']]
+    ? [['all', 'All'], ['open', 'Open'], ['accepted', 'Accepted'], ['part', 'Part billed'], ['invoiced', 'Invoiced'], ['expired', 'Expired']]
     : book.tab === 'credits'
     ? [['all', 'All'], ['posted', 'Posted'], ['reversed', 'Reversed']]
     : [['all', 'All'], ['unpaid', 'Unpaid'], ['overdue', 'Overdue'], ['part_paid', 'Part-paid'], ['paid', 'Paid'], ['reversed', 'Reversed']];
@@ -495,6 +497,27 @@ function salesLineRate(line) {
 function salesLineDiscount(line) {
   if (line.discount_pct !== undefined && line.discount_pct !== null && line.discount_pct !== '') return line.discount_pct;
   return line.discount_bps && line.list_rate_paise ? String(Number(line.discount_bps) / 100) : '';
+}
+
+const SALES_STAGES = [10, 20, 25, 30, 40, 50];
+const salesLineValue = line => Math.round(Math.round(Number(line.quantity) * 1000) * Number(line.rate_paise) / 1000);
+
+/* The lines of one stage invoice: a share of every quote line, or everything still left to bill. */
+function salesStageLines(quote, stage) {
+  if (stage === 'rest' && !quote.billed_paise) return quote.lines;   // the whole quote, exactly as quoted
+  const left = quote.left_paise ?? quote.subtotal_paise;
+  const share = stage === 'rest' ? left / quote.subtotal_paise : Number(stage) / 100;
+  const label = stage === 'rest' ? 'balance' : `${Number(stage)}% stage`;
+  const lines = quote.lines.map(line => ({description: `${line.description.slice(0, 230)} (${label})`, sac_hsn: line.sac_hsn, quantity: 1,
+    rate_paise: Math.round(salesLineValue(line) * share), tax_rate_bps: line.tax_rate_bps}));
+  if (stage === 'rest') lines[lines.length - 1].rate_paise += left - lines.reduce((sum, line) => sum + line.rate_paise, 0);   // no paisa left behind
+  return lines.filter(line => line.rate_paise > 0);
+}
+
+function salesStageChoices(quote, chosen) {
+  const left = quote.left_paise ?? quote.subtotal_paise;
+  return salesOption('rest', quote.billed_paise ? `Everything left (${salesMoney(left)})` : 'The whole quote', chosen) +
+    SALES_STAGES.filter(pct => quote.subtotal_paise * pct / 100 < left).map(pct => salesOption(String(pct), `${pct}% of the quote`, chosen)).join('');
 }
 
 function salesLine(line = {}, index = 0, company = null, isInvoice = false) {
@@ -674,8 +697,10 @@ function salesForm(book) {
       : '';
     fields += `<p class="muted" data-sales-client-hint${clientHintText ? '' : ' hidden'}>${esc(clientHintText)}</p>`;
     if (linked && !quote.accepted) fields += `<p class="muted" data-sales-accept-note>Approving this invoice also marks quote ${esc(quote.quote_number)} accepted on the invoice date.</p>`;
+    if (linked) fields += salesSelect('stage', 'How much to bill now', salesStageChoices(quote, book.form.stage || 'rest'), false) +
+      `<p class="muted">Quote value before GST ${esc(salesMoney(quote.subtotal_paise))}${quote.billed_paise ? `, already billed ${esc(salesMoney(quote.billed_paise))}` : ''}.</p>`;
     items = (invoice ? '<div data-sales-billable></div>' : '') + `<datalist id="sales-sac"><option value="998391">Interior design</option><option value="9954">Turnkey works</option></datalist>
-      <div data-sales-lines>${(book.form.kept?.lines || quote?.lines || cloneQuote?.lines || copy?.lines || [{}]).map((ln, idx) => salesLine(ln, idx, company, invoice)).join('')}</div>
+      <div data-sales-lines>${(book.form.kept?.lines || (linked ? salesStageLines(quote, book.form.stage || 'rest') : quote?.lines) || cloneQuote?.lines || copy?.lines || [{}]).map((ln, idx) => salesLine(ln, idx, company, invoice)).join('')}</div>
       ${salesButton('add-line', 'Add item')}`;
   } else if (type === 'accept') {
     fields = `<p>Accept quote <strong>${esc(quote.quote_number)}</strong>, version ${Number(quote.version)}. Approved acceptance locks this quote.</p>` +
@@ -1468,6 +1493,12 @@ document.addEventListener('change', async event => {
     salesPreview(form, book);
   } else if (field.name === 'client_id' && (form?.dataset.salesForm === 'quote' || form?.dataset.salesForm === 'revise')) {
     salesSyncClientHint(form, book, false);
+  } else if (field.name === 'stage' && form?.dataset.salesForm === 'invoice') {
+    book.form.stage = field.value;
+    const quote = book.quotes.find(row => row.id === book.form.id);
+    const company = salesFormCompany(book, form);
+    form.querySelector('[data-sales-lines]').innerHTML = salesStageLines(quote, field.value).map((ln, idx) => salesLine(ln, idx, company, true)).join('');
+    form.querySelector('[data-sales-lines]').dispatchEvent(new Event('input', {bubbles: true}));
   } else if (field.name === 'invoice_id' && (form?.dataset.salesForm === 'receipt' || form?.dataset.salesForm === 'apply')) {
     const inv = book.statement?.invoices?.find(row => row.id === Number(field.value));
     const amtEl = form.querySelector('[name="amount"]');

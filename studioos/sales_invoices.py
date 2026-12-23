@@ -16,6 +16,7 @@ from .quantity import line_amount, parse_quantity, whole_part
 from .project_links import project_client, project_for_company
 from .chart_rules import account_is_postable
 from .validators import day_or_none
+from .money_format import inr
 from .db import (AccountingEntity, ClosedAccountingPeriod, FinanceReversal, GLAccount, GLJournal, GLLine,
                  SalesInvoice, SalesInvoiceLine, SalesQuote, SalesQuoteAcceptance, add_audit)
 
@@ -76,6 +77,47 @@ def _posting_acc(db: Session, ent_id: int, acc_id: int | None, label: str) -> GL
     return acc
 
 
+def quote_billing(db: Session, quote_ids) -> dict[int, dict]:
+    """For each quote: the live invoices raised from it and how much of its value before GST they have taken.
+
+    A quote may be billed in stages. Recharged expenses on a stage invoice are not part of the quote, so they do not
+    count against it. Reversed invoices free their share again."""
+    from .db import FinanceExpense, FinanceExpenseBilling
+    from .expense_billing import billed_amount, cost_before_tax
+    ids, out = list(quote_ids), {}
+    if not ids:
+        return out
+    invoices = []
+    for start in range(0, len(ids), 900):
+        invoices += db.scalars(select(SalesInvoice).where(
+            SalesInvoice.quote_id.in_(ids[start:start + 900]), SalesInvoice.journal_id.is_not(None),
+            SalesInvoice.journal_id.not_in(select(FinanceReversal.original_journal_id))).order_by(SalesInvoice.id)).all()
+    recharged: dict[int, int] = {}
+    for start in range(0, len(invoices), 900):
+        chunk = [i.id for i in invoices[start:start + 900]]
+        for link, expense in db.execute(select(FinanceExpenseBilling, FinanceExpense).join(
+                FinanceExpense, FinanceExpense.id == FinanceExpenseBilling.expense_id).where(
+                FinanceExpenseBilling.invoice_id.in_(chunk))):
+            recharged[link.invoice_id] = recharged.get(link.invoice_id, 0) + billed_amount(cost_before_tax(expense), expense.markup_bps)
+    for inv in invoices:
+        row = out.setdefault(inv.quote_id, {'billed_paise': 0, 'invoices': []})
+        row['billed_paise'] += inv.subtotal_paise - recharged.get(inv.id, 0)
+        row['invoices'].append({'id': inv.id, 'invoice_number': inv.invoice_number})
+    return out
+
+
+def _check_stage(db: Session, quote: SalesQuote, amount_paise: int) -> None:
+    so_far = quote_billing(db, [quote.id]).get(quote.id)
+    if not so_far:
+        return   # the first invoice may differ from the quote, as before
+    left = quote.subtotal_paise - so_far['billed_paise']
+    if left <= 0:
+        raise ValueError(f'Quote {quote.quote_number} was already turned into invoice {so_far["invoices"][-1]["invoice_number"]}. '
+                         'Reverse that invoice first if it needs to be raised again.')
+    if amount_paise > left:
+        raise ValueError(f'Only {inr(left, always_decimals=True)} before GST of quote {quote.quote_number} is left to bill.')
+
+
 def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
     if typ == 'sales_invoice':
         ent_id = int(d.get('entity_id') or 0)
@@ -95,14 +137,6 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             # needs one approval fewer. The acceptance's own checks run once the invoice date is known (below).
             accepted_on = db.scalar(select(SalesQuoteAcceptance.accepted_date).where(SalesQuoteAcceptance.quote_id == q.id))
             accept_quote = not accepted_on
-            # One quote, one invoice (the Quotes list shows it as Invoiced). Approval checks again, so a second draft
-            # made before the first posted cannot bill the same quote twice. A reversed invoice frees the quote.
-            billed = db.scalar(select(SalesInvoice.invoice_number).where(
-                SalesInvoice.quote_id == q.id, SalesInvoice.journal_id.is_not(None),
-                SalesInvoice.journal_id.not_in(select(FinanceReversal.original_journal_id))).limit(1))
-            if billed:
-                raise ValueError(f'Quote {q.quote_number} was already turned into invoice {billed}. '
-                                 'Reverse that invoice first if it needs to be raised again.')
             quote_id = q.id
         inv_no = str(d.get('invoice_number') or '').strip()
         if not inv_no or len(inv_no) > 80:
@@ -196,8 +230,11 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
 
         from .expense_billing import billed_amount, check_for_invoice, cost_before_tax
         billed = check_for_invoice(db, ent_id, client.id, d.get('expense_ids'))
-        if billed and subtotal < sum(billed_amount(cost_before_tax(e), e.markup_bps) for e in billed):
+        recharged = sum(billed_amount(cost_before_tax(e), e.markup_bps) for e in billed or [])
+        if billed and subtotal < recharged:
             raise ValueError('The invoice is less than the billable expenses put on it. Add a line for each expense.')
+        if quote_id is not None:
+            _check_stage(db, q, subtotal - recharged)   # approval checks again, so two drafts cannot both take the rest
 
         raw_total = subtotal + cgst_tot + sgst_tot + igst_tot
         total_paise, rounding_paise = round_nearest_rupee_paise(raw_total)
