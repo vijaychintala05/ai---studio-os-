@@ -13,6 +13,7 @@ from .db import Base, now
 SNAG_STEPS = ('started', 'fixed', 'sent_back', 'verified', 'reopened')
 CHECK_RESULTS = ('pass', 'fail', 'na')
 SITE_PHOTO_OWNERS = ('report', 'check')
+MARK_SHAPES = ('arrow', 'circle', 'box', 'line', 'text')
 PIN_DECISIONS = ('same', 'move', 'leave')
 PIN_SCALE = 100_000        # a pin's place is a share of the page, in whole hundred-thousandths from the top left
 
@@ -188,5 +189,19 @@ class DrawingLineup(Base):
     page: Mapped[int] = mapped_column(Integer, default=1)
     other_page: Mapped[int] = mapped_column(Integer, default=1)
     points: Mapped[list] = mapped_column(JSON, default=list)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class PhotoMarkup(Base):
+    """Append-only: arrows, circles and words drawn over a photo. The photo itself is never changed; the newest drawing is shown. Places are
+    whole numbers where the photo is 1000 wide and `height` high."""
+    __tablename__ = 'photo_markups'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey('projects.id'), index=True)
+    photo_kind: Mapped[str] = mapped_column(String(10))       # 'snag' (snag_photos) or 'site' (site_photos)
+    photo_id: Mapped[int] = mapped_column(Integer, index=True)
+    height: Mapped[int] = mapped_column(Integer)
+    shapes: Mapped[list] = mapped_column(JSON, default=list)
     user_id: Mapped[int] = mapped_column(ForeignKey('users.id'))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

@@ -76,7 +76,7 @@ async function siteStoreClear() {
 
 // ------------------------------------------------------------------ state and loading
 const sw = {data: null, pid: null, tab: 'today', filter: 'open', loading: false, error: '', keptAt: 0, host: null, owner: null, waiting: swWaiting([], 0), photos: [], request: 0};
-const swMore = {tabs: {}, snag: () => '', photo: null, saved: () => {}};          // the drawing and markup screens add their parts here
+const swMore = {tabs: {}, snag: () => '', photo: null, over: () => '', saved: () => {}};          // the drawing and markup screens add their parts here
 const swProject = () => sw.data?.project;
 const swOffline = () => !state.user;                                   // the no-signal screen: nobody is signed in
 const swHost = () => sw.host?.isConnected ? sw.host : state.user && state.view === 'sitework' ? $('mainContent') : null;
@@ -123,7 +123,7 @@ function swPaint() {
 // ------------------------------------------------------------------ the screen
 const swChip = (words, tone) => `<span class="sw-chip sw-${tone}">${esc(words)}</span>`;
 function swThumb(photo, cls = 'sw-thumb') {
-  return `<img class="${cls}" src="${esc(photo.url)}" alt="${photo.slot === 'after' ? 'After' : photo.slot === 'before' ? 'Before' : 'Photo'}" loading="lazy">`;
+  return `<span class="sw-pic"><img class="${cls}" src="${esc(photo.url)}" alt="${photo.slot === 'after' ? 'After' : photo.slot === 'before' ? 'Before' : 'Photo'}${photo.markup ? ', with marks' : ''}" loading="lazy">${swMore.over(photo.markup)}</span>`;
 }
 function swSnagCard(s) {
   const late = s.due_date && s.due_date < sw.data.today && ['Open', 'In progress'].includes(s.status), waits = sw.waiting.steps[s.id];
@@ -172,7 +172,7 @@ function swChecks(p) {
 }
 function swReports(p) {
   const rows = p.reports.map(r => `<li class="sw-report"><h3>${esc(dayText(r.date))}${r.by ? ` <span class="muted">${esc(r.by)}</span>` : ''}</h3><p>${esc(r.note)}</p>
-    ${r.photos.length ? `<div class="sw-strip">${r.photos.map(ph => `<button type="button" class="sw-shot" data-sw="photo" data-url="${esc(ph.url)}">${swThumb(ph)}</button>`).join('')}</div>` : ''}
+    ${r.photos.length ? `<div class="sw-strip">${r.photos.map(ph => `<button type="button" class="sw-shot" data-sw="photo" data-url="${esc(ph.url)}" data-kind="site" data-id="${Number(ph.id)}">${swThumb(ph)}</button>`).join('')}</div>` : ''}
     ${r.problems ? `<button type="button" class="btn btn-secondary" data-sw="snag-from-report" data-id="${Number(r.id)}">Make a snag from the problem</button>` : ''}</li>`).join('');
   return `${sw.data.can_report ? `<div class="sw-actions"><button type="button" class="btn btn-primary sw-big" data-sw="new-report">${icon('report', 22)} Write today's report</button></div>` : ''}
     ${sw.waiting.reports ? `<p class="sw-note">${sw.waiting.reports} on this phone, not sent yet.</p>` : ''}<ul class="sw-list">${rows || '<li class="sw-none">No reports yet.</li>'}</ul>`;
@@ -249,7 +249,7 @@ let swFileFor = {item: '', slot: ''};
 function swStrips() {
   document.querySelectorAll('#swSheet [data-sw-photos]').forEach(box => {
     box.querySelector('.sw-strip').innerHTML = swSheetPhotos.map((p, n) => String(p.item) === box.dataset.swPhotos
-      ? `<span class="sw-shot"><img class="sw-thumb" src="${p.url}" alt="Photo ${n + 1}"><button type="button" class="sw-drop" data-sw="drop" data-n="${n}" aria-label="Remove photo ${n + 1}">${icon('close', 16)}</button></span>` : '').join('');
+      ? `<span class="sw-shot"><button type="button" class="sw-shot" data-sw="photo" data-kind="new" data-n="${n}" aria-label="Draw on photo ${n + 1}">${swThumb(p)}<small>Draw on it</small></button><button type="button" class="sw-drop" data-sw="drop" data-n="${n}" aria-label="Remove photo ${n + 1}">${icon('close', 16)}</button></span>` : '').join('');
   });
 }
 
@@ -268,7 +268,7 @@ async function swSave(kind, data, key, queue = false) {
 // A photo that cannot go now is kept on the phone. It names its snag, report or checklist by number, or by the key it was saved with.
 async function swSendPhoto(target, photo) {
   const path = '/api/site/photos', body = JSON.stringify({project_id: sw.pid, owner_kind: target.kind, ...(target.id ? {owner_id: target.id} : {owner_key: target.key}),
-    ...(photo.item === '' ? {} : {item_no: Number(photo.item)}), slot: photo.slot || '', filename: 'site-photo.jpg', base64: await ppBase64(photo.blob)});
+    ...(photo.item === '' ? {} : {item_no: Number(photo.item)}), slot: photo.slot || '', filename: 'site-photo.jpg', ...(photo.markup ? {markup: photo.markup} : {}), base64: await ppBase64(photo.blob)});
   if (!swOffline() && target.id) {
     try { await api(path, {method: 'POST', body}); return true; }
     catch (err) { if (!(err instanceof TypeError) && ![401, 425, 429, 502, 503, 504].includes(err.status)) throw err; }
@@ -400,7 +400,7 @@ function swCheckForm(template, check) {
     <div class="sw-line-more"${i.result === 'fail' || i.note ? '' : ' hidden'}>${swInput('What is wrong', `n${i.no}`, 'maxlength="300"', i.note)}${swPhotoPick('Photo', String(i.no))}</div>
     ${i.by ? `<p class="muted">${esc(i.by)} · ${esc(swTime(i.at))}</p>` : ''}
     ${check && i.result === 'fail' ? (i.snag_id ? `<p class="muted">Snag #${Number(i.snag_id)} was made from this line.</p>` : `<button type="button" class="btn btn-secondary" data-sw="snag-from-check" data-check="${Number(check.id)}" data-item="${i.no}">Make a snag</button>`) : ''}</fieldset>`;
-  const shots = (check?.photos || []).map(ph => `<button type="button" class="sw-shot" data-sw="photo" data-url="${esc(ph.url)}">${swThumb(ph)}</button>`).join('');
+  const shots = (check?.photos || []).map(ph => `<button type="button" class="sw-shot" data-sw="photo" data-url="${esc(ph.url)}" data-kind="site" data-id="${Number(ph.id)}">${swThumb(ph)}</button>`).join('');
   swSheet(check ? check.name : template.name, `${check ? `<p class="muted">${esc([check.place, swTime(check.created_at), check.by].filter(Boolean).join(' · '))}</p>` : `${p.rooms.length ? swSelect('Room', 'room_id', p.rooms, 'Choose a room…') : ''}${swInput(p.rooms.length ? 'Where in the room (optional)' : 'Where', 'place', 'maxlength="80"')}`}
     ${shots ? `<div class="sw-strip">${shots}</div>` : ''}${items.map(line).join('')}`, '<button type="submit" class="btn btn-primary sw-big">Save checklist</button>', async v => {
     if (!check && !v.room_id && !v.place.trim()) { swFail('Say where this was checked.', document.getElementById(p.rooms.length ? 'sw-room_id' : 'sw-place')); return; }

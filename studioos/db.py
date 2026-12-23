@@ -2382,7 +2382,7 @@ REVIEW_INDEXES = tuple(
     for column in columns
 )
 WORK_HISTORY_TABLES = ('project_delivery_versions', 'project_baselines', 'project_budget_revisions', 'task_comments', 'work_transition_log', 'time_entry_log', 'view_spec_versions',
-                       'site_snag_events', 'site_check_answers', 'drawing_use_log', 'drawing_pins', 'drawing_pin_reviews', 'drawing_lineups')
+                       'site_snag_events', 'site_check_answers', 'drawing_use_log', 'drawing_pins', 'drawing_pin_reviews', 'drawing_lineups', 'photo_markups')
 
 
 @event.listens_for(Session, 'before_flush')
@@ -2467,7 +2467,7 @@ _TRACKED = frozenset({
     'project_milestones', 'drawing_revisions', 'project_rfis', 'boq_items', 'leave_requests',
     'site_settings', 'site_snags', 'site_snag_events', 'site_check_templates', 'site_checks', 'site_check_answers',
     'site_report_details', 'site_photos',
-    'drawing_site_use', 'drawing_use_log', 'drawing_pins', 'drawing_pin_reviews', 'drawing_lineups',
+    'drawing_site_use', 'drawing_use_log', 'drawing_pins', 'drawing_pin_reviews', 'drawing_lineups', 'photo_markups',
 })
 # These existing routes write access controls, append-only conversations,
 # reminders, or indexed file metadata. Each exception names its table and route.
@@ -2488,6 +2488,7 @@ _API_OPERATIONAL_WRITES = {
     'project_widget_order': (r'api:PUT /api/projects/preferences/widget-order',),
     'snag_photos': (r'api:POST /api/snags/[0-9]+/photos', r'api:POST /api/site/photos'),
     'site_photos': (r'api:POST /api/site/photos',),
+    'photo_markups': (r'api:POST /api/site/(photos|markups)',),
     # Work management: day-to-day site and studio records written by the person at the screen, with an audit entry each.
     'project_milestones': (r'api:(POST|PATCH) /api/work-mgmt/milestones(/[0-9]+)?',),
     'drawing_revisions': (r'api:(POST|PATCH) /api/work-mgmt/drawings(/[0-9]+)?',),
@@ -2497,7 +2498,7 @@ _API_OPERATIONAL_WRITES = {
 }
 
 
-_INSERT_ONLY = ('snag_photos', 'site_photos')   # evidence: a photo is added by its route, never changed or removed by it
+_INSERT_ONLY = ('snag_photos', 'site_photos', 'photo_markups')   # evidence: a photo is added by its route, never changed or removed by it
 
 
 def _requires_ticket(table, origin, ai_origin, *, inserting):
