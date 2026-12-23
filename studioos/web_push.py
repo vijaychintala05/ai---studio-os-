@@ -81,8 +81,11 @@ def _vapid_header(endpoint: str, at: dt.datetime) -> str:
     parts = urlsplit(endpoint)
     subject = os.getenv('STUDIOOS_VAPID_SUBJECT', '').strip()
     if not subject:
+        from .email_notices import app_url   # Apple refuses a made-up contact, so use a real address whenever one is set
         host = os.getenv('STUDIOOS_PUBLIC_HOST', '').strip()
-        subject = f'https://{host}' if host else 'mailto:studioos@localhost.invalid'
+        staff = app_url()
+        subject = (f'https://{host}' if host else staff if staff.startswith('https://')
+                   else 'mailto:studioos@localhost.invalid')
     head = _b64(json.dumps({'typ': 'JWT', 'alg': 'ES256'}, separators=(',', ':')).encode())
     claims = _b64(json.dumps({'aud': f'{parts.scheme}://{parts.netloc}', 'exp': int(at.timestamp()) + 12 * 3600,
                               'sub': subject}, separators=(',', ':')).encode())

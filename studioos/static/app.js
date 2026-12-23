@@ -1578,15 +1578,21 @@ document.addEventListener('click',event=>{
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initialize);else initialize();
 document.addEventListener('input',e=>{const el=e.target;if(!el||el.tagName!=='INPUT'||el.getAttribute('inputmode')!=='decimal')return;const out=el.form&&el.form.querySelector('[data-amount-for="'+el.name+'"]');if(out)out.textContent=amountEcho(el.value);});
 function tableRowMatches(rowText,query){const q=String(query||'').trim().toLowerCase();return !q||String(rowText||'').toLowerCase().includes(q);}   // search: a row stays if it contains the typed words
+// What was typed in a list's search box stays for that screen, for this person, until the tab is closed.
+function tableSearchKey(n){return 'studioos-find:'+(state.user?.username||'')+':'+state.view+':'+n;}
+function tableSearchKept(n){try{return sessionStorage.getItem(tableSearchKey(n))||'';}catch(e){return '';}}
+function tableSearchKeep(n,value){try{if(value)sessionStorage.setItem(tableSearchKey(n),value);else sessionStorage.removeItem(tableSearchKey(n));}catch(e){}}
 function addTableSearch(){document.querySelectorAll('.table-wrap').forEach(wrap=>{const table=wrap.querySelector('table.data-table');if(!table||wrap.classList.contains('tp-list-wrap')||wrap.dataset.hasSearch==='1'||wrap.previousElementSibling?.classList.contains('table-search'))return;const tbody=table.querySelector('tbody');const rows=[...table.querySelectorAll('tbody tr')];if(rows.length<8)return;
  wrap.dataset.hasSearch='1';
  const box=document.createElement('input');box.type='search';box.className='form-input table-search';box.placeholder='Search this list';box.setAttribute('aria-label','Search this list');
+ const place=document.querySelectorAll('.table-search').length;
  const count=document.createElement('small');count.className='muted table-search-count';count.setAttribute('aria-live','polite');
  const cols=table.querySelectorAll('thead th').length||1;
  const emptyRow=document.createElement('tr');emptyRow.className='table-no-matches';emptyRow.hidden=true;emptyRow.innerHTML=`<td colspan="${cols}" class="muted">No matching rows</td>`;
  if(tbody)tbody.appendChild(emptyRow);
- box.addEventListener('input',()=>{let shown=0;rows.forEach(r=>{const ok=tableRowMatches(r.textContent,box.value);r.hidden=!ok;if(ok)shown++;});emptyRow.hidden=shown>0;count.textContent=box.value.trim()?`Showing ${shown} of ${rows.length}`:'';});
- wrap.parentNode.insertBefore(box,wrap);wrap.parentNode.insertBefore(count,wrap);});}
+ box.addEventListener('input',()=>{let shown=0;rows.forEach(r=>{const ok=tableRowMatches(r.textContent,box.value);r.hidden=!ok;if(ok)shown++;});emptyRow.hidden=shown>0;count.textContent=box.value.trim()?`Showing ${shown} of ${rows.length}`:'';tableSearchKeep(place,box.value);});
+ wrap.parentNode.insertBefore(box,wrap);wrap.parentNode.insertBefore(count,wrap);
+ box.value=tableSearchKept(place);if(box.value)box.dispatchEvent(new Event('input'));});}
 // Extra work that must follow every screen draw is registered here, in order, instead of wrapping render() again.
 const afterRenderHooks=[];function onAfterRender(fn){afterRenderHooks.push(fn);}
 {const _renderCore=render;render=function(){_renderCore.apply(this,arguments);for(const hook of afterRenderHooks){try{hook();}catch(e){}}};}

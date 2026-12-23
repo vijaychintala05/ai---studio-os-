@@ -115,4 +115,6 @@ def test_quiet_hours_must_be_whole_hours_from_0_to_23():
     with pytest.raises(ValueError):
         c.check_quiet_hours(21, -1)
     with pytest.raises(ValueError):
-        c.check_quiet_hours(21, 21)   # an empty window is not allowed
+        c.check_quiet_hours(True, 7)
+    c.check_quiet_hours(21, 21)   # the same hour twice means no quiet hours, as the bell tells people
+    assert c.plan_delivery('normal', ist(23), 21, 21) == (ist(23), False)
