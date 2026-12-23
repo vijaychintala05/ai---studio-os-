@@ -52,17 +52,21 @@ async function atCheckIn() {
 /* A selfie only has to show a face: small, so it sends on a weak signal. */
 function atSelfie(file) {
   return new Promise((resolve, reject) => {
-    const img = new Image(), url = URL.createObjectURL(file), failed = () => { URL.revokeObjectURL(url); reject(new Error('The selfie could not be read. Take it again.')); };
-    img.onerror = failed;
+    const img = new Image(), reader = new FileReader();
+    const failed = () => reject(new Error('The selfie could not be read. Take it again.'));
+    img.onerror = reader.onerror = reader.onabort = failed;
     img.onload = () => {
-      const scale = Math.min(1, 720 / Math.max(img.width, img.height)), c = document.createElement('canvas');
-      c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(url);
-      const text = c.toDataURL('image/jpeg', 0.7).split(',')[1];
-      if (text) resolve(text); else failed();
+      try {
+        const scale = Math.min(1, 720 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+        c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        const text = c.toDataURL('image/jpeg', 0.7).split(',')[1];
+        if (text) resolve(text); else failed();
+      } catch (_) { failed(); }
     };
-    img.src = url;
+    // The page permits data images, not blob URLs. Decode locally without changing that policy.
+    reader.onload = () => { img.src = String(reader.result || ''); };
+    reader.readAsDataURL(file);
   });
 }
 
