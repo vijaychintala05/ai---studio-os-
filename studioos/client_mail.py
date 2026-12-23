@@ -52,10 +52,15 @@ def send_document(db: Session, client: Party | None, subject: str, body: str, fi
 
 def invoice_email(db: Session, inv: SalesInvoice, owed_paise: int, total_paise: int, today: dt.date) -> tuple[Party | None, str, str]:
     from .bookkeeping_share import compose_message
+    from .pdf_branding import load_brand
+    from .upi import pay_lines
     client, company = db.get(Party, inv.client_id), db.get(AccountingEntity, inv.entity_id)
     subject, body = compose_message('invoice', party=client.name if client else '', company=company.name if company else '',
                                     number=inv.invoice_number, total=total_paise, owed=owed_paise, due_date=inv.due_date,
                                     today=today.isoformat())
+    how = pay_lines(load_brand(db)) if owed_paise > 0 else []
+    if how:
+        body = body.replace('\n\nRegards,', '\n\n' + '\n'.join(how) + '\n\nRegards,')
     return client, subject, body
 
 
