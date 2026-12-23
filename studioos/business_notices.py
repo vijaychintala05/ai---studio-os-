@@ -6,7 +6,9 @@ Run by the scheduler (every pass for the quick ones, once the morning hour has c
 - is sent once (the `kind` carries the record and day, and a repeat pass finds it and skips it).
 Nothing here changes a record. Tasks due today or overdue are in task_notices.py.
 
-Work:   a task is given to you; you are @mentioned in a task discussion.
+Work:   a task is given to you; you are @mentioned in a task discussion; a task has been overdue for a day (the person's
+        manager) or three days (the Admin), counted in working days.
+Days off: a holiday is marked or cancelled (everyone who works there), and a reminder at 6 pm the evening before.
 Money:  invoices past due or due in 3 days; supplier bills due in 3 days or past due; a client payment was received;
         a Books entry was reversed; unmatched bank lines; a budget is passed; last month is not closed yet.
         Money notices go only to roles that may see amounts (never site engineers or viewers); their emails list each
@@ -27,6 +29,7 @@ from .access import can_access_task
 from .db import (AccountingEntity, ApprovalTicket, ApprovalTicketItem, ClosedAccountingPeriod,
                  FinanceBankStatementLine, FinanceReversal, JobRun, NotificationEvent, SalesReceipt, Task, TaskComment, User, now)
 from .money_format import inr
+from .validators import day_or_none
 from .work_rules_core import CLOSED_TASK_STATUSES
 from .roles import AMOUNT_ROLES, APPROVER_ROLES, BOOKS_ROLES
 
@@ -47,12 +50,12 @@ def plain_summary(text: str | None, limit: int = 120) -> str:
     return line if len(line) <= limit else line[:limit - 1].rstrip() + '\u2026'
 
 
-def _once(db: Session, user: User, kind: str, urgency: str, title: str, body: str, link: str = '/') -> bool:
+def _once(db: Session, user: User, kind: str, urgency: str, title: str, body: str, link: str = '/', phone: bool = False) -> bool:
     kind = kind[:40]
     if db.scalar(select(NotificationEvent.id).where(NotificationEvent.recipient_id == user.id,
                                                     NotificationEvent.kind == kind).limit(1)):
         return False
-    notifications.send(db, [user.id], kind=kind, urgency=urgency, title=title, body=body, link=link)
+    notifications.send(db, [user.id], kind=kind, urgency=urgency, title=title, body=body, link=link, phone=phone)
     return True
 
 
@@ -95,6 +98,118 @@ def mentions(db: Session, today: dt.date) -> int:
             if can_access_task(db, user, task):
                 sent += _once(db, user, f'mention:{comment.id}:{user.id}', 'needs_action', 'You were mentioned in a task',
                               f'{comment.author_name or "Someone"} on "{task.title}"')
+    return sent
+
+
+MANAGER_AFTER = 1    # working days after a task became overdue (owner decision, 4 Dec 2026)
+OWNER_AFTER = 3
+
+
+def overdue_escalation(db: Session, today: dt.date) -> int:
+    """Each working morning: a person's manager hears of tasks overdue for a working day, the Admin of those overdue for
+    three. One notice a day each, listing the tasks, until they are done. The person was told on the first day
+    (task_notices). Sundays and holidays do not count, and nothing is sent on them."""
+    from .db import Project
+    from .people_rules import jobs_in_force, working_days
+    if not working_days(db, today, today):
+        return 0
+    tasks = db.scalars(select(Task).outerjoin(Project, Project.id == Task.project_id).where(
+        Task.deleted_at.is_(None), Project.deleted_at.is_(None), Task.project_id.is_not(None),
+        Task.status.notin_(CLOSED_TASK_STATUSES), Task.due_date != '', Task.due_date < today.isoformat())
+        .order_by(Task.due_date, Task.id)).all()
+    if not tasks:
+        return 0
+    people = {u.id: u for u in db.scalars(select(User).where(User.active.is_(True)).order_by(User.id))}
+    owner_of = {name: u.id for u in people.values() for name in _names(u)}
+    jobs, days_late = jobs_in_force(db, today.isoformat()), {}
+    team, late = {}, []
+    for task in tasks:
+        if task.due_date not in days_late:
+            due = day_or_none(task.due_date)
+            # The first working day after the due date is day 0, when the person themself is reminded.
+            days_late[task.due_date] = int(working_days(db, due + dt.timedelta(days=1), today)) - 1 if due else 0
+        days = days_late[task.due_date]
+        if days < MANAGER_AFTER:
+            continue
+        who = owner_of.get((task.assignee or '').strip().lower())
+        words = (task.title, days, (people[who].display_name or people[who].username) if who else 'nobody assigned')
+        if days >= OWNER_AFTER:
+            late.append(words)
+        boss = jobs[who]['manager_id'] if who else None
+        bosses = [people[boss]] if boss in people else [u for u in people.values() if u.role == 'manager' and u.id != who]
+        for user in bosses:
+            if can_access_task(db, user, task) and not (user.role == 'admin' and days >= OWNER_AFTER):
+                team.setdefault(user.id, []).append(words)
+
+    def body(rows):
+        shown = '; '.join(f'{title} ({name}, {_plural(days, "day")} late)' for title, days, name in rows[:5])
+        return shown + (f' and {len(rows) - 5} more' if len(rows) > 5 else '')
+
+    sent = 0
+    for user_id, rows in team.items():
+        sent += _once(db, people[user_id], f'team_late:{today.isoformat()}', 'needs_action', 'Your team has overdue tasks', body(rows))
+    if late:
+        for user in _people(db, ('admin',)):
+            sent += _once(db, user, f'owner_late:{today.isoformat()}', 'needs_action', 'Tasks are overdue by three days or more', body(late))
+    return sent
+
+
+# ---------------------------------------------------------------- days off
+
+def _holiday_words(h) -> str:
+    day = day_or_none(h.holiday_date)
+    return f'{h.name}: {day:%A}, {day.day} {day:%B %Y}' + (' (half day)' if h.half_day else '')
+
+
+def _holiday_people(db: Session, state) -> list[User]:
+    from .people_rules import jobs_in_force
+    users = list(db.scalars(select(User).where(User.active.is_(True)).order_by(User.id)))
+    if not state:
+        return users
+    jobs = jobs_in_force(db)
+    return [u for u in users if jobs[u.id]['work_state'] == state]
+
+
+def _last_holiday_told(db: Session, user_id: int) -> int:
+    kinds = db.scalars(select(NotificationEvent.kind).where(NotificationEvent.recipient_id == user_id, NotificationEvent.kind.like('holiday:%')))
+    return max((int(k.split(':')[1]) for k in kinds), default=0)
+
+
+def holidays_changed(db: Session, today: dt.date) -> int:
+    """Everyone who gets the day off hears when it is marked. Several marked together arrive as one notice."""
+    from .time_models import WorkHoliday
+    since, sent = now() - RECENT, 0
+    coming = db.scalars(select(WorkHoliday).where(WorkHoliday.holiday_date >= today.isoformat(), WorkHoliday.created_at >= since)
+                        .order_by(WorkHoliday.holiday_date, WorkHoliday.id)).all()
+    gone = db.scalars(select(WorkHoliday).where(WorkHoliday.holiday_date >= today.isoformat(), WorkHoliday.retired_at >= since)
+                      .order_by(WorkHoliday.id)).all()
+    if not coming and not gone:
+        return 0
+    allowed = {state: {u.id for u in _holiday_people(db, state)} for state in {h.state for h in [*coming, *gone]}}
+    for user in _holiday_people(db, None):
+        told = _last_holiday_told(db, user.id)
+        fresh = [h for h in coming if h.id > told and h.retired_at is None and user.id in allowed[h.state]]
+        for h in gone:
+            if h.id <= told and user.id in allowed[h.state]:
+                sent += _once(db, user, f'holiday_off:{h.id}', 'normal', 'A holiday was cancelled', _holiday_words(h) + ' is a working day again.', phone=True)
+        if fresh:
+            title = 'A holiday was marked' if len(fresh) == 1 else 'New holidays were marked'
+            sent += _once(db, user, f'holiday:{max(h.id for h in fresh)}', 'normal', title, '; '.join(map(_holiday_words, fresh))[:4000], phone=True)
+    return sent
+
+
+def holiday_tomorrow(db: Session, today: dt.date) -> int:
+    """At 6 pm the evening before a holiday, unless it was only marked today (they have just been told)."""
+    from .time_models import WorkHoliday
+    from .time_rules import studio_zone
+    sent = 0
+    for h in db.scalars(select(WorkHoliday).where(WorkHoliday.retired_at.is_(None),
+                                                  WorkHoliday.holiday_date == (today + dt.timedelta(days=1)).isoformat())):
+        made = h.created_at if h.created_at.tzinfo else h.created_at.replace(tzinfo=dt.timezone.utc)
+        if made.astimezone(studio_zone()).date() >= today:
+            continue
+        for user in _holiday_people(db, h.state):
+            sent += _once(db, user, f'holiday_eve:{h.id}', 'normal', 'Tomorrow is a holiday', _holiday_words(h), phone=True)
     return sent
 
 
@@ -258,15 +373,17 @@ def weekly_snag_lists(db: Session, today: dt.date) -> int:
     return sent
 
 
-QUICK = (task_assigned, mentions, approvals, payments_received, books_reversals, job_failures)
-DAILY = (invoices_overdue, invoices_due_soon, bills_due, bank_lines_unmatched, budgets_passed, month_not_closed, weekly_snag_lists)
+EVENING_HOUR = 18              # the reminder before a holiday
+QUICK = (task_assigned, mentions, approvals, payments_received, books_reversals, job_failures, holidays_changed)
+EVENING = (holiday_tomorrow,)
+DAILY = (overdue_escalation, invoices_overdue, invoices_due_soon, bills_due, bank_lines_unmatched, budgets_passed, month_not_closed, weekly_snag_lists)
 
 
 def send_all(db: Session, today: dt.date, local_hour: int) -> int:
     """One scheduler pass. Each check runs on its own, so one failure never stops the others. The caller commits."""
     import logging
     sent = 0
-    for check in QUICK + (DAILY if local_hour >= DAILY_HOUR else ()):
+    for check in QUICK + (DAILY if local_hour >= DAILY_HOUR else ()) + (EVENING if local_hour >= EVENING_HOUR else ()):
         try:
             with db.begin_nested():
                 sent += check(db, today)
