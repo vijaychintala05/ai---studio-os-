@@ -6,9 +6,12 @@ read from that approved ticket item; reversing the document removes them with it
 """
 from __future__ import annotations
 
+from datetime import date
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .ageing import ageing_bucket, days_overdue, due_day
 from .db import ApprovalTicketItem
 from .validators import day_or_none
 
@@ -45,3 +48,20 @@ def terms(db: Session, item_type: str, records) -> dict[int, tuple[int, str]]:
 def held(owed_paise: int, term: tuple[int, str] | None, today: str) -> int:
     """How much of what is owed is still held back on this day."""
     return min(owed_paise, term[0]) if term and today <= term[1] else 0
+
+
+def ageing_parts(owed_paise: int, term: tuple[int, str] | None, today: date, normal_due: date | None) -> dict[str, int]:
+    """Age the ordinary and retained balances by their respective approved dates.
+
+    A partial settlement reduces the ordinary balance first, matching held().
+    Once retention matures it ages from its own date, not the original due date.
+    """
+    retained = min(owed_paise, term[0]) if term else 0
+    parts: dict[str, int] = {}
+    ordinary_key = ageing_bucket(days_overdue(today, normal_due))
+    if owed_paise > retained:
+        parts[ordinary_key] = owed_paise - retained
+    if retained:
+        key = ageing_bucket(days_overdue(today, due_day(term[1], normal_due)))
+        parts[key] = parts.get(key, 0) + retained
+    return parts
