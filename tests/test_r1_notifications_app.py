@@ -109,7 +109,7 @@ def test_quiet_hours_are_per_person_and_validated(admin):
     r = write(admin, 'put', '/api/notifications/quiet-hours', {'quiet_start': 24, 'quiet_end': 7})
     assert r.status_code == 422
     r = write(admin, 'put', '/api/notifications/quiet-hours', {'quiet_start': 7, 'quiet_end': 7})
-    assert r.status_code == 400
+    assert r.status_code == 200   # no quiet hours: the bell has always offered this
     r = write(admin, 'put', '/api/notifications/quiet-hours', {'quiet_start': 23, 'quiet_end': 6})
     assert r.status_code == 200
     assert admin.get('/api/notifications/quiet-hours').json() == {'quiet_start': 23, 'quiet_end': 6}

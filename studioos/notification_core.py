@@ -32,12 +32,10 @@ def _ist(value: dt.datetime) -> dt.datetime:
 
 
 def check_quiet_hours(start, end) -> None:
-    """Quiet hours are whole hours from 0 to 23. The window must not be empty (start equal to end)."""
+    """Quiet hours are whole hours from 0 to 23. The same start and end means no quiet hours (the bell says so)."""
     for name, hour in (('start', start), ('end', end)):
         if isinstance(hour, bool) or not isinstance(hour, int) or not 0 <= hour <= 23:
             raise ValueError(f'Quiet hours {name} must be a whole hour from 0 to 23')
-    if start == end:
-        raise ValueError('Quiet hours cannot be empty: the start and end hour must differ')
 
 
 def is_quiet(when: dt.datetime, start: int, end: int) -> bool:
