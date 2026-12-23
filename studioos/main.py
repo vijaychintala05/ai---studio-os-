@@ -436,7 +436,7 @@ async def secure_api(request:Request, call_next):
         # Standalone document HTML is read-only and has no need for script execution.
         if request.url.path.startswith('/api/universal/documents/') and request.url.path.endswith('/preview.html'):
             response.headers['Content-Security-Policy']="default-src 'none'; style-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-        elif re.fullmatch(r'/api/(?:documents|intake/items|snag-photos|site/photos)/[0-9]+/file|/portal-api/(?:deliverables|conversations/actions)/[0-9]+/file',request.url.path):
+        elif re.fullmatch(r'/api/(?:documents|intake/items|snag-photos)/[0-9]+/file|/api/site/photos/[0-9]+/file|/portal-api/(?:deliverables|conversations/actions)/[0-9]+/file',request.url.path):
             response.headers['Content-Security-Policy']="default-src 'none'; sandbox; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
         else:
             response.headers['Content-Security-Policy']=CONTENT_SECURITY_POLICY
