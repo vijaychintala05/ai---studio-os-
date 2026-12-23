@@ -13,6 +13,7 @@ from . import time_rules_core as core
 from .access import can_access_project, can_access_task, task_visible, visible_project_ids
 from .db import ApprovalTicket, Task, User
 from .deps import get_db
+from .person_names import person_names
 from .roles import TIME_LOG_ROLES
 from .security import current_user, permit
 from .time_models import CostRate, TaskEstimate, TimeEntry, TimeEntryLog, TimerRun, WorkHoliday, WorkLeave
@@ -48,7 +49,9 @@ def entries(status: str | None = None, user_id: int | None = None, user: User = 
         q = q.where(TimeEntry.user_id == user_id)
     if status:
         q = q.where(TimeEntry.status == status)
-    return [_entry_out(e, user.role in RATE_ROLES) for e in db.scalars(q)]
+    names = person_names(db)
+    # M21: a reviewer needs to know whose time it is; only staff who see other people's entries see more than their own name.
+    return [{**_entry_out(e, user.role in RATE_ROLES), 'person_name': names.get(e.user_id, '')} for e in db.scalars(q)]
 
 
 @router.get('/settings')

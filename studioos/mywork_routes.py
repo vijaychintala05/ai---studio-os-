@@ -40,6 +40,7 @@ from .db import (
     User,
 )
 from .deps import get_db
+from .person_names import person_names
 from .roles import APPROVER_ROLES, BOOKS_ROLES, PORTAL_STAFF_ROLES, STAFF_WRITE_ROLES, WORK_ROLES
 from .runtime_clock import utc_now
 from .security import MONEY_ITEM_TYPES, permit
@@ -634,6 +635,7 @@ def collect_work_items(
             .where(TimeEntry.status == 'submitted', TimeEntry.user_id != user.id)
             .order_by(TimeEntry.work_date, TimeEntry.id)
         ).all()
+        reviewer_names = person_names(db)
         for te in submitted_ts:
             proj_id = None
             proj_name = 'Studio'
@@ -643,7 +645,7 @@ def collect_work_items(
                     continue
                 proj_id = linked_task.project_id
                 proj_name = projects_by_id.get(proj_id, '') if proj_id is not None else 'Personal'
-            who = users_by_id.get(te.user_id, f'Staff #{te.user_id}')
+            who = reviewer_names.get(te.user_id, f'Staff #{te.user_id}')   # M21: tells two people with one name apart
             hrs = round((te.minutes or 0) / 60, 2)
             items.append(core.make_work_item(
                 item_id=f'timesheet:{te.id}',

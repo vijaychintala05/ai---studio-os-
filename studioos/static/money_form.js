@@ -303,8 +303,21 @@ document.addEventListener('submit',async e=>{
     state.moneyEntry=null;state.coa=null;if(state.moneyReturn){state.view=state.moneyReturn;state.moneyReturn=null;}render();notify('Ticket #'+draft.ticket_id+' opened. Review it before posting.');
     if(another){await openBooksExpense();}
     else{if(typeof senseOfferImmediateReview==='function')await senseOfferImmediateReview(draft.ticket_id,'Expense draft ready');if(typeof refresh==='function')refresh();}
-  }catch(err){if(button)button.disabled=false;notify(err.message,true);}
+  }catch(err){if(button)button.disabled=false;moneyFormError(e.target,err.message);}
 });
+
+/* M63: what is wrong is said inside the form. A toast stays until closed and can cover the very button needed to send the correction. */
+function moneyFormError(form,message) {
+  if(!form.isConnected){notify(message,true);return;}
+  let box=form.querySelector('[data-money-error]');
+  if(!box){
+    box=document.createElement('p');box.className='notice fail';box.setAttribute('role','alert');box.dataset.moneyError='';
+    const actions=form.querySelector('.zx-footer, .g-actions');
+    if(actions)actions.before(box);else form.appendChild(box);
+  }
+  box.textContent=plainChangeCopy(message);
+  box.scrollIntoView?.({block:'nearest'});
+}
 
 function billableMarkup(text) {   // "12.5" (a percentage) -> 1250 basis points
   const percent=Number(String(text||'0').trim()||0);
@@ -358,6 +371,7 @@ function zxMileage(km, rate) {
 }
 
 document.addEventListener('input',e=>{
+  e.target.closest('#moneyEntryForm')?.querySelector('[data-money-error]')?.remove();
   if((e.target.name==='km'||e.target.name==='km_rate')&&e.target.closest('#moneyEntryForm')){
     const form=e.target.form,trip=zxMileage(form.elements.km.value,form.elements.km_rate.value);
     if(trip){

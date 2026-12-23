@@ -10,7 +10,8 @@ const TW_SETTINGS = [['work_daily_capacity_minutes', 'Working hours in a day'], 
 const twInMinutes = key => key.endsWith('_minutes');
 const TW_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const twMins = m => { m = Number(m) || 0; return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
-const twPerson = id => ((state.users || []).find(u => u.id === id) || {}).display_name || (id === state.user?.id ? 'You' : `Person #${Number(id)}`);
+// The server names each entry's person (with the sign-in name where two people share one); the account list is the fallback.
+const twPerson = (id, name) => name || ((state.users || []).find(u => u.id === id) || {}).display_name || (id === state.user?.id ? 'You' : `Person #${Number(id)}`);
 const twStatus = s => pill(...(TW_STATUS[s] || [s, '']));
 const twTasks = () => (state.tasks || []).filter(t => !(typeof taskIsClosed === 'function' ? taskIsClosed(t) : (t.is_closed ?? ['done', 'closed', 'cancelled'].includes(t.status))));   // a finished task takes no new time (the server's one list)
 const twTaskName = id => ((state.tasks || []).find(t => t.id === Number(id)) || {}).title || `Task ${Number(id)}`;
@@ -213,12 +214,12 @@ function twSheetsView() {
   if (Array.isArray(rows)) {
     // The owner may decide on their own time (owner decision); everyone else needs a second person.
     const ownBlocked = e => e.user_id === state.user.id && state.user.role !== 'admin';
-    const totals = {};
-    rows.forEach(e => { totals[e.user_id] = (totals[e.user_id] || 0) + (Number(e.minutes) || 0); });
+    const totals = {}, names = {};
+    rows.forEach(e => { totals[e.user_id] = (totals[e.user_id] || 0) + (Number(e.minutes) || 0); names[e.user_id] = e.person_name; });
     const summary = Object.keys(totals).length > 1
-      ? `<p class="muted">${Object.entries(totals).map(([uid, m]) => `${esc(twPerson(Number(uid)))}: ${esc(twMins(m))}`).join(' · ')}</p>` : '';
+      ? `<p class="muted">${Object.entries(totals).map(([uid, m]) => `${esc(twPerson(Number(uid), names[uid]))}: ${esc(twMins(m))}`).join(' · ')}</p>` : '';
     list = summary + gkDecisionCards('tw:sheets', rows.map(e => ({
-      id: e.id, title: esc(twPerson(e.user_id)) + ' on ' + twOn(e),
+      id: e.id, title: esc(twPerson(e.user_id, e.person_name)) + ' on ' + twOn(e),
       facts: [['Date', esc(dayText(e.work_date))], ['Time', esc(twMins(e.minutes))], ['Note', esc(e.note || 'No note')]],
       note: ownBlocked(e) ? 'Your own time. Someone else decides on it.' : '',
       actions: ownBlocked(e) ? '' : `${gkButton('approve', 'Approve', `data-id="${Number(e.id)}"`, true)} ${gkButton('back', 'Send back', `data-id="${Number(e.id)}"`)} ${gkButton('reject', 'Reject', `data-id="${Number(e.id)}"`)}`,

@@ -1004,6 +1004,11 @@ def _task_evidence_root() -> Path:
     return Path(base) / 'task_evidence'
 
 
+def _legacy_task_evidence_root() -> Path:
+    """Where task files were kept before the files folder was set: next to the program. Read only; new files never go here."""
+    return Path(__file__).resolve().parent.parent / 'uploads' / 'task_evidence'
+
+
 def _evidence_media_type(path: Path) -> str | None:
     if path.suffix:
         return None
@@ -1054,6 +1059,8 @@ def get_task_evidence(task_id: int, filename: str, user: User = Depends(current_
     if '/' in filename or '\\' in filename or '..' in filename:
         raise HTTPException(400, 'Invalid filename')
     path = _task_evidence_root() / str(task_id) / filename
+    if not path.is_file():
+        path = _legacy_task_evidence_root() / str(task_id) / filename   # M39: an older link keeps opening
     if not path.is_file():
         raise HTTPException(404, 'Evidence file not found')
     media_type = _evidence_media_type(path)
@@ -1156,6 +1163,14 @@ def patch_task(task_id: int, v: TaskUpdateIn, user: User = Depends(permit('admin
     except ValueError as e:
         raise HTTPException(400, str(e))
 
+def _review_label(task, evidence) -> str:
+    """F8: the review request names the task and the files chosen for this round, not "Submitted from a form".
+    Earlier rounds' files stay on the task and in its review history."""
+    names = [a.get('name') for a in evidence['attachments'] if a.get('name')]
+    names += [x['label'] for x in evidence['links'] if x.get('label') not in ('', None, 'Review evidence', x.get('url'))]
+    return f'Review submitted for "{task.title}"' + (f' with {", ".join(names[:3])}' if names else '')
+
+
 def _review_evidence(db, task, links, attachments):
     from . import task_controls
     controls = task_controls.get_controls(db)
@@ -1255,9 +1270,7 @@ def submit_task_review(task_id: int, v: TaskReviewSubmitIn, user: User = Depends
         'links': links, 'attachments': attachments,
     }
     _close_replaced_task_submissions(db, t, user)
-    # F8: name the task and its files in the review request, not a generic "Submitted from a form".
-    names = [a.get('name') for a in (attachments or []) if isinstance(a, dict) and a.get('name')]
-    label = f'Review submitted for "{t.title}"' + (f' with {", ".join(names[:3])}' if names else '')
+    label = _review_label(t, evidence)
     try:
         return _manual_draft(db, user, 'update_task', data, evidence=label)
     except ValueError as e:
@@ -1355,10 +1368,7 @@ def transition_task(task_id: int, v: TaskTransitionIn, user: User = Depends(perm
         data.update({'review_stage': next_stage, 'review_history': history, 'links': links, 'attachments': attachments})
     try:
         if target == 'in_review':
-            # F8: name the task and its files in the review request, not a generic "Submitted from a form".
-            names = [a.get('name') for a in (data.get('attachments') or []) if isinstance(a, dict) and a.get('name')]
-            label = f'Review submitted for "{t.title}"' + (f' with {", ".join(names[:3])}' if names else '')
-            drafted = _manual_draft(db, user, 'update_task', data, evidence=label)
+            drafted = _manual_draft(db, user, 'update_task', data, evidence=_review_label(t, evidence))
         else:
             drafted = _manual_draft(db, user, 'update_task', data)
     except ValueError as e:
@@ -2301,6 +2311,34 @@ def agent_drafts_action_keys():
     return ACTION_DRAFTS
 
 
+def _still_asking(pending) -> bool:
+    """A question kept on the conversation is answered only until it runs out."""
+    try:
+        return datetime.fromisoformat(pending['expires']) > datetime.now(timezone.utc)
+    except (KeyError, ValueError, TypeError):
+        return False
+
+
+_TRIAL_BALANCE = re.compile(r'\btrial[\s-]*balance\b', re.I)
+
+
+def _books_without_ai(db, user, session, msg, source_id):
+    """M30: with the AI unreachable, a trial-balance question is still answered by the Books report itself."""
+    if not _TRIAL_BALANCE.search(msg):
+        return None
+    from .chat_actions import run_ai_action
+    from .db import AccountingEntity
+    fields = {'report': 'trial_balance'}
+    named = [name for name in db.scalars(select(AccountingEntity.name)) if name.casefold() in msg.casefold()]
+    if len(named) == 1:
+        fields['company'] = named[0]
+    action = run_ai_action(db, user, 'books_reports', fields, source_id)
+    if not isinstance(action, dict):
+        return None
+    action['text'] = 'The AI is not available right now, so this comes straight from Books.\n' + action['text']
+    return _action_reply(db, session, action)
+
+
 def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=None):
     """Answer with the agent (STUDIOOS_AGENT_CHAT=true). None when no key is set or the agent gave no usable answer, so the caller falls back.
 
@@ -2337,10 +2375,12 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
                                          sink=sink, source_id=f'm{original_id}' if v2 else uuid.uuid4().hex, message_id=original_id,
                                          history=history)
     except AgentError:
-        if v2:
+        if v2 and not _TRIAL_BALANCE.search(msg):
             return ('I could not complete this request. Try a smaller step or open the relevant screen.', [], None, {})
         return None
     except Exception as error:      # the cost cap, a provider error: say so plainly, change nothing
+        if _TRIAL_BALANCE.search(msg):
+            return None             # M30: the Books report answers this one without the AI
         return (f'{friendly_ai_error(error)} No record changed.', [], None, {})
     extra = {}
     if v2:
@@ -2686,6 +2726,11 @@ def _action_reply(db, session, action):
             session.pending = {'intent': 'chat_ops_read', 'action': key, 'missing': missing, 'fields': saved,
                                'expires': (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()}
             db.commit()
+    said = action.get('clarify_receipt')
+    if isinstance(said, dict):
+        session.pending = {'intent': 'chat_receipt', 'fields': said,
+                           'expires': (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()}
+        db.commit()
     report = action.get('clarify_company')
     if action.get('clarify_project') is True:
         session.pending = {'intent': 'chat_ledger_project',
@@ -2820,17 +2865,33 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     from .chat_actions import is_action_message
     if (isinstance(pending_read, dict) and pending_read.get('intent') in {
             'chat_books_company', 'chat_ledger_company', 'chat_ledger_party', 'chat_ledger_project',
-            'chat_ledger_account', 'chat_ledger_bank', 'chat_ops_read'} and is_action_message(msg)):
+            'chat_ledger_account', 'chat_ledger_bank', 'chat_ops_read', 'chat_receipt'} and is_action_message(msg)):
         session.pending = None
         db.commit()
         pending_read = None
+    if pending_read and pending_read.get('intent') == 'chat_receipt':
+        from .chat_actions import receipt_from_number
+        active_receipt = _still_asking(pending_read)
+        session.pending = None
+        db.commit()
+        reply = receipt_from_number(db, user, pending_read.get('fields') or {}, v.message.strip(), original.id) if active_receipt else None
+        if isinstance(reply, dict):
+            return _action_reply(db, session, reply)
+        if reply is not None:
+            kind, data, questions, said = reply
+            authorize_intent(user, kind)
+            check_proposal_access(db, user, kind, data)
+            try:
+                _, item = add_proposal(db, session, kind, data, original.id, provider='rules')
+            except ValueError as error:
+                db.rollback()
+                return _preview_reply(db, session, str(error))
+            db.commit()
+            return _preview_reply(db, session, said, item=item)
     if pending_read and pending_read.get('intent') == 'chat_books_company':
         from .chat_actions import run_ai_action
         from .chat_capabilities import parse_report_request
-        try:
-            active = datetime.fromisoformat(pending_read['expires']) > datetime.now(timezone.utc)
-        except (KeyError, ValueError, TypeError):
-            active = False
+        active = _still_asking(pending_read)
         report = pending_read.get('report')
         session.pending = None
         db.commit()
@@ -3207,6 +3268,9 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         from .chat_gaps import record_gap
         reason = ('ai_off' if error.outcome == 'off' else 'model_refused') if isinstance(error, GatewayRefused) else 'provider_error'
         record_gap(db, {'reason': reason})
+        from_books = _books_without_ai(db, user, session, msg, original.id)
+        if from_books is not None:
+            return from_books
         return _preview_reply(db,session,f'AI provider error: {friendly_ai_error(error)} No business record changed.')
     intent=extracted.get('intent','unknown')
     if intent == 'answer':
@@ -3399,9 +3463,16 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         session.pending={'intent':intent,'data':created[0].after_data,'missing':missing[0],
                          'item_id':created[0].id,'source_message_id':original.id}
     db.commit()
-    if any('possible_duplicate' in f.casefold() for item in created for f in (item.flags or [])):
+    raised = [f.casefold() for item in created for f in (item.flags or [])]
+    # M17: a repeated contact is not a repeated payment. Its buttons sent "Yes, this is a new payment", which
+    # started a payment; the draft card already offers review and Discard.
+    same_contact = any(f.startswith(('possible_duplicate_client', 'possible_duplicate_vendor')) for f in raised)
+    if any('possible_duplicate' in f and not f.startswith(('possible_duplicate_client', 'possible_duplicate_vendor')) for f in raised):
         questions.append('is_this_a_new_payment')
     text = missing[1] if missing else 'Draft preview ready. No business record was saved.'
+    if same_contact and not missing:
+        text = ('This may already be in your contacts. Check the note on the draft below, or press Discard if it is '
+                'the same one. Nothing is saved until you approve it.')
     if new_clients:
         text = (f"{', '.join(new_clients)} is not in your contacts yet, so I drafted the client first. "
                 'Check the client details, then approve the client and the project together. ' + text)
@@ -3855,6 +3926,12 @@ def chat_sessions(user:User=Depends(current_user),db:Session=Depends(get_db)):
     first,last=aliased(msg),aliased(msg)
     ticket_items = select(ApprovalTicketItem.id).where(ApprovalTicketItem.ticket_id == ApprovalTicket.id)
     review_status = case((
+        (ApprovalTicket.status != 'reversed')
+        & ticket_items.exists()
+        & ~ticket_items.where((ApprovalTicketItem.status != 'rejected')
+                              | (func.coalesce(ApprovalTicketItem.review_note, '') != SUPERSEDED_REVIEW_NOTE)).exists(),
+        'replaced',   # F7: every item was set aside by a newer submission
+    ), (
         (ApprovalTicket.status != 'reversed')
         & ticket_items.exists()
         & ~ticket_items.where(ApprovalTicketItem.status != 'rejected').exists(),

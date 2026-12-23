@@ -280,6 +280,74 @@ document.addEventListener('submit',async e=>{
  }catch(err){notify(err.message,true);}
  finally{button.disabled=false;}
 });
+/* M31: a purchase order can name the BOQ items it buys, so the BOQ's ordered quantity and balance move with it.
+   With lines the amount is their total; without any the form works as before. The server applies the same BOQ rules. */
+function purchaseOrderBoq(form) {
+ const box = form.querySelector('[data-po-boq]'), list = box.querySelector('[data-po-lines]'), note = box.querySelector('[data-po-boq-note]');
+ const amount = form.elements.amount;
+ let items = [], request = null;
+ const rows = () => [...list.children];
+ const chosen = row => items.find(item => item.id === Number(row.querySelector('[data-po-item]').value));
+ const balance = item => `${item.ordered_qty} ordered of ${item.planned_qty} ${item.unit} planned, ${Math.max(0, item.planned_qty - item.ordered_qty)} left`;
+ function update() {
+  let total = 0;
+  rows().forEach(row => {
+   const item = chosen(row), qty = Number(row.querySelector('[data-po-qty]').value);
+   const rate = rupeesToPaise(row.querySelector('[data-po-rate]').value);
+   row.querySelector('[data-po-balance]').textContent = !item ? '' : balance(item) +
+     (qty > Math.max(0, item.planned_qty - item.ordered_qty) ? '. This order is more than what is left.' : '');
+   if (Number.isInteger(qty) && qty > 0 && rate > 0) total += qty * rate;
+  });
+  if (rows().length) { amount.readOnly = true; amount.value = total ? (total / 100).toFixed(2) : ''; }
+  else if (amount.readOnly) { amount.readOnly = false; amount.value = ''; }
+ }
+ function add() {
+  const row = document.createElement('div');
+  row.className = 'form-grid';
+  row.innerHTML = '<label class="field"><span>BOQ item</span><select class="form-input" data-po-item required><option value="">Choose…</option>' +
+    items.map(item => `<option value="${Number(item.id)}">${esc(item.item_code + ' · ' + item.description)}</option>`).join('') + '</select></label>' +
+    '<label class="field"><span>Quantity</span><input class="form-input" data-po-qty type="number" min="1" step="1" inputmode="numeric" required></label>' +
+    '<label class="field"><span>Rate each (₹)</span><input class="form-input" data-po-rate inputmode="decimal" required></label>' +
+    '<p class="muted" data-po-balance role="status"></p><div class="row-actions"><button class="btn btn-secondary btn-sm" type="button" data-po-remove>Remove item</button></div>';
+  list.appendChild(row);
+  row.querySelector('[data-po-item]').addEventListener('change', () => {
+   const rate = row.querySelector('[data-po-rate]');
+   if (chosen(row)?.rate_paise && !rate.value) rate.value = (chosen(row).rate_paise / 100).toFixed(2);
+   update();
+  });
+  row.addEventListener('input', update);
+  row.querySelector('[data-po-remove]').addEventListener('click', () => { row.remove(); update(); });
+  update();
+ }
+ box.querySelector('[data-po-add]').addEventListener('click', add);
+ return {
+  async load(projectId) {
+   const mine = request = {};
+   items = []; list.replaceChildren(); update(); box.hidden = true;
+   if (!projectId) return;
+   let found, failed = false;
+   try { found = (await api('/api/work-mgmt/boq?project_id=' + Number(projectId))).boq; }
+   catch (_) { failed = true; }
+   if (request !== mine || !form.isConnected) return;   // another project was chosen meanwhile
+   items = found || [];
+   box.hidden = !failed && !items.length;
+   box.querySelector('[data-po-add]').hidden = failed;
+   note.textContent = failed ? 'The BOQ could not be loaded. Choose the project again to link BOQ items.'
+     : 'Name the BOQ items this order buys, so the BOQ balance moves with it. Quantities are whole numbers.';
+  },
+  lines() {
+   const key = text => String(text || '').trim().toLowerCase(), seen = rows().map(row => key(chosen(row)?.description));
+   return rows().map(row => {
+    const item = chosen(row), qty = Number(row.querySelector('[data-po-qty]').value);
+    const rate = rupeesToPaise(row.querySelector('[data-po-rate]').value);
+    if (!item || !Number.isInteger(qty) || qty <= 0 || !rate || rate <= 0) throw new Error('For each BOQ item, choose it and enter a whole quantity and a rate.');
+    // Two BOQ items can read the same; the code then keeps their lines apart.
+    const name = seen.filter(d => d === key(item.description)).length > 1 ? `${item.item_code} ${item.description}` : item.description;
+    return {item: name.slice(0, 120), qty, unit_rate_paise: rate, boq_item_id: item.id};
+   });
+  },
+ };
+}
 async function showPurchaseOrderForm() {
  const output = document.getElementById('uLedgerOutput');
  const options = await api('/api/books/bill-options');
@@ -295,25 +363,31 @@ async function showPurchaseOrderForm() {
    picker('project_id','Project',choices)+'<label class="field"><span>Company · From the project</span><input class="form-input" name="company" readonly></label>'+
    picker('supplier_id','Supplier',options.vendors)+'</div></fieldset><fieldset class="form-section"><legend>Order details</legend><div class="form-section-body"><label class="field"><span>Purchase order number</span><input class="form-input" name="po_number" required maxlength="120"></label>'+
    '<label class="field"><span>Amount (₹)</span><input class="form-input" name="amount" inputmode="decimal" required></label></div></fieldset>'+
+   '<div data-po-boq hidden><fieldset class="form-section"><legend>BOQ items (optional)</legend><div class="form-section-body"><p class="muted span-all" data-po-boq-note></p><div class="form-grid span-all" data-po-lines></div>'+
+   '<div class="row-actions span-all"><button class="btn btn-secondary btn-sm" type="button" data-po-add>Add a BOQ item</button></div></div></fieldset></div>'+
    '<div class="row-actions form-actions"><button class="btn btn-primary" type="submit">Send for approval</button></div></form>';
  const form = output.querySelector('#uPurchaseOrderForm');
  const project = () => choices.find(row => row.id === Number(form.elements.project_id.value));
+ const boq = purchaseOrderBoq(form);
  form.elements.project_id.addEventListener('change', () => {
   form.elements.company.value = options.companies.find(row => row.id === project()?.company_id)?.name || '';
+  boq.load(project()?.id);
  });
  form.addEventListener('submit', async event => {
   event.preventDefault();
   const button = form.querySelector('button[type="submit"]');
   if (button.disabled) return;
-  const amount = rupeesToPaise(form.elements.amount.value);
   const selected = project();
+  let lines, amount;
+  try { lines = boq.lines(); amount = rupeesToPaise(form.elements.amount.value); }
+  catch (error) { notify(error.message,true); return; }
   if (!selected || !amount || amount <= 0) { notify('Choose a project and enter the amount in rupees.',true); return; }
   button.disabled = true;
   try {
    await api('/api/finance-ledger/proposals', {method:'POST', body:JSON.stringify({
     kind:'finance_po', evidence:'Purchase order entered for the selected project',
     data:{project_id:selected.id, entity_id:selected.company_id, supplier_id:Number(form.elements.supplier_id.value),
-          po_number:form.elements.po_number.value.trim(), amount_paise:amount},
+          po_number:form.elements.po_number.value.trim(), amount_paise:amount, ...(lines.length ? {lines} : {})},
    })});
    delete form.dataset.edited;   // sent: closing the panel must not ask about it
    if (form.isConnected) output.textContent = 'Purchase order sent for approval.';

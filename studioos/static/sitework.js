@@ -376,7 +376,7 @@ function swDraft(value) {   // a half-written report stays on this phone until i
 }
 function swReportForm() {
   const v = swDraft(), today = localTodayIso();
-  const box = swSheet('Daily report', `${swInput('Date', 'date', `type="date" max="${today}" required`, today)}
+  const box = swSheet('Daily report', `${swInput('Date', 'date', `type="date" max="${today}" required`, v.date ?? today)}
     ${swArea('Work done today', 'work_done', 'maxlength="4000" required placeholder="e.g. Ceiling framing finished in the living room"', v.work_done)}
     ${swInput('People on site (number)', 'people', 'type="number" inputmode="numeric" min="0" max="9999" step="1" required', v.people)}
     ${swPhotoPick('Take a photo')}
@@ -507,7 +507,7 @@ document.addEventListener('input', e => {
   $('swError').textContent = '';
   if (box.dataset.draft && box.open && document.getElementById('sw-work_done')) {
     const f = Object.fromEntries(new FormData(form));
-    swDraft({work_done: f.work_done, people: f.people, problems: f.problems, materials: f.materials, tomorrow: f.tomorrow});
+    swDraft({date: f.date, work_done: f.work_done, people: f.people, problems: f.problems, materials: f.materials, tomorrow: f.tomorrow});
   }
 });
 document.addEventListener('submit', async e => {

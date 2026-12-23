@@ -198,6 +198,21 @@ function tpRenderDynamicTypeFields(d) {
   </div>`;
 }
 
+// Two people can share a name. Each then keeps their own choice, by sign-in name, as the owner box does.
+function tpReviewerOptions(people, chosen, roleOf) {
+  const ambiguous = tpAmbiguousOwnerNames();
+  let found = !chosen;
+  const options = people.map(p => {
+    const shared = ambiguous.has(p.display_name.trim().toLowerCase());
+    if (shared && ambiguous.has(p.username.trim().toLowerCase())) return '';   // neither name picks one person
+    const value = shared ? p.username : p.display_name;
+    if (value === chosen) found = true;
+    return `<option value="${esc(value)}"${value === chosen ? ' selected' : ''}>${esc(p.display_name)} (${shared ? esc(p.username) + ', ' : ''}${esc(roleOf(p))})</option>`;
+  }).join('');
+  // A reviewer saved before (by a shared name, or someone no longer listed) stays chosen until it is changed.
+  return (found ? '' : `<option value="${esc(chosen)}" selected>${esc(chosen)} (as saved)</option>`) + options;
+}
+
 function tpRenderReviewSection(d) {
   const req = d.review_requirement || 'none';
   const people = tpPeopleList();
@@ -218,7 +233,7 @@ function tpRenderReviewSection(d) {
       <label for="tpReviewer">Internal reviewer <span class="req-star">*</span></label>
       <select class="form-input" id="tpReviewer" data-tp-field="reviewer" required>
         <option value="">Choose reviewer…</option>
-        ${people.map(p => `<option value="${esc(p.display_name)}"${p.display_name === d.reviewer ? ' selected' : ''}>${esc(p.display_name)} (${esc(TP_ROLE_LABELS[p.role] || String(p.role || '').replaceAll('_', ' '))})</option>`).join('')}
+        ${tpReviewerOptions(people, d.reviewer, p => TP_ROLE_LABELS[p.role] || String(p.role || '').replaceAll('_', ' '))}
       </select>
     </div>` : ''}
     ${needClient ? `<div class="field">
@@ -677,9 +692,12 @@ function tpBuildPayload() {
   return payload;
 }
 
+const tpUploadedNames = new Map();   // link of a file uploaded here -> the name it was chosen under
+
 function tpReviewEvidence() {
   const url = ($('tpRevEvidenceUrl')?.value || '').trim();
-  const evidence = url ? {links: [{label: 'Review evidence', url}]} : {};
+  // F8: an uploaded drawing or photo goes to the reviewer under its own file name.
+  const evidence = url ? {links: [{label: tpUploadedNames.get(url) || 'Review evidence', url}]} : {};
   const option = $('tpExistingEvidence')?.selectedOptions[0];
   if (option?.value) {
     const kind = option.dataset.kind;
@@ -800,7 +818,7 @@ async function openTaskDetailDrawer(taskId) {
           ${(t.links?.length || t.attachments?.length) ? `<label>Use existing evidence
             <select class="form-input" id="tpExistingEvidence">
               <option value="">Choose a file or link for this submission</option>
-              ${(t.links || []).map((link, i) => `<option data-kind="links" value="${i}">${esc(link.url || link)}</option>`).join('')}
+              ${(t.links || []).map((link, i) => `<option data-kind="links" value="${i}">${esc(linkName(link) || link.url || link)}</option>`).join('')}
               ${(t.attachments || []).map((file, i) => `<option data-kind="attachments" value="${i}">${esc(file.name || file.url || file)}</option>`).join('')}
             </select></label>` : ''}
           <div class="tp-evidence-row">
@@ -1845,6 +1863,7 @@ document.addEventListener('click', async e => {
           body: JSON.stringify({filename: f.name, base64: b64}),
         });
         const urlInp = $('tpRevEvidenceUrl');
+        tpUploadedNames.set(window.location.origin + data.url, data.name);
         if (urlInp) urlInp.value = window.location.origin + data.url;
         notify(`Uploaded "${data.name}". Press Submit for review when you are ready to send it.`);
       } catch (err) {
