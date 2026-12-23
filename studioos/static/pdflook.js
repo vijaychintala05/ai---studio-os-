@@ -37,6 +37,8 @@ function plView() {
     gkInput('Phone or email', 'contact', 'maxlength="160"', 'text', d.contact) +
     gkInput('Footer line (printed at the bottom of every page)', 'footer', 'maxlength="200"', 'text', d.footer);
   const payment = `<label class="g-field"><span>Bank details (printed under "How to pay" on invoices, statements and receipts)</span><textarea class="form-input" name="bank_details" rows="3" maxlength="300">${esc(d.bank_details || '')}</textarea></label>` +
+    gkInput('UPI ID (unpaid invoices print a QR code for the amount due)', 'upi_id', 'maxlength="120" placeholder="name@bank"', 'text', d.upi_id) +
+    gkInput('Pay link from your payment company (printed on unpaid invoices)', 'pay_link', 'maxlength="200" placeholder="https://"', 'url', d.pay_link) +
     `<label class="checkbox-row"><input type="checkbox" name="show_payments_default"${d.show_payments_default ? ' checked' : ''}> <span>Show payment history on bill and invoice PDFs by default (you can still switch it on or off for each PDF)</span></label>`;
   const templates = saved.documents.map(doc => {
     const key = esc(doc.key);
@@ -70,7 +72,7 @@ function plView() {
 function plRemember(form) {
   const v = gkValues(form);
   state.gk.ui.plDraft = {...(state.gk.ui.plDraft || {}), display_name: v.display_name, address: v.address,
-    contact: v.contact, footer: v.footer, bank_details: v.bank_details, colour: v.colour, show_payments_default: form.elements.show_payments_default.checked,
+    contact: v.contact, footer: v.footer, bank_details: v.bank_details, upi_id: v.upi_id, pay_link: v.pay_link, colour: v.colour, show_payments_default: form.elements.show_payments_default.checked,
     styles: Object.fromEntries(Object.keys(v).filter(k => k.startsWith('style_')).map(k => [k.slice(6), v[k]])),
     designs: Object.fromEntries(Object.keys(v).filter(k => k.startsWith('design_')).map(k => [k.slice(7), v[k]]))};
 }
@@ -112,7 +114,7 @@ function plBody(form) {
   plRemember(form);
   const d = state.gk.ui.plDraft;
   const body = {display_name: d.display_name, address: d.address, contact: d.contact, footer: d.footer,
-    bank_details: d.bank_details, colour: d.colour, show_payments_default: d.show_payments_default, styles: d.styles, designs: d.designs};
+    bank_details: d.bank_details, upi_id: d.upi_id, pay_link: d.pay_link, colour: d.colour, show_payments_default: d.show_payments_default, styles: d.styles, designs: d.designs};
   if (state.gk.ui.plLogoChanged) body.logo_png_base64 = d.logo_png_base64 || '';
   return body;
 }

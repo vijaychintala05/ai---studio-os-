@@ -6,6 +6,8 @@ out (for example the PO matching check on a bill that has no purchase order), ne
 """
 from __future__ import annotations
 
+from reportlab.graphics.barcode.qr import QrCodeWidget
+from reportlab.graphics.shapes import Drawing
 from reportlab.platypus import Flowable as _F, Table, TableStyle
 
 from .pdf_kit import (A5, CW, INK, LINE, MARGIN, MUTED, PAST_DUE, PAST_DUE_TINT, PAGE_W, WHITE, BarCell, Badge, BrandHeader, CheckMark,
@@ -13,6 +15,7 @@ from .pdf_kit import (A5, CW, INK, LINE, MARGIN, MUTED, PAST_DUE, PAST_DUE_TINT,
 from .pdf_templates import document_status, num, pretty_date, rs
 from datetime import date as _date
 from .quantity import line_amount, parse_quantity, qty_text
+from .upi import upi_link
 
 
 def _two(d, look, a, b, *args):
@@ -113,6 +116,25 @@ def _bank_line(look):
     return [P(look.bank, look, 'Helvetica', 9, MUTED)] if look.bank else []
 
 
+def _pay_online(d, look, owed):
+    """A QR code for the amount due with the UPI ID, and the pay link. Nothing when the studio saved neither."""
+    if owed <= 0 or d.get('reversed') or not (look.upi_id or look.pay_link):
+        return []
+    lines = []
+    if look.upi_id:
+        lines += [P(f'Pay by UPI: {look.upi_id}', look, 'Helvetica-Bold', 11), P(f'Scan to pay {rs(owed)}', look, 'Helvetica', 9, MUTED)]
+    if look.pay_link:
+        lines += [gap(4), P(f'Pay online: {look.pay_link}', look, 'Helvetica', 9)]
+    if not look.upi_id:
+        return [gap(8), *lines]
+    size = 72
+    code = QrCodeWidget(upi_link(look.upi_id, look.name, owed, d['invoice_number']), barLevel='M')
+    left, bottom, right, top = code.getBounds()
+    drawing = Drawing(size, size, transform=[size / (right - left), 0, 0, size / (top - bottom), 0, 0])
+    drawing.add(code)
+    return [gap(8), columns([[drawing], lines], [size + 12, CW - size - 12])]
+
+
 def _sign_off(look):
     return keep([gap(18), sign_right(look)])
 
@@ -169,7 +191,7 @@ def _invoice_a(d, look, history):
     if owed > 0 and not d.get('reversed'):
         pay = [Rule(look.colour, 0.8, (3, 3)), Label('How to pay', look.text), gap(6),
                columns([[P(f"Quote {d['invoice_number']} as the payment reference", look, 'Helvetica-Bold', 14)],
-                        [P(f"Due {pretty_date(d['due_date'])}", look, 'Helvetica-Bold', 12, look.text, 2)]], [CW * 0.66, CW * 0.34]), *_bank_line(look)]
+                        [P(f"Due {pretty_date(d['due_date'])}", look, 'Helvetica-Bold', 12, look.text, 2)]], [CW * 0.66, CW * 0.34]), *_bank_line(look), *_pay_online(d, look, owed)]
         story += [gap(16), keep(pay)]
     story += [_sign_off(look)]
     return build_pdf(story, look, d['invoice_number'], f"Tax invoice {d['invoice_number']}")
@@ -202,7 +224,7 @@ def _invoice_b(d, look, history):
     story += _total_in_words(total, look)
     if d.get('note'):
         story += [gap(10), Label('Notes', look.text), gap(3), P(d['note'], look, size=9)]
-    story += [gap(14), *_bank_line(look), _sign_off(look)]
+    story += [gap(14), *_bank_line(look), *_pay_online(d, look, owed), _sign_off(look)]
     return build_pdf(story, look, d['invoice_number'], f"Tax invoice {d['invoice_number']}")
 
 

@@ -201,6 +201,13 @@ def paid_to(db, supplier, project_ids=None, start=None, end=None):
             model.supplier_id == supplier.id, standing(model.journal_id)), day, model.project_id)).all()
     found['expenses'] = db.scalars(within(select(FinanceExpense.amount_paise).where(
         FinanceExpense.vendor_id == supplier.id, standing(FinanceExpense.journal_id)), FinanceExpense.date, FinanceExpense.project_id)).all()
+    # An Expense paid card also posts through FinanceTextEntry. Link it by the
+    # approved supplier ID, not the words in the chat, and apply the same date,
+    # project and reversal filters as the ordinary expense register.
+    found['typed expenses'] = db.scalars(within(select(FinanceTextEntry.total_paise)
+        .join(GLPostingRecipe, GLPostingRecipe.id == FinanceTextEntry.recipe_id).where(
+            GLPostingRecipe.key == 'expense', FinanceTextEntry.party_id == supplier.id,
+            standing(FinanceTextEntry.journal_id)), FinanceTextEntry.entry_date, FinanceTextEntry.project_id)).all()
     typed = db.execute(within(select(FinanceTextEntry.total_paise, FinanceTextEntry.slots).join(GLPostingRecipe, GLPostingRecipe.id == FinanceTextEntry.recipe_id).where(
         GLPostingRecipe.key == 'vendor_payment', standing(FinanceTextEntry.journal_id)), FinanceTextEntry.entry_date, FinanceTextEntry.project_id)).all()
     found['typed payments'] = [paise for paise, slots in typed if str((slots or {}).get('to_party') or '').strip().casefold() == supplier.name.strip().casefold()]

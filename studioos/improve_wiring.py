@@ -453,6 +453,15 @@ def tick(holder: str, local_now: dt.datetime | None = None) -> list[dict]:
     except Exception:
         import logging
         logging.getLogger('studioos.scheduler').exception('StudioOS email notices failed')
+    try:   # payment reminders to clients, only when the Admin switched them on
+        from . import client_mail
+        from .settings_catalog import value as setting
+        with SessionLocal() as db:
+            if local_now.hour >= int(setting('jobs_hour', db)):
+                client_mail.send_reminders(db, local_now.date())
+    except Exception:
+        import logging
+        logging.getLogger('studioos.scheduler').exception('StudioOS payment reminders failed')
     return done
 
 
