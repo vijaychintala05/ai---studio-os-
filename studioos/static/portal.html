@@ -44,6 +44,7 @@
       <button class="tab" role="tab" id="tab-files" aria-controls="panel-files" aria-selected="true" type="button">Files &amp; approvals</button>
       <button class="tab" role="tab" id="tab-agreed" aria-controls="panel-agreed" aria-selected="false" type="button">What we agreed</button>
       <button class="tab" role="tab" id="tab-chat" aria-controls="panel-chat" aria-selected="false" type="button">Messages</button>
+      <button class="tab" role="tab" id="tab-money" aria-controls="panel-money" aria-selected="false" type="button" hidden>Invoices</button>
     </div>
     <section id="panel-files" role="tabpanel" aria-labelledby="tab-files">
       <p id="files-empty" class="note" hidden>Nothing has been shared with you yet. Your studio will add drawings and renders here.</p>
@@ -61,6 +62,12 @@
         <textarea id="chat-body" rows="2" maxlength="2000" placeholder="Write a message to your design team"></textarea>
         <button class="btn primary" type="submit">Send</button>
       </form>
+    </section>
+    <section id="panel-money" role="tabpanel" aria-labelledby="tab-money" hidden>
+      <p id="money-due" class="note"></p>
+      <p id="money-empty" class="note" hidden>No invoices yet.</p>
+      <ul id="invoices" class="list"></ul>
+      <ul id="receipts" class="list"></ul>
     </section>
     <p id="main-msg" class="msg" role="alert" hidden></p>
   </section>
