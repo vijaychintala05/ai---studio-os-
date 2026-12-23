@@ -105,6 +105,18 @@ def _step(text, person, when, ticket_id):
     return {'text': text, 'by': person, 'at': when.isoformat() if when else None, 'ticket_id': ticket_id}
 
 
+def _voucher(db: Session, expense: FinanceExpense, row: dict) -> dict:
+    """What the printed voucher needs beyond the row: the letterhead used on the PDFs, and the amount in words."""
+    from .money_words import rupees_in_words
+    from .pdf_branding import load_brand
+    from .purchase_pdfs import _company_gstin
+    brand = load_brand(db)
+    supplier = db.get(Party, expense.vendor_id) if expense.vendor_id else None
+    return {'company': brand['display_name'] or row['company'], 'address': brand['address'], 'contact': brand['contact'],
+            'logo': brand['logo_png_base64'], 'gstin': _company_gstin(db, expense.entity_id),
+            'supplier_gstin': (supplier.gstin or '') if supplier else '', 'amount_words': rupees_in_words(expense.amount_paise)}
+
+
 def expense_detail(db: Session, expense: FinanceExpense, row: dict) -> dict:
     """The row, plus its lines, its journal entry, its receipts and what has happened to it."""
     from .expense_images import for_record
@@ -137,6 +149,7 @@ def expense_detail(db: Session, expense: FinanceExpense, row: dict) -> dict:
         if doc:
             documents.insert(0, {'document_id': doc.id, 'document_name': doc.name, 'note': ''})
     return {
+        'voucher': _voucher(db, expense, row),
         'expense': row,
         'lines': [{'account': accounts[x.account_id].name if x.account_id in accounts else '', 'description': x.description,
                    'net_paise': x.net_paise, 'tax_bps': x.tax_bps, 'tax_paise': x.tax_paise} for x in lines],
