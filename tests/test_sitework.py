@@ -385,3 +385,47 @@ def test_a_drawing_is_kept_beside_the_photo_and_never_changes_it(site):
         assert mark(off, [ARROW]).status_code == 404
     finally:
         off.close()
+
+
+# ---------------------------------------------------------------- the list on paper
+
+def words_of(pdf):
+    import pypdfium2 as pdfium
+    with pdfium.PdfDocument(pdf) as doc:
+        return '\n'.join(page.get_textpage().get_text_range() for page in doc)
+
+
+def test_the_snag_list_as_a_pdf(site):
+    sup, pid = site['sup'], site['pid']
+    rid = report_snag(site, detail='Left side only')
+    report_snag(site, title='Second one')
+    assert photo(sup, pid, 'snag', 60, owner_id=rid, slot='before', markup={'height': 1000, 'shapes': [ARROW, {'t': 'text', 'c': 1, 'p': [5, 50], 's': 'Here'}]}).status_code == 200
+    get = lambda who=sup, **q: who.get('/api/site/snags.pdf', params={'project_id': pid, **q})  # noqa: E731
+    short, full = get(), get(photos=True)
+    assert short.status_code == full.status_code == 200 and short.headers['content-type'] == 'application/pdf'
+    assert 'Shutter gap' in words_of(short.content) and 'Second one' in words_of(short.content)
+    text = words_of(full.content)
+    assert 'Left side only' in text and 'Before' in text
+    assert 'Nothing is on this list' in words_of(get(show='done').content) and get(show='nonsense').status_code == 422
+    assert sup.get('/api/site/snags.pdf', params={'project_id': site['other']}).status_code == 404
+    acc, _ = staff(site['admin'], 'acc.pdf', 'accounts')
+    try:
+        assert get(acc).status_code == 403
+    finally:
+        acc.close()
+
+
+def test_the_weekly_list_goes_to_managers_once_and_to_nobody_outside(site):
+    import datetime as dt
+
+    from studioos.business_notices import weekly_snag_lists
+    from studioos.db import NotificationEvent
+    report_snag(site, due_date='2026-01-01')
+    monday = dt.date(2026, 1, 5)
+    with SessionLocal() as db:
+        assert weekly_snag_lists(db, monday + dt.timedelta(days=1)) == 0
+        assert weekly_snag_lists(db, monday) == 2 and weekly_snag_lists(db, monday) == 0          # the manager and the owner, once
+        rows = db.scalars(select(NotificationEvent).where(NotificationEvent.title == 'The weekly snag list is ready')).all()
+        assert {r.recipient_id for r in rows} & {site['sup_id']} == set() and '1 open snag, 1 overdue' in rows[0].body
+        assert rows[0].link == '/'                       # opening a PDF in place of the app would leave an iPhone with no way back
+        db.rollback()

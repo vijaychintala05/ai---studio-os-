@@ -10,12 +10,12 @@ import os
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import drawing_sheets
+from . import drawing_sheets, snag_pdf
 from . import intake_core as I
 from . import sitework_rules as R
 from .access import can_access_project, visible_project_ids
@@ -230,6 +230,23 @@ def site_home(project_id: int | None = None, user: User = Depends(permit(*WORK_R
         checklists=[{'id': t.id, 'name': t.name, 'trade': t.trade, 'version': t.version, 'items': t.items} for t in R.live_templates(db)],
     )
     return out
+
+
+@router.get('/snags.pdf')
+def snag_list_pdf(project_id: int, show: Literal['open', 'check', 'done', 'all'] = 'open', photos: bool = False, contractor_id: int | None = None,
+                  user: User = Depends(permit(*WORK_ROLES)), db: Session = Depends(get_db)):
+    """The list a person downloads and hands over. StudioOS never sends it by itself."""
+    from .db import AccountingEntity
+    project = _project_or_404(db, user, project_id)
+    if not R.enabled(db, project.id):
+        raise HTTPException(409, 'Site work is switched off for this project')
+    rows = snag_pdf.chosen(site_snags(db, project.id, closed=None), show, contractor_id)
+    contractor = next((s['contractor'] for s in rows if s['contractor']), '') if contractor_id is not None else ''
+    company = db.get(AccountingEntity, project.company_id) if project.company_id else None
+    files = {p.id: p.sha256 for p in db.scalars(select(SnagPhoto).where(SnagPhoto.project_id == project.id))} if photos else {}
+    pdf = snag_pdf.render(db, project.name, company.name if company else '', rows, show=show, photos=photos, contractor=contractor, today=R._today().isoformat(),
+                          photo_path=lambda i: os.path.join(photo_root(), files[i]) if i in files else None)
+    return Response(content=pdf, media_type='application/pdf', headers={'Content-Disposition': f'inline; filename="snags-{project.id}.pdf"', 'X-Content-Type-Options': 'nosniff'})
 
 
 @router.get('/snags/{record_id}')

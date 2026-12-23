@@ -238,8 +238,28 @@ def job_failures(db: Session, today: dt.date) -> int:
     return sent
 
 
+def weekly_snag_lists(db: Session, today: dt.date) -> int:
+    """Monday morning, to the managers and the owner: each site's open snag list is ready to look at. It is never sent to a contractor."""
+    if today.weekday() != 0:
+        return 0
+    from . import sitework_routes
+    from .db import Project
+    from .sitework_models import SiteSetting
+    sent = 0
+    for project in db.scalars(select(Project).join(SiteSetting, SiteSetting.project_id == Project.id).where(SiteSetting.enabled.is_(True), Project.deleted_at.is_(None))):
+        snags = sitework_routes.site_snags(db, project.id)
+        waiting, check = (sum(1 for s in snags if s['status'] in states) for states in (('Open', 'In progress'), ('Resolved',)))
+        if not waiting and not check:
+            continue
+        late = sum(1 for s in snags if s['status'] in ('Open', 'In progress') and s['due_date'] and s['due_date'] < today.isoformat())
+        body = f"{project.name}: {_plural(waiting, 'open snag')}, {late} overdue, {check} waiting for you to check. In Site work, Snags, open the snag list as a PDF."
+        for user in _people(db, APPROVER_ROLES):
+            sent += _once(db, user, f'snag-list:{project.id}:{today.isoformat()}', 'normal', 'The weekly snag list is ready', body)
+    return sent
+
+
 QUICK = (task_assigned, mentions, approvals, payments_received, books_reversals, job_failures)
-DAILY = (invoices_overdue, invoices_due_soon, bills_due, bank_lines_unmatched, budgets_passed, month_not_closed)
+DAILY = (invoices_overdue, invoices_due_soon, bills_due, bank_lines_unmatched, budgets_passed, month_not_closed, weekly_snag_lists)
 
 
 def send_all(db: Session, today: dt.date, local_hour: int) -> int:

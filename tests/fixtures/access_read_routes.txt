@@ -195,6 +195,7 @@
 /api/site/snags/{record_id}
 /api/site/drawings/{drawing_id}/sheet
 /api/site/drawings/{drawing_id}/tile
+/api/site/snags.pdf
 /api/snag-photos/{photo_id}/file
 /api/snags/{record_id}/photos
 /api/summary
