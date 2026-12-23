@@ -7,7 +7,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import select
 
-from studioos.db import FinanceDirectBill, FinanceDirectBillPayment, GLAccount, GLLine, Project, SessionLocal
+from studioos.db import FinanceDirectBill, FinanceDirectBillPayment, GLAccount, GLLine, Project, SessionLocal, User
 from studioos.project_split import share
 
 from .conftest import write
@@ -164,6 +164,31 @@ def test_asking_what_a_material_cost_counts_each_projects_part(admin, site):
         assert spent(db, 'cement')['by_company'] == {site['entity']: 1_000_000}
 
 
+# Budget alerts at approval -----------------------------------------------------------------------------------------
+def alerts(pid):
+    from studioos.budget_models import BudgetBreach
+    with SessionLocal() as db:
+        return list(db.scalars(select(BudgetBreach.actual_paise).where(BudgetBreach.project_id == pid, BudgetBreach.acknowledged_at.is_(None))))
+
+
+def test_approving_a_bill_over_budget_logs_the_alert_and_undoing_it_closes_it(admin, site):
+    number = bill(admin, site, 'OVER-1', (site['second'], 50_000_001))        # budget ₹5,00,000
+    assert alerts(site['second']) == [50_000_001] and alerts(site['first']) == []
+    save(admin, propose(admin, 'finance_reverse_direct_bill', {'bill_id': number, 'reason': 'Fictional duplicate bill'}))
+    assert alerts(site['second']) == []
+
+
+def test_a_shared_bill_logs_the_alert_only_for_the_project_it_takes_over_budget(admin, site):
+    bill(admin, site, 'OVER-2', (site['first'], 1_000), (site['second'], 60_000_000))
+    assert alerts(site['second']) == [60_000_000] and alerts(site['first']) == []
+
+
+def test_approving_an_order_over_budget_logs_the_alert(admin, site):
+    save(admin, propose(admin, 'finance_po', {'entity_id': site['entity'], 'supplier_id': site['vendor'],
+                                              'project_id': site['second'], 'po_number': 'OVER-PO', 'amount_paise': 60_000_000}))
+    assert alerts(site['second']) == [60_000_000]
+
+
 # The chat summary --------------------------------------------------------------------------------------------------
 def test_the_chat_summary_shows_the_project_pages_figures(admin, sales):
     from studioos.money_format import inr_with_paise as rs
@@ -196,3 +221,56 @@ def test_roles_without_money_never_get_the_chat_summary(admin, site):
     for role in ('site_engineer', 'architect', 'viewer'):
         reply = run_ai_action(None, SimpleNamespace(role=role, id=1), 'books_project_accounting', {'project': 'Fictional Second Villa'}, 1)
         assert '₹' not in reply['text'] and 'role' in reply['text'].lower()
+
+
+@pytest.mark.parametrize(('question', 'topic'), [
+    ('What is the profit of {p}?', 'profit'), ("What's {p}'s profit?", 'profit'), ('are we making money on {p}', 'profit'),
+    ('cash position of {p}', 'cash'), ('How much has the client paid on {p}?', 'received'),
+    ('How much has the client paid us for {p} so far?', 'received'), ('how much have we received for {p}', 'received'),
+    ('How much does the client owe us on {p}?', 'receivable'), ('How much is owed to suppliers on {p}?', 'payable'),
+    ('how much do we owe vendors for {p}', 'payable'), ('How much have we invoiced for {p}?', 'invoiced'),
+    ('How much have we paid out on {p}?', 'paid_out'), ('show the money summary for {p}', 'summary'),
+    # Not plain questions about one whole project: the rest of chat answers.
+    ('What is the profit of {p} last month?', None), ('What is the profit?', None), ('The client paid 50000 on {p}', None),
+    ('Client paid 50000 for {p}, record it', None), ('What is the profit of {p} and Fictional Other House?', None),
+    ('How much did we spend on cement at {p}?', None), ('create a task to check the profit of {p}', None),
+])
+def test_which_questions_are_about_one_projects_money(question, topic):
+    from studioos.project_question import read
+
+    got = read(question.replace('{p}', 'Fictional Villa'), ['Fictional Villa', 'Fictional Other House'])
+    assert (got and got[0]) == topic
+
+
+def test_chat_answers_project_money_questions_with_the_pages_figures(admin, sales):
+    from studioos.money_format import inr
+
+    _approve(admin, _propose(admin, 'sales_receipt', _receipt(sales, INVOICE_DATE, 'fict-ask-rcpt')))
+    pid = sales['project_id']
+    name = next(p['name'] for p in admin.get('/api/projects').json() if p['id'] == pid)
+    data = view(admin, pid)
+    tickets = len(admin.get('/api/tickets').json())
+    for question, figure in ((f'What is the profit of {name}?', data['pnl']['net_profit_paise']),
+                             (f'How much has the client paid on {name}?', data['received_paise']),
+                             (f'How much does the client owe us on {name}?', data['receivable_paise']),
+                             (f'How much have we invoiced for {name}?', data['invoiced_paise']),
+                             (f'What is the cash position of {name}?', data['cash']['cash_position_paise'])):
+        body = write(admin, 'post', '/api/chat', {'message': question}).json()
+        assert figure and inr(figure) in body['reply'], (question, body['reply'])
+    assert len(admin.get('/api/tickets').json()) == tickets          # a question never drafts an entry
+
+
+def test_a_hidden_project_and_a_role_without_money_get_no_figures(admin, site):
+    from types import SimpleNamespace
+
+    from studioos.project_question import answer
+    question = 'What is the profit of Fictional Second Villa?'
+    with SessionLocal() as db:
+        assert answer(db, SimpleNamespace(role='site_engineer', id=999), question) is None       # not on the project
+        from studioos.db import ProjectMember
+        member = db.scalar(select(User.id))
+        db.add(ProjectMember(project_id=site['second'], user_id=member))
+        db.flush()
+        reply = answer(db, SimpleNamespace(role='site_engineer', id=member), question)
+        assert '₹' not in reply['text'] and 'role' in reply['text']
+        db.rollback()

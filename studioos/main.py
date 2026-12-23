@@ -2800,6 +2800,10 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     if which:
         return _preview_reply(db, session, which)
     if not v.attachment_ids and not session.pending:
+        from .project_question import answer as project_answer
+        project_money = project_answer(db, user, msg)
+        if project_money:
+            return _preview_reply(db, session, project_money['text'], links=project_money['links'])
         from .cost_question import answer as cost_answer
         cost = cost_answer(db, user, msg)
         if cost:

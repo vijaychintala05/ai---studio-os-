@@ -122,7 +122,8 @@ changed, so bills and payments saved before the fix read correctly too. Tests: `
 | J2 | Fixed | A payment of a supplier bill is posted without a project, so the project's "Paid out" and "Cash position" left it out. Each project now shows its share. |
 | J3 | Fixed | "Owed to suppliers" ignored shared bills, and ignored advances and credits applied to a bill. It now matches "Supplier bills: Owed", and the connector counts shares too. |
 | J4 | Fixed | The chat's project accounting summary gave posted costs only. It now gives the project page's figures. |
-| J5 | Open | A supplier bill that takes a project over budget is not logged as a budget breach when it is approved (`budget_rules.log_posted_breaches` needs a journal number that the bill's result does not carry). The Budget screen still shows it as over budget. |
+| J5 | Fixed | A supplier bill (or its reversal) or a purchase order that takes a project over budget logs the budget alert when it is approved, and undoing it closes the alert. Before, only entries whose result named a journal did. |
+| J6 | Fixed | Plain questions about one project's money ("What is the profit of X?", "How much has the client paid on X?", cash position, supplier dues, invoiced, paid out) are answered from the project page's reader without the AI (`studioos/project_question.py`). A question about a period still goes to the rest of chat. |
 
 ## Suggested order of fixes (updated)
 
