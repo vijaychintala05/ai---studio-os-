@@ -28,6 +28,7 @@ TYPE = 'fictional_g5_note'
 READ_QUERY = {
     '/api/books/attachments/entries': {'entity_id': '{entity_id}'},
     '/api/search': {'q': 'G5'},
+    '/api/site/snags.pdf': {'project_id': '{project_id}'},
     '/api/books/reports/budget-vs-actual': {'year_month': '2026-11'},
     '/api/books/reports/export.csv': {'kind': 'pnl'},
     '/api/books/accounts/export.csv': {'entity_id': '{entity_id}'},

@@ -156,7 +156,11 @@ function swSnags(p) {
   const rows = swSort(swFilter(p.snags, sw.filter, sw.data.me), sw.data.today);
   return `<div class="sw-actions"><button type="button" class="btn btn-primary sw-big" data-sw="new-snag">${icon('snag', 22)} Report a snag</button></div>
     <div class="sw-pills" role="group" aria-label="Show">${pills.map(([k, w]) => `<button type="button" class="sw-pill" data-sw="filter" data-key="${k}" aria-pressed="${sw.filter === k}">${w} ${swFilter(p.snags, k, sw.data.me).length}</button>`).join('')}</div>
-    ${sw.filter === 'open' ? swNewSnags() : ''}${swList(rows, 'No snags here.')}`;
+    ${sw.filter === 'open' ? swNewSnags() : ''}${swList(rows, 'No snags here.')}
+    ${swOffline() || !p.snags.length ? '' : `<details class="sw-more"><summary>Snag list as a PDF</summary><p class="muted">To print or give to a contractor. It has no amounts. StudioOS does not send it to anybody.</p>
+      <div class="field"><label for="swPdfShow">Which snags</label><select class="form-input" id="swPdfShow"><option value="open">Open</option><option value="check">Fixed, to check</option><option value="done">Verified</option><option value="all">All</option></select></div>
+      ${p.contractors.length ? `<div class="field"><label for="swPdfWho">Contractor</label><select class="form-input" id="swPdfWho"><option value="">Everybody</option>${p.contractors.map(c => `<option value="${Number(c.id)}">${esc(c.name)}</option>`).join('')}</select></div>` : ''}
+      <label class="sw-tick"><input type="checkbox" id="swPdfPhotos" checked> With photos</label><button type="button" class="btn btn-secondary" data-sw="pdf">Open the PDF</button></details>`}`;
 }
 function swChecks(p) {
   const cards = p.checks.map(c => { const n = swCheckCount(c);
@@ -453,6 +457,10 @@ document.addEventListener('click', async e => {
     swSnagForm({title: (i.note || i.text).slice(0, 200), place: c.place.slice(0, 80), source: 'check', source_id: c.id, source_item: i.no});
   }
   if (act === 'take' || act === 'pick') { swFileFor = {item: b.dataset.item, slot: b.dataset.slot}; $(act === 'take' ? 'swFile' : 'swFiles').click(); }
+  if (act === 'pdf') {
+    const who = $('swPdfWho')?.value;
+    window.open(`/api/site/snags.pdf?project_id=${Number(sw.pid)}&show=${$('swPdfShow').value}&photos=${$('swPdfPhotos').checked}${who ? '&contractor_id=' + Number(who) : ''}`, '_blank', 'noopener');
+  }
   if (act === 'drop') { swSheetPhotos.splice(Number(b.dataset.n), 1); swStrips(); }
   if (act === 'photo') {
     if (swMore.photo && b.dataset.kind) swMore.photo(b);

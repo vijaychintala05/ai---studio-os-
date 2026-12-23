@@ -384,6 +384,7 @@
   "POST /api/snags/{record_id}/photos",
   "GET /api/snag-photos/{photo_id}/file",
   "GET /api/site/home",
+  "GET /api/site/snags.pdf",
   "GET /api/site/snags/{record_id}",
   "POST /api/site/save",
   "POST /api/site/photos",
@@ -660,7 +661,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 594,
+ "route_count": 595,
  "routes": [
   {
    "dependencies": [],
@@ -6029,6 +6030,19 @@
     "POST"
    ],
    "path": "/api/site/save",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "snag_list_pdf",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/site/snags.pdf",
    "status_code": null
   },
   {
