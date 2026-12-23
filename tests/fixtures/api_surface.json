@@ -205,6 +205,12 @@
   "GET /api/notifications/email",
   "PUT /api/notifications/email",
   "POST /api/notifications/email/test",
+  "GET /api/announcements/mine",
+  "POST /api/announcements/{announcement_id}/got-it",
+  "GET /api/announcements",
+  "POST /api/announcements",
+  "POST /api/announcements/{announcement_id}/remind",
+  "POST /api/announcements/{announcement_id}/recall",
   "GET /api/notifications/calendar",
   "POST /api/notifications/calendar/link",
   "DELETE /api/notifications/calendar",
@@ -670,7 +676,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 601,
+ "route_count": 607,
  "routes": [
   {
    "dependencies": [],
@@ -915,6 +921,82 @@
     "GET"
    ],
    "path": "/api/ai/turns/{turn_id}/events",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "sent",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/announcements",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "send",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/announcements",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "mine",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/announcements/mine",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "got_it",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/announcements/{announcement_id}/got-it",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "recall",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/announcements/{announcement_id}/recall",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "remind",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/announcements/{announcement_id}/remind",
    "status_code": null
   },
   {
