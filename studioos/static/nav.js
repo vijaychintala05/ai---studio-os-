@@ -38,6 +38,7 @@ const NAV_SECTIONS = [
   ]},
   {id: 'people', label: 'People', icon: 'gang', tabs: [
     {view: 'people', label: 'People', words: 'staff directory team employees org chart who reports to manager designation department'},
+    {view: 'attendance', label: 'Attendance', words: 'check in checkin selfie office who is in today late absent present approve attendance'},
     {view: 'leave', label: 'Leave', words: 'leave balance ask for leave apply casual sick earned comp-off loss of pay attendance who is away team calendar requests approve leave'},
     {view: 'workcalendar', label: 'Work calendar', words: 'holidays state holiday half day leave policy working days year calendar'},
   ]},

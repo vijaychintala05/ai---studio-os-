@@ -67,17 +67,19 @@ def month_name(ym):
 
 # ------------------------------------------------------------------ the calendar a person works on
 
-def day_weights(db, start, end, state):
-    """{ISO date: half days of work} from start to end (dates): 2 on a working day, 1 on a half holiday, 0 when off."""
+def day_weights(db, start, end, state, user_id=None):
+    """{ISO date: half days of work} from start to end (dates): 2 on a working day, 1 on a half holiday, 0 when off.
+    With user_id, a person with their own working days (part-time) is off on their other days."""
     from .time_rules import week_off
     off = week_off(db)
     listed = rules.holidays_for(db, start.isoformat(), end.isoformat(), state)
     full = {h.holiday_date for h in listed if not h.half_day}
     half = {h.holiday_date for h in listed if h.half_day}
+    works = rules.own_days(db, user_id) if user_id is not None else lambda d: None
     out = {}
     for d in time_core.date_range(start, end):
-        iso = d.isoformat()
-        out[iso] = 0 if d.weekday() in off or iso in full else 1 if iso in half else 2
+        iso, mine = d.isoformat(), works(d)
+        out[iso] = 0 if (d.weekday() in off if mine is None else not mine) or iso in full else 1 if iso in half else 2
     return out
 
 
@@ -169,10 +171,15 @@ def _span_days(db, user_id, spans, year):
             continue
         if end < start:
             continue
-        for iso, w in day_weights(db, start, end, state).items():
+        for iso, w in day_weights(db, start, end, state, user_id).items():
             if w:
                 out.append((iso, min(w, 1) if half else w, kind, how))
     return out
+
+
+def first_half_off(db, user_id, day):
+    """True when approved leave covers the first half of that day, so nobody is expected at the start."""
+    return any(r.half_day == 'first' and r.from_date == day.isoformat() for r in _approved(db, user_id, day.year))
 
 
 def days_taken(db, user_id, year):
@@ -373,7 +380,7 @@ def check_request(db, item, d):
             raise ValueError('Half-day leave is for the first half or the second half of the day')
         if a != b:
             raise ValueError('Half-day leave is for one day; ask for the other days as full days in a separate request')
-    weights = day_weights(db, a, b, _state(db, who.id))
+    weights = day_weights(db, a, b, _state(db, who.id), who.id)
     if half is not None:
         if weights.get(a.isoformat()) != 2:
             raise ValueError(f'{a} is not a full working day, so there is no half day of leave to ask for')
@@ -523,7 +530,7 @@ def check_fix(db, item, d):
         raise ValueError('Mark the day as present, present half the day, or absent')
     core.check_text(d.get('note') or '', 'A note saying what happened', 3, 300)
     iso = day.isoformat()
-    if not day_weights(db, day, day, _state(db, who.id)).get(iso):
+    if not day_weights(db, day, day, _state(db, who.id), who.id).get(iso):
         raise ValueError(f'{iso} is a weekly off or holiday. Log the time worked instead; it earns comp-off')
     if iso in leave_dates(db, who.id) or any(r.half_day and r.from_date == iso for r in _approved(db, who.id, day.year)):
         raise ValueError(f'{iso} has approved leave. Cancel the leave first if the person was at work')
@@ -569,28 +576,38 @@ def attendance(db, user, month):
         TimeEntry.status.in_(time_core.COUNTED_STATUSES)).group_by(TimeEntry.work_date)).all())
     today = studio_today().isoformat()
     fixes = fixes_for(db, user.id, first.isoformat(), last.isoformat())
+    from .attendance import day_rows, one
+    works = rules.own_days(db, user.id)
+    checkins = {iso: one(*found) for (_uid, iso), found in day_rows(db, first.isoformat(), last.isoformat(), user.id).items()}
     rows, counts = [], {}
     for d in time_core.date_range(first, last):
         iso = d.isoformat()
         h = listed.get(iso)
         logged = int(minutes.get(iso) or 0)
         fix = fixes.get(iso)
+        came = checkins.get(iso)
+        resting = d.weekday() in off if works(d) is None else not works(d)
+        worked = logged or (came is not None and came['state'] == 'approved')
         if iso in leave:
             status, label = 'leave', leave[iso]
         elif iso in half_leave:
             status, label = 'half_leave', 'Half-day leave: ' + half_leave[iso]
-        elif fix is not None and d.weekday() not in off and not (h is not None and not h.half_day):
+        elif fix is not None and not resting and not (h is not None and not h.half_day):
             status, label = fix.status, FIX_STATUSES.get(fix.status, fix.status) + ' (fixed: ' + fix.note + ')'
-        elif d.weekday() in off:
-            status, label = ('off_worked', 'Worked on a weekly off') if logged else ('off', 'Weekly off')
+        elif came is not None and came['state'] == 'waiting':
+            status, label = 'waiting', f"Checked in {came['at']}, waiting for approval"
+        elif resting:
+            status, label = ('off_worked', 'Worked on a weekly off') if worked else ('off', 'Weekly off')
         elif h is not None and not h.half_day:
-            status, label = ('off_worked', f'Worked on {h.name}') if logged else ('holiday', h.name)
+            status, label = ('off_worked', f'Worked on {h.name}') if worked else ('holiday', h.name)
         elif iso > today:
             status, label = 'future', ''
+        elif came is not None and came['state'] == 'approved':
+            status, label = 'present', f"Checked in {came['at']}" + (' (late)' if came['late'] else '')
         elif logged:
             status, label = 'present', 'Half day: ' + h.name if h is not None else 'Time logged'
         else:
-            status, label = 'no_time', 'No time logged'
+            status, label = 'no_time', f"Check-in not accepted: {came['reason']}" if came else 'No time logged'
         counts[status] = counts.get(status, 0) + 1
         rows.append({'date': iso, 'weekday': d.strftime('%a'), 'status': status, 'label': label, 'minutes': logged,
                      'can_fix': status in ('present', 'no_time', 'half_day', 'absent') and iso <= today})

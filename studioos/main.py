@@ -120,6 +120,8 @@ from .time_routes import router as time_router   # v0.18.0: time, calendar, rate
 app.include_router(time_router)
 from .people_routes import router as people_router   # People tab phase 1: directory, person record, work calendar
 app.include_router(people_router)
+from .attendance_routes import router as attendance_router   # checking in from a phone, approvals, who is in today
+app.include_router(attendance_router)
 from .rhythm_routes import router as rhythm_router   # v0.19.0: morning list, project health
 app.include_router(rhythm_router)
 from .period_routes import router as period_router   # v0.20.0: area locks, legal holds, tax profile
@@ -430,7 +432,7 @@ async def secure_api(request:Request, call_next):
     response.headers['X-Frame-Options']='DENY'
     response.headers['Referrer-Policy']='no-referrer'
     # v0.8.0: microphone allowed for voice input in the chat (this site only).
-    response.headers['Permissions-Policy']='camera=(self), microphone=(self), geolocation=(), payment=()'
+    response.headers['Permissions-Policy']='camera=(self), microphone=(self), geolocation=(self), payment=()'
     # v0.6.3: only StudioOS's own files may run or style the page. No inline
     # scripts, inline styles or outside sources. FastAPI's /docs pages load
     # scripts from a CDN, so they are left out.

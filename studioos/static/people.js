@@ -105,6 +105,27 @@ gkScreen('people', {
 
 /* ------------------------------------------------------------ One person ------------------------------ */
 
+/* A person's own working days, for part-time staff. Kept as one readable line, which the approver sees as it is. */
+const PE_WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+function peWeekFields(text) {
+  const have = Object.fromEntries([...String(text || '').matchAll(/(\w{3}) (\d\d:\d\d)-(\d\d:\d\d)/g)].map(m => [m[1], [m[2], m[3]]]));
+  const late = /late after (\d+) min/.exec(text || '')?.[1] ?? 30;
+  return `<fieldset class="pe-week"><legend>Own working days (part-time)</legend><p class="muted">Leave every day unticked to follow the firm’s working days and times.</p>` +
+    PE_WEEK.map((day, i) => `<div class="pe-week-day"><label><input type="checkbox" name="wd_${day}" value="yes"${have[day] ? ' checked' : ''}> ${day}</label>` +
+      `<input class="form-input" type="time" name="ws_${day}" value="${esc(have[day]?.[0] || '10:00')}" aria-label="${PE_DAYS[i]} starts">` +
+      `<input class="form-input" type="time" name="we_${day}" value="${esc(have[day]?.[1] || '19:00')}" aria-label="${PE_DAYS[i]} ends"></div>`).join('') +
+    gkInput('Late after this many minutes', 'week_late', 'min="0" max="240" step="1"', 'number', late) + '</fieldset>';
+}
+function peWeekText(v) {
+  const days = PE_WEEK.filter(day => v[`wd_${day}`] === 'yes');
+  if (!days.length) return null;
+  return days.map(day => {
+    const start = String(v[`ws_${day}`] || '').slice(0, 5), end = String(v[`we_${day}`] || '').slice(0, 5);
+    if (!start || !end || end <= start) throw new Error(`Give a start time and a later end time for ${day}.`);
+    return `${day} ${start}-${end}`;
+  }).join(', ') + `, late after ${Number(v.week_late || 0)} min`;
+}
+
 function peJobForm(p, d, choices) {
   const managers = [['', 'No one'], ...(choices.managers || []).filter(m => m.id !== p.id).map(m => [m.id, m.name])];
   const states = [['', 'Not set'], ...(choices.firm_states || []).map(s => [s.code, s.name])];
@@ -116,6 +137,7 @@ function peJobForm(p, d, choices) {
     gkSelect('State they work in', 'work_state', states, p.work_state || '') +
     gkInput('Place of work', 'work_location', 'maxlength="120"', 'text', p.work_location) +
     gkInput('Working time a day in minutes (empty for the firm setting)', 'daily_minutes', 'inputmode="numeric" min="60" max="1440" step="1"', 'number', d.daily_minutes ?? '') +
+    peWeekFields(d.work_week) +
     gkInput('Why (optional)', 'reason', 'maxlength="300"') +
     '<p class="muted" data-pe-job-carry>A change dated before a later job change carries into it, for each field the later change left as it was.</p>',
     'Draft job change', `data-id="${Number(p.id)}"`);
@@ -152,6 +174,7 @@ function pePersonView() {
     peKv('Reports to', p.manager_id ? peOpen(p.manager_id, p.manager_name) : ''),
     peKv('People who report to them', (d.reports || []).map(r => peOpen(r.id, r.name)).join(', ')),
     peKv('Place of work', esc([p.work_location, p.work_state_name].filter(Boolean).join(', '))),
+    d.work_week ? peKv('Own working days', esc(d.work_week)) : '',
     peKv('Status', esc(p.status_label) + (p.last_working_day ? ` <small class="muted">last day ${esc(p.last_working_day)}</small>` : '')),
     peKv('Employee code', esc(p.employee_code)), peKv('Employment type', esc(p.employment_type_label)),
     peKv(fieldLabel('person', 'joining_date'), esc(p.joining_date)), peKv(fieldLabel('person', 'email'), esc(p.email)), peKv(fieldLabel('person', 'phone'), esc(p.phone)),
@@ -240,7 +263,7 @@ gkScreen('person', {
       await pePropose('person_job_change', {
         user_id: Number(form.dataset.id), effective_from: v.effective_from, designation: v.designation || '', department: v.department || '',
         manager_id: v.manager_id ? Number(v.manager_id) : null, work_state: v.work_state || null, work_location: v.work_location || '',
-        daily_minutes: peDailyMinutes(v.daily_minutes), reason: v.reason || ''});
+        daily_minutes: peDailyMinutes(v.daily_minutes), work_week: peWeekText(v), reason: v.reason || ''});
     },
     details: async form => {
       const v = gkValues(form);
@@ -351,7 +374,7 @@ gkScreen('workcalendar', {
 
 const PE_STATUS = {leave: ['On leave', 'warn'], half_leave: ['Half-day leave', 'warn'], off: ['Weekly off', ''], holiday: ['Holiday', ''],
   off_worked: ['Worked on a day off', 'good'], present: ['Present', 'good'], half_day: ['Present half the day', 'warn'],
-  absent: ['Absent', 'critical'], no_time: ['No time logged', 'critical'], future: ['', '']};
+  absent: ['Absent', 'critical'], waiting: ['Waiting for approval', 'warn'], no_time: ['No time logged', 'critical'], future: ['', '']};
 
 
 const peMonthNow = () => state.gk.ui.peMonth || localTodayIso().slice(0, 7);
@@ -412,7 +435,7 @@ function peBalances(b) {
 
 function peAttendance(a) {
   const counts = a.counts || {};
-  const summary = ['present', 'half_day', 'leave', 'half_leave', 'absent', 'no_time', 'off_worked'].filter(k => counts[k])
+  const summary = ['present', 'waiting', 'half_day', 'leave', 'half_leave', 'absent', 'no_time', 'off_worked'].filter(k => counts[k])
     .map(k => `${PE_STATUS[k][0]}: ${peDays(counts[k])}`).join(' · ');
   return (summary ? `<p>${esc(summary)}</p>` : '') + gkStackTable(['Date', 'Day', 'Status', 'Time'], (a.days || []).filter(x => x.status !== 'future').map(x => [
     esc(dayText(x.date)), esc(x.weekday), (PE_STATUS[x.status] || ['', ''])[0] ? pill(x.label || PE_STATUS[x.status][0], PE_STATUS[x.status][1]) : '',
