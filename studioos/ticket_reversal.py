@@ -60,7 +60,7 @@ def plan(db,ticket_id):
         raise ValueError('Change project contact links with a new approval request.')
     if any(i.item_type in {'metadata_document','metadata_document_revision','metadata_document_issue','metadata_document_withdraw'}for i in items):
         raise ValueError('Document metadata and issued snapshots are append-only; use an approved document revision or withdrawal ticket, not generic undo')
-    if any(i.item_type.startswith('work_')or i.item_type in TIME_UNDO_BLOCKED for i in items):
+    if any(i.item_type.startswith(('work_','sitework_'))or i.item_type in TIME_UNDO_BLOCKED for i in items):
         raise ValueError('Work rules and time changes (stages, links, workflows, templates, status changes, deleted work, time entries, leave, rates) are not undone by generic undo; remove a link, restore deleted work, or publish a new version with a new ticket')
     if any(i.item_type.startswith('update_')or i.item_type in ('legacy_money_action','reverse_saved_ticket')for i in items):
         raise ValueError('Tickets containing historical edits cannot be soft-deleted; use a compensating correction ticket')

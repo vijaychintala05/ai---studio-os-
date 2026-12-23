@@ -28,6 +28,7 @@ TYPE = 'fictional_g5_note'
 READ_QUERY = {
     '/api/books/attachments/entries': {'entity_id': '{entity_id}'},
     '/api/search': {'q': 'G5'},
+    '/api/site/snags.pdf': {'project_id': '{project_id}'},
     '/api/books/reports/budget-vs-actual': {'year_month': '2026-11'},
     '/api/books/reports/export.csv': {'kind': 'pnl'},
     '/api/books/accounts/export.csv': {'entity_id': '{entity_id}'},
@@ -42,7 +43,7 @@ READ_QUERY = {
 ABSENT_PARAMETERS = dict.fromkeys((
     'account_id', 'action_id', 'bank_id', 'bill_id', 'chart_index', 'expense_id', 'inbox_id',
     'invoice_id', 'issue_id', 'item_id', 'manual_journal_id', 'supplier_id', 'note_id', 'obj_id', 'payment_id', 'person_id', 'photo_id', 'po_id', 'quote_id', 'receipt_id', 'task_id', 'ticket_id',
-    'version', 'draft_id', 'turn_id',
+    'version', 'draft_id', 'turn_id', 'drawing_id',
 ), MISSING)
 
 

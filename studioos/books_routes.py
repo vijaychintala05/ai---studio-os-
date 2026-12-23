@@ -196,7 +196,7 @@ def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None
         ).exists()
         dstmt = dstmt.where(~hidden_line)
     drows = db.execute(dstmt).all()
-    from .retention import held, terms
+    from .retention import ageing_parts, held, terms
     retention = terms(db, 'finance_direct_bill', [r[0] for r in drows])
     # A direct bill whose lines are all for one project carries that project, as a bill against a purchase order
     # does, so the due lists, notices and chat can name it. A bill split across projects (or with office lines) has none.
@@ -210,8 +210,10 @@ def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None
         owed = 0 if reversed_bill else max(0, b.amount_paise - int(paid_paise) - int(settled_paise))
         age = _bill_age(today, b.bill_date, posted_at)
         kept = held(owed, retention.get(b.id), today.isoformat())
-        late = days_overdue(today, due_day(b.due_date, b.bill_date or posted_at)) if owed > kept or not kept else 0
-        out.append({'id': b.id, 'direct_bill': True, 'retention_held_paise': kept, 'entity_id': b.entity_id, 'supplier_id': b.supplier_id,
+        normal_due = due_day(b.due_date, b.bill_date or posted_at)
+        late = days_overdue(today, normal_due) if owed > kept or not kept else 0
+        out.append({'id': b.id, 'direct_bill': True, 'retention_held_paise': kept,
+                    'ageing_parts': ageing_parts(owed, retention.get(b.id), today, normal_due), 'entity_id': b.entity_id, 'supplier_id': b.supplier_id,
                     'po_id': None, 'invoice_number': b.invoice_number, 'project_id': one_project,
                     'project_ids': sorted(p for p in projects if p),
                     'journal_id': b.journal_id, 'reversed': bool(reversed_bill),
@@ -257,12 +259,18 @@ def supplier_payment_rows(db, bills, limit, truncate=False):
     return result[:limit] if truncate else result
 
 
+def _bill_ageing_parts(row):
+    # Direct bills may have an approved retention due date. PO bills use their one due date.
+    return row.get('ageing_parts', {ageing_bucket(row['days_overdue']): row['owed_paise']})
+
+
 def ageing(rows):
     """Unpaid bill balances by how late they are against their due date."""
     out = empty_ageing()
     for r in rows:
         if r['owed_paise'] > 0:
-            out[ageing_bucket(r['days_overdue'])] += r['owed_paise']
+            for key, amount in _bill_ageing_parts(r).items():
+                out[key] += amount
     return out
 
 
@@ -299,7 +307,8 @@ def ap_ageing(db, entity_id, today=None, as_of=None):
         if r['owed_paise'] <= 0:
             continue
         rec = by_supplier.setdefault(r['supplier_id'], {'supplier_id': r['supplier_id'], **empty_ageing(), 'total_paise': 0})
-        rec[ageing_bucket(r['days_overdue'])] += r['owed_paise']
+        for key, amount in _bill_ageing_parts(r).items():
+            rec[key] += amount
         rec['total_paise'] += r['owed_paise']
     names = {p.id: p.name for p in db.scalars(select(Party).where(Party.id.in_(list(by_supplier) or [-1])))}
     for sid, rec in by_supplier.items():

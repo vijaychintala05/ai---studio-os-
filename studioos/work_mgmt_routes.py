@@ -378,6 +378,13 @@ def list_drawings(project_id: int | None = None, user: User = Depends(current_us
     return {'drawings': [_drawing_dict(d, pnames, unames) for d in rows]}
 
 
+def _site_use_guard(db, before_status, d, changed):
+    from .sitework_rules import guard_drawing_edit
+    reason = guard_drawing_edit(db, before_status, d, changed)
+    if reason:
+        raise HTTPException(409, reason + '.')
+
+
 def build_drawing(db, user, v):
     _require_project(db, user, v.project_id)
     if v.discipline not in DRAWING_DISCIPLINES:
@@ -404,6 +411,7 @@ def build_drawing(db, user, v):
         send_for_revision=bool(v.send_for_revision), revision_assignee_id=assignee_id,
         document_id=doc_id, file_link=link, notes=v.notes.strip(), created_by=user.id,
     )
+    _site_use_guard(db, 'draft', d, set())
     return d
 
 
@@ -420,6 +428,7 @@ def create_drawing(v: DrawingIn, user: User = Depends(permit(*WORK_WRITE_ROLES))
 
 def patch_drawing(db, user, d, v):
     _require_project(db, user, d.project_id)
+    kept = {k: getattr(d, k) for k in ('drawing_no', 'revision', 'status', 'document_id', 'file_link', 'send_for_revision')}
     if v.drawing_no is not None:
         if not v.drawing_no.strip():
             raise HTTPException(422, 'Give the drawing number, like A-101.')
@@ -463,6 +472,7 @@ def patch_drawing(db, user, d, v):
         d.revision_assignee_id = v.revision_assignee_id
     if v.notes is not None:
         d.notes = v.notes.strip()
+    _site_use_guard(db, kept['status'], d, {k for k, old in kept.items() if (getattr(d, k) or None) != (old or None)})
     return d
 
 

@@ -16,7 +16,7 @@ function shellTabs(role, menu) {
   if (role === 'accounts') {
     tabs.push({key: 'books', label: 'Books', icon: 'books', top: 'books', views: ['books', 'sales', 'receipts', 'reports', 'taxtools', 'party', 'expenses', 'bills', 'paid', 'contacts', 'ledger', 'chart', 'budget', 'activity', 'bankfeed', 'monthend', 'moneyfiles', 'periodclose', 'findetail', 'taxrules']});
   } else {
-    tabs.push({key: 'projects', label: 'Projects', icon: 'projects', top: 'projects', views: ['projects', 'project', 'planbudget', 'tasks', 'work', 'site', 'documents', 'recycle', 'savedviews', 'projectstatus', 'workmgmt']});
+    tabs.push({key: 'projects', label: 'Projects', icon: 'projects', top: 'projects', views: ['projects', 'project', 'planbudget', 'tasks', 'work', 'site', 'sitework', 'documents', 'recycle', 'savedviews', 'projectstatus', 'workmgmt']});
   }
   tabs.push({key: 'me', label: 'Me', icon: 'me', top: 'me', views: ['me', 'account', 'settings', 'automations', 'team', 'agents', 'aireader', 'restructure', 'selfcheck', 'safety', 'universal']});
   return menu && !menu.includes('tickets') ? tabs.filter(t => t.key !== 'inbox') : tabs;

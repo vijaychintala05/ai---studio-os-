@@ -605,8 +605,9 @@ def customer_statement(db: Session, client_id: int, entity_id: int | None = None
 def ar_ageing(db: Session, entity_id: int, *, as_of: str | None = None) -> dict:
     """Accounts Receivable ageing across open client invoices: not due yet, then 0-30, 31-60, 61-90 and 90+
     days past the due date."""
-    from .ageing import ageing_bucket, days_overdue, due_day, empty_ageing
+    from .ageing import due_day, empty_ageing
     from .chart_of_accounts import local_today
+    from .retention import ageing_parts, terms
     if not db.get(AccountingEntity, entity_id):
         raise ValueError('Company not found.')
     if as_of:
@@ -618,15 +619,17 @@ def ar_ageing(db: Session, entity_id: int, *, as_of: str | None = None) -> dict:
     parties = {p.id: p for p in db.scalars(select(Party)).all()}
     buckets = empty_ageing()
     by_client: dict[int, dict] = {}
-    for inv, owed in open_invoice_balances(db, entity_id, as_of=as_of):
-        key = ageing_bucket(days_overdue(ref_day, due_day(inv.due_date, inv.invoice_date)))
-        buckets[key] += owed
+    open_rows = open_invoice_balances(db, entity_id, as_of=as_of)
+    retention = terms(db, 'sales_invoice', [inv for inv, _ in open_rows])
+    for inv, owed in open_rows:
         cl = parties.get(inv.client_id)
         rec = by_client.setdefault(inv.client_id, {
             'client_id': inv.client_id, 'client_name': cl.name if cl else f'Client #{inv.client_id}',
             **empty_ageing(), 'total_paise': 0,
         })
-        rec[key] += owed
+        for key, amount in ageing_parts(owed, retention.get(inv.id), ref_day, due_day(inv.due_date, inv.invoice_date)).items():
+            buckets[key] += amount
+            rec[key] += amount
         rec['total_paise'] += owed
     return {
         'entity_id': entity_id, 'as_of': ref_day.isoformat(),
