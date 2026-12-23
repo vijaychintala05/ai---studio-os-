@@ -1,0 +1,13 @@
+/* Message everyone: the form, the picture of a locked phone, the sent list, and the messages kept above Home. Tokens only. */
+.an-bar{display:grid;gap:var(--space-2);padding:var(--space-3) var(--space-4) 0}
+.an-bar .notice{margin:0;color:inherit}
+.an-bar .notice>div{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}
+.an-bar .notice p{margin:4px 0 0;white-space:pre-line}
+.an-bar .btn{min-height:44px}
+.an-people{border:1px solid var(--line);border-radius:var(--radius-control);padding:var(--space-3);display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:var(--space-1);max-height:260px;overflow:auto}
+.an-people label,.an-check{display:flex;align-items:center;gap:var(--space-2);min-height:44px}
+.an-preview{border:1px solid var(--line);border-radius:var(--radius-card);background:var(--card);padding:var(--space-3) var(--space-4);display:grid;gap:2px;max-width:340px;overflow-wrap:anywhere}
+.an-list{list-style:none;margin:0;padding:0;display:grid;gap:var(--space-4)}
+.an-sent{border-top:1px solid var(--line);padding-top:var(--space-3);overflow-wrap:anywhere}
+.an-sent:first-child{border-top:0;padding-top:0}
+.an-sent p{margin:var(--space-1) 0;white-space:pre-line}

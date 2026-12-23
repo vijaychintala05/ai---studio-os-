@@ -26,6 +26,8 @@ KINDS = {
     'task_new': ('new task given to you', 'Look at the task in StudioOS and start it.'),
     'team_late': ('overdue tasks in your team', 'Ask what is holding these tasks up, and agree new due dates where needed.'),
     'owner_late': ('tasks overdue by three days or more', 'Decide with the manager how each of these tasks gets finished.'),
+    'announce': ('message from the studio', 'Read the message. If it asks for it, open StudioOS and tap Got it.'),
+    'announce_again': ('reminder of a message from the studio', 'Open StudioOS, read the message and tap Got it if it asks for it.'),
     'holiday': ('holiday marked', 'Nothing to do.'),
     'holiday_eve': ('holiday tomorrow', 'Nothing to do.'),
     'holiday_off': ('holiday cancelled', 'Plan to work that day.'),
