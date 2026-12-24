@@ -140,6 +140,7 @@ async function salesLoad(book, view) {
       book.request = null;
       book.loaded = true;
       render();
+      salesOpenWaiting(book);
     }
   }
 }
@@ -1293,6 +1294,25 @@ function salesToggleBillable(form, book, checkbox) {
     quantity: 1, rate_paise: expense.billable_paise, tax_rate_bps: (typeof defaultGstRateBps === 'function' ? defaultGstRateBps() : 1800)}, box.children.length, salesFormCompany(book, form), form.dataset.salesForm === 'invoice'));
   box.lastElementChild.dataset.expenseId = id;
   salesRenumberLines(form);
+}
+
+// The top bar's + New: open Sales or Receipts, then press that screen's own button once it has loaded.
+function salesStartNew(type) {
+  const view = type === 'receipt' ? 'receipts' : 'sales', book = salesBook();
+  if (state.view !== view) {
+    switchView(view);
+    if (state.view !== view) return;                                        // the person chose to stay on a half-filled form
+    book.fromBooks = type !== 'quote';                                      // a saved quote comes back only when a quote was asked for
+  }
+  if (view === 'sales') book.tab = {quote: 'quotes', invoice: 'invoices', credit: 'credits'}[type];
+  book.startNew = type;
+  if (book.loaded) { render(); salesOpenWaiting(book); }
+}
+function salesOpenWaiting(book) {
+  const type = book.startNew;
+  book.startNew = null;
+  if (!type || book.error || (type === 'quote' && book.form?.type === 'quote')) return;
+  document.querySelector(`[data-sales-screen] [data-sales-action="${type}"]`)?.click();
 }
 
 const salesPreviousRender = render;

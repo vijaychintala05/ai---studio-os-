@@ -125,8 +125,8 @@ function nwWorkloadPanel() {
   return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Check workload before assigning</div><div class="panel-sub">Warns about load and leave. It never blocks.</div></div></div><div class="panel-body">` +
     `<form id="nwWorkloadForm" class="v-ask"><input class="form-input" name="assignee" maxlength="80" placeholder="Person" aria-label="Person" list="nwWorkloadPeople" autocomplete="off" required>` +
     `<datalist id="nwWorkloadPeople">${nwPeopleNames().map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>` +
-    `<input class="form-input" name="due" type="date" aria-label="Due date" required><input class="form-input" name="start" type="date" aria-label="Start date (optional)">` +
-    `<input class="form-input" name="hours" inputmode="decimal" placeholder="Estimate in hours" aria-label="Estimate in hours"><button class="btn btn-secondary" type="submit">Check</button></form>${out}</div></section>`;
+    `<input class="form-input" name="hours" inputmode="decimal" placeholder="Estimate in hours" aria-label="Estimate in hours"><input class="form-input" name="start" type="date" aria-label="Start date (optional)">` +
+    `<input class="form-input" name="due" type="date" aria-label="Due date" required><button class="btn btn-secondary" type="submit">Check</button></form>${out}</div></section>`;
 }
 
 const NW_LEAVE_WORDS = {leave: 'Leave', sick: 'Sick', comp_off: 'Comp off', casual: 'Casual', earned: 'Earned', holiday: 'Holiday', other: 'Other'};

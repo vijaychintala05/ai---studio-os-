@@ -134,3 +134,12 @@ def test_shared_layer_covers_labels_stars_amounts_dates_passwords_and_saving():
     quick = (STATIC / 'quickadd.js').read_text(encoding='utf-8')
     assert "new Event('invalid'" in quick, 'the quick-add form skips the browser check, so it raises the same inline errors itself'
     assert 'function uGroupFields' in (STATIC / 'universal.js').read_text(encoding='utf-8')
+
+
+def test_the_workload_check_reads_in_order_and_its_boxes_line_up():
+    form = (STATIC / 'newwork.js').read_text(encoding='utf-8').split('<form id="nwWorkloadForm"', 1)[1].split('</form>', 1)[0]
+    order = [form.index(f'name="{name}"') for name in ('assignee', 'hours', 'start', 'due')]
+    assert order == sorted(order), 'person and hours, then start before due'
+    css = (STATIC / 'forms_ui.css').read_text(encoding='utf-8')
+    assert '.v-field > .date-today { grid-column: 2; grid-row: 1;' in css, 'Today sits on the label line, not under the box'
+    assert '#nwWorkloadForm.v-labelled > .btn { grid-column: 1 / -1; }' in css
