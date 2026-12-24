@@ -1243,7 +1243,7 @@ async function sendChat(content){
 // Delegated listeners survive rerenders.
 document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],[data-action],[data-prompt]');if(!b)return;if(b.dataset.view){switchView(b.dataset.view);return;}if(b.dataset.prompt){switchView('assistant');sendChat(b.dataset.prompt);return;}const a=b.dataset.action;
  if (a === 'books-expense') { await openMoneyEntry(state.budgetLedger?.data?.project_id); return; }
- if (a === 'books-order') { switchView('ledger'); await showPurchaseOrderForm(); return; }
+ if (a === 'books-order') { await openPurchaseOrder(); return; }
  if (a === 'books-payment') {
    if (isAdmin() || state.user?.role === 'accounts') { await openBooksDue(); return; }
    switchView('ledger');
