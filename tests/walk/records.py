@@ -417,12 +417,12 @@ def type_specs():
     harmless text field to change."""
     return [
         dict(type='supplier', id='supplier',
-             create=lambda r: (_quick(r, 'vendor'), 'click + New, click "New supplier"')[1], create_scope='#bkVendorForm',
+             create=lambda r: (_quick(r, 'vendor'), 'click + New, click "Supplier"')[1], create_scope='#bkVendorForm',
              edit=_party_edit, edit_scope='#bkPartyEditForm', saved=_party_saved,
              change=('#bkPartyEditForm [name="billing_address"]', 'Fictional walk address, Plot 7'), submit='#bkPartyEditForm button[type=submit]',
              check_key='billing_address'),
         dict(type='client', id='client',
-             create=lambda r: (_quick(r, 'client'), 'click + New, click "New client"')[1], create_scope='#senseClientForm',
+             create=lambda r: (_quick(r, 'client'), 'click + New, click "Client"')[1], create_scope='#senseClientForm',
              edit=_party_edit, edit_scope='#bkPartyEditForm', saved=_party_saved,
              change=('#bkPartyEditForm [name="billing_address"]', 'Fictional walk client address, Plot 9'), submit='#bkPartyEditForm button[type=submit]',
              check_key='billing_address'),
@@ -483,7 +483,7 @@ def type_specs():
              all_fills=[('form[data-gk-submit="job"] [name="effective_from"]', _yesterday)],   # one job change a day
              submit='form[data-gk-submit="job"] button[type=submit]', check_key='work_location'),
         dict(type='expense', id='expense',
-             create=lambda r: (_quick(r, 'books-expense'), 'click + New, click "Record expense"')[1], create_scope='#moneyEntryForm',
+             create=lambda r: (_quick(r, 'books-expense'), 'click + New, click "Expense"')[1], create_scope='#moneyEntryForm',
              edit=_expense_edit, edit_scope='#bkExpenseEditForm',
              saved=lambda r, i: _first(r.api('GET', '/api/books/expenses')['expenses'], i) or {},
              aliases={'reference': 'reference_number', 'amount': 'amount_paise'},

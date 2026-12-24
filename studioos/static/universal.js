@@ -182,10 +182,11 @@ function universalView(){
  <h3>Approved workflow notifications</h3><button class="btn btn-secondary" data-u="load-notices">Load notices</button>
  ${uNotifications.map(n=>`<article class="newtype-card"><strong>${esc(n.workflow_key)}</strong> · Record #${Number(n.record_id)} · ${esc(n.message)}</article>`).join('')}</div></section>`;
 }
+let uFinanceReady=Promise.resolve();
 function ledgerView(){
  if(uFinance===null&&!uFinanceLoading){
   uFinanceLoading=true;
-  api('/api/finance-ledger/entities').then(r=>{uFinance=r;uFinanceLoading=false;render();}).catch(err=>{uFinance=[];uFinanceLoading=false;notify(err.message,true);render();});
+  uFinanceReady=api('/api/finance-ledger/entities').then(r=>{uFinance=r;uFinanceLoading=false;render();}).catch(err=>{uFinance=[];uFinanceLoading=false;notify(err.message,true);render();});
  }
  return head('Accounting records','Only approved entries show here. A purchase order is not a bill yet, and the bank book is not the same as matching your bank statement.')+
  staffReimbursementPanel()+
@@ -347,6 +348,16 @@ function purchaseOrderBoq(form) {
    });
   },
  };
+}
+// From another screen: wait until the page has drawn its companies, because that redraw would wipe a form opened before it.
+async function openPurchaseOrder() {
+ switchView('ledger');
+ await uFinanceReady;
+ if (state.view !== 'ledger') return;
+ await showPurchaseOrderForm();
+ const form = document.getElementById('uPurchaseOrderForm');
+ form?.scrollIntoView({block: 'nearest'});
+ form?.querySelector('select')?.focus();
 }
 async function showPurchaseOrderForm() {
  const output = document.getElementById('uLedgerOutput');

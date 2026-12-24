@@ -242,8 +242,7 @@ def test_compact_shell_navigation(admin, browser, width):
         expect(page.locator('#ovQuery')).to_be_visible()
         page.keyboard.press('Escape')
         page.locator('#senseQuickNewBtn').click()
-        page.get_by_role('menuitem', name='All forms').click()
-        expect(page.locator('[data-ov="new"]').first).to_be_visible()
+        expect(page.locator('#senseQuickNewMenu').get_by_role('menuitem', name='Task', exact=True)).to_be_in_viewport()
         page.keyboard.press('Escape')
         if width < 600:
             page.locator('[data-shell-tab="projects"]').click()
@@ -1199,6 +1198,32 @@ def test_quick_create_opens_forms_and_chat_clear_forgets_scope(admin, browser):
         context.close()
 
 
+def test_every_new_menu_item_opens_its_own_form(admin, browser):
+    books(admin)
+    forms = {
+        'task-new': '#entryDialog.tp-dialog', 'site-report': '#f-work_done', 'expense-new': '#se-photo', 'project-new': '#f-name',
+        'time-new': '#mainContent form', 'leave-new': '#mainContent form', 'person-new': '#f-username',
+        'quote-new': '[data-sales-form="quote"]', 'invoice-new': '[data-sales-form="invoice"]',
+        'receipt-new': '[data-sales-form="receipt"]', 'credit-new': '[data-sales-form="credit"]',
+        'order-new': '#uPurchaseOrderForm', 'bill': '#bkBillForm', 'books-expense': '#moneyEntryForm',
+        'due': '#senseDrawerBody', 'client': '#senseClientForm', 'vendor': '#bkVendorForm', 'account': '#senseAccountForm',
+        'transfer': '#bkTransferForm', 'journal': '#bkJournalForm',
+    }
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.on('dialog', lambda dialog: dialog.accept())
+        screen.open_view('home')
+        assert page.evaluate("SENSE_NEW.flatMap(g => g.items.map(i => i.id)).sort()") == sorted(forms)
+        for item, form in forms.items():
+            screen.open_view('home')
+            page.locator('#senseQuickNewBtn').click()
+            page.locator(f'#senseQuickNewMenu [data-sense-new="{item}"]').click()
+            expect(page.locator(form).first, item).to_be_visible()
+            page.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close()); closeSenseDrawer()")
+        assert not screen.errors, sorted(screen.errors)
+
+
 def test_inbox_hides_review_controls_from_a_manager_without_item_permission(admin, browser):
     add_user(admin, 'fictional.smoke.submitter', 'manager')
     manager = client_for('fictional.smoke.submitter')
@@ -2105,7 +2130,7 @@ def test_reopened_site_expense_requires_confirming_lost_receipt(
 
         def open_expense():
             page.locator('#senseQuickNewBtn').tap()
-            page.get_by_role('menuitem', name='Record site expense', exact=False).tap()
+            page.get_by_role('menuitem', name='Site expense', exact=True).tap()
             form = page.get_by_role('dialog', name='Site expense')
             expect(form.locator('#se-photo')).to_be_visible()
             return form
@@ -2399,7 +2424,7 @@ def test_report_header_actions_fit_inside_the_view(admin, browser, width):
         assert page.evaluate('document.documentElement.scrollWidth') <= width
         if width == 320:
             page.locator('#senseQuickNewBtn').click()
-            expect(page.locator('#senseQuickNewMenu').get_by_text('New supplier', exact=True)).to_be_in_viewport()
+            expect(page.locator('#senseQuickNewMenu').get_by_role('menuitem', name='Task', exact=True)).to_be_in_viewport()
         assert not screen.errors, sorted(screen.errors)
 
 

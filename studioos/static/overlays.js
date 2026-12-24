@@ -37,14 +37,6 @@ function ovSetScope(project) {
 
 const OV_TITLES = {search: 'Search', scope: 'Where are you working?', filter: 'Filter and sort', newform: 'New', peek: 'Quick look', role: 'Preview as role'};
 const OV_ROLES = ['admin', 'manager', 'architect', 'site_engineer', 'accounts'];
-const OV_NEW = [
-  {action: 'task', label: 'Task', roles: ['admin', 'manager', 'architect', 'site_engineer', 'accounts']},
-  {action: 'site', label: 'Site report', roles: ['admin', 'manager', 'site_engineer']},
-  {action: 'siteexpense', label: 'Site expense', roles: ['admin', 'manager', 'site_engineer']},
-  {action: 'cost', label: 'Cost or purchase', roles: ['admin', 'manager', 'accounts']},
-  {action: 'payment', label: 'Record payment', roles: ['admin', 'manager', 'accounts']},
-  {action: 'project', label: 'Project', roles: ['admin', 'manager']},
-];
 const ovProjects = () => (state.budgets || []).concat(state.projects || []).filter((p, i, a) => a.findIndex(x => x.id === p.id) === i);
 
 // ------------------------------------------------------------------ the sheet
@@ -68,8 +60,8 @@ function ovBody(kind) {
       `<button type="button" class="ov-row" data-ov="peek" data-group="${esc(g)}" data-i="${rows.indexOf(x)}"><strong>${esc(x.title)}</strong><span class="muted">${esc(x.detail || '')}</span></button>`).join('')).join('') : '';
     const screens = typeof ovScreenRows === 'function' ? ovScreenRows(o.q) : '';          // screens that match, from the menu map (nav.js)
     // "New ..." actions can be searched too ("new task", "pay", "rpt"), so the sheet doubles as a command menu.
-    const shortcuts = qTrim.length !== 1 ? OV_NEW.filter(item => item.roles.includes(state.user?.role) && ovDoMatches(item.label, qTrim)).map(item =>
-      `<button type="button" class="ov-row" data-ov="new" data-action="${item.action}"><strong>${esc(item.label)}</strong><span class="muted">${icon('plus', 16)} Create</span></button>`
+    const shortcuts = qTrim.length !== 1 ? senseNewGroups().flatMap(g => g.items).filter(it => ovDoMatches(it.title + ' ' + it.words, qTrim)).map(it =>
+      `<button type="button" class="ov-row" data-ov="new" data-new="${it.id}"><strong>${esc(it.title)}</strong><span class="muted">${icon('plus', 16)} Create</span></button>`
     ).join('') : '';
     const hint = qTrim.length === 1 ? '<p class="muted">Type at least 2 characters to search.</p>' : '';
     const loading = o.searching ? '<p class="muted" role="status">Searching…</p>' : '';
@@ -94,9 +86,11 @@ function ovBody(kind) {
       `<button type="button" class="btn btn-secondary" data-ov="filter-reset">Clear</button>`;
   }
   if (kind === 'newform') {
-    const mine = OV_NEW.filter(k => k.roles.includes(state.user?.role));
+    const groups = senseNewGroups();
     return (state.scope ? `<p class="muted">Starts with ${esc(state.scope.name)} chosen.</p>` : '') +
-      (mine.length ? mine.map(k => `<button type="button" class="ov-row" data-ov="new" data-action="${k.action}"><strong>${esc(k.label)}</strong></button>`).join('') : '<p class="muted">Your role has read-only access and cannot add new records.</p>');
+      (groups.length ? groups.map(g => `<div class="w-sub">${esc(g.group)}</div>` + g.items.map(it =>
+        `<button type="button" class="ov-row" data-ov="new" data-new="${it.id}"><strong>${esc(it.title)}</strong></button>`).join('')).join('')
+        : '<p class="muted">Your role has read-only access and cannot add new records.</p>');
   }
   if (kind === 'peek') {
     const x = o.item;
@@ -384,12 +378,8 @@ document.addEventListener('click', async e => {
   if (a === 'back' && state.ov?.back) { state.ov = state.ov.back; ovDraw(); return; }
   if (a === 'filter-reset') { state.ovFilter = {status: 'all', mine: false, due: 'all', sort: 'due'}; ovDraw(); render(); return; }
   if (a === 'new') {
-    const action = b.dataset.action;
-    const projectId = state.scope ? state.scope.project_id : null;
-    ovClose();
-    if (typeof modal === 'function') {
-      modal(action, projectId ? {projectId} : {});
-    }
+    ovClose(true);   // no step back in history: the form may open on another screen
+    senseOpenAction(b.dataset.new);
     return;
   }
   if (a === 'peek') {
