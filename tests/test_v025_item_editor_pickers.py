@@ -67,12 +67,12 @@ def test_bad_input_gives_a_plain_message_and_changes_nothing():
     assert 'whole number' in out2.lower()
 
 
-def test_the_review_screen_opens_the_field_editor_and_falls_back_to_text():
+def test_the_review_screen_opens_the_field_editor_for_flat_and_nested_changes():
     handler = _slice("if(a==='edit-ticket-item'){", "} else {\n    const op=a==='approve-ticket-item'")
     script = STATE + BLOCK[:BLOCK.index("function openItemEditor")] + f"""
 const calls = [];
 const openItemEditor = (item, plan) => calls.push(['fields', item.id, plan.map(field => field.key)]);
-const askText = async (title, value) => {{ calls.push(['text', JSON.parse(value)]); return null; }};
+const nestedPlan = after => [{{key: 'nested:' + Object.keys(after).join(',')}}];
 const authorEdit = async (item) => {{
     state.ticketDetail = {{id: 12, items: [item]}};
     const a = 'edit-ticket-item', itemId = item.id;
@@ -89,7 +89,7 @@ const authorEdit = async (item) => {{
     assert out.returncode == 0, out.stderr
     assert json.loads(out.stdout) == [
         ['fields', 1, ['title']],
-        ['text', {'data': {'reference': 'Sample'}}],
+        ['fields', 2, ['nested:data']],      # plainforms.js builds ordinary boxes, never raw text
     ]
 
 

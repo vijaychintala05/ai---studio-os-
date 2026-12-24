@@ -4042,3 +4042,55 @@ def test_long_references_and_large_sales_amounts_stay_readable_on_a_phone(admin,
             expect(page.locator('#mainContent .sales-register tbody').get_by_text(number).first).to_be_visible()
             assert page.evaluate(fits, width) == []
             assert not screen.errors, sorted(screen.errors)
+
+
+def test_a_change_with_a_list_is_edited_in_ordinary_boxes(admin, browser):
+    """A task template's checklist used to be edited as raw code."""
+    made = write(admin, 'post', '/api/tasks/templates', {'name': 'Fictional skirting check', 'title': 'Check the skirting',
+                                                          'checklist': ['Level', 'Joints', 'Polish']})
+    assert made.status_code == 200, made.text
+    ticket = made.json()['ticket_id']
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('tickets')
+        page.locator(f'[data-action="open-ticket"][data-id="{ticket}"]').first.click()
+        page.get_by_role('button', name='Edit change', exact=True).click()
+        box = page.locator('#entryDialog')
+        expect(box.get_by_label('Value').first).to_have_value('Level')
+        assert box.locator('textarea').count() == 0      # no raw code anywhere
+        box.get_by_label('Value').nth(1).fill('Mitred joints')
+        box.get_by_role('group', name='Checklist 3').get_by_label('Remove this one').check()
+        box.get_by_role('button', name='Save changes').click()
+        expect(box).to_be_hidden()
+        assert not screen.errors, sorted(screen.errors)
+    after = admin.get(f'/api/tickets/{ticket}').json()['items'][0]['after']
+    assert after['checklist'] == ['Level', 'Mitred joints'] and after['title'] == 'Check the skirting'
+
+
+def test_a_proposed_design_is_edited_in_ordinary_boxes(admin, browser):
+    """The design of a new kind of record used to be edited as raw code."""
+    parked = write(admin, 'post', '/api/new-types/intake',
+                   {'text': 'Record fictional client site-visit feedback: date, who attended, rating out of 5, comments'})
+    assert parked.status_code == 200, parked.text
+    holding = parked.json()['holding_item']
+    before = holding['proposal']
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('newtypes')
+        page.locator(f'[data-action="open-new-type"][data-id="{holding["id"]}"]').click()
+        page.get_by_role('button', name='Edit design', exact=True).click()
+        box = page.locator('#entryDialog')
+        rating = box.get_by_role('group', name='Field: Rating')
+        rating.get_by_label('Description').fill('Fictional score from the client')
+        rating.get_by_label('Largest allowed').fill('10')
+        box.get_by_role('group', name='Field: Comments').get_by_label('Remove this one').check()
+        box.get_by_role('button', name='Save changes').click()
+        expect(box).to_be_hidden()
+        assert not screen.errors, sorted(screen.errors)
+    after = admin.get(f'/api/new-types/{holding["id"]}').json()['proposal']
+    fields = {f['name']: f for f in after['fields']}
+    assert fields['rating']['description'] == 'Fictional score from the client' and fields['rating']['max'] == 10
+    assert 'comments' not in fields and set(fields) == {f['name'] for f in before['fields']} - {'comments'}
+    assert [row['field'] for row in after['dictionary']] == [f['name'] for f in after['fields']]
