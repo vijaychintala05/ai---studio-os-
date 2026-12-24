@@ -277,9 +277,17 @@ jobs:
       - run: node tests/check_write_routes_have_ui.mjs
 
   web-smoke:
-    name: Browser smoke tests
+    name: Browser smoke tests (${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: screens
+            files: tests/check_screens_smoke.py
+          - part: other pages
+            files: tests/check_task_review_feedback.py tests/check_task_assignee_enter.py tests/check_audit_project_money_setup.py tests/check_site_draft_cancel.py tests/check_agent_chat_metering_mobile.py tests/check_finance_stock_invoice_dates.py
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -291,4 +299,4 @@ jobs:
       - name: Check production screens with fictional data
         env:
           STUDIOOS_ENV: test
-        run: python -m pytest -q tests/check_screens_smoke.py tests/check_task_review_feedback.py tests/check_task_assignee_enter.py tests/check_audit_project_money_setup.py tests/check_site_draft_cancel.py tests/check_agent_chat_metering_mobile.py tests/check_finance_stock_invoice_dates.py
+        run: python -m pytest -q ${{ matrix.files }}
