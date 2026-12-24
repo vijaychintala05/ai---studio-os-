@@ -396,3 +396,40 @@ assert.match(form, /name="wd_Mon" value="yes" checked/); assert.doesNotMatch(for
 
 def test_the_page_loads_the_screen():
     assert_wired('attendance.js', 'attendance')
+
+
+@needs_node
+def test_selfie_decodes_data_url_and_keeps_jpeg_resize_and_read_error():
+    run(['attendance.js'], r"""
+(async () => {
+  const input = 'data:image/png;base64,fictional';
+  let mode = 'ok', canvas;
+  globalThis.FileReader = class {
+    readAsDataURL(file) {
+      if (mode === 'read') { this.onerror(); return; }
+      if (mode === 'abort') { this.onabort(); return; }
+      this.result = input; this.onload();
+    }
+  };
+  globalThis.Image = class {
+    constructor() { this.width = 1440; this.height = 720; }
+    set src(value) {
+      assert.equal(value, input);
+      if (mode === 'image') this.onerror(); else this.onload();
+    }
+  };
+  document.createElement = () => (canvas = {
+    getContext: () => ({drawImage() { if (mode === 'canvas') throw new Error('fictional'); }}),
+    toDataURL: (format, quality) => {
+      assert.equal(format, 'image/jpeg'); assert.equal(quality, 0.7);
+      return 'data:image/jpeg;base64,converted';
+    },
+  });
+  assert.equal(await atSelfie({}), 'converted');
+  assert.equal(canvas.width, 720); assert.equal(canvas.height, 360);
+  for (const error of ['read', 'abort', 'image', 'canvas']) {
+    mode = error;
+    await assert.rejects(atSelfie({}), /The selfie could not be read/);
+  }
+})();
+""")
