@@ -111,6 +111,20 @@ Every fixed gap has a test in `tests/test_books_projects_one_truth.py` that crea
 | G1 | Fixed (owner decision: one project budget) | The Work budget for the whole project is the approved budget. Changing either one changes both (`project_budget.set_approved_budget` and `sync_work_budget`), and retiring the Work project budget leaves the approved budget not decided. |
 | New: salary | Built (owner decision) | The owner sets a monthly salary on each person (Team screen → "Set salary"). Once approved, it adds the hourly cost rate: salary ÷ hours worked in a month (a setting, default 26 days × 8 hours = 208). Only the owner sees salaries. Salary drafts are hidden from managers, and everyone else sees only the hourly cost. Salaries are kept in a new `staff_salaries` table (an additive schema change). |
 
+## Third pass (23 Dec 2026): supplier bills shared between projects
+
+One reader, `studioos/project_split.py`, works out each project's part from the bill's own lines. Posted entries are not
+changed, so bills and payments saved before the fix read correctly too. Tests: `tests/test_project_split_bills.py`.
+
+| # | Status | What changed |
+|---|--------|--------------|
+| J1 | Fixed | A bill that put two projects on the same account posted one ledger line with no project, so the cost went to Office / Overhead. Each project now carries its part on every screen and report. |
+| J2 | Fixed | A payment of a supplier bill is posted without a project, so the project's "Paid out" and "Cash position" left it out. Each project now shows its share. |
+| J3 | Fixed | "Owed to suppliers" ignored shared bills, and ignored advances and credits applied to a bill. It now matches "Supplier bills: Owed", and the connector counts shares too. |
+| J4 | Fixed | The chat's project accounting summary gave posted costs only. It now gives the project page's figures. |
+| J5 | Fixed | A supplier bill (or its reversal) or a purchase order that takes a project over budget logs the budget alert when it is approved, and undoing it closes the alert. Before, only entries whose result named a journal did. |
+| J6 | Fixed | Plain questions about one project's money ("What is the profit of X?", "How much has the client paid on X?", cash position, supplier dues, invoiced, paid out) are answered from the project page's reader without the AI (`studioos/project_question.py`). A question about a period still goes to the rest of chat. |
+
 ## Suggested order of fixes (updated)
 
 1. **E1.** Make `_outstanding_orders` subtract direct bills with a `po_id`, by reusing `po_billed_paise` so there is one reader. This doubles costs on every PO billed through the current form.

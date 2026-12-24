@@ -14,6 +14,14 @@ STATE_NAMES = {
 }
 
 
+# Also printed on real GSTINs: Daman and Diu and Andhra Pradesh before they changed, abroad, other territory, central.
+_OTHER_CODES = ('25', '28', '96', '97', '99')
+
+
+def is_state_code(code: str) -> bool:
+    return code in STATE_NAMES or code in _OTHER_CODES
+
+
 def place_label(code: str) -> str:
     """'Karnataka (29)', the way invoices write their place of supply."""
     return f'{STATE_NAMES.get(code, "State")} ({code})'[:40]

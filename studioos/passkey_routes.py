@@ -22,6 +22,7 @@ from .auth_routes import _locked_me, _limit, _session_cookies, client_ip, confir
 from .db import LoginAttempt, User, add_audit, now
 from .deps import get_db
 from .passkey_models import Passkey, PasskeyChallenge
+from .email_notices import email_needed
 from .security import admin_needs_2fa, current_user, make_session, user_dict
 from .roles import role_lists
 
@@ -185,7 +186,7 @@ def login_verify(v: CredentialIn, request: Request, response: Response):
         add_audit(db, 'passkey_login', 'user', user.id, f'{user.username} signed in with a passkey', actor=user.username)
         db.commit()
         _session_cookies(response, token, csrf)
-        return {'user': user_dict(user), 'two_factor_setup_required': admin_needs_2fa(user), 'roles': role_lists()}
+        return {'user': user_dict(user), 'two_factor_setup_required': admin_needs_2fa(user), 'email_needed': email_needed(user), 'roles': role_lists()}
 
 
 # ---- confirming a sensitive action with a passkey ------------------------------

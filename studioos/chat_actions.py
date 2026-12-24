@@ -93,7 +93,7 @@ ACTIONS = (
     {'key': 'books_bills_due', 'label': 'Bills due and Books home', 'kind': 'read', 'roles': ('admin', 'accounts'),
      'about': 'Summarises overdue bills, bills due this week, and bank reconciliation status.'},
     {'key': 'books_project_accounting', 'label': 'Project accounting summary', 'kind': 'read', 'roles': FINANCE_WRITE,
-     'about': 'Shows recorded expenses and accounting totals for a project you can access.'},
+     'about': 'Shows one project’s money: budget, costs, orders, supplier dues, invoices, money received, profit and cash position.'},
     {'key': 'books_journal_or_transfer_draft', 'label': 'Draft a Books entry', 'kind': 'draft', 'roles': FINANCE_WRITE,
      'about': 'Drafts a manual journal, transfer, account, budget, recurring entry, or bill allocation for approval.'},
     {'key': 'books_ledger_query', 'label': 'Ledger and contact lookup', 'kind': 'read', 'roles': FINANCE_READ,
@@ -603,8 +603,16 @@ def _work_hub(db, user, message: str) -> dict:
     rows = W.list_filtered_tasks(7, user=user, db=db)['tasks']
     if not rows:
         return _reply('No task is due in the next 7 days.', [link])
-    lines = [f"- {t['title']} ({t['project_name']}) - {t['assignee'] or 'unassigned'}, due {t['due_date']}" for t in rows[:10]]
-    return _reply(f'{len(rows)} task{"" if len(rows) == 1 else "s"} due in the next 7 days:\n' + '\n'.join(lines), [link])
+    today = local_today().isoformat()
+    late = [t for t in rows if t['due_date'] < today]
+    coming = [t for t in rows if t['due_date'] >= today]
+    lines = [f"- {t['title']} ({t['project_name']}) - {t['assignee'] or 'unassigned'}, due {t['due_date']}" for t in coming[:10]]
+    said = f'{len(coming)} task{"" if len(coming) == 1 else "s"} due in the next 7 days' + (':\n' + '\n'.join(lines) if coming else '.')
+    if len(coming) > 10:
+        said += f'\n{len(coming) - 10} more are not listed here.'
+    if late:
+        said += f'\n{len(late)} more {"is" if len(late) == 1 else "are"} already overdue. Say "show overdue tasks" to see {"it" if len(late) == 1 else "them"}.'
+    return _reply(said, [link])
 
 
 def _remind(db, user, match) -> dict:
@@ -1169,7 +1177,7 @@ def run_ai_action(db, user, action_key: str, fields: dict | None, source_id: int
 
 SALES_SUMMARY_Q = re.compile(r'^\s*(?:please\s+)?(?:show|give|what is)\b.*\bsales summary\b', re.I)
 QUOTES_LIST_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list|what are)\b.*\b(?:quotations?|quotes?)\b', re.I)
-BILLS_DUE_Q = re.compile(r'^\s*(?:please\s+)?(?:(?:show|list|what(?: are)?)\s+)?(?:the\s+)?bills? due(?:\s+(?:this week|next seven days|next 7 days))?\s*[?.!]*\s*$', re.I)
+BILLS_DUE_Q = re.compile(r'^\s*(?:please\s+)?(?:(?:show|list|which|what(?: are)?)\s+)?(?:the\s+)?(?:supplier\s+)?bills? (?:(?:is|are|fall|falls)\s+)?due(?:\s+(?:this week|next seven days|next 7 days))?\s*[?.!]*\s*$', re.I)
 MY_PETTY_CASH_Q = re.compile(r'^\s*(?:please\s+)?(?:show|what(?:\'s| is))\b.*\b(?:my petty cash|company owes me|my reimbursements?)\b', re.I)
 PNL_OR_TB_Q = re.compile(r'^\s*(?:please\s+)?(?:show|give|what is)\s+(?:me\s+)?(?:the\s+)?(?P<kind>profit and loss|p&l|balance sheet|gstr-?[13]b?|tds register)(?:\s+for\s+(?P<company>[^?.!]{1,150}))?\s*[?.!]*\s*$', re.I)
 PERIOD_TAX_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list|check)\b.*\b(?:period locks?|tax rules?)\b', re.I)
@@ -1177,6 +1185,8 @@ MY_PROJECTS_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list)\b.*\bmy projects\b'
 MY_TASKS_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list)\b.*\bmy open tasks\b', re.I)
 WAITING_APPROVALS_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list)\b.*\b(?:waiting change requests?|pending approvals?)\b', re.I)
 RECORD_TYPES_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list)\b.*\brecord types\b', re.I)
+PROJECT_MONEY_Q = re.compile(r'^\s*(?:please\s+)?(?:show|give)\s+(?:me\s+)?(?:the\s+)?project\s+(?:accounting|money)(?:\s+summary)?'
+                             r'(?:\s+(?:for|of)\s+(?P<project>[^?!]{1,200}?))?\s*[?.!]*\s*$', re.I)
 OPS_READ_Q = re.compile(r'^\s*(?:please\s+)?(?:show|check)\s+(?:the\s+)?(?P<kind>project budget|team workload)\s*[?.!]?\s*$', re.I)
 
 
@@ -1187,7 +1197,7 @@ def is_action_message(message: str) -> bool:
     from .chat_converse import smalltalk_reply
     if smalltalk_reply(msg):
         return True
-    if OPS_READ_Q.fullmatch(msg):
+    if OPS_READ_Q.fullmatch(msg) or PROJECT_MONEY_Q.fullmatch(msg):
         return True
     from .chat_capabilities import ambiguous_report_request, parse_report_request
     from .chat_gaps import GAP_QUESTION
@@ -1226,6 +1236,9 @@ def chat_action_reply(db, user, message: str, source_id: int):
     smalltalk = smalltalk_reply(msg)
     if smalltalk:
         return _reply(smalltalk)
+    money = PROJECT_MONEY_Q.fullmatch(msg)
+    if money:
+        return run_ai_action(db, user, 'books_project_accounting', {'project': money['project'] or ''}, source_id)
     ops_read = OPS_READ_Q.fullmatch(msg)
     if ops_read:
         key = 'project_budget_and_rates' if ops_read['kind'].casefold() == 'project budget' else 'time_workload_read'
@@ -1286,7 +1299,7 @@ def chat_action_reply(db, user, message: str, source_id: int):
         from .chat_actions_finance import handle_bills_due
         this_week = bool(re.search(r'\bthis week\b', msg, re.I))
         return handle_bills_due(db, user, week_only=this_week or bool(re.search(r'\bnext (?:seven|7) days\b', msg, re.I)), calendar_week=this_week)
-    if WORK_Q.match(msg):
+    if WORK_Q.match(msg) and not re.search(r'\b(?:bills?|invoices?|payments?)\b', msg, re.I):   # money due is not a task
         return _work_hub(db, user, msg)
     if OVERDUE.search(msg) and re.match(r'^\s*(?:please\s+)?(?:show|list|which|what|who|any|are there|give)\b', msg, re.I):
         return _unpaid(db, user) if UNPAID.search(msg) and not re.search(r'\boverdue\b', msg, re.I) else _overdue(db, user)

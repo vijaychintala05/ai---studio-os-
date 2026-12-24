@@ -75,6 +75,10 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^\w+ /api/(tickets/policy|approval-limits)(/.*)?$', LINK, 'approvalrules'),
     (r'^POST /api/time/propose-settings$', LINK, 'worktime'),   # Settings -> Working time: the whole form as one request
     (r'^\w+ /api/users.*$', LINK, 'team'),
+    (r'^(POST /api/attendance/check-in|GET /api/attendance/checkins/\{checkin_id\}/photo)$', NEVER, 'A check-in needs the phone\'s place and sometimes a selfie, taken by the person.'),
+    (r'^(GET|POST|PUT) /api/attendance/(today|board|decide|office)$', LINK, 'attendance'),
+    (r'^(GET /api/announcements/mine|POST /api/announcements/\{announcement_id\}/got-it)$', NEVER, 'Messages shown above Home; "Got it" is a tap by the person.'),
+    (r'^(GET|POST) /api/announcements(/\{announcement_id\}/(remind|recall))?$', LINK, 'announcements'),   # only the Admin sends to everyone
     (r'^GET /api/people/calendar$', LINK, 'workcalendar'),   # People tab: a person's job, pay and contacts are sensitive
     (r'^POST /api/people/leave/ask$', READY, 'request_own_leave'),
     (r'^POST /api/people/(attendance/fix|leave/\{leave_id\}/cancel)$', READY, 'people_leave_draft'),
@@ -96,6 +100,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^\w+ /portal-api/.*$', NEVER, 'The client portal is for clients, on its own address.'),
     (r'^POST /api/auth/(login|logout)$', NEVER, 'Signing in and out is not a chat action.'),
     (r'^(GET|POST) /api/auth/(setup|forgot-password)$', NEVER, 'Used on the sign-in screen, before anyone is signed in.'),
+    (r'^POST /api/auth/email$', NEVER, 'Asked for once, right after signing in, before StudioOS opens.'),
     (r'^GET /api/auth/me$', NEVER, 'The app reads this itself on load.'),
     (r'^POST /api/auth/enrol/(info|options|verify)$', NEVER, 'Used on the one-time sign-in link page, before anyone is signed in.'),
     (r'^GET /api/notifications/mine$', NEVER, 'Alerts are read on the Inbox screen; chat does not list or mark them.'),

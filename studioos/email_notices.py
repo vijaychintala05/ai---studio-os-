@@ -82,6 +82,11 @@ def address_ok(email: str | None) -> bool:
     return bool(text) and len(text) <= 200 and bool(_EMAIL.match(text))
 
 
+def email_needed(user: User) -> bool:
+    """Everyone needs a working email address on their account, so reminders can reach them. True until they have one."""
+    return not address_ok(user.email)
+
+
 def mode_for(db: Session, user_id: int) -> str:
     row = db.get(NotificationEmailChoice, user_id)
     return row.mode if row is not None and row.mode in MODES else DEFAULT_MODE
@@ -261,10 +266,11 @@ def deliver_due(db: Session, mail=None, at: dt.datetime | None = None) -> int:
     if not mail.configured():
         return 0
     when = at or now()
+    from .notifications import still_wanted
     done = select(NotificationEmail.event_id)
     events = db.scalars(select(NotificationEvent).where(
         NotificationEvent.deliver_at <= when, NotificationEvent.deliver_at >= when - LATEST,
-        NotificationEvent.kind != 'test', NotificationEvent.id.not_in(done))
+        NotificationEvent.kind != 'test', NotificationEvent.id.not_in(done), still_wanted(db))
         .order_by(NotificationEvent.id).limit(BATCH)).all()
     sent = 0
     for event in events:

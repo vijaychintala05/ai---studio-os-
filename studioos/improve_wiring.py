@@ -439,6 +439,24 @@ def tick(holder: str, local_now: dt.datetime | None = None) -> list[dict]:
     except Exception:
         import logging
         logging.getLogger('studioos.scheduler').exception('StudioOS task notices failed')
+    try:   # "time to check in", who is late, check-ins waiting; and places and selfies older than 50 days are deleted
+        from . import attendance
+        with SessionLocal() as db:
+            attendance.forget_old_places(db)
+            db.commit()
+            attendance.send_reminders(db, local_now)
+            db.commit()
+    except Exception:
+        import logging
+        logging.getLogger('studioos.scheduler').exception('StudioOS attendance reminders failed')
+    try:   # messages to everyone that were planned for now
+        from . import announcements
+        with SessionLocal() as db:
+            announcements.send_due(db)
+            db.commit()
+    except Exception:
+        import logging
+        logging.getLogger('studioos.scheduler').exception('StudioOS planned messages failed')
     try:   # phone alerts that were held for quiet hours (or missed) go out now
         from . import web_push
         with SessionLocal() as db:

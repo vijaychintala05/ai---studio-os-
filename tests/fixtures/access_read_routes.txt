@@ -320,3 +320,8 @@
 /api/ai/drafts/{draft_id}/receipt
 /api/ai/turns/{turn_id}
 /api/ai/turns/{turn_id}/events
+/api/announcements/mine
+/api/announcements
+/api/attendance/today
+/api/attendance/board
+/api/attendance/checkins/{checkin_id}/photo

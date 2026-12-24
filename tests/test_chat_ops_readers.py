@@ -37,17 +37,17 @@ def test_site_role_cannot_read_project_budget():
     assert 'role' in reply['text'].lower() and '₹' not in reply['text']
 
 
-def test_project_accounting_uses_posted_reader_and_requires_project(admin, monkeypatch):
-    from studioos import universal_routes
+def test_project_accounting_uses_the_project_page_reader_and_requires_project(admin):
     project_id = project(admin)
     user_id = admin.get('/api/auth/me').json()['user']['id']
-    monkeypatch.setattr(universal_routes, 'project_posted_costs', lambda **kw: {
-        'posted_material_expense_net_paise': 12345, 'basis': 'Posted fictional entries only'})
     with SessionLocal() as db:
         user = db.get(User, user_id)
-        assert 'which project' in run_ai_action(db, user, 'books_project_accounting', {}, 1)['text'].lower()
+        ask = run_ai_action(db, user, 'books_project_accounting', {}, 1)
+        assert 'which project' in ask['text'].lower() and ask['clarify_ops']['action'] == 'books_project_accounting'
         result = run_ai_action(db, user, 'books_project_accounting', {'project': 'Fictional Project A'}, 1)
-    assert '123.45' in result['text'] and 'Posted fictional entries only' in result['text']
+    budget = admin.get(f'/api/books/projects/{project_id}/accounting').json()['budget_paise']
+    from studioos.money_format import inr_with_paise
+    assert f'Approved budget: {inr_with_paise(budget)}' in result['text']
 
 
 def test_no_petty_cash_does_not_invent_reimbursement_balance(monkeypatch):

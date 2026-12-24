@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 110
+LATEST_VERSION = 112
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -686,6 +686,15 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 110, 'Marks drawn over site and snag photos', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=110)"))
+        # v111: messages to everyone. Two new tables from create_all; no existing table or row is changed.
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 111, 'Messages the Admin sends to everyone, and who tapped Got it', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=111)"))
+        # v112: checking in from a phone. Three new tables from create_all, and one nullable column: a person's own working days.
+        add_column('people_jobs', 'work_week', 'VARCHAR(300)')
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 112, 'Phone check-in with approval; working days of part-time staff', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=112)"))
         # v103: AI chat V2 working state (five new tables from create_all: ai_turns, ai_turn_events, ai_drafts, ai_draft_versions,
         # chat_message_sources). Additive only; no existing table or row is changed, and none of them holds business state.
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "

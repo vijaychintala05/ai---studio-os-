@@ -24,9 +24,11 @@ def quiet_hours_for(db: Session, user_id: int) -> tuple[int, int]:
 
 
 def send(db: Session, recipient_ids, *, kind: str, urgency: str, title: str, body: str = '', link: str = '',
-         created_by_id: int | None = None, at: dt.datetime | None = None, push_ready: bool | None = None) -> list[int]:
+         created_by_id: int | None = None, at: dt.datetime | None = None, push_ready: bool | None = None,
+         phone: bool = False) -> list[int]:
     """Queue one event per active recipient. Returns the new event ids. The caller commits, then calls web_push.deliver_due(db).
-    Needs-action and Urgent notices use phone alerts for anyone who turned them on; everything else stays in the inbox."""
+    Needs-action and Urgent notices use phone alerts for anyone who turned them on; everything else stays in the inbox.
+    phone=True sends a normal notice to phones too (a holiday, a message to everyone); it still waits for quiet hours."""
     problems = core.lock_screen_title_problems(title)
     if problems:
         raise ValueError(' '.join(problems))
@@ -45,7 +47,7 @@ def send(db: Session, recipient_ids, *, kind: str, urgency: str, title: str, bod
         deliver_at, held = core.plan_delivery(urgency, when, start, end)
         event = NotificationEvent(recipient_id=user_id, kind=kind[:40], urgency=urgency, title=title.strip(),
                                   body=(body or '').strip(), link=(link or '')[:200],
-                                  channel=core.channel_for(urgency, ready), held=held,
+                                  channel='push' if phone and ready else core.channel_for(urgency, ready), held=held,
                                   deliver_at=deliver_at, created_at=when, created_by_id=created_by_id)
         db.add(event)
         db.flush()
@@ -53,11 +55,17 @@ def send(db: Session, recipient_ids, *, kind: str, urgency: str, title: str, bod
     return ids
 
 
+def still_wanted(db: Session):
+    """SQL condition: the notice is not a copy of a message the Admin has taken back."""
+    from .announcements import recalled_kinds
+    return NotificationEvent.kind.not_in(recalled_kinds(db) or [''])
+
+
 def inbox(db: Session, user: User, at: dt.datetime | None = None, limit: int = 100) -> dict:
     """Alerts for this person that are due now, newest first, with read state. Nothing for anyone else."""
     when = at or now()
     rows = db.scalars(select(NotificationEvent)
-                      .where(NotificationEvent.recipient_id == user.id, NotificationEvent.deliver_at <= when)
+                      .where(NotificationEvent.recipient_id == user.id, NotificationEvent.deliver_at <= when, still_wanted(db))
                       .order_by(NotificationEvent.id.desc()).limit(limit)).all()
     read_ids = set(db.scalars(select(NotificationRead.event_id).where(NotificationRead.user_id == user.id)).all())
     items = [{'id': e.id, 'kind': e.kind, 'urgency': e.urgency, 'title': e.title, 'body': e.body, 'link': e.link,

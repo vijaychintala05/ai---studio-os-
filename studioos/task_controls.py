@@ -212,11 +212,18 @@ def validate_template(data: dict) -> dict:
     stage = str(data.get('stage') or 'Design and planning').strip()[:80]
     task_type = str(data.get('task_type') or 'general').strip()[:40]
     priority = str(data.get('priority') or 'Medium').strip()[:20]
+    from .project_budget import PROJECT_STAGES
+    from .task_panel import TASK_TYPES
     if priority not in ('Low', 'Medium', 'High', 'Critical'):
-        priority = 'Medium'
+        raise ValueError('Choose a valid priority: Low, Medium, High or Critical.')
+    stage = next((s for s in PROJECT_STAGES if s.casefold() == stage.casefold()), None)
+    if stage is None:
+        raise ValueError(f'Choose a project stage: {", ".join(PROJECT_STAGES)}.')
+    if task_type not in TASK_TYPES or task_type == 'personal':
+        raise ValueError('Choose a valid task type for the template.')
     review_req = str(data.get('review_requirement') or 'none').strip()[:30]
     if review_req not in ('none', 'internal', 'client', 'internal_and_client'):
-        review_req = 'none'
+        raise ValueError('Choose a valid review: none, internal, client, or internal and client.')
     raw_cl = data.get('checklist') or []
     checklist = [str(x).strip()[:200] for x in raw_cl if str(x).strip()][:20] if isinstance(raw_cl, list) else []
     offset = data.get('due_offset_days')
@@ -302,6 +309,30 @@ def list_templates(db: Session, stage: str | None = None) -> list[dict]:
         for i, tpl in enumerate(BUILTIN_STAGE_TEMPLATES)
         if not stage or tpl['stage'].casefold() == stage.casefold()
     ]
+
+
+def find_template_to_delete(db: Session, template_id: int) -> TaskTemplate:
+    from fastapi import HTTPException
+    if template_id < 0:
+        raise HTTPException(400, 'The starter templates that come with StudioOS cannot be deleted. Add your own and they take their place.')
+    row = db.get(TaskTemplate, template_id)
+    if row is None or row.deleted_at:
+        raise HTTPException(404, 'Task template not found.')
+    return row
+
+
+def default_reviewer(db: Session, user, project_id: int) -> str:
+    """Who reviews a task made from a template: the person loading it when they manage work, else a manager on the
+    project, else the Admin."""
+    from .access import can_access_project
+    from .db import User
+    from .roles import MANAGE_ROLES
+    if user.role in MANAGE_ROLES:
+        return user.display_name or user.username
+    people = list(db.scalars(select(User).where(User.active.is_(True), User.role.in_(MANAGE_ROLES)).order_by(User.id)))
+    people.sort(key=lambda p: p.role == 'admin')
+    chosen = next((p for p in people if can_access_project(db, p, project_id)), None)
+    return (chosen.display_name or chosen.username) if chosen else ''
 
 
 def _extract_mentions(body: str) -> list[str]:

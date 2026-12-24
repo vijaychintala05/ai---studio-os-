@@ -27,6 +27,8 @@
   <link rel="stylesheet" href="/static/projects.css" />
   <link rel="stylesheet" href="/static/chat.css" />
   <link rel="stylesheet" href="/static/notify.css" />
+  <link rel="stylesheet" href="/static/announce.css" />
+  <link rel="stylesheet" href="/static/attendance.css" />
   <link rel="stylesheet" href="/static/home.css" />
   <link rel="stylesheet" href="/static/uikit.css" />
   <link rel="stylesheet" href="/static/project_ops.css" />
@@ -79,6 +81,13 @@
         <div class="auth-error" id="forgotError" role="alert"></div>
         <button type="submit" class="btn btn-primary auth-submit">Set new password</button>
         <button type="button" class="btn btn-secondary" id="forgotBack">Back to sign in</button>
+      </form>
+      <form id="emailForm" autocomplete="on" hidden>
+        <label for="myEmail">Email address (Gmail or any other)</label><input id="myEmail" name="email" type="email" inputmode="email" autocomplete="email" maxlength="200" placeholder="name@gmail.com" required />
+        <label for="myEmailAgain">Type it again</label><input id="myEmailAgain" name="email_again" type="email" inputmode="email" autocomplete="off" maxlength="200" required />
+        <div class="auth-error" id="emailError" role="alert"></div>
+        <button type="submit" class="btn btn-primary auth-submit">Save and continue</button>
+        <button type="button" class="btn btn-secondary" id="emailSignOut">Sign out</button>
       </form>
       <div class="auth-foot">Your project records stay on your own server.</div>
     </div>
@@ -187,6 +196,7 @@
   <script src="/static/waiting.js"></script>
   <script src="/static/connectors.js"></script>
   <script src="/static/universal.js"></script>
+  <script src="/static/universal_forms.js"></script>
   <script src="/static/account_fields.js"></script>
   <script src="/static/chart.js"></script>
   <script src="/static/chart_tools.js"></script>
@@ -219,6 +229,8 @@
   <script src="/static/activitylog.js"></script>
   <script src="/static/timework.js"></script>
   <script src="/static/people.js"></script>
+  <script src="/static/announce.js"></script>
+  <script src="/static/attendance.js"></script>
   <script src="/static/findetail.js"></script>
   <script src="/static/tryout.js"></script>
   <script src="/static/moretools.js"></script>

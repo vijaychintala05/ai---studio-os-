@@ -75,10 +75,13 @@ def _month_figures(db, person, job):
     last = (first + dt.timedelta(days=32)).replace(day=1) - dt.timedelta(days=1)
     on_leave = leave_dates(db, person.id)
     month_leave = {d for d in on_leave if first.isoformat() <= d <= last.isoformat()}
-    days = rules.working_days(db, first, last, job['work_state'])
+    days = sum(leave.day_weights(db, first, last, job['work_state'], person.id).values()) / 2
+    works = rules.own_days(db, person.id)
     from .time_rules import week_off
     off = week_off(db)
-    leave_work_days = sum(1 for d in month_leave if dt.date.fromisoformat(d).weekday() not in off)
+    def expected(day):
+        return day.weekday() not in off if works(day) is None else works(day)
+    leave_work_days = sum(1 for d in month_leave if expected(dt.date.fromisoformat(d)))
     capacity = round(max(0.0, days - leave_work_days) * rules.daily_minutes_of(db, job))
     logged = int(db.scalar(select(func.coalesce(func.sum(TimeEntry.minutes), 0)).where(
         TimeEntry.user_id == person.id, TimeEntry.work_date >= first.isoformat(), TimeEntry.work_date <= last.isoformat(),
@@ -262,6 +265,7 @@ def person(person_id: int, user: User = Depends(current_user), db: Session = Dep
                                     'phone': profile['emergency_contact_phone'] or ''}
         out['person']['last_working_day'] = profile['last_working_day'] or ''
         out['daily_minutes'] = job['daily_minutes']
+        out['work_week'] = job['work_week']
     if self_view or user.role in PEOPLE_INSIGHT_ROLES:
         out['jobs'] = [{**j, 'manager_name': names.get(j['manager_id'], ''),
                         'work_state_name': core.INDIA_STATES.get(j['work_state'] or '', '')} for j in rules.job_history(db, who)]

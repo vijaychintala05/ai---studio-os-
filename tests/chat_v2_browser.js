@@ -12,6 +12,12 @@ async function signIn(page) {
   await page.fill('#loginUsername', USER);
   await page.fill('#loginPassword', PASS);
   await page.click('#loginForm button[type=submit]');
+  await page.waitForFunction(() => !document.getElementById('emailForm').hidden || document.getElementById('loginLayer').classList.contains('hidden'));
+  if (await page.isVisible('#emailForm')) {   // the first sign-in asks for an email address
+    await page.fill('#myEmail', 'person@example.com');
+    await page.fill('#myEmailAgain', 'person@example.com');
+    await page.click('#emailForm button[type=submit]');
+  }
   await page.waitForSelector('#chatInput', { timeout: 20000 });
 }
 async function replyCount(page, text) { return page.locator('.cx-msg.ai .cx-text', { hasText: text }).count(); }

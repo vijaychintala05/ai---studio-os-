@@ -149,10 +149,11 @@ def deliver_due(db: Session, client: httpx.Client | None = None) -> int:
     if not configured():
         return 0
     when = now()
+    from .notifications import still_wanted
     done = select(NotificationPush.event_id)
     events = db.scalars(select(NotificationEvent).where(
         NotificationEvent.channel == 'push', NotificationEvent.deliver_at <= when,
-        NotificationEvent.deliver_at >= when - dt.timedelta(hours=24), NotificationEvent.id.not_in(done))
+        NotificationEvent.deliver_at >= when - dt.timedelta(hours=24), NotificationEvent.id.not_in(done), still_wanted(db))
         .order_by(NotificationEvent.id).limit(200)).all()
     sent = 0
     for event in events:

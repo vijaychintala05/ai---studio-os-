@@ -356,8 +356,8 @@ def _task(t, project_name=None):
 
 BUDGET_FIELDS = ('approved_budget', 'costs_incurred', 'purchase_orders_open', 'known_costs',
                  'paid_to_vendors', 'still_payable', 'remaining_budget')
-BUDGET_NOTE = ('Approved entries only. Known costs include open purchase orders. Payments and amounts due include whole bills '
-               'assigned to this project. Check Books for payments and balances on bills shared across projects.')
+BUDGET_NOTE = ('Approved entries only. Known costs include open purchase orders. '
+               'Payments and amounts due on bills shared across projects count only this project’s share.')
 
 
 def _budget(db, p):
