@@ -2379,7 +2379,7 @@ def test_project_site_report_shows_without_reload(admin, browser):
         dialog.get_by_role('button', name='Save site report', exact=True).click()
         expect(dialog).not_to_be_visible()
         expect(page.get_by_text(note, exact=False)).to_be_visible()
-        page.get_by_role('tab', name='Site & Snags', exact=False).click()
+        project_page(page, 'Site & Snags')
         expect(page.get_by_text(note, exact=False)).to_be_visible()
         assert not screen.errors, sorted(screen.errors)
 
@@ -3028,6 +3028,19 @@ def test_approvals_decision_inbox_toasts_search_and_sheet(admin, browser):
         expect(page.locator('.ov-sheet.is-full')).to_have_count(0)
 
 
+def project_page(page, name, selector=None):
+    """Open one page of a project the way a person does: the phone menu, or the group it sits in, then the page."""
+    menu = page.locator('.ops-menu')
+    menu.wait_for(state='attached')
+    target = page.locator(selector or '[role=tab]').filter(has_text=re.compile('^' + re.escape(name)))
+    if menu.locator('> summary').is_visible():
+        if not menu.evaluate('el => el.open'):
+            menu.locator('> summary').click()
+    else:
+        page.locator('.ops-group').filter(has=target).locator('.ops-group-name').click()
+    page.locator('.ops-nav').locator(target).click()
+
+
 @pytest.mark.parametrize('width', [390, 1366])
 def test_project_operations_walkthrough(admin, browser, width):
     from tests.test_v017_work_rules_app import project_with_tasks, save
@@ -3045,7 +3058,7 @@ def test_project_operations_walkthrough(admin, browser, width):
         page.get_by_text(p['name'], exact=True).first.click()
         expect(page.locator('.ops-grid')).to_be_visible()
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-        page.get_by_role('tab', name='Rooms & trades').click()
+        project_page(page, 'Rooms & trades')
         page.get_by_text('Kitchen · 0/1').click()
         page.locator('[data-ops-task]').first.click()
         page.locator('[data-ops-propose] [name=comment]').fill('Checked the finish')
@@ -3096,7 +3109,7 @@ def test_operations_task_creation_and_scope(admin, browser, width):
         dialog.get_by_role('button', name='Save task').click()
         expect(dialog).not_to_be_visible()
         expect(page.locator('.ops-grid')).to_contain_text('0 of 1 tasks')
-        page.locator('[data-ops-work=drawings]').click()
+        project_page(page, 'Drawings', '[data-ops-work=drawings]')
         page.locator('#wmDrwProj').wait_for(state='attached')
         expect(page.locator('#wmDrwProj option:not([value="__quickadd__"])')).to_have_count(1)
         expect(page.locator('#wmDrwProj')).to_have_value(str(p['id']))
@@ -3119,7 +3132,7 @@ def test_operations_place_drawing_pin(admin, browser, tmp_path, monkeypatch):
         page = screen.page
         screen.open_view('projects')
         page.get_by_text(p['name'], exact=True).first.click()
-        page.get_by_role('tab', name='Drawing pins').click()
+        project_page(page, 'Drawing pins')
         page.locator('[data-ops-new=drawing_pin]').click()
         dialog = page.locator('#entryDialog')
         dialog.get_by_label('Task title', exact=False).fill('Review counter height')
@@ -3272,7 +3285,7 @@ def test_delivery_directory(admin, browser, width):
         page = screen.page
         screen.open_view('projects')
         page.get_by_text(p['name'], exact=True).first.click()
-        page.get_by_role('tab', name='Rooms & trades').click()
+        project_page(page, 'Rooms & trades')
         page.get_by_text('Add a room or trade', exact=True).click()
         form = page.locator('[data-delivery=work_area]').first
         form.locator('[name=name]').fill('Pantry')
@@ -3291,7 +3304,7 @@ def test_delivery_service_case(admin, browser, width):
         page = screen.page
         screen.open_view('projects')
         page.get_by_text(p['name'], exact=True).first.click()
-        page.get_by_role('tab', name='Warranties').click()
+        project_page(page, 'Warranties')
         page.locator('[data-coverage]').select_option('Active')
         expect(page.locator('[data-service]')).not_to_be_visible()
         page.locator('[data-coverage]').select_option('Expired')
@@ -3364,7 +3377,7 @@ def test_delivery_variation_paise(admin, browser):
         page = screen.page
         screen.open_view('projects')
         page.get_by_text(p['name'], exact=True).first.click()
-        page.get_by_role('tab', name='Scope changes').click()
+        project_page(page, 'Scope changes')
         page.get_by_text('Commercial review', exact=False).first.click()
         form = page.locator('[data-delivery=work_variation]')
         form.locator('[name=delta]').fill('-1.01')
@@ -3387,12 +3400,10 @@ def test_rules_project_screen(admin,browser,width):
         page=s.page
         s.open_view('projects')
         page.get_by_text(p['name'],exact=True).first.click()
-        page.get_by_role('tab',name='Rooms & trades').click()
+        project_page(page, 'Rooms & trades')
         for name,kind in [('Set task weights','weights'),('Assign matching records','bulk'),('Create a rule','rule')]:
             if kind=='rule':
-                if width<960 and not page.locator('.ops-menu').evaluate('el => el.open'):
-                    page.locator('.ops-menu > summary').click()
-                page.get_by_role('tab',name='Project rules').click()
+                project_page(page, 'Project rules')
             page.get_by_text(name,exact=True).click()
             form=page.locator(f'[data-delivery=work_{kind}]').first
             if kind=='weights':
@@ -3416,7 +3427,7 @@ def test_rules_photo_queue(admin,browser):
         page=s.page
         s.open_view('projects')
         page.get_by_text('Fictional Oak',exact=True).first.click()
-        page.locator('.ops-nav [data-tab=site]').click()
+        project_page(page, 'Site & Snags')
         path=f'**/api/snags/{rid}/photos'
         page.route(path,lambda route:route.abort('internetdisconnected'))
         with page.expect_file_chooser() as choice:
@@ -3535,9 +3546,7 @@ def test_project_template_picker(admin, browser, width):
         page.reload()
         screen.open_view('projects')
         page.get_by_text('Fictional kitchen', exact=True).first.click()
-        if not page.locator('.ops-menu').evaluate('el => el.open'):
-            page.locator('.ops-menu > summary').click()
-        page.locator('.ops-nav [data-tab=tasks]').click()
+        project_page(page, 'Tasks')
         expect(page.locator('.ops-body')).to_contain_text('Measure kitchen')
         expect(page.locator('.ops-body')).to_contain_text('Draw layout')
         assert not screen.errors, sorted(screen.errors)

@@ -8,8 +8,18 @@ const operationNames = {
   handover: 'Handover', warranty: 'Warranties', service_case: 'Service cases'
 };
 
+const operationAdd = {selection: 'Add material selection', drawing_pin: 'Add drawing pin', scope_change: 'Add scope change',
+  handover: 'Add handover check', warranty: 'Add warranty', service_case: 'Add service case'};
+const operationEmpty = {selection: 'No materials recorded yet. Add each finish with its maker, shade and size.',
+  drawing_pin: 'No pins yet. Add one to mark a point on an issued drawing.', scope_change: 'No changes recorded yet. Add one when the client asks for something new.',
+  handover: 'No checks yet. Add what must be true before the client takes over.', warranty: 'No warranties yet. Add each covered item with its start and end dates.',
+  service_case: 'No service cases yet. Log one from the warranty it belongs to.'};
+const operationFields = {shade: 'Shade and finish', dimensions: 'Size', reference: 'Reference', material: 'Material', manufacturer: 'Maker', model: 'Model',
+  alternatives: 'Other options', page: 'Page', x: 'From left (%)', y: 'From top (%)', reason: 'Requested change', impact: 'Extra days', check: 'Must be true',
+  exception: 'Deferral', product: 'Covered item', supplier: 'Service contact', basis: 'Terms', begins: 'Cover starts', expires: 'Cover ends',
+  reported: 'Reported', symptom: 'Problem', channel: 'Reported by', severity: 'Severity', decision: 'Coverage decision', visit: 'Visit', confirmation: 'Client confirmation'};
+
 function projectWorkspace(d, tabs, active, panel) {
-  const p = d.project;
   const link = key => {
     const tab = tabs.find(t => t.key === key);
     if (!tab) return '';
@@ -17,21 +27,27 @@ function projectWorkspace(d, tabs, active, panel) {
     return `<button type="button" role="tab" aria-selected="${active === key}" data-pp="tab" data-tab="${key}">${esc(tab.label)}${count ? `<span class="pp-tab-count">${Number(count)}</span>` : ''}</button>`;
   };
   const jump = (key, name) => !d.as_role && navCanOpen('workmgmt') ?
-    `<button type="button" data-ops-work="${key}">${name} ↗</button>` : '';
+    `<button type="button" data-ops-work="${key}">${name}</button>` : '';
   const groups = [
-    ['Plan', link('tasks') + link('progress') + link('rules') + jump('milestones', 'Schedule')],
-    ['Design & files', jump('drawings', 'Drawings') + link('drawing_pin') + link('selection') + link('files')],
-    ['Site', link('site') + jump('rfiboq', 'Questions & quantities') + link('handover') + link('warranty') + link('service_case')],
-    ['Costs', link('money') + link('scope_change')],
-    ['People & client', link('team') + link('chat')]
+    ['Plan', link('tasks') + link('progress') + link('rules') + jump('milestones', 'Schedule'), ['tasks', 'progress', 'rules']],
+    ['Design & files', link('files') + link('selection') + link('drawing_pin') + jump('drawings', 'Drawings'), ['files', 'selection', 'drawing_pin']],
+    ['Site', link('site') + link('handover') + link('warranty') + link('service_case') + jump('rfiboq', 'Questions & quantities'), ['site', 'handover', 'warranty', 'service_case']],
+    ['Costs', link('money') + link('scope_change'), ['money', 'scope_change']],
+    ['People & client', link('team') + link('chat'), ['team', 'chat']]
   ];
-  const menu = `<nav class="ops-nav" aria-label="Project sections">
-    <select class="form-input" aria-label="Switch project" data-ops-switch>${(state.projects || []).map(x =>
-      `<option value="${Number(x.id)}"${Number(x.id) === p.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
-    ${link('overview')}${groups.map(([name, html]) => html ? `<details open><summary>${name}</summary>${html}</details>` : '').join('')}
-  </nav>`;
-  return `<div class="ops-shell"><div><details class="ops-menu" open><summary>Project menu · ${esc(tabs.find(t => t.key === active).label)}</summary>${menu}</details></div><div class="ops-body">${panel}</div></div>`;
+  // Wide screens: one row of groups, with the pages of the open group under it. Phones: one menu that lists every page.
+  const menu = `<nav class="ops-nav" aria-label="Project sections"><div class="ops-groups" role="tablist" aria-label="Project pages">
+    <div class="ops-group ops-home">${link('overview')}</div>${groups.map(([name, html, keys]) => html ?
+      `<div class="ops-group${keys.includes(active) ? ' on' : ''}"><button type="button" class="ops-group-name" data-ops-group>${name}</button><div class="ops-pages">${html}</div></div>` : '').join('')}</div></nav>`;
+  const narrow = typeof opsNarrow !== 'undefined' && opsNarrow.matches;
+  return `<div class="ops-shell"><details class="ops-menu"${narrow ? '' : ' open'}><summary>Project pages: ${esc(tabs.find(t => t.key === active).label)}</summary>${menu}</details><div class="ops-body">${panel}</div></div>`;
 }
+
+const opsNarrow = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(max-width:960px)') : {matches: false};
+opsNarrow.addEventListener?.('change', () => {   // turning a tablet must never leave the wide layout without its menu
+  const menu = document.querySelector('.ops-menu');
+  if (menu) menu.open = !opsNarrow.matches;
+});
 
 function projectWidgets(d) {
   const {tasks, snags, money} = d.data;
@@ -57,12 +73,12 @@ function projectWidgets(d) {
 function projectRegister(d, key) {
   const tasks = d.data.tasks;
   const open = t => `<button type="button" class="pp-back" data-ops-task="${Number(t.id)}">${esc(t.title)} · ${esc(t.workflow_step || statusWords(t.status))}</button>`;
+  const bar = n => `<progress max="${n.total}" value="${n.done}" aria-hidden="true"></progress>`;
   if (key === 'progress') {
-    return `<p>Completed tasks divided by all tasks except cancellations. Each task counts once in each breakdown.</p>
-      <div class="ops-grid">${['rooms','trades'].map(group =>
+    return `<div class="ops-grid pp-progress">${['rooms','trades'].map(group =>
         `<section class="panel panel-body"><h3>${group === 'rooms' ? 'Rooms & areas' : 'Trades'}</h3>${Object.entries(tasks.completion[group]).map(([name, n]) =>
-          `<details><summary>${esc(name)} · ${n.done}/${n.total}</summary><progress max="${n.total}" value="${n.done}"></progress>
-          ${tasks.all_items.filter(t => (t[group.slice(0,-1)] || 'Unclassified') === name && t.status !== 'cancelled').map(open).join('<br>')}</details>`).join('') || 'Add a project task to start tracking progress.'}</section>`).join('')}</div>
+          `<details><summary><span>${esc(name)} · ${n.done}/${n.total}</span>${bar(n)}</summary>${tasks.all_items.filter(t => (t[group.slice(0,-1)] || 'Unclassified') === name && t.status !== 'cancelled').map(open).join('<br>')}</details>`).join('') || '<p class="muted">Add a project task to start tracking progress.</p>'}</section>`).join('')}</div>
+          <p class="muted">Done tasks out of all tasks, leaving out cancelled ones.</p>
           ${tasks.quantities.length ? `<section class="panel panel-body"><h3>Installed quantities</h3>
             ${tasks.quantities.map(q => `<p>${esc(q.unit)} · ${wmQty(q.completed)} of ${wmQty(q.planned)}</p>`).join('')}</section>` : ''}
           ${tasks.open + tasks.done > tasks.all_items.length ? '<p>Counts include all tasks. Only the first page of tasks is listed here.</p>' : ''}${projectWeights(d)}${deliveryDirectory(d)}`;
@@ -76,17 +92,24 @@ function projectRegister(d, key) {
     service_case: 'Internal service history. Confirm coverage with the supplier before making a commitment.',
     warranty: 'Record cover dates and set a task reminder for follow-up.'
   };
-  return `<section class="panel"><div class="panel-head"><strong>${operationNames[key]}</strong>
-    ${!d.as_role && roleIn('TASK_CREATE_ROLES') ? `<button type="button" class="btn btn-primary" data-ops-new="${key}">Add task</button>` : ''}</div>
-    <div class="panel-body"><p>${esc(notes[key])}</p>
+  const canAdd = !d.as_role && roleIn('TASK_CREATE_ROLES');
+  const hidden = ['document_id', 'revision_id', 'original_pin', 'warranty_id', 'release_key', 'issue'];
+  const facts = t => Object.entries(t.fields).filter(([name, v]) => v && !hidden.includes(name)).map(([name, v]) =>
+    `<div><dt>${esc(operationFields[name] || statusWords(name))}</dt><dd>${esc(/^\d{4}-\d{2}-\d{2}$/.test(v) ? dayText(v) : v)}</dd></div>`).join('');
+  const where = t => [t.room, t.trade, t.assignee || 'Unassigned'].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join('');
+  return `<section class="panel pp-register"><div class="panel-head"><div><div class="panel-title">${operationNames[key]}</div><p class="panel-sub">${esc(notes[key])}</p></div>
+    <div class="row-actions">${key === 'selection' && !d.as_role && PA_ROLES.includes(state.user.role) ? '<button class="btn btn-secondary" type="button" data-ops-portal>Open client files and decisions</button>' : ''}
+    ${canAdd ? `<button type="button" class="btn btn-primary" data-ops-new="${key}">${operationAdd[key]}</button>` : ''}</div></div>
+    <div class="panel-body">
     ${key === 'handover' ? deliveryPack(d) : ''}
     ${key==='selection'?compareMaterials(rows):''}
-    ${key === 'warranty' ? `<label>Coverage<select class="form-input" data-coverage><option value="">All</option>
+    ${key === 'warranty' && rows.length ? `<label class="pp-filter">Coverage<select class="form-input" data-coverage><option value="">All</option>
       ${['Active','Upcoming','Expiring within 30 days','Expired','Unconfirmed'].map(x => '<option>' + x + '</option>').join('')}</select></label>` : ''}
-    ${key === 'selection' && !d.as_role && PA_ROLES.includes(state.user.role) ? '<button class="btn btn-secondary" type="button" data-ops-portal>Open client files and decisions</button>' : ''}${rows.map(t =>
-      `<article class="ops-row" ${key === 'warranty' ? `data-cover="${coverageLabel(d.today,t.fields)}"` : ''}>${open(t)}${deliveryState(d,t)}<div>${esc([t.room,t.trade,t.assignee,t.due_date && plDate(t.due_date)].filter(Boolean).join(' · '))}</div>
-        ${key === 'drawing_pin' ? drawingPreview(t.fields, !t.pdf, false) : ''}
-        ${Object.entries(t.fields).map(([name, v]) => `<div><span class="muted">${esc(name.replaceAll('_',' '))}</span> · ${esc(v)}</div>`).join('')}</article>`).join('') || '<p class="muted">No entries yet.</p>'}</div></section>`;
+    <div class="pp-entries">${rows.map(t =>
+      `<article class="ops-row" ${key === 'warranty' ? `data-cover="${coverageLabel(d.today,t.fields)}"` : ''}><div class="pp-entry-head"><button type="button" class="pp-back" data-ops-task="${Number(t.id)}">${esc(t.title)}</button>${typeof tpDueChip === 'function' ? tpDueChip(t) : ''}</div>
+        <p class="pp-where">${t.workflow_step ? pill(t.workflow_step, 'gray') : typeof tpStatusPillHtml === 'function' ? tpStatusPillHtml(t.status) : pill(statusWords(t.status), 'gray')}${where(t)}</p>${facts(t) ? `<dl class="pp-spec">${facts(t)}</dl>` : ''}
+        ${key === 'drawing_pin' ? drawingPreview(t.fields, !t.pdf, false) : ''}<div class="pp-entry-state">${deliveryState(d,t)}</div></article>`).join('')}</div>
+    ${rows.length ? '' : `<p class="pp-none">${operationEmpty[key]}</p>`}</div></section>`;
 }
 
 document.addEventListener('change', e => {
@@ -97,6 +120,10 @@ document.addEventListener('click', e => {
   const btn = e.target.closest('button');
   if (!btn) return;
   const data = btn.dataset;
+  if (btn.matches('[data-ops-group]')) {   // a group opens its first page
+    btn.parentElement.querySelector('.ops-pages button')?.click();
+    return;
+  }
   if (btn.matches('[data-ops-portal]')) {
     state.pp.tab = 'files';
     state.pa.tab = 'files';
