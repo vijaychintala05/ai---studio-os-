@@ -419,7 +419,7 @@
 .hm-segs { flex: none; width: 68px; height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; }
 .hm-segs .hm-ok { fill: var(--ok); }
 .hm-segs .hm-risk { fill: var(--warn-fill); }
-.hm-segs .hm-late { fill: var(--bad); }
+.hm-segs .hm-late { fill: var(--due-over-edge); }
 .hm-bar { appearance: none; -webkit-appearance: none; display: block; width: 100%; height: 6px; border: 0; border-radius: 3px; background: var(--track); overflow: hidden; }
 .hm-bar::-webkit-progress-bar { background: var(--track); border-radius: 3px; }
 .hm-bar::-webkit-progress-value { background: var(--primary); border-radius: 3px; }
@@ -487,8 +487,8 @@
 .hub-tone-warn .hm-pips i { background: var(--warn-fill); }
 .hub-tone-critical .hm-pips i { background: var(--bad); }
 .hm-clear-mark { flex: none; display: inline-flex; color: var(--ok); }
-.hm-segs .hm-soon { fill: var(--primary); }
-.hm-segs .hm-later { fill: var(--edge); }
+.hm-segs .hm-soon { fill: var(--due-soon-edge); }
+.hm-segs .hm-later { fill: var(--due-later-edge); }
 
 /* Week ruler: a scale bar of days. */
 .hm-legend { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; margin-right: auto; margin-left: 10px; font-size: 11.5px; color: var(--muted); }
@@ -507,9 +507,9 @@
 .hm-day-stack { display: flex; flex-direction: column-reverse; align-items: center; gap: 3px; min-height: 14px; justify-content: flex-start; }
 .hm-day-stack i { width: 22px; height: 11px; border-radius: 2px; background: var(--primary); }
 .hm-day-stack b { font-size: 11px; font-weight: 700; color: var(--muted); line-height: 1; }
-.hm-day-over .hm-day-stack i { background: var(--bad); }
+.hm-day-over .hm-day-stack i { background: var(--due-over-edge); }
 .hm-day-over { border-right: var(--line-width) dashed var(--edge); margin-right: 6px; }
-.hm-day-over .hm-day-label { color: var(--bad); }
+.hm-day-over .hm-day-label { color: var(--due-over); }
 .hm-day-today { background: var(--sel); }
 .hm-day-today .hm-day-label { color: var(--primary); }
 .hm-day-label { font-size: 12px; font-weight: 700; line-height: 1.1; }
