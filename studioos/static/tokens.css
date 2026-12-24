@@ -133,6 +133,7 @@
   --prio-medium-bg:#FFF0BF;--prio-medium:#4F3C00;--prio-medium-edge:#8F6A00;
   --prio-low-bg:#EDEBE6;--prio-low:#33312D;--prio-low-edge:#6E6B65;}
 :root{
+  --on-amber:#1B1C1E;   /* text on --sense-amber, in every theme */
   --due-over-bg:var(--prio-critical-bg);--due-over:var(--prio-critical);--due-over-edge:var(--prio-critical-edge);
   --due-today-bg:var(--prio-high-bg);--due-today:var(--prio-high);--due-today-edge:var(--prio-high-edge);
   --due-soon-bg:var(--prio-medium-bg);--due-soon:var(--prio-medium);--due-soon-edge:var(--prio-medium-edge);

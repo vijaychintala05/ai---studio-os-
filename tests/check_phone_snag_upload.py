@@ -19,6 +19,7 @@ def test_site_engineer_can_upload_before_and_after(admin,browser,width,monkeypat
         screen=Screen(ctx,site); page=screen.page
         page.get_by_role('navigation',name='Main tabs').get_by_role('button',name='Projects',exact=True).tap()
         page.locator('#mainContent [data-project-open]').filter(has_text=name).first.tap()
+        page.locator('.ops-menu > summary').tap()   # on a phone the project pages sit in one menu
         page.get_by_role('tab',name=__import__('re').compile('Site & Snags')).tap()
         for slot in ['before','after']:
             with page.expect_file_chooser() as curr:

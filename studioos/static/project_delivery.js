@@ -278,7 +278,7 @@ function projectRulePanel(d) {
   if (!deliveryWriteAllowed(d) || !t.conditions) return '';
   const labels={tasks:'Completed tasks',drawings:'Issued drawings',milestones:'Completed milestones',decisions:'Approved client files'};
   return `<section class="panel panel-body"><h3>Project rules</h3>
-    <p>All selected conditions must hold when Inbox approves the new task. Each rule runs once.</p>
+    <p>All selected conditions must hold when Inbox approves the new task. Each rule runs once.</p>${t.rules.length ? '' : '<p class="muted">No rules yet.</p>'}
     <details><summary>Create a rule</summary>${deliveryForm('work_rule',
       Object.entries(t.conditions).map(([kind,rows])=>Object.keys(rows).length?`<fieldset><legend>${labels[kind]}</legend>
       ${Object.entries(rows).map(([id,[name,met]])=>`<label><input type="checkbox" name="${kind}" value="${esc(id)}"> ${esc(name)} · ${met?'Ready':'Waiting'}</label>`).join('')}</fieldset>`:'').join('')+
@@ -353,7 +353,7 @@ document.addEventListener('submit',async e=>{
   }
   try {
     await api('/api/projects/preferences/widget-order',{method:'PUT',body:JSON.stringify(keys)});
-    if(form.isConnected && await ppLoad(state.pp.id)){render();notify('Widget order saved.');}
+    if(form.isConnected && await ppLoad(state.pp.id)){const section=form.closest('details');if(section)section.open=false;render();notify('Widget order saved.');}
   } catch(err){status.textContent=err.message;}
 });
 
