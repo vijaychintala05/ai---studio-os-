@@ -173,6 +173,7 @@ from .finance_helpers import ASK_MONEY_KIND, BOOKS_BILL_PAYMENT_KINDS, BOOKS_ENT
 
 class ProjectIn(BaseModel):
     project_plan: dict | None = None
+    milestones: list[str] | None = Field(default=None, max_length=30)   # names, in order
     name: str = Field(min_length=2,max_length=200)
     client: str = Field(default="",max_length=200)
     company_id: int | None = Field(default=None, strict=True)
@@ -191,6 +192,7 @@ class ProjectIn(BaseModel):
     cost_centre: str | None = None
     location: str = Field(default="", max_length=200)
     client_phone: str = Field(default="", max_length=20)
+    client_details: dict | None = None   # a new client filled in from this form: the rest of its contact fields
     start_date: str | None = None
     end_date: str | None = None
     project_code: str | None = None
@@ -604,7 +606,7 @@ def _first_ticket_for(db,session_id):
     if not item:return None
     return {'ticket_id':ticket.id,'item_id':item.id,'state':'pending','changed':False,'repeat':True}
 
-def _draft_new_client_first(db, user, session, details, source_id, provider):
+def _draft_new_client_first(db, user, session, details, source_id, provider, client_details=None):
     """A project naming a client who is not in contacts gets that client drafted first, in the same ticket.
 
     Returns the name when a client draft was added. A person still approves it; approval then links the project to it."""
@@ -625,13 +627,13 @@ def _draft_new_client_first(db, user, session, details, source_id, provider):
         ApprovalTicketItem.status != 'rejected'))
     if any(str((item.after_data or {}).get('name') or '').strip().casefold() == wanted for item in drafted):
         return None
-    client = {'name': name, 'phone': details.get('client_phone') or ''}
+    client = {**(client_details or {}), 'name': name, 'phone': details.get('client_phone') or ''}
     _, item = add_proposal(db, session, 'create_client', client, source_id, provider=provider)
     validate_item(db, item)
     return name
 
 
-def _manual_draft(db, user, kind, data, evidence='Typed form reviewed as a draft', request_key=None):
+def _manual_draft(db, user, kind, data, evidence='Typed form reviewed as a draft', request_key=None, client_details=None):
     import json
     if kind=='work_transition':check_proposal_access(db,user,kind,data)
     session_id=_form_session_id(user,kind,request_key) if request_key else str(uuid.uuid4())
@@ -658,7 +660,7 @@ def _manual_draft(db, user, kind, data, evidence='Typed form reviewed as a draft
     source=ChatMessage(session_id=session.id,user_id=user.id,speaker='user',content=evidence+'\n'+json.dumps(data,ensure_ascii=False,sort_keys=True))
     db.add(source);db.flush()
     try:
-        new_client = _draft_new_client_first(db, user, session, data, source.id, 'form') if kind == 'create_project' else None
+        new_client = _draft_new_client_first(db, user, session, data, source.id, 'form', client_details) if kind == 'create_project' else None
         ticket,item=add_proposal(db,session,kind,data,source.id,provider='form')
         validate_item(db,item)
     except ValueError:
@@ -829,6 +831,8 @@ def post_project(v:ProjectIn,user:User=Depends(permit('admin','manager')),db:Ses
         data.update(form_fields.details(v.model_dump(), form_fields.PROJECT_FIELDS))
         if v.project_plan is not None:
             data['project_plan'] = v.project_plan
+        if v.milestones:
+            data['milestones'] = v.milestones
         if v.service_type:
             data['service_type'] = v.service_type.strip()[:60]
         if v.cost_centre:
@@ -848,7 +852,12 @@ def post_project(v:ProjectIn,user:User=Depends(permit('admin','manager')),db:Ses
         else:
             data['amount_paise'] = parse_amount(budget, allow_zero=True)
             data['budget_status'] = v.budget_status or 'approved'
-        return _manual_draft(db, user, 'create_project', data, request_key=v.request_key)
+        new_client = None
+        if v.client_details and v.client_id is None:
+            from .books_routes import ZohoPartyIn
+            new_client = ZohoPartyIn(**{**v.client_details, 'name': v.client, 'request_key': None}).model_dump(
+                include=ALLOWED_FIELDS['create_client'])
+        return _manual_draft(db, user, 'create_project', data, request_key=v.request_key, client_details=new_client)
     except ValueError as e: raise HTTPException(400,str(e))
 
 @app.get('/api/tasks')
@@ -1595,6 +1604,12 @@ def _plain_audit(x):
     if m:
         name=ITEM_TITLES.get(m.group(2)) or m.group(2).removeprefix('finance_').replace('_',' ').capitalize()
         return f'Saved to the books: {name} (request #{m.group(1)})'
+    m=re.fullmatch(r'[Tt]icket #\d+: standard \w+ v\d+ \(sha256 [0-9a-f]+\): (.+)',x.description or '')
+    if m:return f'Chart of accounts installed: {m.group(1)}'
+    m=re.match(r'Created ([a-z_]+) proposal\b',x.description or '')
+    if m:
+        name=ITEM_TITLES.get(m.group(1)) or m.group(1).removeprefix('finance_').replace('_',' ').capitalize()
+        return f'Asked for approval: {name}'
     m=re.fullmatch(r'Ticket #\d+, item #\d+: ([a-z_]+)',x.description or '') if x.action=='ticket_commit' else None
     return f'Saved: {ITEM_TITLES[m.group(1)]}' if m and m.group(1) in ITEM_TITLES else None
 

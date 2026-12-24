@@ -53,7 +53,7 @@ def test_status_words_match_the_status_menu_and_name_cancelled_work():
     assert words == ['Not started', 'In progress', 'Blocked', 'In review', 'Done', 'Cancelled', 'Closed', 'Not started']
     assert 'statusWords(' not in _fn(TP, 'function tpStatusPillHtml', '\n}\n')
     assert (TP + BOARD).count('notify(`Task moved to ${tpStatusWord(nextStatus)}.`);') == 2
-    assert '${esc(d.priority)} · ${esc(tpStatusWord(d.status))}' in TP
+    assert 'option(k, w, d.status, tpStatusToneClass(k))' in TP      # the form's status list uses the board's words and colours
 
 
 def test_timeline_uses_readable_days_and_never_ticks_a_cancelled_task():

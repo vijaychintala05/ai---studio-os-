@@ -26,7 +26,8 @@ function uLedgerLoading(label='Loading…'){
  const output=document.getElementById('uLedgerOutput');
  if(!output)return null;
  output.innerHTML=`<div class="loading" role="status">${esc(label)}</div>`;
- output.scrollIntoView({behavior:'smooth',block:'nearest'});
+ // On a phone the page opens below the list, so go to its top; on a wide screen it is already in view beside the list.
+ output.scrollIntoView({behavior:'smooth',block:window.innerWidth<=900?'start':'nearest'});
  return output;
 }
 function uAdvanceStatus(a){
@@ -36,7 +37,7 @@ function uAdvanceStatus(a){
 }
 function uAdvancesHtml(data){
  const list=Array.isArray(data)?data:(data?.advances||[]);
- if(!list.length)return '<p class="muted">No supplier advances recorded yet.</p>';
+ if(!list.length)return '<h3>Supplier advances</h3><p class="acb-none">No supplier advances recorded yet.</p>';
  const rows=list.map(a=>[
   '#'+(a.id??a.advance_id??''), a.supplier_name||(a.supplier_id?'Supplier #'+a.supplier_id:'—'),
   a.payment_date||a.date||'—', a.payment_reference||a.reference||'—',
@@ -46,7 +47,7 @@ function uAdvancesHtml(data){
 }
 function uReversalsHtml(data){
  const list=Array.isArray(data)?data:(data?.reversals||[]);
- if(!list.length)return '<p class="muted">No reversals recorded yet.</p>';
+ if(!list.length)return '<h3>Reversals</h3><p class="acb-none">No reversals recorded yet.</p>';
  const rows=list.map(r=>[
   String(r.kind||r.source_event||'Reversal').replaceAll('_',' '),
   r.entry_date||String(r.reversed_at||'').slice(0,10)||'—',
@@ -57,7 +58,7 @@ function uReversalsHtml(data){
 }
 function uPeriodsHtml(data){
  const list=Array.isArray(data)?data:(data?.closed_periods||data?.periods||[]);
- if(!list.length)return '<p class="muted">No closed accounting periods yet.</p>';
+ if(!list.length)return '<h3>Closed periods</h3><p class="acb-none">No closed accounting periods yet.</p>';
  const rows=list.map(p=>[
   p.year_month||p.period||'—', String(p.closed_at||p.created_at||'').slice(0,10)||'—',
   p.ticket_id?'#'+p.ticket_id:'—',
@@ -120,39 +121,51 @@ function uLedgerActionData(action,fd,key){
  if(action==='finance-close-period')return{entity_id:id(fd.entity_id,'a company'),year_month:fd.year_month,reason:text(fd.reason)};
  throw new Error('This form is not available.');
 }
-function uLedgerTable(title,columns,rows){
- const cells = rows.map(row => `<tr>${row.map(value => `<td>${esc(value)}</td>`).join('')}</tr>`).join('');
- return `<h3>${esc(title)}</h3><div class="w-table-wrap"><table class="w-table"><thead><tr>${columns.map(label => `<th scope="col">${esc(label)}</th>`).join('')}</tr></thead><tbody>${cells}</tbody></table></div>`;
+const U_MONEY_COLUMNS=new Set(['Debit','Credit','Balance','Amount','Remaining']);
+function uLedgerTable(title,columns,rows,total=null){
+ const num=i=>U_MONEY_COLUMNS.has(columns[i])?' class="num"':'';
+ const line=(row,cls='')=>`<tr${cls}>${row.map((value,i) => `<td${num(i)}>${esc(value)}</td>`).join('')}</tr>`;
+ return `<h3>${esc(title)}</h3><div class="w-table-wrap"><table class="w-table acb-table"><thead><tr>${columns.map((label,i) => `<th scope="col"${num(i)}>${esc(label)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>line(r)).join('')}</tbody>${total?`<tfoot>${line(total,' class="acb-total"')}</tfoot>`:''}</table></div>`;
 }
 function uTrialBalanceHtml(report){
- const rows = report.accounts.map(a => [a.code, a.name, uPaise(a.debit_paise), uPaise(a.credit_paise)]);
- rows.push(['', 'Total', uPaise(report.total_debit_paise), uPaise(report.total_credit_paise)]);
- return uLedgerTable('Trial balance',['Code','Account','Debit','Credit'],rows);
+ const amount=p=>Number(p)?uPaise(p):'';
+ const used=report.accounts.filter(a=>Number(a.debit_paise)||Number(a.credit_paise)),idle=report.accounts.filter(a=>!used.includes(a));
+ const quiet=idle.length?`<details class="acb-idle"><summary>${idle.length} account${idle.length===1?'':'s'} with no balance</summary><ul>${idle.map(a=>`<li>${esc(a.name)} <span class="muted">${esc(a.code)}</span></li>`).join('')}</ul></details>`:'';
+ if(!used.length)return `<h3>Trial balance</h3><p class="acb-none">Nothing has been posted yet. The first approved bill, payment or expense will show here.</p>${quiet}`;
+ return uLedgerTable('Trial balance',['Account','Code','Debit','Credit'],
+  used.map(a => [a.name, a.code, amount(a.debit_paise), amount(a.credit_paise)]),
+  ['Total', '', uPaise(report.total_debit_paise), uPaise(report.total_credit_paise)])+quiet;
 }
+function uEventWords(event){return typeof rpEventLabel==='function'?rpEventLabel(event):String(event||'').toLowerCase().replaceAll('_',' ');}
 function uJournalRegisterHtml(journals){
- if (!journals.length) return '<p>No journals posted yet.</p>';
- const rows = journals.flatMap(j => j.lines.map(line => [
-   '#' + j.id, j.source_event.toLowerCase().replaceAll('_',' '), '#' + j.ticket_id, '#' + line.account_id,
-   line.side === 'debit' ? uPaise(line.amount_paise) : '', line.side === 'credit' ? uPaise(line.amount_paise) : ''
- ]));
- return uLedgerTable('Journal register',['Journal','Entry','Approval','Account','Debit','Credit'],rows);
+ if (!journals.length) return '<h3>Journal register</h3><p class="acb-none">No journals posted yet.</p>';
+ // One block for each entry, newest first: what was debited, then what was credited, set in from the left as in a day book.
+ const blocks=[...journals].reverse().map(j=>{
+  const lines=[...j.lines].sort((a,b)=>(a.side==='debit'?0:1)-(b.side==='debit'?0:1));
+  return `<tbody class="acb-entry"><tr class="acb-entry-head"><th scope="rowgroup" colspan="3">${esc(uEventWords(j.source_event))} <span class="muted">${j.date?esc(dayText(j.date))+', ':''}journal ${Number(j.id)}, from <button type="button" class="cx-link" data-action="open-ticket" data-id="${Number(j.ticket_id)}">request #${Number(j.ticket_id)}</button></span></th></tr>`+
+   lines.map(l=>`<tr><td class="acb-${l.side==='debit'?'dr':'cr'}">${esc(l.account_name||'Account '+l.account_id)}</td><td class="num">${l.side==='debit'?uPaise(l.amount_paise):''}</td><td class="num">${l.side==='credit'?uPaise(l.amount_paise):''}</td></tr>`).join('')+'</tbody>';
+ }).join('');
+ return `<h3>Journal register</h3><div class="w-table-wrap"><table class="w-table acb-table"><thead><tr><th scope="col">Entry</th><th scope="col" class="num">Debit</th><th scope="col" class="num">Credit</th></tr></thead>${blocks}</table></div>`;
 }
 function uAssuranceHtml(r){
  const ok=r.passed===true;
+ const fact=(label,value)=>`<div><dt>${label}</dt><dd>${value}</dd></div>`;
  return `<div class="universal-finance-audit"><h3>Books check: ${ok?'all in order':'needs a look'}</h3>
- <p class="muted">${esc(r.scope)} · ${Number(r.journal_count)} entries, ${Number(r.line_count)} lines.</p>
- <p>Total debits ${uPaise(r.total_debit_paise)} · total credits ${uPaise(r.total_credit_paise)}</p>
- <p>Owed to suppliers in the accounts ${r.ap_control_credit_paise===null?'not set up':uPaise(r.ap_control_credit_paise)} · unpaid supplier bills ${r.supplier_outstanding_paise===null?'not available':uPaise(r.supplier_outstanding_paise)}</p>
- ${r.findings.length?`<h4>What needs a look</h4><ul>${r.findings.map(x=>`<li>${esc(x.code)}: ${esc(x.message)}${x.journal_id?' (journal #'+Number(x.journal_id)+')':''}</li>`).join('')}</ul>`:'<p>Nothing out of place found.</p>'}
+ <p class="muted">${esc(r.scope)}. ${Number(r.journal_count)} entries, ${Number(r.line_count)} lines.</p>
+ ${r.findings.length?`<h4>What needs a look</h4><ul class="acb-findings">${r.findings.map(x=>`<li>${esc(x.message)} <span class="muted">${esc(x.code)}${x.journal_id?', journal '+Number(x.journal_id):''}</span></li>`).join('')}</ul>`:'<p>Nothing out of place found.</p>'}
+ <dl class="acb-facts">${fact('Total debits',uPaise(r.total_debit_paise))}${fact('Total credits',uPaise(r.total_credit_paise))}${fact('Owed to suppliers in the accounts',r.ap_control_credit_paise===null?'Not set up':uPaise(r.ap_control_credit_paise))}${fact('Unpaid supplier bills',r.supplier_outstanding_paise===null?'Not available':uPaise(r.supplier_outstanding_paise))}</dl>
  <p class="muted">This is a quick check of the books, not an audit. It doesn't confirm bank balances or GST and TDS filings.</p></div>`;
 }
+function uDrCr(p){const s=uPaise(p);return s.startsWith('-')?s.slice(1)+' Cr':s==='₹0.00'?s:s+' Dr';}
 function uGeneralLedgerHtml(r){
- return `<div class="universal-finance-audit"><h3>${esc(r.account_code)} — ${esc(r.account_name)}</h3>
- <p class="muted">Posted journal lines · exact INR · ${esc(r.start_date||'all dates')} to ${esc(r.end_date||'all dates')}</p>
- <p>Opening (signed debit): ${uPaise(r.opening_signed_debit_paise)} · Debits ${uPaise(r.debit_paise)} · Credits ${uPaise(r.credit_paise)} · Closing ${uPaise(r.closing_signed_debit_paise)}</p>
- <div class="universal-doc-table"><table><thead><tr><th>Date</th><th>Journal / event</th><th>Debit</th><th>Credit</th><th>Balance</th><th>Evidence</th></tr></thead><tbody>
- ${r.entries.map(x=>`<tr><td>${esc(x.posted_date_utc)}</td><td>#${Number(x.journal_id)} · ${esc(x.source_event)}</td><td>${x.side==='debit'?uPaise(x.amount_paise):'—'}</td><td>${x.side==='credit'?uPaise(x.amount_paise):'—'}</td><td>${uPaise(x.running_balance_paise)}</td><td>Ticket #${Number(x.ticket_id)} · Source #${Number(x.source_id)}</td></tr>`).join('')}</tbody></table></div>
- <p class="muted">Positive signed balance = debit. Internal bank GL does not prove a completed transfer or bank-statement reconciliation.</p></div>`;
+ const line=(label,p,cls='')=>`<tr class="${cls}"><td></td><th scope="row">${label}</th><td></td><td></td><td class="num">${uDrCr(p)}</td></tr>`;
+ return `<div class="universal-finance-audit"><h3>${esc(r.account_name)} <span class="muted">${esc(r.account_code)}</span></h3>
+ <p class="muted">${r.start_date||r.end_date?`${r.start_date?'From '+esc(dayText(r.start_date)):'Up'} ${r.end_date?'to '+esc(dayText(r.end_date)):'onwards'}`:'All dates'}</p>
+ <div class="w-table-wrap"><table class="w-table acb-table"><thead><tr><th scope="col">Date</th><th scope="col">Entry</th><th scope="col" class="num">Debit</th><th scope="col" class="num">Credit</th><th scope="col" class="num">Balance</th></tr></thead><tbody>
+ ${line('Opening balance',r.opening_signed_debit_paise)}
+ ${r.entries.map(x=>`<tr><td>${esc(dayText(x.posted_date_utc))}</td><td>${esc(uEventWords(x.source_event))} <span class="muted">journal ${Number(x.journal_id)}, <button type="button" class="cx-link" data-action="open-ticket" data-id="${Number(x.ticket_id)}">request #${Number(x.ticket_id)}</button></span></td><td class="num">${x.side==='debit'?uPaise(x.amount_paise):''}</td><td class="num">${x.side==='credit'?uPaise(x.amount_paise):''}</td><td class="num">${uDrCr(x.running_balance_paise)}</td></tr>`).join('')}</tbody>
+ <tfoot><tr class="acb-total"><td></td><th scope="row">Closing balance</th><td class="num">${uPaise(r.debit_paise)}</td><td class="num">${uPaise(r.credit_paise)}</td><td class="num">${uDrCr(r.closing_signed_debit_paise)}</td></tr></tfoot></table></div>
+ <p class="muted">Dr means the account holds money or value; Cr means it is owed or earned. This is the book balance, not a check against your bank statement.</p></div>`;
 }
 function universalView(){
  const tabs=uTypes.map(x=>`<button class="btn btn-secondary btn-sm" data-u="type" data-key="${esc(x.key)}">${esc(x.title)}</button>`).join(' ');
@@ -183,30 +196,79 @@ function universalView(){
  ${uNotifications.map(n=>`<article class="newtype-card"><strong>${esc(n.workflow_key)}</strong> · Record #${Number(n.record_id)} · ${esc(n.message)}</article>`).join('')}</div></section>`;
 }
 let uFinanceReady=Promise.resolve();
+/* The trial balance of the company on show. It opens the page, and comes back whenever a report or form on the right is closed. */
+let uBooks={entity:0,report:null,claims:null,error:'',busy:false,at:0};
+function uBooksCompany(){const list=uFinance||[];return list.find(c=>Number(c.id)===uBooks.entity)||list[0]||null;}
+async function uBooksLoad(entity){
+ if(uBooks.busy)return;
+ uBooks={...(uBooks.entity===entity?uBooks:{report:null,claims:null}),entity,error:'',busy:true};
+ const [report,claims]=await Promise.allSettled([api('/api/finance-ledger/trial-balance/'+entity),hasFinance()?api('/api/finance-ledger/staff-claims/'+entity):[]]);
+ if(uBooks.entity!==entity){uBooks.busy=false;return;}
+ uBooks={entity,report:report.status==='fulfilled'?report.value:null,claims:claims.status==='fulfilled'?claims.value:null,
+  error:report.status==='rejected'?report.reason.message:'',busy:false,at:Date.now()};
+ // Only the parts that show the books are filled in again: a form someone has opened on the right is left alone.
+ const sum=document.getElementById('uBooksSum');if(sum)sum.innerHTML=uBooksSumHtml();
+ const waiting=document.getElementById('uClaimsWaiting');if(waiting)waiting.textContent=uBooks.claims?.length?String(uBooks.claims.length):'';
+ if(document.querySelector('#uLedgerOutput [data-books-home]'))uBooksHome();
+}
+function uBooksHome(){
+ const output=document.getElementById('uLedgerOutput');
+ if(output)output.innerHTML=uBooksHomeHtml();
+ uBooksMark('trial');
+}
+function uBooksMark(action){
+ document.querySelectorAll('.acb-index [data-u]').forEach(b=>{if(b.dataset.u===action)b.setAttribute('aria-current','true');else b.removeAttribute('aria-current');});
+}
+function uBooksHomeHtml(){
+ if(uFinance===null)return `<div data-books-home>${uiLoading(5,'Loading companies…')}</div>`;
+ if(!uFinance.length)return `<div data-books-home class="acb-start"><h3>Set up your company first</h3><p>Add the company and its bank account. Bills, payments and reports open up once the setup is approved.</p>${isAdmin()?'<button type="button" class="btn btn-primary" data-u="setup-finance">Set up company and bank</button>':'<p class="muted">Ask the owner to do this.</p>'}</div>`;
+ if(uBooks.error)return `<div data-books-home><p role="alert">The books could not be opened: ${esc(uBooks.error)}</p><p>Choose Trial balance to try again.</p></div>`;
+ return `<div data-books-home>${uBooks.report?uTrialBalanceHtml(uBooks.report):uiLoading(5,'Opening the books…')}</div>`;
+}
+function uBooksSumHtml(){
+ const r=uBooks.report;if(!r)return '';
+ const debit=Number(r.total_debit_paise),credit=Number(r.total_credit_paise),even=r.balanced!==false&&debit===credit;
+ return uiSum([{label:'Debits',value:uPaise(debit),ruled:true},{label:'Credits',value:uPaise(credit)}],[even?'=':'≠'],{open:!even,label:'Do the books balance?',
+  note:!debit&&!credit?'Nothing posted yet':even?'The books balance':`Out by ${uPaise(Math.abs(debit-credit))}`});
+}
 function ledgerView(){
  if(uFinance===null&&!uFinanceLoading){
   uFinanceLoading=true;
   uFinanceReady=api('/api/finance-ledger/entities').then(r=>{uFinance=r;uFinanceLoading=false;render();}).catch(err=>{uFinance=[];uFinanceLoading=false;notify(err.message,true);render();});
  }
- return head('Accounting records','Only approved entries show here. A purchase order is not a bill yet, and the bank book is not the same as matching your bank statement.')+
- staffReimbursementPanel()+
- `<section class="panel section-gap"><div class="panel-body">
-  <div class="w-sub">Everyday accounting</div>
-  <div class="row-actions">${isAdmin()?'<button class="btn btn-secondary" data-u="finance-bill">New supplier bill</button> <button class="btn btn-secondary" data-u="finance-statement">Import bank statement</button> <button class="btn btn-secondary" data-u="finance-reconcile">Match bank lines</button> ':''}<details class="money-more"><summary class="btn btn-secondary">More</summary><div class="money-more-menu">${isAdmin()?'<button class="btn btn-secondary btn-sm" data-u="finance-po">New purchase order</button><button class="btn btn-secondary btn-sm" data-u="finance-allocate-advance">Apply a supplier advance to a bill</button>':''}<button class="btn btn-secondary btn-sm" data-u="load-companies">Reload companies</button></div></details></div>
-  ${isAdmin()?`<details class="account-more section-gap"><summary>One-time company setup &amp; adjustments</summary><div class="row-actions mt-12"><button class="btn btn-primary btn-sm" data-u="setup-finance">Set up company &amp; bank</button> <button class="btn btn-secondary btn-sm" data-u="finance-enable-advances">Enable supplier advances</button> <button class="btn btn-secondary btn-sm" data-u="finance-enable-inventory">Turn on stock tracking</button> <button class="btn btn-secondary btn-sm" data-u="finance-grn">Record goods receipt</button> <button class="btn btn-secondary btn-sm" data-u="finance-inventory-bill">Post bill for received goods</button> <button class="btn btn-secondary btn-sm" data-u="finance-issue">Issue project material</button> <button class="btn btn-secondary btn-sm" data-u="finance-reverse-payment">Reverse payment</button> <button class="btn btn-secondary btn-sm" data-u="finance-reverse-advance-allocation">Undo applied advance</button> <button class="btn btn-secondary btn-sm" data-u="finance-reverse-bill">Reverse bill</button> <button class="btn btn-secondary btn-sm" data-u="finance-close-period">Close accounting period</button></div></details>`:''}
-  <p class="muted mt-12">Every accounting entry needs an approved change request before posting to the ledger.</p>
-  <div id="uFinanceContent">${uFinance===null?'<div class="loading" role="status">Loading companies…</div>':uFinance.length?uFinance.map(c=>`<article class="newtype-card"><h3>${esc(c.name)} (${esc(c.currency)})</h3><div class="money-action-groups">`+
-   `<div class="money-action-group"><div class="money-action-group-label">Pay</div><div class="money-toolbar-group"><button type="button" class="btn btn-primary btn-sm" data-u="finance-pay-vendor" data-entity="${Number(c.id)}">Pay a supplier</button><button type="button" class="btn btn-secondary btn-sm" data-u="finance-pay-advance" data-entity="${Number(c.id)}">Pay a supplier advance</button>${isAdmin()?`<details class="money-more"><summary class="btn btn-secondary btn-sm">Cash in hand</summary><div class="money-more-menu"><button type="button" class="btn btn-secondary btn-sm" data-u="finance-enable-cash" data-entity="${Number(c.id)}">Set up Cash in Hand</button><button type="button" class="btn btn-secondary btn-sm" data-u="finance-petty-cash-setup" data-entity="${Number(c.id)}">Assign petty cash</button><button type="button" class="btn btn-secondary btn-sm" data-u="finance-reverse-petty-cash">Reverse a petty cash top-up</button></div></details>`:''}</div></div>`+
-   `<div class="money-action-group"><div class="money-action-group-label">See the books</div><div class="money-toolbar-group"><button type="button" class="btn btn-secondary btn-sm" data-u="trial" data-entity="${Number(c.id)}">Trial balance</button><button type="button" class="btn btn-secondary btn-sm" data-u="general-ledger" data-entity="${Number(c.id)}">General ledger</button><button type="button" class="btn btn-secondary btn-sm" data-u="journals" data-entity="${Number(c.id)}">Journal register</button><details class="money-more"><summary class="btn btn-secondary btn-sm">More reports</summary><div class="money-more-menu"><button type="button" class="btn btn-secondary btn-sm" data-u="finance-expense-categories" data-entity="${Number(c.id)}">Expense categories</button><button type="button" class="btn btn-secondary btn-sm" data-u="advances" data-entity="${Number(c.id)}">Supplier advances</button><button type="button" class="btn btn-secondary btn-sm" data-u="reversals" data-entity="${Number(c.id)}">Reversals</button><button type="button" class="btn btn-secondary btn-sm" data-u="periods" data-entity="${Number(c.id)}">Closed periods</button><button type="button" class="btn btn-secondary btn-sm" data-u="integrity" data-entity="${Number(c.id)}">Check the books add up</button></div></details></div></div>`+
-   `</div></article>`).join(''):'<p class="muted">No companies set up yet. Open “One-time company setup &amp; adjustments” above to create one.</p>'}</div><div id="uLedgerOutput" class="universal-report"></div></div></section>`;
+ const c=uBooksCompany(),id=Number(c?.id||0);
+ if(id&&(uBooks.entity!==id||Date.now()-uBooks.at>5000)&&!uBooks.busy)setTimeout(()=>{if(state.view==='ledger')uBooksLoad(id);},0);
+ const company=c?(uFinance.length>1?`<label class="acb-company"><span class="sr-only">Company</span><select class="form-input" id="uBooksCompany">${uFinance.map(x=>`<option value="${Number(x.id)}"${x===c?' selected':''}>${esc(x.name)}</option>`).join('')}</select></label>`:`<h2 class="acb-company">${esc(c.name)}</h2>`):'';
+ return head('Accounting and setup','The books hold approved entries only. Anything you start here waits for approval first.')+
+ `<section class="panel acb" id="uFinanceContent">${c?`<header class="acb-head">${company}<div id="uBooksSum">${uBooksSumHtml()}</div></header>`:''}<div class="acb-body">
+  <nav class="acb-index" aria-label="Accounting">
+  ${c?`<div class="acb-group"><div class="acb-group-name" role="heading" aria-level="2">See the books</div>
+   <button type="button" data-u="trial" data-entity="${id}" aria-current="true">Trial balance</button><button type="button" data-u="general-ledger" data-entity="${id}">General ledger</button><button type="button" data-u="journals" data-entity="${id}">Journal register</button>
+   <details class="account-more"><summary>More reports</summary><button type="button" data-u="advances" data-entity="${id}">Supplier advances</button><button type="button" data-u="reversals" data-entity="${id}">Reversals</button><button type="button" data-u="periods" data-entity="${id}">Closed periods</button><button type="button" data-u="finance-expense-categories" data-entity="${id}">Expense categories</button><button type="button" data-u="integrity" data-entity="${id}">Check the books add up</button><button type="button" data-u="load-companies">Reload companies</button></details></div>
+  <div class="acb-group"><div class="acb-group-name" role="heading" aria-level="2">Pay</div>
+   <button type="button" data-u="finance-pay-vendor" data-entity="${id}">Pay a supplier</button>${hasFinance()?`<button type="button" data-u="staff-claims" data-entity="${id}">Pay back staff <span class="acb-waiting" id="uClaimsWaiting">${uBooks.claims?.length||''}</span></button>`:''}
+   <details class="account-more"><summary>Advances and cash</summary><button type="button" data-u="finance-pay-advance" data-entity="${id}">Pay a supplier advance</button>${isAdmin()?`<button type="button" data-u="finance-allocate-advance">Apply a supplier advance to a bill</button><button type="button" data-u="finance-enable-cash" data-entity="${id}">Set up Cash in Hand</button><button type="button" data-u="finance-petty-cash-setup" data-entity="${id}">Assign petty cash</button><button type="button" data-u="finance-reverse-petty-cash">Reverse a petty cash top-up</button>`:''}</details></div>`:''}
+  ${isAdmin()&&c?`<div class="acb-group"><div class="acb-group-name" role="heading" aria-level="2">Record</div>
+   <button type="button" data-u="finance-bill">New supplier bill</button><button type="button" data-u="finance-statement">Import bank statement</button><button type="button" data-u="finance-reconcile">Match bank lines</button>
+   <details class="account-more"><summary>Purchases and stock</summary><button type="button" data-u="finance-po">New purchase order</button><button type="button" data-u="finance-grn">Record goods receipt</button><button type="button" data-u="finance-inventory-bill">Post bill for received goods</button><button type="button" data-u="finance-issue">Issue project material</button></details></div>`:''}
+  ${isAdmin()?`<div class="acb-group"><div class="acb-group-name" role="heading" aria-level="2">Set up and correct</div>
+   <details class="account-more"${c||uFinance===null?'':' open'}><summary>One-time company setup</summary><button type="button" data-u="setup-finance">Set up company &amp; bank</button>${c?`<button type="button" data-u="finance-enable-advances">Enable supplier advances</button><button type="button" data-u="finance-enable-inventory">Turn on stock tracking</button>`:''}</details>
+   ${c?`<details class="account-more"><summary>Undo or close</summary><button type="button" data-u="finance-reverse-payment">Reverse payment</button><button type="button" data-u="finance-reverse-advance-allocation">Undo applied advance</button><button type="button" data-u="finance-reverse-bill">Reverse bill</button><button type="button" data-u="finance-close-period">Close accounting period</button></details>`:''}</div>`:''}
+  </nav><div id="uLedgerOutput" class="universal-report acb-page">${uBooksHomeHtml()}</div></div></section>`;
 }
 function staffReimbursementPanel(){
- if(!hasFinance()||!uFinance?.length)return '';
- return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Pay staff reimbursements</div><div class="panel-sub">Propose a payment for an approved out-of-pocket claim.</div></div></div>
-  <div class="panel-body"><div class="money-inline-filter"><label class="g-field" for="uStaffCompany"><span>Company</span><select id="uStaffCompany" class="form-input">
-   ${uFinance.map(x=>`<option value="${Number(x.id)}">${esc(x.name)}</option>`).join('')}
-  </select></label><button type="button" class="btn btn-secondary" data-u="staff-claims">Load claims</button></div><div id="uStaffClaims"></div></div></section>`;
+ return `<h3>Pay back staff</h3><p class="muted">Approved expenses that someone paid from their own pocket.</p><div id="uStaffClaims">${uiLoading(3,'Loading claims…')}</div>`;
 }
+document.addEventListener('change',e=>{
+ if(e.target.id!=='uBooksCompany')return;
+ uBooks={entity:Number(e.target.value),report:null,claims:null,error:'',busy:false,at:0};render();
+});
+// The list on the left shows which page is open on the right.
+document.addEventListener('click',e=>{
+ const b=e.target.closest('.acb-index [data-u]');
+ if(b&&U_BOOK_PAGES.has(b.dataset.u))uBooksMark(b.dataset.u);
+},true);
+const U_BOOK_PAGES=new Set(['trial','general-ledger','journals','advances','reversals','periods','finance-expense-categories','integrity','finance-pay-vendor','staff-claims','finance-pay-advance','finance-allocate-advance','finance-petty-cash-setup','finance-bill','setup-finance','finance-enable-advances','finance-reverse-payment','finance-reverse-advance-allocation','finance-reverse-bill','finance-close-period']);
 async function showVendorPayment(entity, output=document.getElementById('uLedgerOutput')) {
  if (!output) return;
  const request = String(Number(output.dataset.vendorPaymentRequest || 0) + 1);
@@ -521,16 +583,17 @@ document.addEventListener('submit',async e=>{
  } catch (error) { notify(error.message,true); }
  finally { button.disabled=false; }
 });
-async function showStaffClaims(){
- const company=document.getElementById('uStaffCompany');
- const entity=Number(company.value);
+async function showStaffClaims(entity){
+ const output=uLedgerLoading('Loading claims…');
+ if(!output)return;
+ output.innerHTML=staffReimbursementPanel();
+ const content=document.getElementById('uStaffClaims');
  const [claims,options,paid]=await Promise.all([
   api('/api/finance-ledger/staff-claims/'+entity),api('/api/finance-ledger/entry-form/'+entity),
   api('/api/finance-ledger/staff-payments/'+entity),
  ]);
- if(Number(company.value)!==entity||!company.isConnected)return;
- const content=document.getElementById('uStaffClaims');
- if(!claims.length){content.innerHTML='<p>This company has no outstanding staff claims.</p>'+uStaffPaymentsHtml(paid);return;}
+ if(!content.isConnected)return;
+ if(!claims.length){content.innerHTML='<p class="acb-none">Nobody is waiting to be paid back.</p>'+uStaffPaymentsHtml(paid);return;}
  const expense=options.recipes.find(r=>r.key==='expense');
  content.innerHTML=`<form id="uStaffPayForm" class="form-grid" data-key="${formRequestKey()}">
    <label>Claim<select class="form-input" name="claim_id" required>
@@ -589,7 +652,7 @@ document.addEventListener('click',async e=>{
  const b=e.target.closest('[data-u]');if(!b)return;
  const action=b.dataset.u;
  try{
-  if(action==='staff-claims'){await showStaffClaims();return;}
+  if(action==='staff-claims'){await showStaffClaims(Number(b.dataset.entity));return;}
   if(action==='load-documents'){
    [uCalculations,uDocuments]=await Promise.all([api('/api/universal/calculations'),api('/api/universal/documents')]);
    uNotice=`${uCalculations.length} formulas, ${uDocuments.length} approved document templates`;render();return;
@@ -672,7 +735,7 @@ document.addEventListener('click',async e=>{
      evidence:'User requests reversible soft-delete of metadata record '+r.id})});
    uNotice=`Soft deletion is pending approval in ticket #${t.ticket_id}`;render();return;
   }
-  if(action==='load-companies'){uFinance=await api('/api/finance-ledger/entities');render();return;}
+  if(action==='load-companies'){uFinance=await api('/api/finance-ledger/entities');uBooks.at=0;render();return;}
   if(action==='integrity'){
    const id=Number(b.dataset.entity);if(!Number.isSafeInteger(id)||id<1)throw new Error('Select a legal entity');
    const output=uLedgerLoading('Verifying ledger integrity…');
@@ -687,19 +750,19 @@ document.addEventListener('click',async e=>{
    try{const tb=await api('/api/finance-ledger/trial-balance/'+entity);accounts=tb.accounts||[];}catch{}
    if(!output)return;
    const accField=accounts.length
-    ?`<label class="field"><span>Account</span><select class="form-input" name="account_id" required>${accounts.map(a=>`<option value="${Number(a.account_id||a.id)}">${esc((a.code?a.code+' · ':'')+a.name)}</option>`).join('')}</select></label>`
+    ?`<label class="field"><span>Account</span><select class="form-input" name="account_id" required>${accounts.map(a=>`<option value="${Number(a.account_id||a.id)}">${esc(a.name+(a.code?' ('+a.code+')':''))}</option>`).join('')}</select></label>`
     :`<label class="field"><span>Account ID</span><input class="form-input" type="number" min="1" step="1" name="account_id" required placeholder="e.g. 3"></label>`;
-   output.innerHTML=`<form id="uGeneralLedgerForm" class="form-grid section-gap" data-entity="${entity}">
-    <h3>Trace general ledger</h3>
+   output.innerHTML=`<h3>General ledger</h3><form id="uGeneralLedgerForm" class="form-grid acb-ask" data-entity="${entity}">
     ${accField}
-    <label class="field"><span>From date (optional)</span><input class="form-input" type="date" name="start_date"></label>
-    <label class="field"><span>To date (optional)</span><input class="form-input" type="date" name="end_date"></label>
+    <label class="field"><span>From</span><input class="form-input" type="date" name="start_date"></label>
+    <label class="field"><span>To</span><input class="form-input" type="date" name="end_date"></label>
     <div class="row-actions"><button class="btn btn-primary" type="submit">Show ledger</button><button class="btn btn-secondary" type="button" data-u="cancel-setup-finance">Cancel</button></div>
    </form><div id="uGeneralLedgerResult"></div>`;
    output.scrollIntoView({behavior:'smooth',block:'nearest'});return;
   }
   if(['trial','journals','advances','reversals','periods'].includes(action)){
    const labels={trial:'Loading trial balance…',journals:'Loading journal register…',advances:'Loading supplier advances…',reversals:'Loading reversals…',periods:'Loading closed periods…'};
+   if(action==='trial'&&uBooksCompany()){uBooksHome();uBooks.busy=false;await uBooksLoad(Number(b.dataset.entity));return;}
    const output=uLedgerLoading(labels[action]);
    const r=await api('/api/finance-ledger/'+({'trial':'trial-balance/','journals':'journals/','advances':'advances/','reversals':'reversals/','periods':'closed-periods/'}[action])+encodeURIComponent(b.dataset.entity));
    if(!output)return;
@@ -779,8 +842,7 @@ document.addEventListener('click',async e=>{
    return;
   }
   if(action==='cancel-setup-finance'){
-   const output=document.getElementById('uLedgerOutput');
-   if(output)output.innerHTML='';
+   uBooksHome();
    return;
   }
  }catch(err){uNotice=err.message;notify(err.message,true);}

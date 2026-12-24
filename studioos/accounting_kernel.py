@@ -1634,7 +1634,7 @@ def trial_balance(db:Session,entity_id:int):
     result=[]
     for a in accounts:
         r=closing.get(a.id)
-        result.append({'code':a.code,'name':a.name,'kind':a.kind,
+        result.append({'account_id':a.id,'code':a.code,'name':a.name,'kind':a.kind,
                        'debit_paise':r['closing_debit_paise'] if r else 0,'credit_paise':r['closing_credit_paise'] if r else 0})
     return {'entity_id':entity_id,'currency':'INR','accounts':result,'balanced':report['balanced'],
             'total_debit_paise':sum(x['debit_paise'] for x in result),

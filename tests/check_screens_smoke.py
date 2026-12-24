@@ -516,19 +516,25 @@ def test_work_mgmt_rfi_draft_survives_status_recovery_and_pending_save(admin, br
         page.get_by_role('button', name='RFIs & BOQ').click()
 
         form = page.locator('#wmRfiForm')
+        new = page.get_by_role('button', name='New RFI or submittal')
+        new.click()
         form.locator('[name=project_id]').select_option(str(first_project))
         form.locator('[name=rfi_no]').fill('M36-RFI-001')
         form.locator('[name=title]').fill('Fictional first RFI')
         with page.expect_response(lambda response: response.request.method == 'POST' and response.url.endswith('/api/work-mgmt/rfis')):
             form.get_by_role('button', name='Save RFI').click()
         expect(page.locator('#mainContent tr').filter(has_text='M36-RFI-001')).to_be_visible()
-
+        expect(form).to_have_count(0)                          # saved: the form is gone, and the next one starts empty
+        new.click()
+        expect(form.locator('[name=title]')).to_have_value('')
         form.locator('[name=project_id]').select_option(str(second_project))
         form.locator('[name=rfi_no]').fill('M36-SUB-002')
         form.locator('[name=kind]').select_option('submittal')
         form.locator('[name=title]').fill('Fictional pending material submittal')
         form.locator('[name=due_date]').fill('2026-12-24')
 
+        page.keyboard.press('Escape')                          # closed half way: what was typed is kept for the next opening
+        expect(form).to_have_count(0)
         first_row = page.locator('#mainContent tr').filter(has_text='M36-RFI-001')
         status = first_row.get_by_role('combobox', name='Change status')
         status_endpoint = '/api/work-mgmt/rfis/' + status.get_attribute('data-wm-status').split(':')[1]
@@ -540,12 +546,15 @@ def test_work_mgmt_rfi_draft_survives_status_recovery_and_pending_save(admin, br
         assert refreshed.value.status == 200
         page.wait_for_function('() => !window.__m36OldStatus.isConnected')
         expect(first_row.get_by_role('combobox', name='Change status')).to_have_value('answered')
+        new.click()
         expect(form.locator('[name=project_id]')).to_have_value(str(second_project))
         expect(form.locator('[name=rfi_no]')).to_have_value('M36-SUB-002')
         expect(form.locator('[name=kind]')).to_have_value('submittal')
         expect(form.locator('[name=title]')).to_have_value('Fictional pending material submittal')
         expect(form.locator('[name=due_date]')).to_have_value('2026-12-24')
 
+        page.keyboard.press('Escape')
+        expect(form).to_have_count(0)
         page.evaluate("""(endpoint) => {
           window.__m36OriginalFetch = window.fetch;
           window.__m36PatchFailureCount = 0;
@@ -568,6 +577,7 @@ def test_work_mgmt_rfi_draft_survives_status_recovery_and_pending_save(admin, br
         assert recovered.value.status == 200
         page.wait_for_function('() => !window.__m36OldStatus.isConnected')
         expect(first_row.get_by_role('combobox', name='Change status')).to_have_value('answered')
+        new.click()
         expect(form.locator('[name=project_id]')).to_have_value(str(second_project))
         expect(form.locator('[name=rfi_no]')).to_have_value('M36-SUB-002')
         expect(form.locator('[name=kind]')).to_have_value('submittal')
@@ -649,6 +659,8 @@ def test_work_mgmt_rfi_draft_survives_status_recovery_and_pending_save(admin, br
         assert refreshed.value.status == 200
         assert page.evaluate('() => window.__m36PostCount') == 1
         page.evaluate('() => { window.fetch = window.__m36OriginalFetch; delete window.__m36OriginalFetch; }')
+        expect(form).to_have_count(0)
+        new.click()
         expect(form.locator('[name=rfi_no]')).to_have_value('')
         expect(form.locator('[name=kind]')).to_have_value('rfi')
         expect(page.locator('#mainContent tr').filter(has_text='M36-SUB-002')).to_have_count(1)
@@ -1038,7 +1050,7 @@ def test_project_start_date_can_be_submitted_from_the_create_form(admin, browser
         form = page.locator('#entryForm')
         expect(form.get_by_label('Project name')).to_be_visible()
         form.get_by_label('Project name').fill('Fictional Browser Studio')
-        form.get_by_label('Start date').fill('2026-11-03')
+        form.get_by_role('textbox', name='Start date').fill('2026-11-03')
         with page.expect_response(lambda response: response.request.method == 'POST' and
                                   urlsplit(response.url).path == '/api/projects') as response:
             form.get_by_role('button', name='Send for approval').click()
@@ -1063,7 +1075,7 @@ def test_projectpanel_dates_fit_team_card_on_new_and_edit(admin, browser, width)
         page = screen.page
 
         def check_panel_dates(expected_start, expected_end, prepopulated=False):
-            card = page.locator('.pp-step-team')
+            card = page.locator('.fc-chips')
             expect(card).to_be_visible()
             content = card.evaluate('''card => {
                 const style = getComputedStyle(card), rect = card.getBoundingClientRect();
@@ -1200,8 +1212,12 @@ def test_quick_create_opens_forms_and_chat_clear_forgets_scope(admin, browser):
 
 def test_every_new_menu_item_opens_its_own_form(admin, browser):
     books(admin)
+    from .check_compact_site_forms import install_pack
+    from .conftest import approved_form
+    install_pack(admin, 'work')                                 # snags are saved as the Work pack's issue record
+    approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Snag House'})
     forms = {
-        'task-new': '#entryDialog.tp-dialog', 'site-report': '#f-work_done', 'expense-new': '#se-photo', 'project-new': '#f-name',
+        'task-new': '#entryDialog.tp-dialog', 'site-report': '#f-work_done', 'expense-new': '#se-photo', 'project-new': '#f-name', 'snag-new': '#swSheet #sw-title',
         'time-new': '#mainContent form', 'leave-new': '#mainContent form', 'person-new': '#f-username',
         'quote-new': '[data-sales-form="quote"]', 'invoice-new': '[data-sales-form="invoice"]',
         'receipt-new': '[data-sales-form="receipt"]', 'credit-new': '[data-sales-form="credit"]',
@@ -1980,8 +1996,7 @@ def test_a_missing_client_can_be_added_from_the_form_picker(admin, browser):
         picker.select_option(label='+ Add new client…')
         box = page.locator('dialog[open]')
         box.get_by_label('Name').fill('Fictional Picker Client')
-        box.get_by_role('button', name='Create draft').click()
-        box.get_by_role('button', name='Approve and use').click()
+        box.get_by_role('button', name='Save and use').click()
         expect(picker.locator('option:checked')).to_have_text('Fictional Picker Client')
         assert not screen.errors, sorted(screen.errors)
     finally:
@@ -2263,7 +2278,7 @@ def test_task_save_labels_match_clean_owner_outcomes(admin, browser, width):
         screen.open_view('tasks')
         page.get_by_role('button', name='New task', exact=False).first.tap()
         dialog = page.get_by_role('dialog', name='Create task')
-        dialog.get_by_role("button", name="Personal task (no project)").tap()
+        dialog.get_by_role('switch', name='Personal task').tap()
         initial = 'Fictional field sketch for unit B'
         final = 'Fictional field sketch revised for unit B'
         dialog.locator('#f-title').fill(initial)
@@ -2754,6 +2769,8 @@ def test_walkthrough_checklist(walkthrough):
     p.get_by_role('button', name=re.compile('New task')).first.click()
     d = p.get_by_role('dialog').last
     d.get_by_label('Task title', exact=False).fill('Check tiles')
+    d.get_by_role('button', name='Add detail').click()
+    d.get_by_role('button', name='Checklist', exact=True).click()
     d.get_by_placeholder('Add checklist item…').fill('Check grout')
     d.get_by_role('button', name='Save task').click()
     p.get_by_text('Check tiles', exact=True).first.click()
@@ -3127,6 +3144,9 @@ def test_operations_task_creation_and_scope(admin, browser, width):
         page.locator('[data-pp=add-task]').click()
         dialog = page.locator('#entryDialog')
         dialog.get_by_label('Task title', exact=False).fill('Measure counter')
+        for detail in ('Room and trade', 'Task automation'):
+            dialog.get_by_role('button', name='Add detail').click()
+            dialog.get_by_role('button', name=detail, exact=True).click()
         dialog.get_by_label('Room or area').fill('Kitchen')
         dialog.get_by_label('Trade', exact=True).fill('Carpentry')
         dialog.get_by_label('Task automation').select_option('survey')
@@ -3135,6 +3155,7 @@ def test_operations_task_creation_and_scope(admin, browser, width):
         expect(dialog).not_to_be_visible()
         expect(page.locator('.ops-grid')).to_contain_text('0 of 1 tasks')
         project_page(page, 'Drawings', '[data-ops-work=drawings]')
+        page.get_by_role('button', name='New drawing').click()
         page.locator('#wmDrwProj').wait_for(state='attached')
         expect(page.locator('#wmDrwProj option:not([value="__quickadd__"])')).to_have_count(1)
         expect(page.locator('#wmDrwProj')).to_have_value(str(p['id']))
@@ -3161,7 +3182,7 @@ def test_operations_place_drawing_pin(admin, browser, tmp_path, monkeypatch):
         page.locator('[data-ops-new=drawing_pin]').click()
         dialog = page.locator('#entryDialog')
         dialog.get_by_label('Task title', exact=False).fill('Review counter height')
-        dialog.get_by_label('Drawing revision', exact=True).select_option(str(drawing['id']))
+        dialog.get_by_label('Drawing revision').select_option(str(drawing['id']))
         dialog.get_by_text('Place pin on image').click()
         canvas = dialog.locator('canvas')
         canvas.scroll_into_view_if_needed()
@@ -3182,8 +3203,8 @@ def test_operations_place_drawing_pin(admin, browser, tmp_path, monkeypatch):
         assert not screen.errors, sorted(screen.errors)
 
 
-def test_site_work_on_a_phone_from_switch_to_verified(admin, browser, tmp_path, monkeypatch):
-    """The whole path on the real server: switch on, mark a drawing for site use, report a snag on it with a marked photo, fix it, check it."""
+def test_site_work_on_a_phone_to_verified(admin, browser, tmp_path, monkeypatch):
+    """The whole path on the real server: already on, mark a drawing for site use, report a snag on it with a marked photo, fix it, check it."""
     from .test_intake_document_files import _up, propose, save
     from .test_sitework import sheet_pdf
     monkeypatch.setenv('STUDIOOS_INTAKE_DIR', str(tmp_path / 'files' / 'intake'))
@@ -3205,7 +3226,6 @@ def test_site_work_on_a_phone_from_switch_to_verified(admin, browser, tmp_path, 
         page = screen.page
         screen.open_view('sitework')
         page.locator('#swProject').select_option(str(p['id']))
-        page.get_by_role('button', name='Switch on for this site').click()
         page.locator('.sw-tabs').get_by_role('button', name='Drawings').click()
         page.get_by_role('button', name='Mark for site use').click()
         page.locator('#actionDialogSubmit').click()
@@ -3562,6 +3582,8 @@ def test_project_template_picker(admin, browser, width):
         page.locator('#mainContent [data-action="project"]').click()
         form = page.locator('#entryForm')
         form.get_by_label('Project name').fill('Fictional kitchen')
+        form.get_by_role('button', name='Add detail').click()
+        form.get_by_role('button', name='Template', exact=True).click()
         picker = form.get_by_label('Project template', exact=True)
         picker.select_option('kitchen')
         preview = form.locator('#ppPlanPreview')
@@ -3569,12 +3591,12 @@ def test_project_template_picker(admin, browser, width):
         picker.select_option('')
         expect(preview).to_be_empty()
         picker.select_option('kitchen')
-        form.get_by_label('Start date').fill('2026-11-03')
+        form.get_by_role('textbox', name='Start date').fill('2026-11-03')
         expect(preview).to_contain_text('1 stage · 2 tasks · 4 calendar days')
         preview.locator('summary').click()
         expect(preview).to_contain_text('After Measure kitchen')
         preview.locator('[data-plan-owner=measure]').select_option(index=1)
-        form.get_by_label('Start date').fill('2026-11-05')
+        form.get_by_role('textbox', name='Start date').fill('2026-11-05')
         expect(preview.locator('[data-plan-owner=measure]')).not_to_have_value('')
         assert form.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
         with page.expect_response(lambda r: r.request.method == 'POST' and urlsplit(r.url).path == '/api/projects') as response:

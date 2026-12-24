@@ -30,8 +30,8 @@ def test_work_create_forms_carry_the_same_limits_as_their_change_panels():
                            ('id="wmMsTitle" name="title"', 200), ('id="wmRfiNo" name="rfi_no"', 80),
                            ('id="wmRfiTitle" name="title"', 240), ('id="wmBoqCode" name="item_code"', 80),
                            ('id="wmBoqDesc" name="description"', 240)):
-        start = js.index(name_id)
-        tag = js[start:js.index('>', start)]
+        ident, name = re.findall(r'"(\w+)"', name_id)
+        tag = next(line for line in js.splitlines() if (f"'{ident}'" in line or f'id="{ident}"' in line) and f'name="{name}"' in line)
         assert f'maxlength="{limit}"' in tag, (name_id, tag)
 
 

@@ -127,8 +127,8 @@ def test_hub_screens_inside_a_money_tab_keep_that_tab_lit_and_sit_in_one_row():
     # Hubs that are a main tab (Settings: Approval rules and Working time) still show their own bar, the only second row there.
     assert run_node("navHubBar('worktime', 'admin', undefined).match(/data-view=\"([a-z]+)\"/g).map(x => x.slice(11, -1))") == ['approvalrules', 'worktime']
     # The first sub-tab is named after its own screen (as on its heading), not the main tab's name again.
-    assert run_node("navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'chart', 'admin', undefined).map(navSubLabel)")[0] == 'Accounting records'
-    assert 'Accounting records' in (Path(__file__).resolve().parents[1] / 'studioos' / 'static' / 'universal.js').read_text(encoding='utf-8')
+    assert run_node("navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'chart', 'admin', undefined).map(navSubLabel)")[0] == 'Accounting and setup'
+    assert "head('Accounting and setup'" in (Path(__file__).resolve().parents[1] / 'studioos' / 'static' / 'universal.js').read_text(encoding='utf-8')
     # Tax rules is a sub-tab of Reports and tax and lights that tab.
     assert run_node("navPrimaryTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'accounts', undefined).filter(t => navTabIsCurrent(t, 'taxrules', '', NAV_SECTIONS.find(s => s.id === 'money'))).map(t => t.view)") == ['reports']
     # Hubs in the other sections still work as they did.

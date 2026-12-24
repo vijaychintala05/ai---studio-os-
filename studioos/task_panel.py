@@ -68,6 +68,9 @@ def _project_task(label, hint, fields):
             'fields': [{'key': k, 'label': title, 'type': kind} for k, title, kind in fields]}
 
 
+# What a project operation cannot be saved without. The form marks the same fields with a star.
+_OPERATION_REQUIRED = {'selection': ['material'], 'drawing_pin': ['revision_id', 'page', 'x', 'y'], 'scope_change': ['reason'],
+                       'handover': ['check'], 'warranty': ['product'], 'service_case': ['warranty_id', 'reported', 'symptom']}
 PROJECT_OPERATIONS = {
     'selection': _project_task('Material selection', 'Record client decisions in the portal', [
         ('material', 'Material or finish', 'text'), ('reference', 'Sample or product reference', 'text'),
@@ -92,6 +95,10 @@ PROJECT_OPERATIONS = {
         ('basis', 'Cover basis or terms', 'text'), ('begins', 'Cover starts', 'date'), ('expires', 'Cover ends', 'date'),
         ('reference', 'Certificate or case reference', 'text')]),
 }
+for _kind, _keys in _OPERATION_REQUIRED.items():
+    for _field in PROJECT_OPERATIONS[_kind]['fields']:
+        if _field['key'] in _keys:
+            _field['required'] = True
 
 
 SERVICE_SEVERITIES = ['Routine', 'Urgent', 'Safety issue']
@@ -498,11 +505,8 @@ def _clean_type_fields(task_type: str, raw) -> dict:
 def validate_project_operation(db, kind, fields, project_id):
     if not project_id:
         raise ValueError('Select a project for this task.')
-    required = {'selection': ['material'], 'drawing_pin': ['revision_id', 'page', 'x', 'y'],
-                'scope_change': ['reason'], 'handover': ['check'], 'warranty': ['product'], 'service_case': ['warranty_id', 'reported', 'symptom']}
     for field in PROJECT_OPERATIONS[kind]['fields']:
-        key = field['key']
-        if key in required[kind] and not fields.get(key):
+        if field.get('required') and not fields.get(field['key']):
             raise ValueError(f"Enter {field['label']}.")
     if kind == 'service_case':
         warranty_id = fields['warranty_id']

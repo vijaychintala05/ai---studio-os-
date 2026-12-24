@@ -21,7 +21,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from . import notifications
@@ -361,7 +361,8 @@ def weekly_snag_lists(db: Session, today: dt.date) -> int:
     from .db import Project
     from .sitework_models import SiteSetting
     sent = 0
-    for project in db.scalars(select(Project).join(SiteSetting, SiteSetting.project_id == Project.id).where(SiteSetting.enabled.is_(True), Project.deleted_at.is_(None))):
+    for project in db.scalars(select(Project).outerjoin(SiteSetting, SiteSetting.project_id == Project.id).where(
+            or_(SiteSetting.project_id.is_(None), SiteSetting.enabled.is_(True)), Project.deleted_at.is_(None))):
         snags = sitework_routes.site_snags(db, project.id)
         waiting, check = (sum(1 for s in snags if s['status'] in states) for states in (('Open', 'In progress'), ('Resolved',)))
         if not waiting and not check:

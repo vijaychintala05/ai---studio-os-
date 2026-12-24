@@ -186,7 +186,7 @@ console.log(JSON.stringify(tpDependencyChoices([{id: 1}, {id: 2}, {id: 3}, {id: 
 
 def test_the_task_form_names_link_kinds_and_dates_in_plain_words():
     src = _js('taskpanel.js')
-    assert 'Suggested due: ${esc(dayText(d.suggested_due_date))}' in src
+    assert 'This milestone suggests ${esc(dayText(d.suggested_due_date))}' in src
     assert "' (due ' + esc(dayText(t.due_date)) + ')'" in src
     assert '(${esc(dep.kind)})' not in src and 'Blocks (hard)' not in src
     assert 'Already linked' in src and 'existing_dependencies' in src

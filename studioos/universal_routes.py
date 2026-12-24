@@ -648,11 +648,12 @@ def journal_register(entity_id:int,user:User=Depends(current_user),db:Session=De
     if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
     journals=db.scalars(select(GLJournal).where(GLJournal.entity_id==entity_id).order_by(GLJournal.id).offset(offset).limit(limit)).all()
     grouped={j.id:[]for j in journals}
+    names=dict(db.execute(select(GLAccount.id,GLAccount.name).where(GLAccount.entity_id==entity_id)).tuples().all()) if journals else {}
     if grouped:
         for line in db.scalars(select(GLLine).where(GLLine.journal_id.in_(grouped)).order_by(GLLine.journal_id,GLLine.id)):
-            grouped[line.journal_id].append({'account_id':line.account_id,'side':line.side,'amount_paise':line.amount_paise,
+            grouped[line.journal_id].append({'account_id':line.account_id,'account_name':names.get(line.account_id,''),'side':line.side,'amount_paise':line.amount_paise,
                                            'project_id':line.project_id,'supplier_id':line.supplier_id})
-    return [{'id':j.id,'source_event':j.source_event,'source_id':j.source_id,'ticket_id':j.ticket_id,
+    return [{'id':j.id,'date':j.entry_date or j.posted_at.date().isoformat(),'source_event':j.source_event,'source_id':j.source_id,'ticket_id':j.ticket_id,
              'status':j.status,'lines':grouped[j.id]}for j in journals]
 
 @finance.get('/advances/{entity_id}')

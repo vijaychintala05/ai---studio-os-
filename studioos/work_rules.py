@@ -170,7 +170,7 @@ def _validate_stage(db, d):
                                                     func.lower(ProjectStage.name) == d['name'].strip().lower(),
                                                     ProjectStage.deleted_at.is_(None)))
     if existing:
-        raise ValueError('This project already has a stage with that name')
+        raise ValueError('This project already has a milestone with that name')
 
 
 def _validate_task_structure(db, d):
@@ -269,6 +269,32 @@ def _project_owner(db, pid, uid):
     if not user or not user.active or user.role not in WORK_ROLES or not can_access_project(db, user, pid):
         raise ValueError('Choose an active person with access to this project.')
     return user.display_name or user.username
+
+
+def new_project_milestones(raw):
+    """The milestones typed on the New project form: names in the order they happen, each once."""
+    if not isinstance(raw, list) or len(raw) > 30:
+        raise ValueError('Add up to 30 milestones to a new project.')
+    names = []
+    for name in raw:
+        name = name.strip() if isinstance(name, str) else ''
+        if not 2 <= len(name) <= 200:
+            raise ValueError('Give each milestone a name of 2 to 200 characters.')
+        if name.casefold() in {n.casefold() for n in names}:
+            raise ValueError(f'The milestone "{name}" is listed twice.')
+        names.append(name)
+    return names
+
+
+def apply_new_project_milestones(db, project_id, raw):
+    rows = db.scalars(select(ProjectStage).where(ProjectStage.project_id == project_id)).all()   # the template's come first
+    have = {row.name.casefold() for row in rows}
+    place = max((row.position for row in rows), default=0)
+    for name in new_project_milestones(raw):
+        if name.casefold() not in have:
+            place += 1
+            db.add(ProjectStage(project_id=project_id, name=name, position=place, client_visible=False))
+    db.flush()
 
 
 def new_project_plan(db, item):

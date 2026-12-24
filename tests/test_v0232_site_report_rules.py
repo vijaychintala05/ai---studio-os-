@@ -13,7 +13,7 @@ def run(script):
 
 
 def test_both_work_done_and_people_on_site_are_required():
-    assert "field('Work done today','work_done','textarea'" in JS
+    assert "fcLead('f-work_done','Work done today','name=\"work_done\" required'" in JS
     # People on site is a required whole number (Projects round 2 made the box count in ones, not 0.01).
     people = JS[JS.index('id="f-people_on_site"'):]
     people = people[:people.index('>')]

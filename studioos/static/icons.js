@@ -40,6 +40,7 @@ const ICONS = {
   // StudioOS site work
   snag: '<path d="M12 21s-7-6-7-11a7 7 0 0 1 14 0c0 5-7 11-7 11z"/><path d="M11 6l2 3-2 2 2 3"/>',
   visit: '<path d="M3 17a9 9 0 0 1 18 0"/><path d="M2 17h20v3H2z"/><path d="M12 8v4"/>',
+  calendar: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/>',
   report: '<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4h6v3H9z"/><path d="M9 12h6M9 16h4"/>',
   // site work, continued
   gang: '<circle cx="6" cy="9" r="2.5"/><circle cx="12" cy="7" r="2.5"/><circle cx="18" cy="9" r="2.5"/><path d="M2 20a4 4 0 0 1 8 0M8 18a4 4 0 0 1 8 0M14 20a4 4 0 0 1 8 0"/>',

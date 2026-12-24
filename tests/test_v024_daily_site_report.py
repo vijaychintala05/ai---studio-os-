@@ -22,8 +22,10 @@ def test_nothing_filled_gives_an_empty_note_so_the_server_refuses_it():
 
 
 def test_form_has_the_standard_fields_and_work_done_is_required():
-    assert "field('Work done today','work_done','textarea'" in JS
-    assert "field('Delays or problems','issues','textarea','Anything that held work up, or \"None\"',false)" in JS
+    # The compact form: work done leads and is required; delays stay one tap away and optional.
+    form = JS[JS.index('function siteReportFormHtml'):JS.index('function siteExpenseFormHtml')]
+    assert "fcLead('f-work_done','Work done today','name=\"work_done\" required'" in form
+    assert "more('issues','Delays or problems','Anything that held work up'" in form
 
 
 def test_saved_note_reaches_the_server_as_one_note(admin):

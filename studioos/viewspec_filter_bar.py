@@ -19,7 +19,7 @@ import re
 from . import graph_core as G
 from . import viewspec_core as core
 
-SWITCH_KEY = 'feature.view_builder'      # a setting, off until the owner turns it on (Config, like the AI provider choice)
+SWITCH_KEY = 'feature.view_builder'      # a setting, on until the owner turns it off (Config, like the AI provider choice)
 MAX_FILTER_BYTES = 2000
 MAX_CONDITIONS = 6
 # Operators a person may use in the bar; each one has an equivalent in the report engine (core._OP_TO_REPORT).
@@ -36,7 +36,7 @@ HIDDEN_TYPES = ('system.user',)          # staff accounts are not listed for bui
 def enabled(db):
     from .db import Config
     row = db.get(Config, SWITCH_KEY)
-    return bool(row and row.value == 'on')
+    return row is None or row.value == 'on'
 
 
 def set_enabled(db, on, actor):

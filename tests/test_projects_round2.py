@@ -91,8 +91,8 @@ def test_a_blank_site_note_gets_a_plain_message_not_a_server_error(admin):
 
 def test_the_site_report_form_asks_for_the_day_and_counts_people_in_whole_numbers():
     js = _js('app.js')
-    form = js[js.index("if(type==='site')return formSection('Where and when',projectSelect"):]
-    form = form[:form.index("return '';")]
+    form = js[js.index('function siteReportFormHtml()'):]
+    form = form[:form.index('\n}\n')]
     assert 'name="date" type="date" required' in form and 'max="${localTodayIso()}"' in form
     people = form[form.index('id="f-people_on_site"'):]
     assert 'step="1"' in people[:people.index('>')]

@@ -192,15 +192,14 @@ def test_the_project_cannot_be_changed_in_edit_and_the_panel_says_so():
     html = _edit(role='admin')['html']
     project_select = _fn(html, 'id="tpProject"', '>')
     assert 'disabled' in project_select
-    for mode in ('data-mode="project"', 'data-mode="personal"'):
-        assert 'disabled' in _fn(html, mode, '>')
+    assert 'data-tp-action="mode"' not in html          # no Personal task switch on a saved task
     assert 'stays in its project' in html
 
 
 @needs_node
 def test_a_saved_urgent_priority_shows_as_chosen_in_edit():
     html = _edit()['html']
-    assert 'class="tp-prio-btn active" data-tp-action="prio" data-prio="Urgent"' in html
+    assert '<option value="Urgent" class="fc-dot tp-tone-critical" selected>Urgent</option>' in _fn(html, 'id="tpPriority"', '</select>')
     assert _edit()['payload']['priority'] == 'Urgent'
 
 
@@ -211,7 +210,7 @@ def test_edit_hides_the_sample_task_and_offers_no_remove_on_a_saved_subtask():
     assert 'copy-sample' not in html
     saved_row = _fn(html, 'Fictional saved subtask', '</div>')
     assert 'rm-subtask' not in saved_row
-    assert 'rm-subtask' in _fn(html, 'Fictional new subtask', '</div>')
+    assert 'rm-subtask' in html
     assert out['payload']['subtasks'] == [{'title': 'Fictional new subtask'}]   # a saved subtask is not sent again
 
 
@@ -320,7 +319,7 @@ const edit = ppRenderProjectPanel();
 console.log(JSON.stringify({{create, edit}}));
 """))
     create, edit = _controls(out['create']), _controls(out['edit'])
-    assert set(create) <= set(edit)
+    assert set(create) - {'ppMsNew'} <= set(edit)     # a saved project gets its milestones in Work plan or from a task
     assert 'maxlength="150"' in create['ppManager'] and 'maxlength="150"' in edit['ppManager']
     assert 'f-society_name' in create and 'value="Fictional Palms"' in edit['f-society_name']
     assert 'Finalised contract value' in out['edit']

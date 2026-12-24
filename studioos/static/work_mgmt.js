@@ -19,7 +19,6 @@ state.wm = state.wm || {
   otherMonth: '',
   otherLoading: false,
   otherError: false,
-  sendForRevision: false,
   rfiDraft: null,
   rfiSaving: false,
   rfiDraftClearPending: false,
@@ -127,6 +126,60 @@ function wmDocOpts(projectId) {
     .map(d => `<option value="${Number(d.id)}">${esc(d.name)}${d.category ? ' (' + esc(d.category) + ')' : ''}</option>`).join('');
 }
 
+/* New drawing, milestone, RFI and quantity item: the compact form (fields.js, compactform.js) in its own box, opened from its list.
+   The fields, names and limits are the ones the change panels below use. */
+const wmAddButton = (kind, words) => `<button type="button" class="btn btn-primary btn-sm" data-wm-new="${kind}">+ ${words}</button>`;
+const wmProjectChip = id => fieldChip({id, label: 'Project', icon: 'projects', control: `<select class="form-input" id="${id}" name="project_id" required>${wmProjectOpts()}</select>`});
+const wmTextChip = (id, label, ic, attrs, o = {}) => fieldChip({id, label, icon: ic, kind: 'text', unit: o.unit, control: `<input class="form-input" id="${id}" ${attrs} type="${o.type || 'text'}">`});
+const wmPickChip = (id, label, ic, name, options) => fieldChip({id, label, icon: ic, prefix: true, control: `<select class="form-input" id="${id}" name="${name}">${options}</select>`});
+const wmDateChip = (id, label, name, o = {}) => fieldChip({id, label, icon: o.due ? 'overdue' : 'calendar', kind: 'date', prefix: true, clear: true, due: o.due, control: `<input class="form-input" id="${id}" name="${name}" type="date">`});
+const wmOptions = (rows, chosen) => (rows || []).map(x => `<option value="${esc(x)}"${x === chosen ? ' selected' : ''}>${esc(x)}</option>`).join('');
+
+const WM_NEW = {
+  drawing: {id: 'wmDrawingForm', title: 'New drawing', save: 'Save drawing', body: tax => `
+    ${fcLead('wmDrwTitle', 'Title', 'name="title" required maxlength="240"', {placeholder: 'Drawing title'})}
+    <div class="fc-chips">${wmProjectChip('wmDrwProj')}
+      ${wmTextChip('wmDrwNo', 'Drawing no.', 'sheet', 'name="drawing_no" placeholder="Drawing no." required maxlength="80"')}
+      ${wmPickChip('wmDrwDisc', 'Discipline', 'swatch', 'discipline', wmOptions(tax.drawing_disciplines, 'Architecture'))}
+      ${wmTextChip('wmDrwRev', 'Revision', 'refresh', 'name="revision" value="R0" maxlength="30" placeholder="Revision"')}</div>
+    <div class="fc-part" id="wmRevisionFields" hidden>
+      <div class="field" id="wmRevisionAssigneeWrap"><label for="wmRevisionAssignee">Assign revision to <span class="req-star">*</span></label>
+        <select class="form-input" id="wmRevisionAssignee" name="revision_assignee_id">${wmPeopleOpts()}</select></div>
+      <div class="field" id="wmRevisionFileWrap"><label for="wmRevisionDoc">Drawing file <span class="req-star">*</span></label>
+        <div class="fc-grid"><select class="form-input" id="wmRevisionDoc" name="document_id">${wmDocOpts((state.wm.options.projects || [])[0]?.id)}</select>
+        <input class="form-input" id="wmRevisionLink" name="file_link" type="url" maxlength="500" placeholder="or paste a link, https://…" aria-label="Link to the drawing file"></div></div></div>
+    ${fcFold('wm-notes', 'Notes', '<input class="form-input" id="wmDrwNotes" name="notes" placeholder="Revision notes" aria-label="Notes" maxlength="2000">')}
+    <div class="fc-bar"><span class="fc-adds">${fcQuick([['wm-notes', 'Notes', 'draft']])}</span>
+      <label class="fc-switch"><span>Send for revision</span><span class="fc-track" aria-hidden="true"></span><input type="checkbox" role="switch" id="wmSendForRevision" name="send_for_revision"></label></div>`},
+  milestone: {id: 'wmMilestoneForm', title: 'New milestone', save: 'Add milestone', body: tax => `
+    ${fcLead('wmMsTitle', 'Milestone', 'name="title" required maxlength="200"', {placeholder: 'Milestone, e.g. Design sign-off'})}
+    <div class="fc-chips">${wmProjectChip('wmMsProj')}${wmPickChip('wmMsPhase', 'Phase', 'scope', 'phase', wmOptions(tax.milestone_phases, 'Design'))}
+      ${wmDateChip('wmMsStart', 'Start date', 'start_date')}${wmDateChip('wmMsTarget', 'Target date', 'target_date', {due: true})}</div>`},
+  rfi: {id: 'wmRfiForm', title: 'New RFI or submittal', save: 'Save RFI', body: () => `
+    ${fcLead('wmRfiTitle', 'Subject', 'name="title" required maxlength="240"')}
+    <div class="fc-chips">${wmProjectChip('wmRfiProj')}
+      ${wmTextChip('wmRfiNo', 'Ref no.', 'sheet', 'name="rfi_no" placeholder="Ref no." required maxlength="80"')}
+      ${wmPickChip('wmRfiKind', 'Type', 'swatch', 'kind', '<option value="rfi">RFI</option><option value="submittal">Submittal</option>')}
+      ${wmDateChip('wmRfiDue', 'Due date', 'due_date', {due: true})}</div>`},
+  boq: {id: 'wmBoqForm', title: 'New quantity item', save: 'Add BOQ item', body: tax => `
+    ${fcLead('wmBoqDesc', 'Description', 'name="description" required maxlength="240"', {placeholder: 'Item, e.g. Marble flooring'})}
+    <div class="fc-chips">${wmProjectChip('wmBoqProj')}
+      ${wmTextChip('wmBoqCode', 'Code', 'sheet', 'name="item_code" placeholder="Code" required maxlength="80"')}
+      ${wmTextChip('wmBoqPlan', 'Planned qty', 'measure', 'name="planned_qty" placeholder="Planned qty" step="0.1" min="0.1" required inputmode="decimal"', {type: 'number', unit: 'planned'})}
+      ${wmPickChip('wmBoqUnit', 'Unit', 'measure', 'unit', wmOptions(tax.boq_units))}
+      ${wmTextChip('wmBoqRate', 'Rate (₹)', 'payment', 'name="rate_rupees" placeholder="Rate (₹)" step="1" min="0" inputmode="numeric"', {type: 'number', unit: '₹ each'})}</div>`},
+};
+function wmOpenNew(kind) {
+  const form = WM_NEW[kind];
+  if (!form || !roleIn('WORK_ROLES') || document.getElementById(form.id)) return;
+  fcDialog({id: form.id, title: form.title, save: form.save, body: form.body(state.wm.options.taxonomy || {}), onClose: kind === 'rfi' ? wmCaptureRfiDraft : null});
+  if (kind === 'rfi') { wmRestoreRfiDraft(); fcMount($(form.id)); if (state.wm.rfiSaving) wmSetRfiFormDisabled(true); }
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('[data-wm-new]');
+  if (b) wmOpenNew(b.dataset.wmNew);
+});
+
 function wmPeopleOpts() {
   return '<option value="">Choose person…</option>' + (state.wm.options.people || [])
     .map(u => `<option value="${Number(u.id)}">${esc(u.name)} (${esc(wmRole(u.role))})</option>`)
@@ -135,8 +188,6 @@ function wmPeopleOpts() {
 
 function wmDrawingsTab() {
   const tax = state.wm.options.taxonomy || {};
-  const discOpts = (tax.drawing_disciplines || [])   // the server's lists (work_mgmt_models), sent with the form options
-    .map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
   const canWrite = roleIn('WORK_ROLES');
   const rows = (state.wm.drawings || []).map(d => `
     <tr>
@@ -151,53 +202,17 @@ function wmDrawingsTab() {
       <td>${wmEditButton('drawings', d)}</td>
     </tr>`).join('');
 
-  const formHtml = canWrite ? `
-    <details class="panel section-gap wm-add"${state.wm.addDrawing ? ' open' : ''}>
-      <summary class="panel-head" data-wm-add>Add a drawing or send one for revision</summary>
-      <div class="panel-body">
-        <form id="wmDrawingForm" class="form-grid">
-          <fieldset class="form-section"><legend>Drawing</legend><div class="form-section-body"><div class="field"><label for="wmDrwProj">Project</label><select class="form-input" id="wmDrwProj" name="project_id" required>${wmProjectOpts()}</select></div>
-          <div class="field"><label for="wmDrwNo">Drawing no.</label><input class="form-input" id="wmDrwNo" name="drawing_no" placeholder="e.g. A-101" required maxlength="80"></div>
-          <div class="field"><label for="wmDrwTitle">Title</label><input class="form-input" id="wmDrwTitle" name="title" placeholder="Ground Floor Plan" required maxlength="240"></div>
-          <div class="field"><label for="wmDrwDisc">Discipline</label><select class="form-input" id="wmDrwDisc" name="discipline">${discOpts}</select></div>
-          </div></fieldset><fieldset class="form-section"><legend>Revision</legend><div class="form-section-body"><div class="field"><label for="wmDrwRev">Revision</label><input class="form-input" id="wmDrwRev" name="revision" value="R0" maxlength="30"></div>
-          <div class="field">
-            <label for="wmSendForRevision">
-              <input type="checkbox" id="wmSendForRevision" name="send_for_revision" ${state.wm.sendForRevision ? 'checked' : ''}>
-              Send for revision
-            </label>
-          </div>
-          <div class="field" id="wmRevisionAssigneeWrap" ${state.wm.sendForRevision ? '' : 'hidden'}>
-            <label for="wmRevisionAssignee">Assign revision to *</label>
-            <select class="form-input" id="wmRevisionAssignee" name="revision_assignee_id" ${state.wm.sendForRevision ? 'required' : ''}>
-              ${wmPeopleOpts()}
-            </select>
-          </div>
-          <div class="field" id="wmRevisionFileWrap" ${state.wm.sendForRevision ? '' : 'hidden'}>
-            <label for="wmRevisionDoc">Tag the drawing file * (pick a project document or paste a link)</label>
-            <select class="form-input" id="wmRevisionDoc" name="document_id">${wmDocOpts((state.wm.options.projects || [])[0]?.id)}</select>
-            <input class="form-input" id="wmRevisionLink" name="file_link" type="url" maxlength="500" placeholder="https://… link to the drawing file" aria-label="Link to the drawing file">
-          </div>
-          <div class="field"><label for="wmDrwNotes">Notes</label><input class="form-input" id="wmDrwNotes" name="notes" placeholder="Optional revision notes" maxlength="2000"></div>
-          </div></fieldset>
-          <div class="field form-actions"><button class="btn btn-primary" type="submit">Save drawing</button></div>
-        </form>
-      </div>
-    </details>` : '';
-
   return wmEditPanel(['drawings']) + `
     <section class="panel section-gap">
-      <div class="panel-head"><h2>Drawing register</h2></div>
+      <div class="panel-head"><h2>Drawing register</h2>${canWrite ? wmAddButton('drawing', 'New drawing') : ''}</div>
       <div class="panel-body">
         ${rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>No.</th><th>Drawing</th><th>Rev</th><th>Status</th><th>Sent for revision</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No drawings logged yet.</p>'}
       </div>
-    </section>` + formHtml;
+    </section>`;
 }
 
 function wmMilestonesTab() {
   const tax = state.wm.options.taxonomy || {};
-  const phaseOpts = (tax.milestone_phases || [])
-    .map(d => `<option value="${esc(d)}"${d === 'Design' ? ' selected' : ''}>${esc(d)}</option>`).join('');
   const canWrite = roleIn('WORK_ROLES');
   const mRows = (state.wm.milestones || []).map(m => `
     <tr>
@@ -217,24 +232,9 @@ function wmMilestonesTab() {
       <td>${c.overloaded ? '<span class="badge">Overloaded</span>' : 'Balanced'}</td>
     </tr>`).join('');
 
-  const formHtml = canWrite ? `
+  return wmEditPanel(['milestones']) + `
     <section class="panel section-gap">
-      <div class="panel-head"><h2>Add project milestone</h2></div>
-      <div class="panel-body">
-        <form id="wmMilestoneForm" class="form-grid">
-          <div class="field"><label for="wmMsProj">Project</label><select class="form-input" id="wmMsProj" name="project_id" required>${wmProjectOpts()}</select></div>
-          <div class="field"><label for="wmMsTitle">Milestone</label><input class="form-input" id="wmMsTitle" name="title" placeholder="Schematic Design Sign-off" required maxlength="200"></div>
-          <div class="field"><label for="wmMsPhase">Phase</label><select class="form-input" id="wmMsPhase" name="phase">${phaseOpts}</select></div>
-          <div class="field"><label for="wmMsStart">Start date</label><input class="form-input" id="wmMsStart" name="start_date" type="date"></div>
-          <div class="field"><label for="wmMsTarget">Target date</label><input class="form-input" id="wmMsTarget" name="target_date" type="date"></div>
-          <div class="field"><button class="btn btn-primary" type="submit">Add milestone</button></div>
-        </form>
-      </div>
-    </section>` : '';
-
-  return formHtml + wmEditPanel(['milestones']) + `
-    <section class="panel section-gap">
-      <div class="panel-head"><h2>Project Schedule & Milestones</h2></div>
+      <div class="panel-head"><h2>Project Schedule & Milestones</h2>${canWrite ? wmAddButton('milestone', 'New milestone') : ''}</div>
       <div class="panel-body">
         ${mRows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Milestone</th><th>Dates</th><th>Status</th><th>Progress</th><th></th></tr></thead><tbody>${mRows}</tbody></table></div>` : '<p class="muted">No milestones yet.</p>'}
       </div>
@@ -263,38 +263,9 @@ function wmRfiBoqTab() {
     <tr><td><strong>${esc(r.rfi_no)}</strong> (${r.kind === 'rfi' ? 'RFI' : 'Submittal'})</td><td>${esc(r.title)}<div class="muted">${esc(r.project_name)}</div></td><td>${WM_CAN_WRITE() ? wmStatusSelect('rfis', r.id, r.status, (state.wm.options.taxonomy || {}).rfi_statuses || []) : `<span class="badge">${esc(wmWord(r.status))}</span>`}</td><td>${wmRfiLate(r) ? pill(wmDay(r.due_date), 'critical') + ' <span class="muted">Overdue</span>' : esc(wmDay(r.due_date))}</td><td>${wmEditButton('rfis', r)}</td></tr>`).join('');
   const bRows = (state.wm.boq || []).map(b => `
     <tr><td><strong>${esc(b.item_code)}</strong></td><td>${esc(b.description)}<div class="muted">${esc(b.project_name)}</div></td><td>${esc(wmQty(b.completed_qty))} / ${esc(wmQty(b.planned_qty))} ${esc(b.unit)} (${Number(b.pct)}%)${WM_CAN_WRITE() ? `<div class="wm-inline"><input class="form-input" type="number" min="0" step="0.1" value="${Number(b.completed_qty)}" data-wm-qty="${Number(b.id)}" aria-label="Completed quantity for ${esc(b.item_code)}"> <button type="button" class="btn btn-secondary btn-sm" data-wm-qty-save="${Number(b.id)}">Save</button></div>` : ''}</td><td>${esc(inr(b.rate_paise / 100))}</td><td>${wmEditButton('boq', b)}</td></tr>`).join('');
-  const forms = canWrite ? `
-    <section class="panel section-gap">
-      <div class="panel-head"><h2>Log RFI / Submittal</h2></div>
-      <div class="panel-body">
-        <form id="wmRfiForm" class="form-grid">
-          <div class="field"><label for="wmRfiProj">Project</label><select class="form-input" id="wmRfiProj" name="project_id" required>${wmProjectOpts()}</select></div>
-          <div class="field"><label for="wmRfiNo">Ref no.</label><input class="form-input" id="wmRfiNo" name="rfi_no" placeholder="RFI-001" required maxlength="80"></div>
-          <div class="field"><label for="wmRfiKind">Type</label><select class="form-input" id="wmRfiKind" name="kind"><option value="rfi">RFI</option><option value="submittal">Submittal</option></select></div>
-          <div class="field"><label for="wmRfiTitle">Subject</label><input class="form-input" id="wmRfiTitle" name="title" required maxlength="240"></div>
-          <div class="field"><label for="wmRfiDue">Due date</label><input class="form-input" id="wmRfiDue" name="due_date" type="date"></div>
-          <div class="field"><button class="btn btn-primary" type="submit">Save RFI</button></div>
-        </form>
-      </div>
-    </section>
-    <section class="panel section-gap">
-      <div class="panel-head"><h2>Add BOQ Quantity Item</h2></div>
-      <div class="panel-body">
-        <form id="wmBoqForm" class="form-grid">
-          <fieldset class="form-section"><legend>Item</legend><div class="form-section-body"><div class="field"><label for="wmBoqProj">Project</label><select class="form-input" id="wmBoqProj" name="project_id" required>${wmProjectOpts()}</select></div>
-          <div class="field"><label for="wmBoqCode">Code</label><input class="form-input" id="wmBoqCode" name="item_code" placeholder="FLR-01" required maxlength="80"></div>
-          <div class="field"><label for="wmBoqDesc">Description</label><input class="form-input" id="wmBoqDesc" name="description" placeholder="Italian marble flooring" required maxlength="240"></div>
-          <div class="field"><label for="wmBoqUnit">Unit</label><select class="form-input" id="wmBoqUnit" name="unit">${((state.wm.options.taxonomy || {}).boq_units || []).map(u => `<option value="${esc(u)}">${esc(u)}</option>`).join('')}</select></div>
-          </div></fieldset><fieldset class="form-section"><legend>Quantity and rate</legend><div class="form-section-body"><div class="field"><label for="wmBoqPlan">Planned qty</label><input class="form-input" id="wmBoqPlan" name="planned_qty" type="number" step="0.1" min="0.1" required></div>
-          <div class="field"><label for="wmBoqRate">Rate (₹)</label><input class="form-input" id="wmBoqRate" name="rate_rupees" type="number" step="1" min="0" value="0"></div>
-          </div></fieldset>
-          <div class="field form-actions"><button class="btn btn-primary" type="submit">Add BOQ item</button></div>
-        </form>
-      </div>
-    </section>` : '';
-  return forms + wmEditPanel(['rfis', 'boq']) + `
-    <section class="panel section-gap"><div class="panel-head"><h2>RFIs & Submittals</h2></div><div class="panel-body">${rRows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Ref</th><th>Subject</th><th>Status</th><th>Due</th><th></th></tr></thead><tbody>${rRows}</tbody></table></div>` : '<p class="muted">No RFIs or submittals yet.</p>'}</div></section>
-    <section class="panel section-gap"><div class="panel-head"><h2>BOQ Quantity Progress</h2></div><div class="panel-body">${bRows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Code</th><th>Item</th><th>Progress</th><th>Rate</th><th></th></tr></thead><tbody>${bRows}</tbody></table></div>` : '<p class="muted">No BOQ items yet.</p>'}</div></section>`;
+  return wmEditPanel(['rfis', 'boq']) + `
+    <section class="panel section-gap"><div class="panel-head"><h2>RFIs & Submittals</h2>${canWrite ? wmAddButton('rfi', 'New RFI or submittal') : ''}</div><div class="panel-body">${rRows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Ref</th><th>Subject</th><th>Status</th><th>Due</th><th></th></tr></thead><tbody>${rRows}</tbody></table></div>` : '<p class="muted">No RFIs or submittals yet.</p>'}</div></section>
+    <section class="panel section-gap"><div class="panel-head"><h2>BOQ Quantity Progress</h2>${canWrite ? wmAddButton('boq', 'New quantity item') : ''}</div><div class="panel-body">${bRows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Code</th><th>Item</th><th>Progress</th><th>Rate</th><th></th></tr></thead><tbody>${bRows}</tbody></table></div>` : '<p class="muted">No BOQ items yet.</p>'}</div></section>`;
 }
 
 function wmTasksLeaveTab() {
@@ -405,11 +376,6 @@ function workMgmtView() {
     (state.scope ? `<button type="button" class="pp-back" data-project-open="${Number(scope)}">← ${esc(state.scope.name)}</button>` : '') + bar + body;
 }
 
-document.addEventListener('click', e => {
-  const s = e.target.closest?.('[data-wm-add]');
-  if (s) state.wm.addDrawing = !s.parentElement.open;      // stays open when the screen repaints
-});
-
 const _wmPrevRender = render;
 render = function () {
   if (state.view !== 'workmgmt') { _wmPrevRender(); return; }
@@ -442,13 +408,8 @@ document.addEventListener('change', e => {
     return;
   }
   if (e.target.id === 'wmSendForRevision') {
-    state.wm.sendForRevision = Boolean(e.target.checked);
-    const wrap = $('wmRevisionAssigneeWrap');
-    const sel = $('wmRevisionAssignee');
-    if (wrap) wrap.hidden = !state.wm.sendForRevision;
-    if (sel) sel.required = state.wm.sendForRevision;
-    const fileWrap = $('wmRevisionFileWrap');
-    if (fileWrap) fileWrap.hidden = !state.wm.sendForRevision;
+    $('wmRevisionFields').hidden = !e.target.checked;
+    $('wmRevisionAssignee').required = e.target.checked;
   }
   if (e.target.id === 'wmDrwProj') {                       // the documents offered are those of the chosen project
     const docSel = $('wmRevisionDoc');
@@ -512,7 +473,7 @@ document.addEventListener('submit', async e => {
           notes: String(f.get('notes') || '').trim(),
         }),
       });
-      state.wm.sendForRevision = false;
+      e.target.closest('dialog')?.close();
       notify('Drawing saved.');
       wmLoadAll();
     } catch (err) { notify(err.message, true); }
@@ -530,6 +491,7 @@ document.addEventListener('submit', async e => {
           target_date: String(f.get('target_date') || '') || null,
         }),
       });
+      e.target.closest('dialog')?.close();
       notify('Milestone added.');
       wmLoadAll();
     } catch (err) { notify(err.message, true); }
@@ -558,8 +520,8 @@ document.addEventListener('submit', async e => {
       wm.rfiDraft = null;
       wm.rfiSaving = false;
       wm.rfiDraftClearPending = true;
-      if (e.target.isConnected) e.target.reset();
-      wmSetRfiFormDisabled(false);
+      const box = e.target.closest('dialog');
+      if (box?.open) box.close(); else wm.rfiDraftClearPending = false;
       notify('RFI / Submittal saved.');
       wmLoadAll();
     } catch (err) {
@@ -583,6 +545,7 @@ document.addEventListener('submit', async e => {
           rate_paise: Math.round(Number(f.get('rate_rupees') || 0) * 100),
         }),
       });
+      e.target.closest('dialog')?.close();
       notify('BOQ item added.');
       wmLoadAll();
     } catch (err) { notify(err.message, true); }

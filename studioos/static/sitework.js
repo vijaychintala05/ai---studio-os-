@@ -294,19 +294,46 @@ async function swSendPhotos(target) {
 }
 
 // ------------------------------------------------------------------ report a snag
+// + New, Site snag: the project on screen (or the only one, or the last one used) and then the same form as Site work.
+async function swSnagNew(projectId) {
+  await swLoad(Number(projectId) || sw.pid || null);
+  if (sw.error || !sw.data) { notify(sw.error || 'Site work could not be opened. Try again.', true); return; }
+  if (!sw.data.projects.length) { notify('Ask your manager to add you to a project first.', true); return; }
+  swSnagForm({choose: true});
+}
 function swSnagForm(start = {}) {
-  const p = swProject(), d = sw.data, due = start.due_date || '';
-  const who = p.people.some(x => x.id === d.me) ? d.me : p.people[0]?.id;
-  swSheet('Report a snag', `${start.where ? `<p class="sw-note">Placed on ${esc(start.where)}.</p>` : ''}${swPhotoPick('Take a photo', '', 'before')}
-    ${swArea('What is wrong', 'title', 'maxlength="200" required placeholder="e.g. Wardrobe shutter gap, left side"', start.title || '')}
-    ${p.rooms.length ? swSelect('Room', 'room_id', p.rooms, 'Choose a room…') : ''}
-    ${swInput(p.rooms.length ? 'Where in the room (optional)' : 'Where', 'place', `maxlength="80" placeholder="e.g. ${p.rooms.length ? 'Near the window' : 'Master bedroom, near the window'}"`, start.place || '')}
-    <fieldset class="sw-choice"><legend>How serious</legend>${['Low', 'Medium', 'High', 'Critical'].map(x => `<label><input type="radio" name="severity" value="${x}"${x === 'Medium' ? ' checked' : ''}><span>${x}</span></label>`).join('')}</fieldset>
-    ${swSelect('Who will get it fixed', 'owner', p.people, '', who)}
-    <details class="sw-more"><summary>Date, trade and contractor</summary>${swInput('Fix by', 'due_date', `type="date" min="${esc(d.today)}"`, due)}
-      ${p.trades.length ? swSelect('Trade', 'trade_id', p.trades, 'Not chosen') : ''}${p.contractors.length ? swSelect('Contractor', 'contractor_id', p.contractors, 'Not chosen') : ''}
-      ${swArea('More details', 'detail', 'maxlength="2000"')}</details>`,
+  const d = sw.data, p = swProject()?.on ? swProject() : null, due = start.due_date || '', blank = (label, rows) => [{id: '', name: label}, ...rows];
+  const pick = (label, name, rows, o = {}) => fieldChip({id: 'sw-' + name, label, icon: o.icon, prefix: o.prefix, clear: o.clear, tone: o.tone, detail: o.detail, control:
+    `<select class="form-input" id="sw-${name}" name="${name}"${o.required ? ' required' : ''}>${rows.map(r => `<option value="${esc(r.id)}"${o.dots ? ` class="fc-dot ${tpPriorityToneClass(r.id)}"` : ''}${String(r.id) === String(o.value ?? '') ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select>`});
+  const chosen = swProject(), project = !start.choose ? '' : pick('Project', 'project', blank('Choose a project…', d.projects), {icon: 'projects', required: true, value: chosen?.id});
+  const lead = fcLead('sw-title', 'What is wrong', 'name="title" maxlength="200" required', {tag: 'textarea', placeholder: 'What is wrong?', value: start.title || ''});
+  const ready = d.snags_ready !== false;                               // the kept copy of an older visit does not say
+  if (!p || !ready) {   // something has to be set up first: say what, and let the person who can do it start from here
+    const [words, button] = !ready ? ['Snags are kept in the Work pack, which is not added yet. ' + (isAdmin() ? 'Add it in Records and workflows, then come back here.' : 'Ask the owner to add it in Records and workflows.'), isAdmin() ? 'Open Records and workflows' : '']
+      : !chosen ? ['Choose the project the snag is on.', '']
+        : d.can_manage ? [`Site work is off for ${chosen.name}. Switch it on to report snags there. Nothing already saved changes.`, 'Switch on site work'] : [`Site work is off for ${chosen.name}. Ask a manager to switch it on.`, ''];
+    swSheet('Report a snag', `<div class="fc">${ready ? `${lead}<div class="fc-chips">${project}</div>` : ''}<div class="fc-part"><p>${esc(words)}</p>
+      ${button ? `<span><button type="button" class="btn btn-secondary" data-sw="${ready ? 'snag-switch' : 'snag-pack'}">${button}</button></span>` : ''}</div></div>`, '');
+    fcStart(); fcMount($('swSheet'));
+    $('sw-project')?.focus();
+    return;
+  }
+  const who = p.people.some(x => x.id === d.me) ? d.me : p.people[0]?.id, levels = ['Low', 'Medium', 'High', 'Critical'].map(x => ({id: x, name: x}));
+  const tray = [p.trades.length && ['trade', 'Trade', 'hardware'], p.contractors.length && ['contractor', 'Contractor', 'vendor'], ['detail', 'More details', 'draft']].filter(Boolean);
+  swSheet('Report a snag', `<div class="fc">${start.where ? `<p class="sw-note">Placed on ${esc(start.where)}.</p>` : ''}${lead}
+    <div class="fc-chips">${project}
+      ${p.rooms.length ? pick('Room', 'room_id', blank('Choose a room…', p.rooms), {icon: 'tile', required: !start.pin}) : ''}
+      ${fieldChip({id: 'sw-place', label: p.rooms.length ? 'Where in the room' : 'Where', icon: 'pin', kind: 'text', control: `<input class="form-input" id="sw-place" name="place" type="text" maxlength="80"${p.rooms.length || start.pin ? '' : ' required'} placeholder="${p.rooms.length ? 'Where in the room' : 'Where is it?'}" value="${esc(start.place || '')}">`})}
+      ${pick('How serious', 'severity', levels, {value: 'Medium', dots: true, tone: tpPriorityToneClass('Medium')})}
+      ${pick('Who will get it fixed', 'owner', p.people, {icon: 'me', value: who})}
+      ${fieldChip({id: 'sw-due_date', label: 'Fix by', icon: 'overdue', kind: 'date', prefix: true, due: true, clear: true, control: `<input class="form-input" id="sw-due_date" name="due_date" type="date" min="${esc(d.today)}" value="${esc(due)}">`})}
+      ${p.trades.length ? pick('Trade', 'trade_id', blank('Not chosen', p.trades), {icon: 'hardware', prefix: true, detail: 'trade'}) : ''}
+      ${p.contractors.length ? pick('Contractor', 'contractor_id', blank('Not chosen', p.contractors), {icon: 'vendor', prefix: true, detail: 'contractor'}) : ''}</div>
+    ${swPhotoPick('Take a photo', '', 'before')}
+    ${fcFold('detail', 'More details', '<textarea class="form-input" id="sw-detail" name="detail" rows="2" maxlength="2000" aria-label="More details"></textarea>')}
+    <div class="fc-bar"><span class="fc-adds">${fcQuick(tray)}</span></div></div>`,
     '<button type="submit" class="btn btn-primary sw-big">Save snag</button>', async v => {
+      if (start.choose && Number(v.project) !== sw.pid) { swFail('Choose the project the snag is on.', document.getElementById('sw-project')); return; }
       if (!v.title.trim()) { swFail('Say what is wrong.', document.getElementById('sw-title')); return; }
       if (!start.pin && !v.room_id && !v.place.trim()) { swFail('Say where it is.', document.getElementById(v.room_id === undefined ? 'sw-place' : 'sw-room_id')); return; }
       const data = {project_id: sw.pid, title: v.title.trim(), severity: v.severity, owner: Number(v.owner)};
@@ -317,6 +344,29 @@ function swSnagForm(start = {}) {
       const waiting = await swSendPhotos({kind: 'snag', id: r.id, key, title: data.title});
       await swFinish(r, 'Snag saved', waiting);
     });
+  fcStart();
+  fcMount($('swSheet'));
+  $('sw-title').focus();
+}
+// Another project was chosen on the form: its rooms, people and contractors, with what was typed kept.
+async function swSnagProject(pid) {
+  const kept = swSheetPhotos, words = Object.fromEntries(new FormData($('swForm')));
+  await swLoad(Number(pid));
+  if (!$('swSheet')?.open) return;
+  if (sw.error) { swFail(sw.error); return; }
+  swSnagForm({choose: true, title: words.title, place: words.place, due_date: words.due_date});
+  swSheetPhotos = kept;
+  swStrips();
+  for (const k of ['severity', 'detail']) if (words[k] && $('sw-' + k)) $('sw-' + k).value = words[k];
+  fcReveal($('swSheet'));
+  swSnagTone();
+  if (words.title || kept.length) $('swSheet').dataset.edited = '1';
+}
+function swSnagTone() {   // how serious wears the same colours as a task's priority
+  const s = $('sw-severity'), chip = s?.closest('.fchip');
+  if (!chip) return;
+  chip.classList.remove('tp-tone-low', 'tp-tone-medium', 'tp-tone-high', 'tp-tone-critical');
+  chip.classList.add(tpPriorityToneClass(s.value));
 }
 
 // ------------------------------------------------------------------ one snag
@@ -445,6 +495,12 @@ document.addEventListener('click', async e => {
   if (act === 'reload') { sw.data = null; sw.error = ''; swPaint(); swLoad(); }
   if (act === 'close') swSheetClose();
   if (act === 'new-snag') swSnagForm();
+  if (act === 'snag-pack') { swSheetClose(); switchView('work'); }
+  if (act === 'snag-switch') {
+    b.disabled = true;
+    try { await swSave('setting', {project_id: p.id, enabled: true}, formRequestKey()); notify('Site work is on for this site.'); await swSnagProject(p.id); }
+    catch (err) { b.disabled = false; swFail(swWhy(err)); }
+  }
   if (act === 'new-report') swReportForm();
   if (act === 'snag') swSnagOpen(id);
   if (act === 'fix') swFixForm(Number($('swSheet').dataset.snag), !!$('swSheet').dataset.after);
@@ -483,6 +539,8 @@ document.addEventListener('click', async e => {
 });
 document.addEventListener('change', async e => {
   const t = e.target;
+  if (t.id === 'sw-project' && t.value) { swSnagProject(t.value); return; }
+  if (t.id === 'sw-severity') swSnagTone();
   if (t.id === 'swProject' && t.value) { sw.pid = Number(t.value); sw.data = null; swPaint(); swLoad(sw.pid); return; }
   if (t.matches?.('[data-sw-edit-list]') && t.value) { swListForm(swProject().checklists.find(x => x.id === Number(t.value))); t.value = ''; return; }
   if (t.closest?.('.sw-line') && t.type === 'radio') t.closest('.sw-line').querySelector('.sw-line-more').hidden = t.value !== 'fail';
