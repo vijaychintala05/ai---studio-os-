@@ -395,6 +395,41 @@ def describe(defn: dict, catalog: dict) -> str:
     return ' '.join(parts) + '. Only records you are allowed to see are counted.'
 
 
+# ------------------------------------------------------------------ a named place, trade or contractor
+
+PLACE_NOTE = 'A snag saved without a place is not counted. '
+
+
+def named_filters(question: str, defn: dict, catalog: dict, known: dict, projects=()) -> list[dict]:
+    """"Snags in the kitchen", "by Sharma Carpentry": filters for the values of ``known`` (field -> the values in use)
+    that the question names in full. A word that is only part of a project's name does not count."""
+    fields = _fields_of(catalog, defn['base'])
+    low = str(question or '').casefold()
+    for name in sorted(projects, key=len, reverse=True):
+        low = low.replace(name.casefold(), ' ')
+    out, taken = [], {f.get('path') for f in defn.get('filters') or []}
+    # a contractor's name first: "Sharma Carpentry" is not also a question about the Carpentry trade
+    for path, values in sorted((known or {}).items(), key=lambda item: item[0] != 'contractor'):
+        if path in taken or not (fields.get(path) or {}).get('virtual'):
+            continue
+        hits = []
+        for value in sorted({str(x) for x in values}, key=len, reverse=True):
+            word = value.casefold()
+            if (len(word) < 3 or word in _PLAIN_WORDS or any(word in h.casefold() for h in hits)
+                    or not re.search(r'(?<![a-z0-9])' + re.escape(word) + r'(?![a-z0-9])', low)):
+                continue
+            hits.append(value)
+        if path == 'contractor':
+            for value in hits:
+                low = low.replace(value.casefold(), ' ')
+        if path == 'place':
+            if len(hits) == 1:       # a place reads "zone / room, words", so it is matched by what it holds
+                out.append({'path': path, 'op': 'contains', 'value': hits[0]})
+        elif hits:
+            out.append({'path': path, 'op': 'eq', 'value': hits[0]} if len(hits) == 1 else {'path': path, 'op': 'in', 'value': hits})
+    return out
+
+
 # ------------------------------------------------------------------ what the offline reader could not use
 
 _PLACE = re.compile(r'\b(?:in|inside|at|near|from|on|for|about|with)\s+(?:the\s+|an?\s+)?'
@@ -416,6 +451,9 @@ def not_used(question: str, defn: dict, catalog: dict, aliases: dict | None = No
     names += [p.get('name') or '' for p in people if (p.get('name') or '').casefold() in question.casefold()]
     for name, f in _fields_of(catalog, base).items():
         names += [name.replace('_', ' '), f.get('meaning') or '', *(f.get('options') or [])]
+    for flt in defn.get('filters') or []:
+        value = flt.get('value')
+        names += [x for x in (value if isinstance(value, list) else [value]) if isinstance(x, str)]
     for text in names:
         for word in _words(text):
             known |= {word, word + 's', word + 'es'}
@@ -453,7 +491,7 @@ def ai_prompt(catalog: dict, today: dt.date) -> str:
 AI_KEYS = {'base', 'filters', 'group_by', 'measures', 'columns', 'figure', 'sort', 'limit'}
 
 
-def question_to_report(question: str, catalog: dict, today: dt.date, gateway=None, aliases=None, people=(), user_id=None, *, projects=()) -> dict:
+def question_to_report(question: str, catalog: dict, today: dt.date, gateway=None, aliases=None, people=(), user_id=None, *, projects=(), known=None) -> dict:
     """{'status': 'ok', 'report': definition, 'words': description, 'source': 'ai'|'offline'}
     or {'status': 'unsure', 'ask': question to the person}."""
     named_projects = [name for name in projects if re.search(r'(?<!\w)' + re.escape(name) + r'(?!\w)', question, re.I)]
@@ -489,13 +527,23 @@ def question_to_report(question: str, catalog: dict, today: dt.date, gateway=Non
         except GatewayRefused:
             pass
     try:
-        defn = with_project_filter(offline_question(question, catalog, today, aliases, people))
+        # "by Sharma Carpentry" names a contractor; it does not ask to group by it
+        asked = str(question or '')
+        for name in (known or {}).get('contractor') or []:
+            asked = re.sub(r'\bby\s+(?=' + re.escape(name) + r'(?![a-z0-9]))', 'with ', asked, flags=re.I)
+        defn = with_project_filter(offline_question(asked, catalog, today, aliases, people))
+        if asked != question:
+            defn['title'] = str(question).strip().rstrip('?')[:120]
+        site = named_filters(question, defn, catalog, known or {}, projects)
+        if site:
+            defn = {**defn, 'filters': [*defn.get('filters', []), *site]}
         checked(catalog, defn)
     except (Unsure, G.GraphError) as ex:
         return {'status': 'unsure', 'ask': str(ex) if isinstance(ex, Unsure) else
                 'I could not turn that into a report. Try "how many open issues by owner".'}
     missed = not_used(question, defn, catalog, aliases, people, projects)
-    return {'status': 'ok', 'report': defn, 'words': _not_used_words(missed) + describe(defn, catalog), 'source': 'offline',
+    note = PLACE_NOTE if any(f['path'] == 'place' for f in site) else ''
+    return {'status': 'ok', 'report': defn, 'words': _not_used_words(missed) + note + describe(defn, catalog), 'source': 'offline',
             **({'not_used': missed} if missed else {})}
 
 
@@ -715,7 +763,8 @@ def indexed_fields(catalog: dict, defn: dict) -> list[tuple[str, str]]:
     out = []
     for p in [f['path'] for f in defn.get('filters') or []] + list(defn.get('group_by') or []):
         name = p.split('.')[0]
-        if name in catalog['types'][base]['fields'] and (base, name) not in out:
+        field = catalog['types'][base]['fields'].get(name)
+        if field and not field.get('virtual') and (base, name) not in out:
             out.append((base, name))
     return out
 
@@ -751,7 +800,7 @@ def pushable_filters(catalog: dict, defn: dict, today: dt.date) -> list[tuple[st
     out = []
     for f in defn.get('filters') or []:
         name = f['path']
-        if '.' in name or name not in fields or f['op'] not in PUSH_OPS:
+        if '.' in name or name not in fields or fields[name].get('virtual') or f['op'] not in PUSH_OPS:
             continue
         typ = fields[name]['type']
         if typ in ('enum', 'text') and f['op'] in ('eq', 'in'):

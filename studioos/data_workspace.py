@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 
 from sqlalchemy import select
 
-from . import access
+from . import access, snag_facts
 from .chart_rules import postable_clause
 from .db import (AccountingEntity, FinanceDirectBill, FinanceDirectBillPayment, FinanceExpenseCategory, FinanceReversal,
                  GLAccount, Party, Project, SalesInvoice, SalesReceipt, SiteReport, Task, User)
@@ -415,7 +415,9 @@ def _record_tables(db, user, allowed, ws: Workspace, *, approved_sops_only: bool
         if not fields:
             continue
         table = f'record_{rt.key}'
-        names = ['id', 'project_id', 'created_at'] + [f['name'] for f in fields]
+        # A snag's place, trade, contractor and steps live beside the record; they are copied for the same rows only.
+        beside = [c for c in snag_facts.COPY_COLUMNS if c[0] not in seen] if rt.key == snag_facts.SNAG else []
+        names = ['id', 'project_id', 'created_at'] + [f['name'] for f in fields] + [c[0] for c in beside]
         query = engine.visible_records_clause(db, user, rt, select(FlexibleRecord).where(
             FlexibleRecord.record_type == rt.key, FlexibleRecord.deleted_at.is_(None)))
         rows = list(db.scalars(query.order_by(FlexibleRecord.id).limit(MAX_RECORD_ROWS)))
@@ -423,12 +425,14 @@ def _record_tables(db, user, allowed, ws: Workspace, *, approved_sops_only: bool
             from .chat_sources import approved_sop, sop_revisions
             rows = [r for r in rows if approved_sop(r.data)]
             ws.sop_revisions = sop_revisions(db, [r.id for r in rows])
+        site = snag_facts.facts(db, [r.id for r in rows]) if beside else {}
         try:
             ws.conn.execute(f'CREATE TABLE "{table}" ({", ".join(f'"{n}"' for n in names)})')
             ws.conn.executemany(
                 f'INSERT INTO "{table}" VALUES ({", ".join("?" for _ in names)})',
                 [(r.id, r.project_id, r.created_at.isoformat() if r.created_at else None,
-                  *(_scalar((r.data or {}).get(f['name'])) for f in fields)) for r in rows])
+                  *(_scalar((r.data or {}).get(f['name'])) for f in fields),
+                  *((site.get(r.id) or {}).get(c[0]) for c in beside)) for r in rows])
         except sqlite3.Error:
             ws.conn.execute(f'DROP TABLE IF EXISTS "{table}"')
             continue
@@ -443,6 +447,7 @@ def _record_tables(db, user, allowed, ws: Workspace, *, approved_sops_only: bool
                                    + [{'value': o, 'label': o, 'retired': True}
                                       for o in (f.get('retired_options') or []) if o not in f['options']])
             columns.append(entry)
+        columns += [{'name': name, 'meaning': meaning} for name, meaning in beside]
         ws.extra.append({'table': table, 'meaning': f'{rt.title}. A record type this firm defined.', 'columns': columns})
 
 
