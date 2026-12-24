@@ -353,12 +353,33 @@ function ppView() {
   return page(top + projectWorkspace(d, tabs, activeTab, bodyPanel));
 }
 
+// A redraw of the same project page (a background refresh, for example) keeps the sections a person has open,
+// and what they typed in the widget order form. Opening another page or project starts fresh.
+let ppDrawn = {};
+function ppKeepOpen(draw) {
+  const {id, tab, data} = state.pp;
+  const same = ppDrawn.id === id && ppDrawn.tab === tab;
+  const name = el => el.querySelector(':scope > summary')?.textContent;
+  const sections = () => [...document.querySelectorAll('#mainContent .pp-page details')];
+  const before = same ? sections().map(el => ({name: name(el), open: el.open})) : [];
+  const form = same && ppDrawn.data === data ? document.querySelector('#mainContent details[open] > [data-widget-order]') : null;
+  const focused = form?.contains(document.activeElement) ? document.activeElement : null;
+  draw();
+  ppDrawn = {id, tab, data};
+  for (const el of sections()) {
+    const at = before.findIndex(old => old.name === name(el));
+    if (at >= 0) el.open = before.splice(at, 1)[0].open;
+  }
+  if (form) document.querySelector('#mainContent [data-widget-order]')?.replaceWith(form);
+  focused?.focus({preventScroll: true});
+}
+
 const _ppRender = render;
 render = function () {
   if (state.view !== 'project') { _ppRender(); return; }
   document.body.classList.remove('chat-mode');
   updateIdentity();
-  $('mainContent').innerHTML = ppView().replace(/STUDIOOS \/ [A-Z]+/, 'STUDIOOS / PROJECT');
+  ppKeepOpen(() => { $('mainContent').innerHTML = ppView().replace(/STUDIOOS \/ [A-Z]+/, 'STUDIOOS / PROJECT'); });
   $('breadcrumb').textContent = state.pp.data ? state.pp.data.project.name : 'Project';
   document.querySelectorAll('.nav-link').forEach(b => b.classList.toggle('active', b.dataset.view === 'projects'));
   const chatList = document.querySelector('.pp-chat-list');

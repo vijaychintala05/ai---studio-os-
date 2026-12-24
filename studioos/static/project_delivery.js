@@ -353,7 +353,7 @@ document.addEventListener('submit',async e=>{
   }
   try {
     await api('/api/projects/preferences/widget-order',{method:'PUT',body:JSON.stringify(keys)});
-    if(form.isConnected && await ppLoad(state.pp.id)){render();notify('Widget order saved.');}
+    if(form.isConnected && await ppLoad(state.pp.id)){const section=form.closest('details');if(section)section.open=false;render();notify('Widget order saved.');}
   } catch(err){status.textContent=err.message;}
 });
 

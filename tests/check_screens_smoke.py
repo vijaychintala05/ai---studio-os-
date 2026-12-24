@@ -1999,7 +1999,7 @@ def test_a_manager_sees_only_the_sign_in_link_buttons_on_the_portal_screen(admin
             screen = Screen(context, manager)
             page = screen.page
             page.evaluate('(id) => openProject(id)', pid)
-            page.get_by_text('Files & Portal', exact=True).click()
+            project_page(page, 'Files & Portal')
             page.get_by_text('Sign-in links', exact=True).click()
             expect(page.get_by_role('button', name='Sign-in link', exact=True)).to_be_visible()
             expect(page.get_by_role('button', name='Lost device')).to_be_visible()
@@ -3485,6 +3485,29 @@ def test_rules_personal_order(admin,browser):
                 page.get_by_role('button',name='Save order').click()
             expect(page.locator('.ops-grid button').first).to_contain_text('Open tasks')
             assert not s.errors,sorted(s.errors)
+
+
+def test_a_background_redraw_keeps_open_project_sections(admin, browser):
+    """A refresh in the background must not close what a person has open, or lose what they typed there."""
+    from tests.test_v017_work_rules_app import project_with_tasks
+    p, _ = project_with_tasks(admin, 1, 'Fictional Rowan')
+    with browser.new_context(viewport={'width': 390, 'height': 900}, service_workers='block') as context:
+        screen = Screen(context, admin, timeout=12000)
+        page = screen.page
+        page.evaluate('(id) => openProject(id)', p['id'])
+        menu = page.locator('.ops-menu')
+        menu.locator('> summary').click()
+        page.get_by_text('My widget order', exact=True).click()
+        first = page.locator('[data-widget-order] input').first
+        first.fill('2')
+        page.evaluate('() => { render(); }')
+        expect(menu).to_have_attribute('open', '')
+        expect(first).to_be_visible()
+        expect(first).to_have_value('2')
+        expect(first).to_be_focused()
+        project_page(page, 'Files & Portal')   # choosing a page still closes the menu
+        expect(menu).not_to_have_attribute('open', '')
+        assert not screen.errors, sorted(screen.errors)
 
 
 def test_rules_offline_retention(admin,browser):
