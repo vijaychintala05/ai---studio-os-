@@ -147,13 +147,13 @@ TABLES: tuple[TableSpec, ...] = (
                Column('rate_paise_per_hour', 'rate_paise_per_hour', 'Hourly rate in paise (rates only)', money=True),
                Column('cost_paise', 'cost_paise', 'Cost in paise (rates only)', money=True)),
               'own_or_people'),
-    TableSpec('work_leave', WorkLeave,
+    TableSpec('work_leave', LeaveRequest,
               'Approved leave, holidays and absence for a person, from start_date to end_date (inclusive). '
               'Requests that are waiting, refused or cancelled are not listed.',
               (Column('id', 'id', 'Leave number. Blank for older leave, which is cancelled on the screen; count with COUNT(*)'),
                Column('user_id', 'user_id', 'Person number (see staff)'),
-               Column('start_date', 'start_date', 'First day (YYYY-MM-DD)'),
-               Column('end_date', 'end_date', 'Last day (YYYY-MM-DD)'), Column('kind', 'kind', 'Kind of leave', values=_leave_kinds),
+               Column('start_date', 'from_date', 'First day (YYYY-MM-DD)'),
+               Column('end_date', 'to_date', 'Last day (YYYY-MM-DD)'), Column('kind', 'kind', 'Kind of leave', values=_leave_kinds),
                Column('half_day', 'half_day', "'first' or 'second' when only that half of the day is leave, blank for whole days")),
               'leave', filters_deleted=False),
     TableSpec('site_reports', SiteReport,
@@ -282,11 +282,11 @@ def _leave_rows(db, user) -> list:
     new = select(LeaveRequest).where(LeaveRequest.status == 'approved')
     if user.role not in PEOPLE_INSIGHT_ROLES:
         old, new = old.where(WorkLeave.user_id == user.id), new.where(LeaveRequest.user_id == user.id)
-    rows = [SimpleNamespace(id=None, user_id=r.user_id, start_date=r.start_date, end_date=r.end_date,
+    rows = [SimpleNamespace(id=None, user_id=r.user_id, from_date=r.start_date, to_date=r.end_date,
                             kind=r.kind, half_day=None) for r in db.scalars(old)]
-    rows += [SimpleNamespace(id=r.id, user_id=r.user_id, start_date=r.from_date, end_date=r.to_date,
+    rows += [SimpleNamespace(id=r.id, user_id=r.user_id, from_date=r.from_date, to_date=r.to_date,
                              kind=r.kind, half_day=r.half_day) for r in db.scalars(new)]
-    return sorted(rows, key=lambda r: (r.start_date, r.user_id, r.id or 0))
+    return sorted(rows, key=lambda r: (r.from_date, r.user_id, r.id or 0))
 
 
 def _entity_ids(db, allowed) -> set:
