@@ -24,16 +24,16 @@ def _aliases(db):
     return {k: (rt.design or {}).get('aliases', []) for k, rt in gq.universal_types(db).items()}
 
 
-def ask(db: Session, user, question: str) -> dict:
+def ask(db: Session, user, question: str, *, use_ai: bool = True) -> dict:
     """Question -> report definition (AI if on, else offline), described in words, run on what this
-    person may see, with the first rows. Saves nothing."""
+    person may see, with the first rows. Saves nothing. ``use_ai=False`` keeps the question inside StudioOS."""
     from . import ai_wiring
     cat = gq.catalog(db)
     projects = select(Project.name).where(Project.deleted_at.is_(None)).order_by(Project.name)
     allowed = visible_project_ids(db, user)
     if allowed is not None:
         projects = projects.where(Project.id.in_(allowed))
-    out = V.question_to_report(question, cat, u._today(), ai_wiring.gateway(db), _aliases(db), _people(db),
+    out = V.question_to_report(question, cat, u._today(), ai_wiring.gateway(db) if use_ai else None, _aliases(db), _people(db),
                                user_id=getattr(user, 'id', None), projects=db.scalars(projects).all())
     from .improve_wiring import log_question       # v0.15.0: "asked often" becomes a suggestion
     log_question(db, user, question, out.get('report') if out['status'] == 'ok' else None)
