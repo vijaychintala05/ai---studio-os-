@@ -171,7 +171,14 @@ textarea[aria-invalid="true"] {
   align-items: end;
 }
 .v-ask.v-labelled > .btn { width: 100%; }
-.v-field { display: grid; gap: var(--space-1); min-width: 0; }
+.v-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-1) var(--space-2); min-width: 0; }
+.v-field > * { grid-column: 1 / -1; }
+/* "Today" sits on the label line, so every box in a row lines up. */
+.v-field > .v-field-label { grid-column: 1; grid-row: 1; }
+.v-field > .date-today { grid-column: 2; grid-row: 1; justify-self: end; align-self: center; margin: 0; padding: 0; }
+/* Workload check: person and hours, then start and due date, then the button across. */
+#nwWorkloadForm.v-labelled { grid-template-columns: repeat(auto-fit, minmax(max(140px, calc(50% - var(--space-4))), 1fr)); }
+#nwWorkloadForm.v-labelled > .btn { grid-column: 1 / -1; }
 .v-field-label { font-size: var(--fs-caption); font-weight: 600; color: var(--ink); }
 .v-ask.v-labelled .form-input { height: auto; min-height: 44px; width: 100%; }
 
