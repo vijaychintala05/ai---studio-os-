@@ -24,12 +24,22 @@ function plainChangeCopy(value) {
   }
 }
 
+// Dialog prose may contain literal user-entered names or references. Never reword these parts.
+function dialogCopy(message) {
+  if (!Array.isArray(message)) return plainChangeCopy(message);
+  return message.map(part =>
+    part && typeof part === 'object' && Object.prototype.hasOwnProperty.call(part, 'literal')
+      ? String(part.literal ?? '')
+      : plainChangeCopy(part)
+  ).join('');
+}
+
 function requestDialog(message, {initial, action = 'Continue', maxLength, type, hint, validate, required} = {}) {
   const dialog = document.getElementById('actionDialog');
   if (dialog.open) return Promise.resolve(null);
   const title = document.getElementById('actionDialogTitle');
   const holder = document.getElementById('actionDialogField');
-  title.textContent = plainChangeCopy(message);
+  title.textContent = dialogCopy(message);
   holder.replaceChildren();
   document.getElementById('actionDialogSubmit').textContent = action;
   let field;
