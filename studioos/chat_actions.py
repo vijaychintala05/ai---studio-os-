@@ -93,7 +93,7 @@ ACTIONS = (
     {'key': 'books_bills_due', 'label': 'Bills due and Books home', 'kind': 'read', 'roles': ('admin', 'accounts'),
      'about': 'Summarises overdue bills, bills due this week, and bank reconciliation status.'},
     {'key': 'books_project_accounting', 'label': 'Project accounting summary', 'kind': 'read', 'roles': FINANCE_WRITE,
-     'about': 'Shows recorded expenses and accounting totals for a project you can access.'},
+     'about': 'Shows one project’s money: budget, costs, orders, supplier dues, invoices, money received, profit and cash position.'},
     {'key': 'books_journal_or_transfer_draft', 'label': 'Draft a Books entry', 'kind': 'draft', 'roles': FINANCE_WRITE,
      'about': 'Drafts a manual journal, transfer, account, budget, recurring entry, or bill allocation for approval.'},
     {'key': 'books_ledger_query', 'label': 'Ledger and contact lookup', 'kind': 'read', 'roles': FINANCE_READ,
@@ -1177,6 +1177,8 @@ MY_PROJECTS_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list)\b.*\bmy projects\b'
 MY_TASKS_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list)\b.*\bmy open tasks\b', re.I)
 WAITING_APPROVALS_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list)\b.*\b(?:waiting change requests?|pending approvals?)\b', re.I)
 RECORD_TYPES_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list)\b.*\brecord types\b', re.I)
+PROJECT_MONEY_Q = re.compile(r'^\s*(?:please\s+)?(?:show|give)\s+(?:me\s+)?(?:the\s+)?project\s+(?:accounting|money)(?:\s+summary)?'
+                             r'(?:\s+(?:for|of)\s+(?P<project>[^?!]{1,200}?))?\s*[?.!]*\s*$', re.I)
 OPS_READ_Q = re.compile(r'^\s*(?:please\s+)?(?:show|check)\s+(?:the\s+)?(?P<kind>project budget|team workload)\s*[?.!]?\s*$', re.I)
 
 
@@ -1187,7 +1189,7 @@ def is_action_message(message: str) -> bool:
     from .chat_converse import smalltalk_reply
     if smalltalk_reply(msg):
         return True
-    if OPS_READ_Q.fullmatch(msg):
+    if OPS_READ_Q.fullmatch(msg) or PROJECT_MONEY_Q.fullmatch(msg):
         return True
     from .chat_capabilities import ambiguous_report_request, parse_report_request
     from .chat_gaps import GAP_QUESTION
@@ -1226,6 +1228,9 @@ def chat_action_reply(db, user, message: str, source_id: int):
     smalltalk = smalltalk_reply(msg)
     if smalltalk:
         return _reply(smalltalk)
+    money = PROJECT_MONEY_Q.fullmatch(msg)
+    if money:
+        return run_ai_action(db, user, 'books_project_accounting', {'project': money['project'] or ''}, source_id)
     ops_read = OPS_READ_Q.fullmatch(msg)
     if ops_read:
         key = 'project_budget_and_rates' if ops_read['kind'].casefold() == 'project budget' else 'time_workload_read'

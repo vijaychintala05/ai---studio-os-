@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from . import budget_core as core
 from .budget_models import BudgetBreach, WorkBudget
-from .db import ApprovalTicket, Config, GLAccount, GLLine, Project, Task, TicketRecordEvent, User, add_audit, now
+from .db import ApprovalTicket, Config, GLAccount, GLJournal, GLLine, Project, Task, TicketRecordEvent, User, add_audit, now
 from .operating_totals import _outstanding_orders, project_expense, staff_time_totals
 from .time_models import TimeEntry
 from .work_models import ProjectStage, TaskStructure
@@ -126,18 +126,33 @@ def log_breaches(db, project_id):
 
 
 def log_posted_breaches(db, items, results):
-    """Evaluate the final project balances within the approved posting transaction."""
-    journal_items = {result['journal_id']: item for item, result in zip(items, results, strict=True)
-                     if isinstance(result, dict) and result.get('journal_id')}
-    if not journal_items:
+    """Evaluate the final project balances within the approved posting transaction: every project this ticket posted a
+    cost to, whatever kind of entry it was, and every project it placed a purchase order on (orders are known costs)."""
+    from .project_split import split_costs
+
+    posts_money = [item for item in items if (item.item_type or '').startswith('finance_')]
+    if not posts_money and not any(isinstance(r, dict) and r.get('journal_id') for r in results):
         return
-    affected = dict(db.execute(
-        select(GLLine.project_id, GLLine.journal_id).join(GLAccount, GLAccount.id == GLLine.account_id)
-        .where(GLLine.journal_id.in_(journal_items), GLLine.project_id.is_not(None), GLAccount.kind == 'expense')
-        .order_by(GLLine.journal_id)
-    ).all())
-    for project_id, journal_id in sorted(affected.items()):
-        item = journal_items[journal_id]
+    by_result = {}
+    for item, result in zip(items, results, strict=True):
+        if isinstance(result, dict):
+            by_result.setdefault(('journal', result.get('journal_id')), item)
+            by_result.setdefault(('source', result.get('id')), item)
+    affected = {item.after_data['project_id']: item for item in items
+                if item.item_type == 'finance_po' and item.after_data.get('project_id')}
+    journals = GLJournal.ticket_id == items[0].ticket_id
+    costs = list(db.execute(
+        select(GLLine.project_id, GLJournal.id, GLJournal.source_id).join(GLJournal, GLJournal.id == GLLine.journal_id)
+        .join(GLAccount, GLAccount.id == GLLine.account_id)
+        .where(journals, GLAccount.kind == 'expense').order_by(GLJournal.id)))
+    if any(pid is None for pid, _, _ in costs):   # a bill shared between projects on one account posts with no project
+        costs += [(pid, cost.journal.id, cost.journal.source_id)
+                  for cost in split_costs(db, journals, GLAccount.kind == 'expense') for pid in cost.parts]
+    for project_id, journal_id, source_id in costs:
+        if project_id is None:
+            continue
+        affected[project_id] = by_result.get(('journal', journal_id)) or by_result.get(('source', source_id)) or items[0]
+    for project_id, item in sorted(affected.items(), key=lambda pair: pair[0]):
         db.info.update(ticket_item_id=item.id, source_message_id=item.source_message_id)
         log_breaches(db, project_id)
 

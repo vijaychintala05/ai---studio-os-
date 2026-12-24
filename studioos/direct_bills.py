@@ -52,33 +52,31 @@ def _unreversed(journal_col):
     return ~select(FinanceReversal.id).where(FinanceReversal.original_journal_id == journal_col).exists()
 
 
+def direct_bills_outstanding(db: Session, bill_ids) -> dict[int, int]:
+    """{bill: unpaid paise} for direct supplier bills (0 if reversed or not posted): the bill less its payments, the
+    supplier credits made against it, and the advances and credits applied to it."""
+    out, ids = {}, sorted(set(bill_ids))
+    for start in range(0, len(ids), 900):
+        part = ids[start:start + 900]
+        out.update({bill: int(paise) for bill, paise in db.execute(
+            select(FinanceDirectBill.id, FinanceDirectBill.amount_paise).where(
+                FinanceDirectBill.id.in_(part), FinanceDirectBill.journal_id.is_not(None),
+                _unreversed(FinanceDirectBill.journal_id)))})
+        for model, amount, live in (
+                (FinanceDirectBillPayment, FinanceDirectBillPayment.amount_paise, _unreversed(FinanceDirectBillPayment.journal_id)),
+                (FinanceVendorCredit, FinanceVendorCredit.total_paise,
+                 FinanceVendorCredit.journal_id.is_not(None) & _unreversed(FinanceVendorCredit.journal_id)),
+                (FinanceDirectBillAllocation, FinanceDirectBillAllocation.amount_paise, live_direct_bill_allocation())):
+            for bill, settled in db.execute(select(model.bill_id, func.sum(amount)).where(model.bill_id.in_(part), live)
+                                            .group_by(model.bill_id)):
+                if bill in out:
+                    out[bill] -= int(settled)
+    return {bill: max(0, out.get(bill, 0)) for bill in ids}
+
+
 def direct_bill_outstanding(db: Session, bill_id: int) -> int:
     """Remaining unpaid balance in paise for a direct supplier bill (0 if reversed)."""
-    bill = db.get(FinanceDirectBill, bill_id)
-    if bill is None or not bill.journal_id:
-        return 0
-    rev_exists = select(FinanceReversal.id).where(FinanceReversal.original_journal_id == bill.journal_id).exists()
-    if db.scalar(select(rev_exists)):
-        return 0
-    paid = db.scalar(
-        select(func.coalesce(func.sum(FinanceDirectBillPayment.amount_paise), 0)).where(
-            FinanceDirectBillPayment.bill_id == bill.id,
-            _unreversed(FinanceDirectBillPayment.journal_id),
-        )
-    ) or 0
-    vc_direct = db.scalar(
-        select(func.coalesce(func.sum(FinanceVendorCredit.total_paise), 0)).where(
-            FinanceVendorCredit.bill_id == bill.id,
-            FinanceVendorCredit.journal_id.is_not(None),
-            _unreversed(FinanceVendorCredit.journal_id),
-        )
-    ) or 0
-    allocs = db.scalar(
-        select(func.coalesce(func.sum(FinanceDirectBillAllocation.amount_paise), 0)).where(
-            FinanceDirectBillAllocation.bill_id == bill.id, live_direct_bill_allocation(),
-        )
-    ) or 0
-    return max(0, bill.amount_paise - int(paid) - int(vc_direct) - int(allocs))
+    return direct_bills_outstanding(db, [bill_id])[bill_id] if bill_id is not None else 0
 
 
 def vendor_credit_remaining(db: Session, vc_id: int, *, as_of: str | None = None) -> int:
