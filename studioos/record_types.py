@@ -19,7 +19,7 @@ from .db import (RecordType, NewTypeInbox, ApprovalTicket, ApprovalTicketItem, C
                  Project, FlexibleRecord, TicketRecordLink, add_audit, now)
 from .field_spec import validate_record
 from . import chat_ux
-from .record_logic import NO_PROJECT, is_no_project, user_fields, field_label, _norm, prefill, display, coerce_value, title_match_score
+from .record_logic import NO_PROJECT, is_no_project, user_fields, field_label, _norm, prefill, display, coerce_value, issue_means_send_out, title_match_score
 
 DONE_STATES = ('rejected', 'revoked_design_only', 'kept')
 UTC = dt.timezone.utc
@@ -35,6 +35,8 @@ def active_types(db: Session) -> dict[str, RecordType]:
 def match_active_type(db: Session, message: str) -> RecordType | None:
     """Does this message belong to a built type? 'Log site-visit feedback for Mehta Villa'
     matches 'client site-visit feedback'."""
+    if issue_means_send_out(message):      # "Issue GFC drawings" asks to send something out; it is not a site issue
+        return None
     best, best_score = None, 0
     for rt in active_types(db).values():
         score = title_match_score(rt.title, message)

@@ -208,3 +208,37 @@ def test_pushed_filters_only_narrow():
                      {'path': 'owner', 'op': 'eq', 'value': 'Asha Rao'}, {'path': 'title', 'op': 'contains', 'value': 'x'}]}
     pushed = V.pushable_filters(CAT, d, TODAY)
     assert pushed == [('issue_status', 'eq', 'Open'), ('due_date', 'gte', '2026-11-07')]
+
+
+# ------------------------------------------------------------------ 24 Dec 2026: a limit the reader cannot use is said, not dropped
+
+def test_a_limit_the_offline_reader_cannot_use_is_said_in_the_answer():
+    out = ask('Snags in the kitchen')
+    assert out['status'] == 'ok' and out['not_used'] == ['kitchen']
+    assert out['words'].startswith('I could not narrow this by "kitchen"')
+
+
+def test_limits_that_were_used_get_no_note():
+    for name in ('questions_v1.json', 'questions_holdout.json'):
+        for q in json.loads((ROOT / 'tests' / 'views_questions' / name).read_text(encoding='utf-8'))['questions']:
+            out = ask(q['question'] if 'question' in q else q['q'])
+            assert not out.get('not_used'), (q, out.get('not_used'))
+    named = V.question_to_report('High severity issues for Fictional Tower this month', CAT, TODAY, None, aliases=ALIASES, people=PEOPLE,
+                                 projects=['Fictional Tower'])
+    assert named['status'] == 'ok' and 'not_used' not in named
+
+
+@pytest.mark.parametrize('msg,asks', [
+    ('What issues are open at Fictional Villa?', True), ('Which snags are still open?', True), ('Any blocker on Fictional Tower?', True),
+    ('Is there an SOP for site handover?', True), ('Who raised the most issues this month', True),
+    ('Snag at Fictional Villa: tiles cracked', False), ('Timesheet: Ravi 6 hours on drawings yesterday', False),
+    ('When I visited, the wardrobe had a snag', False), ('What a mess, snag at Fictional Villa', False), ('Milestone: Frame complete', False),
+])
+def test_a_question_that_names_a_record_is_told_apart_from_an_entry(msg, asks):
+    assert V.asks_about_records(msg) is asks
+
+
+def test_no_real_entry_is_mistaken_for_a_question():
+    for name in ('messages_v1.json', 'messages_holdout.json'):
+        for m in json.loads((ROOT / 'tests' / 'ai_accuracy' / name).read_text(encoding='utf-8'))['messages']:
+            assert not V.asks_about_records(m['text']), m['text']

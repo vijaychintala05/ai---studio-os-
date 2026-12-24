@@ -3169,6 +3169,9 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             return _preview_reply(db,session,_records_text(db,user,built))
         if not (session.pending or _open_draft(db,session)):
             from . import graph_card
+            from .views_core import asks_about_records
+            if asks_about_records(msg):      # "What issues are open at ...?" is answered, never drafted as a new issue
+                return _preview_reply(db,session,_answer_about_records(db,user,built,msg))
             if graph_card.is_universal(built):
                 # v0.10.0: records of runtime and pack types are drafted from the sentence too.
                 if user.role=='viewer':return _preview_reply(db,session,'Viewers can look things up but cannot add records.')
@@ -3612,6 +3615,19 @@ def _draft_record(db,session,user,original,rt):
     item.flags=[f for f in (item.flags or []) if 'Offline interpreter' not in f]
     db.commit()
     return _preview_reply(db,session,'Draft preview ready. No business record was saved.',item=item)
+
+def _answer_about_records(db,user,rt,question):
+    """A question that names a kind of record, answered by the same reader as the Questions screen (the person's own access).
+    When that reader is unsure, the newest records are listed instead. Nothing is drafted or saved, and no AI is asked:
+    that reader's AI step does not hide client names the way chat does."""
+    from . import chat_query, graph_card, views_wiring
+    if graph_card.is_universal(rt):
+        found=views_wiring.ask(db,user,question,use_ai=False)
+        result=found.get('result')
+        if found['status']=='ok' and result:
+            if not result['matched']:return found['words']+'\n\nNo matching records.'
+            return found['words']+'\n\n'+chat_query.reply({**result,'language':'en'})
+    return _records_text(db,user,rt)
 
 def _records_text(db,user,rt):
     rows=rtypes.records_of(db,rt.key,visible_project_ids(db,user),user.role in FINANCE_READ)
