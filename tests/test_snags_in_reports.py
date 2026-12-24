@@ -73,7 +73,7 @@ def test_the_chat_lookup_and_the_ai_copy_show_what_site_work_saved(site):  # noq
         db.flush()
         empty = data_workspace.build(db, outsider)
         try:
-            assert data_workspace.query(empty, 'SELECT COUNT(*) FROM record_work_issue')['rows'][0][0] == 0
+            assert 'record_work_issue' not in empty.tables      # no project, so no snag table at all
         finally:
             empty.close()
         from studioos import snag_facts
