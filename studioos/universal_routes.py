@@ -751,12 +751,18 @@ def project_posted_costs(project_id:int,user:User=Depends(current_user),db:Sessi
     entries=[{'journal_id':j.id,'source_event':j.source_event,'source_id':j.source_id,
              'account_code':a.code,'side':l.side,'amount_paise':l.amount_paise,'ticket_id':j.ticket_id}
              for l,j,a in lines[:1000]]
+    from .project_split import split_costs
+    shared=split_costs(db,GLAccount.kind=='expense',project_id=project_id)
+    if shared:   # a bill shared between projects on one account: this project's part of it
+        entries=sorted(entries+[{'journal_id':c.journal.id,'source_event':c.journal.source_event,'source_id':c.journal.source_id,
+                                 'account_code':c.account.code,'side':c.line.side,'amount_paise':c.parts[project_id],
+                                 'ticket_id':c.journal.ticket_id} for c in shared],key=lambda e:e['journal_id'])
     net, _ = project_expense(db, project_id)
     orders = db.scalars(select(FinancePurchaseOrder).where(
         FinancePurchaseOrder.project_id == project_id, FinancePurchaseOrder.status == 'approved',
     ).order_by(FinancePurchaseOrder.id.desc()).limit(101)).all()
     return {'project_id':project_id,'currency':'INR','posted_material_expense_net_paise':net,
-            'entries':entries,'truncated':len(lines)>1000,
+            'entries':entries[:1000],'truncated':len(lines)+len(shared)>1000,
             'orders': [{'id': row.id, 'number': row.po_number, 'amount_paise': row.amount_paise} for row in orders[:100]],
             'orders_truncated': len(orders) > 100,
             'basis':'Posted expense GL lines only; project commitment data excluded'}

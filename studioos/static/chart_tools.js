@@ -3,7 +3,7 @@
    default accounts, watchlist and the Moved entries report. Every change opens an approval ticket in the chat;
    nothing here writes a number by itself. Loaded after chart.js. */
 
-Object.assign(state, {coaTool: null, coaDetails: null, coaWatch: null, coaImport: null, coaMoveLines: null, coaMoved: null, coaLedgerId: null});
+Object.assign(state, {coaTool: null, coaDetails: null, coaWatch: null, coaImport: null, coaMoveLines: null, coaBulk: null, coaOpening: null, coaMoved: null, coaLedgerId: null});
 
 const catEsc = esc;
 function catMoney(p) { return coaMoney(Math.abs(Number(p || 0))) + (p > 0 ? ' Dr' : p < 0 ? ' Cr' : ''); }
@@ -24,7 +24,7 @@ function catToolbar() {
   if (!hasFinance()) return '';
   const b = (k, label) => `<button type="button" class="btn btn-secondary btn-sm" data-action="cat-tool" data-tool="${k}" aria-pressed="${state.coaTool === k}">${esc(label)}</button>`;
   return `<div class="money-filter-row section-gap" role="group" aria-label="Chart tools"><div class="money-toolbar-group">` +
-    b('move', 'Move entries') + b('merge', 'Merge accounts') + b('import', 'Import accounts') + b('codes', 'Account codes') + b('defaults', 'Default accounts') + b('moved', 'Moved entries') +
+    b('move', 'Move entries') + b('merge', 'Merge accounts') + b('import', 'Import accounts') + b('opening', 'Opening balances from a file') + b('bulk', 'Change many accounts') + b('codes', 'Account codes') + b('defaults', 'Default accounts') + b('moved', 'Moved entries') +
     `<a class="btn btn-secondary btn-sm" href="/api/books/accounts/export.csv?entity_id=${Number(state.coaEntity)}&view=all" download>Export accounts</a></div></div>`;
 }
 
@@ -83,6 +83,40 @@ function catImportPanel() {
     `<label class="g-field"><span>Choose a CSV file (up to 1 MB)</span><input type="file" id="catImportFile" accept=".csv,text/csv" class="form-input"></label>${preview}</div></section>`;
 }
 
+// One change to many accounts. Checked first, then sent as one change request.
+const CAT_BULK = [['inactive', 'Make inactive'], ['active', 'Make active again'], ['parent', 'Move under another group'], ['type', 'Change the account type'], ['set_codes', 'Give a code to those without one']];
+function catBulkPanel(ch) {
+  const b = state.coaBulk || (state.coaBulk = {picked: [], action: 'inactive', value: '', check: null});
+  const rows = (ch.accounts || []).filter(a => !a.is_group).sort((x, y) => x.name.localeCompare(y.name));
+  const groups = (ch.accounts || []).filter(a => a.is_group).sort((x, y) => x.name.localeCompare(y.name));
+  const why = new Map(((b.check || {}).accounts || []).map(r => [Number(r.account_id), r]));
+  const value = b.action === 'parent' ? fieldRow('bulk', 'value', {label: 'New group', kind: 'select', required: true, value: b.value, blank: 'Choose a group', options: groups.map(g => [g.id, g.name])})
+    : b.action === 'type' ? fieldRow('bulk', 'value', {label: 'New type', kind: 'select', required: true, value: b.value, blank: 'Choose a type', options: (ch.account_types || []).map(t => [t.key, t.label])}) : '';
+  return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Change many accounts</div><div class="panel-sub">Tick up to 200 accounts, check them, then send one change request.</div></div><button type="button" class="btn btn-secondary btn-sm" data-action="cat-tool" data-tool="">Close</button></div><div class="panel-body"><form id="catBulkForm"><div class="g-form">` +
+    `${fieldRow('bulk', 'action', {id: 'catBulkAction', label: 'What to do', kind: 'select', blank: false, value: b.action, options: CAT_BULK})}${value}</div>` +
+    `<div class="w-table-wrap"><table class="w-table"><thead><tr><th></th><th scope="col">Account</th><th scope="col">Status</th><th scope="col">Check</th></tr></thead><tbody>${rows.map(a => { const c = why.get(Number(a.id));
+      return `<tr><td><input type="checkbox" name="account" value="${Number(a.id)}"${b.picked.includes(Number(a.id)) ? ' checked' : ''} aria-label="Choose ${catEsc(a.name)}"></td><td>${catEsc(a.code)} · ${catEsc(a.name)}</td><td>${a.active === false ? 'Inactive' : 'Active'}</td><td>${c ? (c.ok ? pill('Can change', 'good') : pill('Cannot', 'critical') + ' ' + catEsc(c.reason)) : ''}</td></tr>`; }).join('')}</tbody></table></div>` +
+    `<div class="money-form-actions"><button type="submit" class="btn btn-secondary">Check these accounts</button>${b.check && b.check.can_change && !b.check.cannot_change ? `<button type="button" class="btn btn-primary" data-action="cat-bulk-send">Send ${Number(b.check.can_change)} for approval</button>` : ''}</div></form></div></section>`;
+}
+function catBulkBody() { const b = state.coaBulk; return JSON.stringify({entity_id: state.coaEntity, account_ids: b.picked, action: b.action, value: b.action === 'set_codes' ? 'missing' : b.action === 'parent' ? Number(b.value) : b.action === 'type' ? b.value : null}); }
+
+// Opening balances from a file: fills a list to read through, then one change request.
+function catOpeningPanel(ch) {
+  const o = state.coaOpening, by = new Map((ch.accounts || []).map(a => [Number(a.id), a]));
+  let body = '';
+  if (o) {
+    const dr = o.balances.filter(b => b.signed_paise > 0).reduce((s, b) => s + b.signed_paise, 0), cr = o.balances.filter(b => b.signed_paise < 0).reduce((s, b) => s - b.signed_paise, 0);
+    const ready = o.balances.length && !o.problems.length && dr === cr;
+    body = (o.problems.length ? `<div class="notice warn"><strong>Fix these in the file, then choose it again:</strong><ul>${o.problems.map(p => `<li>${catEsc(p)}</li>`).join('')}</ul></div>` : '') +
+      `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Account</th><th scope="col">Debit</th><th scope="col">Credit</th></tr></thead><tbody>${o.balances.map(b => { const a = by.get(Number(b.account_id)) || {};
+        return `<tr><td>${catEsc(a.code || '')} · ${catEsc(a.name || '')}</td><td class="b-num">${b.signed_paise > 0 ? coaMoney(b.signed_paise) : ''}</td><td class="b-num">${b.signed_paise < 0 ? coaMoney(-b.signed_paise) : ''}</td></tr>`; }).join('')}</tbody><tfoot><tr><th scope="row">Total</th><td class="b-num">${coaMoney(dr)}</td><td class="b-num">${coaMoney(cr)}</td></tr></tfoot></table></div>` +
+      (dr !== cr ? `<p class="muted">Debits and credits differ by ${coaMoney(Math.abs(dr - cr))}. They must match.</p>` : '') +
+      (ready ? '<form id="catOpeningForm">' + fieldRow('opening', 'as_of', {label: 'Balances as on', kind: 'date', required: true}) + '<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form>' : '');
+  }
+  return '<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Opening balances from a file</div><div class="panel-sub">A CSV with an Account column (name or code) and either Debit and Credit columns or one Balance column, in rupees. Allowed once, before the first entry.</div></div><button type="button" class="btn btn-secondary btn-sm" data-action="cat-tool" data-tool="">Close</button></div><div class="panel-body">' +
+    `<div class="field"><label for="catOpeningFile">Choose a CSV file (up to 1 MB)</label><input type="file" id="catOpeningFile" accept=".csv,text/csv" class="form-input"></div>${body}</div></section>`;
+}
+
 function catCodesPanel(ch) {
   const s = ch.settings || {auto_codes: false, require_code: false, code_series: {}};
   const natures = ['asset', 'liability', 'equity', 'income', 'expense'];
@@ -112,6 +146,8 @@ function catToolPanel(ch) {
     case 'move': return catMovePanel(ch);
     case 'merge': return catMergePanel(ch);
     case 'import': return catImportPanel();
+    case 'opening': return catOpeningPanel(ch);
+    case 'bulk': return catBulkPanel(ch);
     case 'codes': return catCodesPanel(ch);
     case 'defaults': return catDefaultsPanel(ch);
     case 'moved': return catMovedPanel();
@@ -156,7 +192,7 @@ document.addEventListener('click', async e => {
   const a = b.dataset.action;
   try {
     if (a === 'cat-tool') {
-      state.coaTool = b.dataset.tool || null; state.coaImport = null; state.coaMoveLines = null;
+      state.coaTool = b.dataset.tool || null; state.coaImport = null; state.coaMoveLines = null; state.coaBulk = null; state.coaOpening = null;
       if (state.coaTool === 'moved') { state.coaMoved = null; render(); state.coaMoved = await api('/api/books/reports/moved-entries?entity_id=' + state.coaEntity); }
       render(); return;
     }
@@ -180,6 +216,11 @@ document.addEventListener('click', async e => {
       if (f) { f.from.value = from; f.to.value = keep.to; f.reason.value = keep.reason; }
       return;
     }
+    if (a === 'cat-bulk-send') {
+      b.disabled = true;
+      catTicketOpened(await api('/api/books/accounts/bulk', {method: 'POST', body: catBulkBody()}), 'Approve it to change the accounts.');
+      state.coaBulk = null; state.coaTool = null; state.coa = null; render(); return;
+    }
     if (a === 'cat-import-send') {
       b.disabled = true;
       catTicketOpened(await api('/api/books/accounts/import/draft', {method: 'POST', body: JSON.stringify({entity_id: state.coaEntity, csv_text: state.coaImport.csv})}), 'Approve it to add the new accounts.');
@@ -189,6 +230,23 @@ document.addEventListener('click', async e => {
 }, true);
 
 document.addEventListener('change', async e => {
+  if (e.target.closest?.('#catBulkForm')) {
+    const b = state.coaBulk, had = Boolean(b.check);
+    b.picked = Array.from(e.target.form.querySelectorAll('input[name=account]:checked')).map(x => Number(x.value));
+    b.check = null;                                  // any change needs a fresh check before it can be sent
+    if (e.target.name === 'value') b.value = e.target.value;
+    if (e.target.id === 'catBulkAction') { b.action = e.target.value; b.value = ''; }
+    if (had || e.target.id === 'catBulkAction') render();
+    return;
+  }
+  if (e.target.id === 'catOpeningFile') {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    if (file.size > 1000000) { notify('The file is larger than 1 MB.', true); return; }
+    try { state.coaOpening = await api('/api/books/opening-balances/csv', {method: 'POST', body: JSON.stringify({entity_id: state.coaEntity, csv_text: await file.text()})}); render(); }
+    catch (err) { notify(err.message, true); }
+    return;
+  }
   if (e.target.id !== 'catImportFile') return;
   const file = e.target.files && e.target.files[0];
   if (!file) return;
@@ -201,11 +259,19 @@ document.addEventListener('change', async e => {
 });
 
 document.addEventListener('submit', async e => {
-  const f = e.target.closest('#catMoveForm, #catMergeForm, #catCodesForm, #catDefaultsForm');
+  const f = e.target.closest('#catBulkForm, #catOpeningForm, #catMoveForm, #catMergeForm, #catCodesForm, #catDefaultsForm');
   if (!f) return;
   e.preventDefault();
   try {
-    if (f.id === 'catMoveForm') {
+    if (f.id === 'catBulkForm') {
+      if (!state.coaBulk.picked.length) { notify('Tick at least one account.', true); return; }
+      if (state.coaBulk.picked.length > 200) { notify('Tick at most 200 accounts at a time.', true); return; }
+      state.coaBulk.check = await api('/api/books/accounts/bulk/preview', {method: 'POST', body: catBulkBody()}); render(); return;
+    }
+    if (f.id === 'catOpeningForm') {
+      catTicketOpened(await api('/api/universal/proposals', {method: 'POST', body: JSON.stringify({kind: 'finance_opening_balances', data: {entity_id: state.coaEntity, as_of: f.as_of.value, balances: state.coaOpening.balances}, evidence: 'Opening balances read from a file'})}), 'Approve it to start the books with these balances.');
+      state.coaOpening = null;
+    } else if (f.id === 'catMoveForm') {
       const ids = Array.from(f.querySelectorAll('input[name=line]:checked')).map(x => Number(x.value));
       if (!ids.length) { notify('Tick at least one entry to move.', true); return; }
       catTicketOpened(await api('/api/books/accounts/move-entries', {method: 'POST', body: JSON.stringify({entity_id: state.coaEntity, from_account_id: Number(f.from.value), to_account_id: Number(f.to.value), line_ids: ids, date_rule: f.date_rule.value, reason: f.reason.value.trim()})}), 'Approve it to move the entries.');

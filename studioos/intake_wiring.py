@@ -289,6 +289,8 @@ def table_preview(db: Session, user, item: IntakeItem, type_key: str | None, map
 def propose_import(db: Session, user, item: IntakeItem, type_key: str, mapping: dict, project_id=None, new_type: dict | None = None):
     """One ticket per import: optionally the new type first, then every row as one import item."""
     from .tickets import add_proposal, validate_item
+    if not type_key and not new_type:
+        raise ValueError('Choose what kind of record this table holds before importing it.')
     session = ChatSession(id=str(uuid.uuid4()), user_id=user.id, pending=None)
     db.add(session)
     db.flush()

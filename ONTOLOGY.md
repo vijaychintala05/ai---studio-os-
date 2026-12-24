@@ -159,7 +159,7 @@ Rules every action follows:
 | `draft_sales_credit_note` | draft | admin, manager, accounts | Drafts a client credit note or supplier vendor credit for approval. |
 | `draft_sales_advance` | draft | admin, manager, accounts | Drafts a client retainer/advance or allocates an existing advance against an invoice. |
 | `books_bills_due` | read | admin, accounts | Summarises overdue bills, bills due this week, and bank reconciliation status. |
-| `books_project_accounting` | read | admin, manager, accounts | Shows recorded expenses and accounting totals for a project you can access. |
+| `books_project_accounting` | read | admin, manager, accounts | Shows one project’s money: budget, costs, orders, supplier dues, invoices, money received, profit and cash position. |
 | `books_journal_or_transfer_draft` | draft | admin, manager, accounts | Drafts a manual journal, transfer, account, budget, recurring entry, or bill allocation for approval. |
 | `books_ledger_query` | read | any signed-in user | Looks up supplier/client balances, bank books, chart of accounts, or ledger entries permitted for your role. |
 | `books_ledger_draft` | draft | any signed-in user | Drafts a finance-ledger proposal or bank reconciliation match for approval. |
