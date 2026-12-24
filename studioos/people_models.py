@@ -104,3 +104,17 @@ class AttendanceCorrection(Base):
     note: Mapped[str] = mapped_column(Text, default='')
     created_by: Mapped[str] = mapped_column(String(100), default='')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+class PeopleTeam(Base):
+    __tablename__ = 'people_teams'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(80))
+    name_key: Mapped[str] = mapped_column(String(240), unique=True)
+    lead_id: Mapped[int] = mapped_column(ForeignKey('users.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class PeopleTeamMember(Base):
+    __tablename__ = 'people_team_members'
+    team_id: Mapped[int] = mapped_column(ForeignKey('people_teams.id'), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)

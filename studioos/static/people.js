@@ -63,42 +63,196 @@ function peInitials(name) {
   return ((words[0] || '?')[0] + (words.length > 1 ? words[words.length - 1][0] : '')).toUpperCase();
 }
 
-function pePeopleView() {
-  const title = 'People';
-  const data = gkGet('pe:directory', () => api('/api/people'));
-  if (!data || data.gkError) return head(title, 'Everyone in the firm.') + gkWait(data);
-  const people = data.people || [];
-  const showLeavers = state.gk.ui.peLeavers;
-  const shown = people.filter(p => showLeavers || p.status !== 'exited');
-  const where = p => [p.work_location, p.work_state_name].filter(Boolean).map(esc).join(', ');
-  const status = p => p.status === 'active' ? '' : pill(p.status_label, p.status === 'exited' ? 'critical' : 'warn');
-  // A column nobody has filled in is left out, and a gap in a filled column says so, instead of a row of blank cells.
+const peDirectory = () => gkGet('pe:directory', () => api('/api/people'));
+const peCanBrowse = () => roleIn('PEOPLE_DIRECTORY_ROLES');
+const peCurrent = p => p.status !== 'exited';
+
+function peTeamList(data, people) {
+  const departments = new Map();
+  for (const p of people) {
+    if (!p.department) continue;
+    if (!departments.has(p.department)) {
+      departments.set(p.department, {key: 'department:' + p.department, name: p.department, members: []});
+    }
+    departments.get(p.department).members.push(p);
+  }
+  const teams = (data.teams || []).map(team => {
+    const ids = new Set(team.member_ids);
+    return {key: 'team:' + team.id, name: team.name, lead: data.people.find(p => p.id === team.lead_id),
+      members: people.filter(p => ids.has(p.id))};
+  });
+  return [...teams, ...departments.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function peMember(p) {
+  return `<span class="pe-name"><span class="pe-initials" aria-hidden="true">${esc(peInitials(p.name))}</span>${peOpen(p.id, p.name)}</span>`;
+}
+
+function peTeams(data, teams) {
+  if (data.is_owner && state.gk.ui.peCreating) return peCreateForm(data);
+  const create = data.is_owner ? gkButton('toggleTeam', '+ Create team', '', true) : '';
+  return `<div class="pe-tools"><strong>Teams and departments (${teams.length})</strong>${create}</div>` +
+    '<div class="pe-grid">' + teams.map(team => {
+      const active = team.members.filter(peCurrent);
+      const lead = team.lead ? 'Team lead · ' + team.lead.name : 'Department';
+      const rows = team.members.map(p => `<div class="pe-row">${peMember(p)}<small>${esc(p.designation || 'Not set')}${peCurrent(p) ? '' : ' · Left'}</small></div>`).join('');
+      return gkPanel(team.name, `${lead} · ${active.length} current`, rows +
+        gkButton('viewTeam', 'View team', `data-team="${esc(team.key)}"`));
+    }).join('') + '</div>';
+}
+
+function peFilter(label, key, items) {
+  return `<select class="form-input" aria-label="${esc(label)}" data-gk-change="peFilter" data-key="${key}">` +
+    gkOptions([['', label], ...items], state.gk.ui[key]) + '</select>';
+}
+
+function peRoster(people) {
+  const ui = state.gk.ui;
+  const text = (ui.peSearch || '').trim().toLowerCase();
+  const shown = people.filter(p => (!ui.peState || p.work_state_name === ui.peState) &&
+    (!ui.peStatus || p.status_label === ui.peStatus) &&
+    [p.name, p.employee_code, p.designation, p.department, p.manager_name, p.work_location, p.work_state_name]
+      .join(' ').toLowerCase().includes(text));
+  if (ui.peSort) shown.sort((a, b) => a.name.localeCompare(b.name));
   const columns = [
-    [fieldLabel('person', 'designation'), p => esc(p.designation)], [fieldLabel('person', 'department'), p => esc(p.department)],
-    ['Reports to', p => esc(p.manager_name)], ['Place of work', where],
-  ].filter(([, cell]) => shown.some(p => cell(p)));
-  const gap = '<span class="muted">Not set</span>';
-  const name = p => `<span class="pe-name"><span class="pe-initials" aria-hidden="true">${esc(peInitials(p.name))}</span>${peOpen(p.id, p.name)}</span>`;
-  const missing = shown.filter(p => p.status !== 'exited' && !p.designation).length;
-  const nudge = data.can_edit && missing
-    ? `<p class="pe-nudge">${missing === 1 ? 'One person has' : `${missing} people have`} no job title yet. Open a person to add their job, team and manager.</p>` : '';
-  const list = nudge + gkStackTable(['Name', ...columns.map(c => c[0]), ''], shown.map(p => [
-    name(p), ...columns.map(([, cell]) => cell(p) || gap), status(p)]), 'Nobody to show.') +
-    (people.some(p => p.status === 'exited') ? gkButton('leavers', showLeavers ? 'Hide people who left' : 'Show people who left') : '');
-  const attention = people.filter(p => p.login_still_on);
-  return head(title, 'Everyone in the firm, their job today and who they report to.') +
-    (attention.length ? gkPanel('Needs your attention', 'They have left the firm but can still sign in. Switch their login off under Settings, Team and roles.',
-      gkStackTable(['Name', 'Status'], attention.map(p => [peOpen(p.id, p.name), esc(p.status_label)]), '')) : '') +
+    [fieldLabel('person', 'designation'), p => p.designation], [fieldLabel('person', 'department'), p => p.department],
+    ['Reports to', p => p.manager_name], ['Place of work', p => [p.work_location, p.work_state_name].filter(Boolean).join(', ')]
+  ].filter(([, cell]) => people.some(p => cell(p)));
+  return gkStackTable(['Name', ...columns.map(c => c[0]), 'Status'], shown.map(p => [
+    peMember(p), ...columns.map(([, cell]) => esc(cell(p)) || '<span class="muted">Not set</span>'),
+    pill(p.status_label || '', peCurrent(p) ? (p.status === 'active' ? 'good' : 'warn') : 'critical')
+  ]), 'No matching people.');
+}
+
+function peWorkload(team, asSummary = false) {
+  const data = gkGet('pe:workload', () => api('/api/people?include_work=true'));
+  if (!data || data.gkError) return gkWait(data);
+  const ids = team && new Set(team.members.map(p => p.id));
+  const rows = data.people.filter(p => p.work && (!ids || ids.has(p.id))).sort((a, b) => b.work.open_tasks - a.work.open_tasks);
+  const total = key => rows.reduce((sum, p) => sum + p.work[key], 0);
+  const summary = `<div class="g-values">${peKv('Current members', String(rows.length))}${peKv('Open tasks', String(total('open_tasks')))}` +
+    peKv('Hours logged / available', peHours(total('logged_minutes')) + ' / ' + peHours(total('capacity_minutes'))) +
+    peKv('On notice', String(rows.filter(p => p.status === 'on_notice').length)) + '</div>';
+  if (asSummary) return summary;
+  return gkPanel('Workload', rows[0]?.work.month || '', summary +
+    gkStackTable(['Name', 'Open tasks', 'Logged', 'Available', 'Remaining', 'Use'], rows.map(p => {
+      const w = p.work;
+      return [peMember(p), String(w.open_tasks), peHours(w.logged_minutes), peHours(w.capacity_minutes),
+        peHours(Math.max(0, w.capacity_minutes - w.logged_minutes)), w.use_percent === null ? '—' : Number(w.use_percent) + '%'];
+    }), 'No current members.'));
+}
+
+function peSelection() {
+  const data = peDirectory();
+  const people = data.people.filter(p => state.gk.ui.peLeavers || peCurrent(p));
+  const teams = peTeamList(data, people);
+  const team = teams.find(t => t.key === state.gk.ui.peTeam);
+  return {teams, team, people: team ? team.members : people};
+}
+
+function peAttention(people) {
+  const rows = [];
+  for (const p of people) {
+    if (p.login_still_on) rows.push([peMember(p), 'Can still sign in', 'Settings → Team and roles']);
+    if (peCurrent(p) && !p.designation) rows.push([peMember(p), 'Missing job title', gkButton('editPerson', 'Review job', `data-id="${p.id}"`)]);
+    if (p.status === 'on_notice') rows.push([peMember(p), 'On notice', gkButton('editPerson', 'Review details', `data-id="${p.id}"`)]);
+  }
+  return gkPanel('Profile checks', '', gkStackTable(['Name', 'Needs attention', 'Next step'], rows, 'All caught up.')) +
+    gkPanel('Requests', '', '<div class="row-actions">' + gkButton('reviewLeave', 'Leave and attendance fixes') +
+      (isAdmin() ? gkButton('reviewCheckins', 'Check-ins') : '') + '<button class="btn btn-secondary" data-view="tickets">Change requests</button></div>');
+}
+
+function pePeopleView() {
+  const ui = state.gk.ui;
+  if (!peCanBrowse()) {
+    ui.personId = state.user.id;
+    return pePersonView();
+  }
+  const data = peDirectory();
+  if (!data || data.gkError) return head('People', '') + gkWait(data);
+  const {teams, team, people} = peSelection();
+  const shown = data.people.filter(p => ui.peLeavers || peCurrent(p));
+  const missing = shown.filter(p => peCurrent(p) && !p.designation).length;
+  const nudge = data.can_edit && missing ? `<p class="pe-nudge">${missing === 1 ? 'One person has' : missing + ' people have'} no job title yet. Open a person to add their job, team and manager.</p>` : '';
+  const attention = data.people.filter(p => p.login_still_on);
+  const options = key => [...new Set(shown.map(p => p[key]).filter(Boolean))].sort().map(v => [v, v]);
+  const filter = peFilter('All teams', 'peTeam', teams.map(t => [t.key, t.name]));
+  const tools = '<div class="pe-tools">' + gkButton('openPerson', 'My profile', `data-id="${state.user.id}"`) +
+    (data.people.some(p => !peCurrent(p)) ? gkButton('leavers', ui.peLeavers ? 'Hide people who left' : 'Show people who left') : '') + '</div>';
+  return head('People', `${shown.filter(peCurrent).length} current people · ${teams.length} teams and departments`) + tools +
+    (attention.length ? '<div class="pe-alert"><strong>Needs your attention</strong> ' + attention.map(peMember).join(' ') +
+      ' left the firm but can still sign in. Switch their login off under Settings, Team and roles.</div>' : '') +
     gkSections('peSection', [
-      ['directory', 'Directory', () => gkPanel('Directory', '', list)],
+      ['directory', 'Directory', () => gkPanel(team?.name || 'Directory', '', (team ? peWorkload(team, true) : '') + nudge +
+        `<div class="pe-tools"><input type="search" class="form-input" id="peSearch" aria-label="Search people" placeholder="Search name, job or code" value="${esc(ui.peSearch || '')}">` +
+        filter + peFilter('All states', 'peState', options('work_state_name')) + peFilter('All statuses', 'peStatus', options('status_label')) +
+        gkButton('sortPeople', ui.peSort ? 'Default order' : 'Sort A–Z') + gkButton('clearPeople', 'Clear') +
+        '</div><div id="peRows">' + peRoster(people) + '</div>')],
+      ['teams', 'Teams', () => peTeams(data, teams)],
       ['org', 'Org chart', () => gkPanel('Org chart', 'Who reports to whom today.', peOrgChart(shown))],
+      ['workload', 'Workload', () => filter + peWorkload(team)],
+      ['attention', 'Needs attention', () => peAttention(data.people)]
     ]);
+}
+
+document.addEventListener('input', event => {
+  if (event.target.id !== 'peSearch') return;
+  state.gk.ui.peSearch = event.target.value;
+  document.getElementById('peRows').innerHTML = peRoster(peSelection().people);
+});
+
+function peClearFilters() {
+  for (const key of ['peSearch', 'peState', 'peStatus', 'peSort', 'peTeam']) delete state.gk.ui[key];
+}
+
+function peCreateForm(data) {
+  const draft = state.gk.ui.peTeamDraft || {};
+  const roster = data.people.filter(p => peCurrent(p) && p.active);
+  const members = roster.map(p => `<label><input type="checkbox" name="member_${p.id}" value="${p.id}"${draft['member_' + p.id] ? ' checked' : ''}> ${esc(p.name)} <small>${esc(p.department)}</small></label>`);
+  return gkPanel('Create team', 'The lead joins automatically. Members keep their department and can join several teams.',
+    gkForm('createTeam', gkInput('Team name', 'name', 'required maxlength="80"', 'text', draft.name || '') +
+      gkSelect('Team lead', 'lead_id', [['', 'Choose a lead'], ...roster.map(p => [p.id, p.name])], draft.lead_id || '', 'required') +
+      '<fieldset class="pe-members"><legend>Additional members</legend>' + members.join('') + '</fieldset>' +
+      gkButton('toggleTeam', 'Cancel'), 'Draft for approval'));
+}
+
+async function peSubmitTeam(form) {
+  if (form.dataset.sending) return;
+  const values = gkValues(form);
+  state.gk.ui.peTeamDraft = values;
+  const members = Object.keys(values).filter(k => k.startsWith('member_')).map(k => Number(values[k]));
+  const lead = Number(values.lead_id);
+  const ids = [...new Set([lead, ...members])];
+  const names = peDirectory().people.filter(p => ids.includes(p.id)).map(p => p.name);
+  form.dataset.sending = 'yes';
+  try {
+    if (!await askConfirm(`Draft team “${values.name}” with ${names.join(', ')} for approval?`, 'Draft team')) return;
+    await pePropose('people_team_create', {name: values.name, lead_id: lead, member_ids: ids});
+    delete state.gk.ui.peTeamDraft;
+    state.gk.ui.peCreating = false;
+  } finally {
+    delete form.dataset.sending;
+  }
 }
 
 gkScreen('people', {
   title: 'People', roles: ['admin', 'manager', 'architect', 'site_engineer', 'accounts', 'viewer'], view: pePeopleView,
+  submit: {createTeam: peSubmitTeam, fix: peSendFix},
+  change: {peFilter: el => { state.gk.ui[el.dataset.key] = el.value; }},
   click: {
-    openPerson: el => peOpenPerson(el.dataset.id),
+    openPerson: el => { state.gk.ui.pePersonSection = 'details'; peOpenPerson(el.dataset.id); },
+    editPerson: el => { state.gk.ui.pePersonSection = 'edit'; peOpenPerson(el.dataset.id); },
+    toggleTeam: () => { delete state.gk.ui.peTeamDraft; state.gk.ui.peCreating = !state.gk.ui.peCreating; },
+    clearPeople: peClearFilters,
+    sortPeople: () => { state.gk.ui.peSort = !state.gk.ui.peSort; },
+    viewTeam: el => {
+      peClearFilters();
+      state.gk.ui.peTeam = el.dataset.team;
+      state.gk.ui.peSection = 'directory';
+    },
+    reviewLeave: () => { state.gk.ui.peLeaveSection = 'decide'; switchView('leave'); },
+    reviewCheckins: () => { state.gk.ui.atSection = 'approve'; switchView('attendance'); },
+    month: el => { state.gk.ui.peMonth = el.dataset.month; },
     leavers: () => { state.gk.ui.peLeavers = !state.gk.ui.peLeavers; },
   },
 });
@@ -163,16 +317,21 @@ function peDetailsForm(p, d, choices) {
 
 function pePersonView() {
   const id = state.gk.ui.personId;
-  const back = `<p>${gkButton('backToPeople', 'Back to People')}</p>`;
+  const back = !peCanBrowse() ? '' : `<p>${gkButton('backToPeople', 'Back to People')}</p>`;
   if (!id) return head('Person', 'Choose someone under People.') + back;
   const d = gkGet(`pe:person:${id}`, () => api(`/api/people/${Number(id)}`));
   if (!d || d.gkError) return head('Person', '') + back + gkWait(d);
   const p = d.person;
+  const directory = peCanBrowse() ? peDirectory() : null;
+  const picker = directory?.people ? '<div class="pe-tools">' +
+    gkSelect('Switch profile', 'peProfile', directory.people.map(row => [row.id, row.name]), id, 'data-gk-change="peProfile"') +
+    peTeamList(directory, directory.people).filter(t => t.members.some(m => m.id === id)).map(t =>
+      gkButton('profileTeam', t.name, `data-team="${esc(t.key)}"`)).join('') + '</div>' : '';
   const choices = d.can_edit ? gkGet('pe:choices', () => api('/api/people/choices')) : null;
   const details = `<div class="g-values">` + [
     peKv(fieldLabel('person', 'designation'), esc(p.designation)), peKv(fieldLabel('person', 'department'), esc(p.department)),
-    peKv('Reports to', p.manager_id ? peOpen(p.manager_id, p.manager_name) : ''),
-    peKv('People who report to them', (d.reports || []).map(r => peOpen(r.id, r.name)).join(', ')),
+    peCanBrowse() ? peKv('Reports to', p.manager_id ? peOpen(p.manager_id, p.manager_name) : '') : '',
+    peCanBrowse() ? peKv('People who report to them', (d.reports || []).map(r => peOpen(r.id, r.name)).join(', ')) : '',
     peKv('Place of work', esc([p.work_location, p.work_state_name].filter(Boolean).join(', '))),
     d.work_week ? peKv('Own working days', esc(d.work_week)) : '',
     peKv('Status', esc(p.status_label) + (p.last_working_day ? ` <small class="muted">last day ${esc(p.last_working_day)}</small>` : '')),
@@ -220,7 +379,7 @@ function pePersonView() {
     }
     parts.push(['edit', 'Change', () => gkPanel('Change', 'Your change goes for approval; nothing changes until it is approved.', forms)]);
   }
-  return head(p.name, [p.designation, p.department].filter(Boolean).join(', ')) + back + gkSections('pePersonSection', parts);
+  return head(p.name, [p.designation, p.department].filter(Boolean).join(', ')) + back + picker + gkSections('pePersonSection', parts);
 }
 
 function peNumberOrNull(raw, what) {
@@ -240,7 +399,12 @@ function peDailyMinutes(raw) {
 gkScreen('person', {
   title: 'Person', roles: ['admin', 'manager', 'architect', 'site_engineer', 'accounts', 'viewer'], view: pePersonView,
   crumb: () => state.gk.data[`pe:person:${state.gk.ui.personId}`]?.value?.person?.name,   // the top bar names who is open
+  change: {peProfile: el => { state.gk.ui.pePersonSection = 'details'; peOpenPerson(el.value); }},
   click: {
+    profileTeam: el => {
+      GK_SCREENS.people.click.viewTeam(el);
+      switchView('people');
+    },
     openPerson: el => peOpenPerson(el.dataset.id),
     backToPeople: () => switchView('people'),
     month: el => { state.gk.ui.peMonth = el.dataset.month; },
@@ -496,7 +660,7 @@ function peLeaveView() {
   if (!me) return head(title, '') + gkWait(null);
   const month = peMonthNow();
   const reqs = gkGet('pe:requests', () => api('/api/people/requests'));
-  const team = gkGet(`pe:team:${month}`, () => api(`/api/people/leave?month=${month}`));
+  const team = peCanBrowse() && gkGet(`pe:team:${month}`, () => api(`/api/people/leave?month=${month}`));
   const mine = peLeaveAtMonth(me, month);
   const today = localTodayIso();
   const askError = state.gk.ui[peDraftKey('askError')];
@@ -528,7 +692,7 @@ function peLeaveView() {
     ['mine', 'My leave', () => (mine && !mine.gkError ? gkPanel(`My leave in ${mine.balances.year}`, '', peBalances(mine.balances)) : gkWait(mine)) +
       gkPanel('Ask for leave', 'Your request goes to a manager or the owner; nothing is booked until it is approved. Weekly offs and holidays are not counted.', askForm)],
     toDecide && ['decide', 'To decide', () => gkPanel('Requests waiting for your decision', 'Leave and attendance fixes. Open each one to approve or send it back.', toDecide)],
-    ['team', 'Team calendar', () => gkPanel('Who is away', '', peMonthBar(month) + teamList)],
+    peCanBrowse() && ['team', 'Team calendar', () => gkPanel('Who is away', '', peMonthBar(month) + teamList)],
     ['requests', 'My requests', () => gkPanel('My leave and attendance requests', '', myRequests) + gkPanel('My expense claims', '', claimList)],
     ['attendance', 'Attendance', () => mine && !mine.gkError ? gkPanel('My attendance', 'Each day of the month from the work calendar, approved leave, logged time and approved fixes.',
       peMonthBar(month) + peAttendance(mine.attendance) + peFixForm(mine)) : gkWait(mine)],

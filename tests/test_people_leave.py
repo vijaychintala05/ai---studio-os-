@@ -161,7 +161,7 @@ def test_team_calendar_attendance_and_who_sees_what(admin, team):
     own = {(r['from_date'], r['state']): r['leave_type'] for r in site.get(f'/api/people/leave?month={month}').json()['leave']}
     assert own == {(a.isoformat(), 'approved'): 'Sick', ((a + dt.timedelta(days=2)).isoformat(), 'waiting'): 'Casual'}
     seen = arch.get(f'/api/people/leave?month={month}').json()['leave']
-    assert [(r['name'], r['leave_type'], r['state']) for r in seen] == [('Site.Leave', 'On leave', 'approved')]
+    assert seen == []  # Staff see only their own leave, including on the calendar.
     # Balances and attendance are for the person and managers only.
     assert arch.get(f'/api/people/{sid}/leave').status_code == 404
     out = team['manager'].get(f'/api/people/{sid}/leave?year={Y}&month={month}').json()

@@ -314,3 +314,29 @@ def test_leave_validation_stays_in_form_and_corrected_retry_is_single():
     assert got['sent'][0]['from_date'] == '2026-06-16'
     assert got['draft'] == {} and 'Time is already logged' not in got['after']
     assert not [n for n in got['notices'] if n[2]]
+
+
+@needs_node
+def test_team_form_and_staff_home():
+    got = run(['people.js'], SETUP + r"""
+(async () => {
+  state.view = 'people';
+  const screen = GK_SCREENS.people;
+  replies['/api/people'].people[0].active = true;
+  replies['/api/people'].teams = [{id: 9, name:'Concept Studio', lead_id:1, member_ids:[1,2]}];
+  const home = await settle(pePeopleView);
+  screen.click.toggleTeam();
+  const form = pePeopleView();
+  await screen.submit.createTeam({dataset:{},values:{name:'Site team',lead_id:'1',member_1:'1',member_2:'2'}});
+  state.user = {id:2,role:'site_engineer'};
+  replies['/api/people/2'].can_edit = false;
+  gkForget();
+  const staff = await settle(pePeopleView);
+  console.log(JSON.stringify({home,form,staff,draft:sent('/api/people/propose')[0]}));
+})();
+""")
+    assert 'Concept Studio' in got['home'] and 'Create team' in got['home']
+    assert 'member_1' in got['form'] and 'member_3' not in got['form']
+    assert got['draft'] == {'kind': 'people_team_create', 'data': {'name': 'Site team', 'lead_id': 1, 'member_ids': [1, 2]}}
+    assert 'Switch profile' not in got['staff'] and 'Create team' not in got['staff']
+    assert 'Fictional Lead' in got['staff']

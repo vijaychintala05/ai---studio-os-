@@ -4151,3 +4151,36 @@ def test_a_proposed_design_is_edited_in_ordinary_boxes(admin, browser):
     assert fields['rating']['description'] == 'Fictional score from the client' and fields['rating']['max'] == 10
     assert 'comments' not in fields and set(fields) == {f['name'] for f in before['fields']} - {'comments'}
     assert [row['field'] for row in after['dictionary']] == [f['name'] for f in after['fields']]
+
+
+def test_people_team_flow(admin, browser):
+    from .test_people_phase1 import staff
+    employee, uid = staff(admin, 'fictional.lead', 'architect', department='Design')
+    try:
+        with browser.new_context(viewport={'width': 1280, 'height': 900}, service_workers='block') as context:
+            screen = Screen(context, admin, timeout=12000)
+            page = screen.page
+            screen.open_view('people')
+            page.get_by_role('tab', name='Teams', exact=True).click()
+            page.locator('[data-gk-click="toggleTeam"]').click()
+            form = page.locator('[data-gk-submit="createTeam"]')
+            form.locator('[name=name]').fill('Fictional Workshop')
+            form.locator('[name=lead_id]').select_option(str(uid))
+            form.locator('button[type=submit]').click()
+            page.get_by_role('button', name='Draft team', exact=True).click()
+            expect(page.locator('#senseDrawer')).to_contain_text('Fictional.Lead')
+            page.locator('#senseDrawer [data-sense-approve]').click()
+            expect(page.locator('.pe-grid')).to_contain_text('Fictional Workshop')
+            page.locator('[data-team^="team:"]').first.click()
+            expect(page.locator('#peRows')).to_contain_text('Fictional.Lead')
+            page.locator('#peRows [data-gk-click=openPerson]').first.click()
+            expect(page.locator('[name=peProfile]')).to_have_value(str(uid))
+            assert not screen.errors
+        with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as context:
+            screen = Screen(context, employee, timeout=12000)
+            screen.open_view('people')
+            expect(screen.page.locator('#mainContent h1')).to_contain_text('Fictional.Lead')
+            expect(screen.page.locator('[name=peProfile], #peSearch, .pe-grid')).to_have_count(0)
+            assert not screen.errors
+    finally:
+        employee.close()

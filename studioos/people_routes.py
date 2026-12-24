@@ -1,5 +1,5 @@
 """People tab: the directory, one person's record, the work calendar, and (phases 2 and 3) leave, attendance and requests. Reads follow the design doc:
-everyone but a viewer sees the directory; a person's job history, workload and leave are for managers and the person;
+only managers and admins see the directory; a person's job history, workload and leave are for managers and the person;
 what someone costs is for the roles that see rates; a salary and its history are the owner's alone. Every change is a
 draft ticket for a person to approve (POST /propose)."""
 from __future__ import annotations
@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .access import assigned_to   # the one "whose task is it" rule
+from .access import assigned_to, visible_project_ids   # the one "whose task is it" rule
 from . import people_core as core
 from . import people_leave as leave
 from . import people_rules as rules
@@ -46,29 +46,40 @@ def _row(u, job, profile, names, viewer):
            'status': profile['status'], 'status_label': core.STATUSES[profile['status']],
            'employee_code': profile['employee_code'] or '', 'employment_type': profile['employment_type'] or '',
            'employment_type_label': core.EMPLOYMENT_TYPES.get(profile['employment_type'] or '', '')}
+    if viewer.role not in PEOPLE_DIRECTORY_ROLES:
+        out.update(manager_id=None, manager_name='')
     if viewer.role in ADMIN_ONLY:
         # Owner decision: leaving the firm does not switch off a login in phase 1, so the owner is told.
         out['login_still_on'] = profile['status'] == 'exited' and bool(u.active)
     return out
 
 
-def _directory(db, viewer):
+def _directory(db, viewer, include_work=False):
     jobs, profs = rules.jobs_in_force(db), rules.profiles(db)
     users = list(db.scalars(select(User).order_by(User.display_name, User.username)))
     names = {u.id: _name(u) for u in users}
-    return [_row(u, jobs[u.id], profs.get(u.id) or rules.profile_of(db, u.id), names, viewer) for u in users]
+    rows = []
+    for person in users:
+        job = jobs[person.id]
+        profile = profs.get(person.id) or {'status': 'active', 'employee_code': None, 'employment_type': None}
+        row = _row(person, job, profile, names, viewer)
+        if include_work and viewer.role in PEOPLE_INSIGHT_ROLES and row['status'] != 'exited':
+            row['work'] = _month_figures(db, person, job, viewer)
+        rows.append(row)
+    return rows
 
 
 @router.get('')
-def directory(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """Everyone in the firm, with the job in force today. A viewer sees only themself."""
-    rows = _directory(db, user)
+def directory(user: User = Depends(current_user), db: Session = Depends(get_db), include_work: bool = False):
     if user.role not in PEOPLE_DIRECTORY_ROLES:
-        rows = [r for r in rows if r['id'] == user.id]
-    return {'people': rows, 'can_edit': user.role in PEOPLE_EDIT_ROLES, 'is_owner': user.role in ADMIN_ONLY}
+        own = _row(user, rules.current_job(db, user), rules.profile_of(db, user.id), {}, user)
+        return {'people': [own], 'teams': [], 'can_edit': False, 'is_owner': False}
+    rows = _directory(db, user, include_work)
+    return {'people': rows, 'teams': rules.teams(db), 'can_edit': user.role in PEOPLE_EDIT_ROLES,
+            'is_owner': user.role in ADMIN_ONLY}
 
 
-def _month_figures(db, person, job):
+def _month_figures(db, person, job, viewer):
     """Open tasks, hours logged this month against the hours they can work this month, and leave days this year."""
     today = studio_today()
     first = today.replace(day=1)
@@ -83,12 +94,18 @@ def _month_figures(db, person, job):
         return day.weekday() not in off if works(day) is None else works(day)
     leave_work_days = sum(1 for d in month_leave if expected(dt.date.fromisoformat(d)))
     capacity = round(max(0.0, days - leave_work_days) * rules.daily_minutes_of(db, job))
-    logged = int(db.scalar(select(func.coalesce(func.sum(TimeEntry.minutes), 0)).where(
+    time_query = select(func.coalesce(func.sum(TimeEntry.minutes), 0)).where(
         TimeEntry.user_id == person.id, TimeEntry.work_date >= first.isoformat(), TimeEntry.work_date <= last.isoformat(),
-        TimeEntry.status.in_(COUNTED_STATUSES))) or 0)
-    open_tasks = int(db.scalar(select(func.count()).select_from(Task).where(
-        assigned_to(person), Task.deleted_at.is_(None),
-        Task.status.notin_(CLOSED_TASK_STATUSES))) or 0)
+        TimeEntry.status.in_(COUNTED_STATUSES))
+    tasks = select(func.count()).select_from(Task).where(
+        assigned_to(person), Task.deleted_at.is_(None), Task.status.notin_(CLOSED_TASK_STATUSES))
+    allowed = visible_project_ids(db, viewer)
+    if allowed is not None:
+        scope = Task.project_id.is_(None) | Task.project_id.in_(allowed)
+        tasks = tasks.where(scope)
+        time_query = time_query.where(TimeEntry.task_id.is_(None) | TimeEntry.task_id.in_(select(Task.id).where(scope)))
+    logged = int(db.scalar(time_query) or 0)
+    open_tasks = int(db.scalar(tasks) or 0)
     return {'month': first.isoformat()[:7], 'open_tasks': open_tasks, 'logged_minutes': logged, 'capacity_minutes': capacity,
             'use_percent': round(logged * 100 / capacity) if capacity else None,
             'leave_days_this_year': leave.days_taken(db, person.id, today.year)}
@@ -187,7 +204,7 @@ def _month_of(month):
 @router.get('/leave')
 def team_leave(month: str | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Who is on leave in a month. Everyone in the directory sees who is away; the leave type and requests still
-    waiting are for the person and managers. A viewer sees only their own leave."""
+    waiting are for the person and managers. Other staff see only their own leave."""
     month = _month_of(month)
     rows = leave.team_calendar(db, user, month)
     if user.role not in PEOPLE_DIRECTORY_ROLES:
@@ -253,13 +270,14 @@ def person(person_id: int, user: User = Depends(current_user), db: Session = Dep
     self_view = who is not None and who.id == user.id
     if who is None or (user.role not in PEOPLE_DIRECTORY_ROLES and not self_view):
         raise HTTPException(404, 'Person not found')
-    names = {u.id: _name(u) for u in db.scalars(select(User))}
+    directory_access = user.role in PEOPLE_DIRECTORY_ROLES
+    names = {u.id: _name(u) for u in db.scalars(select(User))} if directory_access else {}
     job = rules.current_job(db, who)
     profile = rules.profile_of(db, who.id)
     out = {'person': _row(who, job, profile, names, user), 'self': self_view,
            'can_edit': user.role in PEOPLE_EDIT_ROLES, 'is_owner': user.role in ADMIN_ONLY,
            'reports': sorted([{'id': uid, 'name': names[uid]} for uid, j in rules.jobs_in_force(db).items()
-                              if j['manager_id'] == who.id], key=lambda r: r['name'].casefold())}
+                              if j['manager_id'] == who.id], key=lambda r: r['name'].casefold()) if directory_access else []}
     if self_view or user.role in MANAGE_ROLES:
         out['emergency_contact'] = {'name': profile['emergency_contact_name'] or '',
                                     'phone': profile['emergency_contact_phone'] or ''}
@@ -269,7 +287,10 @@ def person(person_id: int, user: User = Depends(current_user), db: Session = Dep
     if self_view or user.role in PEOPLE_INSIGHT_ROLES:
         out['jobs'] = [{**j, 'manager_name': names.get(j['manager_id'], ''),
                         'work_state_name': core.INDIA_STATES.get(j['work_state'] or '', '')} for j in rules.job_history(db, who)]
-        out['work'] = _month_figures(db, who, job)
+        if not directory_access:
+            for entry in out['jobs']:
+                entry['manager_id'] = None
+        out['work'] = _month_figures(db, who, job, user)
     if user.role in RATE_ROLES:
         out['cost'] = rules.productive_figures(db, who)
     if user.role in ADMIN_ONLY:
