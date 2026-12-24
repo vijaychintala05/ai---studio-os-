@@ -5,7 +5,6 @@
    Zero inline styles or inline event handlers (strict CSP). Loaded after nav.js. */
 
 const SENSE_DRAWER = {open: false, kind: null, ticketId: null, generation: 0};
-const SENSE_CONTACTS = {filter: 'all', query: '', vendors: [], clients: []};
 const SENSE_AI = {thinking: false, messages: []};
 
 function senseQuickItemsForRole(role) {
@@ -554,59 +553,6 @@ document.addEventListener('submit', async e => {
   }
 });
 
-// ------------------------------------------------------------------ Unified Contacts Directory Drawer
-function senseContactsBodyHtml() {
-  const q = SENSE_CONTACTS.query.trim().toLowerCase();
-  const all = [
-    ...SENSE_CONTACTS.vendors.map(v => ({...v, kind: 'vendor'})),
-    ...SENSE_CONTACTS.clients.map(c => ({...c, kind: 'client'})),
-  ].filter(row => {
-    if (SENSE_CONTACTS.filter !== 'all' && row.kind !== SENSE_CONTACTS.filter) return false;
-    if (!q) return true;
-    return String(row.name || '').toLowerCase().includes(q) || String(row.gstin || '').toLowerCase().includes(q);
-  });
-  const filterBar = `<div class="sense-filter-bar">` +
-    [['all', 'All'], ['vendor', 'Suppliers'], ['client', 'Clients']].map(([k, l]) =>
-      `<button type="button" class="sense-filter-pill${SENSE_CONTACTS.filter === k ? ' active' : ''}" data-sense-cfilter="${k}">${l}</button>`
-    ).join('') +
-    `<label class="form-label" for="senseContactSearch">Filter by name or GSTIN</label>` +
-    `<input type="search" class="form-input" id="senseContactSearch" value="${esc(SENSE_CONTACTS.query)}">` +
-    `</div>`;
-  const rows = all.map(c => {
-    const client = c.kind === 'client';
-    const label = client ? 'Client' : 'Supplier';
-    const statementUrl = client
-      ? `/api/sales/clients/${Number(c.id)}/statement.pdf`
-      : `/api/books/parties/${Number(c.id)}/statement.pdf`;
-    return `<tr><td><button type="button" class="cx-link" data-sense-open-party="${Number(c.id)}">${esc(c.name)}</button></td>` +
-      `<td>${pill(label, client ? 'good' : 'warn')}</td>` +
-      `<td><span class="code-mono">${esc(c.gstin || c.state_code || '—')}</span></td>` +
-      `<td><a class="btn btn-secondary btn-sm" href="${statementUrl}" target="_blank" rel="noopener">${label} statement PDF</a></td></tr>`;
-  }).join('');
-  return filterBar + (rows
-    ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Name</th><th>Type</th><th>GSTIN / State</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
-    : '<p class="muted">No matching contacts yet.</p>');
-}
-
-async function senseOpenContactsDrawer() {
-  const foot = `<button type="button" class="btn btn-accent btn-sm" data-sense-new="vendor">+ New supplier</button>` +
-    `<button type="button" class="btn btn-secondary btn-sm" data-sense-new="client">+ New client</button>`;
-  openSenseDrawer('Contacts directory', 'Suppliers and clients with statements and profiles.', '<div class="loading">Loading contacts…</div>', foot, 'contacts');
-  try {
-    const [bOpts, sOpts] = await Promise.all([
-      api('/api/books/bill-options').catch(() => ({vendors: []})),
-      api('/api/sales/options').catch(() => ({clients: []})),
-    ]);
-    SENSE_CONTACTS.vendors = bOpts.vendors || [];
-    SENSE_CONTACTS.clients = sOpts.clients || [];
-    if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'contacts') {
-      $('senseDrawerBody').innerHTML = senseContactsBodyHtml();
-    }
-  } catch (err) {
-    notify(err.message, true);
-  }
-}
-
 // ------------------------------------------------------------------ Right-Side 5-Orb Ask StudioOS AI Drawer
 
 function senseAiDrawerBodyHtml() {
@@ -898,12 +844,6 @@ document.addEventListener('click', async e => {
     if (ticketPageKey() !== previous) await refresh();
     return;
   }
-  const cf = e.target.closest('[data-sense-cfilter]');
-  if (cf) {
-    SENSE_CONTACTS.filter = cf.dataset.senseCfilter;
-    if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'contacts') $('senseDrawerBody').innerHTML = senseContactsBodyHtml();
-    return;
-  }
   const op = e.target.closest('[data-sense-open-party]');
   if (op) { closeSenseDrawer(); openParty(Number(op.dataset.senseOpenParty)); return; }
   const fillChip = e.target.closest('[data-sense-ai-fill]');
@@ -919,14 +859,3 @@ document.addEventListener('click', async e => {
   if (e.target.closest('[data-sense-full-chat]')) { closeSenseDrawer(); switchView('assistant'); }
 });
 
-document.addEventListener('input', e => {
-  if (e.target.id === 'senseContactSearch') {
-    SENSE_CONTACTS.query = e.target.value;
-    if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'contacts') {
-      const pos = e.target.selectionStart;
-      $('senseDrawerBody').innerHTML = senseContactsBodyHtml();
-      const inp = $('senseContactSearch');
-      if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
-    }
-  }
-});

@@ -8,6 +8,7 @@ os.environ['STUDIOOS_ADMIN_PASSWORD']='stage1-test-password-very-long'
 os.environ['STUDIOOS_ADMIN_USERNAME']='admin'
 os.environ['STUDIOOS_PROVIDER']='demo'
 os.environ['STUDIOOS_SCHEDULER']='off'   # v0.15.0: tests run jobs explicitly, never on a timer
+os.environ['STUDIOOS_TURN_WORKER']='off'   # no background chat worker; a test that needs one sets inline or thread
 import faulthandler
 import sys
 import pytest

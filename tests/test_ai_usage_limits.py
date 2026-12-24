@@ -214,7 +214,7 @@ def _spy_that_reserves(monkeypatch, seen):
     """Stand in for the chat turn and make a real reservation from inside it, as a model call would."""
     from studioos import main
 
-    def spy(v, user, db, stream=None):
+    def spy(v, user, db):
         seen.append(ai_usage.current_context())
         reserve()
         return {'reply': 'fictional', 'session_id': 's'}
@@ -242,7 +242,7 @@ def test_the_turn_limit_applies_to_a_real_chat_turn(admin, ledger, monkeypatch):
     monkeypatch.setenv('STUDIOOS_TURN_USD_CAP', '0.005')
     outcomes = []
 
-    def three_rounds(v, user, db, stream=None):
+    def three_rounds(v, user, db):
         for _ in range(3):
             try:
                 reserve()
@@ -257,14 +257,15 @@ def test_the_turn_limit_applies_to_a_real_chat_turn(admin, ledger, monkeypatch):
     assert outcomes == ['ok', 'ok', 'blocked', 'ok', 'ok', 'blocked']
 
 
-def test_streamed_chat_names_the_person_on_the_worker_thread(admin, ledger, monkeypatch):
-    from tests.conftest import write
+def test_a_stored_chat_turn_names_the_person_on_the_worker(admin, ledger, monkeypatch):
+    monkeypatch.setenv('STUDIOOS_TURN_WORKER', 'inline')
     seen = []
     _spy_that_reserves(monkeypatch, seen)
     me = admin.get('/api/auth/me').json()['user']['id']
-    admin.post('/api/chat/stream', json={'message': 'hello'}, headers={'X-CSRF-Token': admin.cookies.get('studioos_csrf', '')})
+    admin.post('/api/ai/turns', json={'message': 'hello', 'client_request_id': 'fictional-turn-1'},
+               headers={'X-CSRF-Token': admin.cookies.get('studioos_csrf', '')})
     got = rows(ledger)
-    assert got and got[0][0] == me and got[0][2] == 'chat' and len(got[0][1]) == 32
+    assert got and got[0][0] == me and got[0][2] == 'chat' and len(got[0][1]) == 36      # the stored turn's own id
 
 
 def test_a_chat_turn_that_does_not_say_who_it_is_for_never_starts():
@@ -280,7 +281,7 @@ def test_the_connector_chat_names_the_person(admin, ledger, monkeypatch):
     on(monkeypatch)
     me = admin.get('/api/auth/me').json()['user']['id']
 
-    def spy(v, user, db, stream=None):
+    def spy(v, user, db):
         reserve()
         return {'reply': 'fictional', 'session_id': v.session_id}
 

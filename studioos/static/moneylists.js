@@ -41,6 +41,14 @@ function mlExpenseState(x) {
 
 const mlOpenButton = (kind, x, label) => `<button type="button" class="link-btn ml-open" data-gk-click="mlOpen" data-id="${Number(x.id)}">${esc(label)}</button>`;
 
+/* A contact's statement, one link for each side it is on: what we owe a supplier, what a client owes us. */
+function mlStatements(x) {
+  const link = (url, text, about) => `<a class="btn btn-secondary btn-sm" href="${url}" target="_blank" rel="noopener" aria-label="${about} for ${esc(x.name)}">${text}</a>`;
+  const supplier = () => link(`/api/books/parties/${Number(x.id)}/statement.pdf`, x.kind === 'both' ? 'Supplier PDF' : 'PDF', 'Supplier statement PDF');
+  const client = () => link(`/api/sales/clients/${Number(x.id)}/statement.pdf`, x.kind === 'both' ? 'Client PDF' : 'PDF', 'Client statement PDF');
+  return x.kind === 'vendor' ? supplier() : x.kind === 'both' ? `<div class="money-row-actions">${supplier()}${client()}</div>` : client();
+}
+
 const ML_LISTS = {
   expenses: {
     main: 'vendor', title: 'Expenses', one: 'expense', many: 'expenses', sub: 'What was spent, on what, and how it was paid. Open one for its receipt, GST and history.',
@@ -118,7 +126,7 @@ const ML_LISTS = {
       mlCol('kind', 'Type', {value: x => mlKind(x), html: x => pill(mlKind(x), '')}), mlCol('phone', 'Phone'), mlCol('email', 'Email', {off: true}),
       mlCol('gstin', 'GSTIN', {html: x => `<span class="code-mono">${esc(x.gstin || '—')}</span>`}),
       mlMoney('we_owe_paise', 'We owe'), mlMoney('owes_us_paise', 'Owes us'),
-      mlCol('statement', 'Statement', {plain: true, html: x => `<a class="btn btn-secondary btn-sm" href="${x.kind === 'vendor' ? `/api/books/parties/${Number(x.id)}/statement.pdf` : `/api/sales/clients/${Number(x.id)}/statement.pdf`}" target="_blank" rel="noopener" aria-label="Statement PDF for ${esc(x.name)}">PDF</a>`})],
+      mlCol('statement', 'Statement', {plain: true, html: x => mlStatements(x)})],
     actions: () => (mlCanWrite() ? '<button type="button" class="btn btn-primary" data-sense-new="vendor">+ New supplier</button><button type="button" class="btn btn-secondary" data-sense-new="client">+ New client</button>' : ''),
     empty: 'No suppliers or clients yet.',
   },

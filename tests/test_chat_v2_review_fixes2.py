@@ -26,16 +26,14 @@ def _sha(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-# ---- 1. V2 off: the old chat is identical -----------------------------------------------------------------------------
+# ---- 1. the prompts -----------------------------------------------------------------------------------------------------
 
-def test_the_old_prompts_are_exactly_the_text_from_before_v2():
+def test_the_chat_prompts_carry_the_pilot_lines_and_the_base_text_is_unchanged():
     assert _sha(agent_chat.SYSTEM) == BASELINE_SYSTEM
     assert _sha(agent_chat.SYSTEM_DRAFTS) == BASELINE_SYSTEM_DRAFTS
-    assert agent_chat.system_prompt(drafts=False, v2=False) == agent_chat.SYSTEM
-    assert agent_chat.system_prompt(drafts=True, v2=False) == agent_chat.SYSTEM_DRAFTS
     for line in ('explain_delay', 'find_sop', 'client_balance', 'site_expense_draft', 'StudioOS adds the draft number'):
         assert line not in agent_chat.SYSTEM and line not in agent_chat.SYSTEM_DRAFTS
-        assert line in agent_chat.system_prompt(drafts=True, v2=True)
+        assert line in agent_chat.system_prompt(drafts=True)
 
 
 def test_the_prompts_match_the_baseline_branch_when_it_is_available():
@@ -50,39 +48,18 @@ def test_the_prompts_match_the_baseline_branch_when_it_is_available():
     assert scope['SYSTEM'] == agent_chat.SYSTEM and scope['SYSTEM_DRAFTS'] == agent_chat.SYSTEM_DRAFTS
 
 
-def test_v2_off_sends_the_old_prompt_to_the_model(admin, model, drafts, monkeypatch):  # noqa: F811
-    monkeypatch.delenv('STUDIOOS_CHAT_V2', raising=False)
-    replies, bodies = model
-    replies.append(_text('Nothing to report.'))
-    r = write(admin, 'post', '/api/chat', {'message': 'What is open on the fictional Harbour House project?'})
-    assert r.status_code == 200, r.text
-    # The old prompt, then the one-line note of what this person's role may change (added in chat parity round 1).
-    system = bodies[0]['system']
-    assert bodies and system.startswith(agent_chat.SYSTEM_DRAFTS)
-    assert system[len(agent_chat.SYSTEM_DRAFTS):].startswith("\n- This person's role is admin.")
-
-
 def _told(body):
     return body['messages'][-1]['content'][-1]['content']
 
 
-@pytest.mark.parametrize('v2_on', [False, True])
-def test_tool_answers_keep_json_ascii_escaping_only_when_v2_is_off(admin, model, drafts, monkeypatch, v2_on):  # noqa: F811
-    if v2_on:
-        monkeypatch.setenv('STUDIOOS_CHAT_V2', 'true')
-    else:
-        monkeypatch.delenv('STUDIOOS_CHAT_V2', raising=False)
+def test_tool_answers_keep_rupee_signs_readable(admin, model, drafts, monkeypatch):  # noqa: F811
     monkeypatch.setattr(agent_drafts, 'propose', lambda *a, **k: {'note': 'Rs ₹ café'})
     replies, bodies = model
     replies.append({'content': [{'type': 'tool_use', 'id': 'c1', 'name': 'propose_fictional_form', 'input': {}}]})
     replies.append(_text('Done.'))
     r = write(admin, 'post', '/api/chat', {'message': 'Add a fictional note about the project'})
     assert r.status_code == 200, r.text
-    told = _told(bodies[1])
-    if v2_on:
-        assert '₹' in told
-    else:
-        assert '\\u20b9' in told and '₹' not in told      # exactly the old json.dumps call
+    assert '₹' in _told(bodies[1])
 
 
 def test_view_ids_keep_the_old_last_six_unless_the_id_is_a_stable_message_id():

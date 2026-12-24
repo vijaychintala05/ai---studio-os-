@@ -4,10 +4,10 @@ import subprocess
 import sys
 
 
-def test_automation_restart_preserves_claim_and_honours_rollback(tmp_path):
+def test_automation_restart_preserves_the_claim(tmp_path):
     path = tmp_path / 'fictional-markers.sqlite3'
     env = dict(os.environ, DATABASE_URL='sqlite:///' + str(path), STUDIOOS_SCHEDULER='off',
-               STUDIOOS_PROVIDER='demo', STUDIOOS_CHAT_AUTOMATIONS='true', STUDIOOS_CHAT_V2='true')
+               STUDIOOS_PROVIDER='demo', STUDIOOS_CHAT_AUTOMATIONS='true')
     env.pop('STUDIOOS_TEST_DATABASE_URL', None)
     script = """
 import os
@@ -31,11 +31,6 @@ else:
     assert auto.tick(local) == []
     assert auto.run('ask_auto_leave', local, requested_by=1)['outcome'] == 'already_prepared'
     with SessionLocal() as db:
-        assert len(auto.cards(db, owner, local.date())) == 1
-        os.environ['STUDIOOS_CHAT_V2'] = 'false'
-        assert auto.tick(local.replace(minute=20)) == []
-        assert auto.cards(db, owner, local.date()) == []
-        os.environ['STUDIOOS_CHAT_V2'] = 'true'
         assert len(auto.cards(db, owner, local.date())) == 1
         assert len(db.scalars(select(SummaryDelivery)).all()) == 1
 """

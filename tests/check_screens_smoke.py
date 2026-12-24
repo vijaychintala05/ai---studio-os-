@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import re
 import socket
-from threading import Thread
+from threading import Event, Thread
 import time
 from urllib.parse import parse_qs, urlsplit
 
@@ -13,11 +13,12 @@ import pytest
 import uvicorn
 from studioos import intake_core, intake_wiring
 from studioos.ai_usage import last_call
-from studioos.db import SessionLocal, SiteReport, User
+from studioos import providers, turn_worker
+from studioos.db import ChatMessage, SessionLocal, SiteReport, User
 
 from .conftest import approved_form, write
 from .test_chat_conversation_mode import ai, make_records, tickets  # noqa: F401  (fixture)
-from .test_chat_stream import ProviderBody, groq_delta, use_provider
+from .provider_replies import Reply, use_provider
 from .test_chat_search import upload as upload_search_document
 from .test_intake_document_files import PNG as CHAT_PHOTO
 from .test_m3_ui_reports import post_example_invoice
@@ -398,8 +399,7 @@ def test_chat_company_followup_reopens_and_opens_chart(admin, browser, monkeypat
         page.locator('#chatInput').fill(company)
         page.locator('#chatSend').click()
         expect(page.locator('.cx-msg.ai').last.get_by_text(account, exact=False)).to_be_visible()
-        page.get_by_role('button', name='Past conversations').click()
-        page.locator('[data-action="cx-open-session"]').first.click()
+        page.locator('[data-action="cx-open-session"]').first.click()      # a wide screen keeps past chats beside the chat
         expect(page.locator('.cx-msg.ai').last.get_by_text(account, exact=False)).to_be_visible()
         page.locator('.cx-msg.ai').last.get_by_role('button', name='Open Chart of accounts').click()
         expect(page.locator('#mainContent').get_by_text('Chart of accounts', exact=False).first).to_be_visible()
@@ -656,20 +656,10 @@ def test_work_mgmt_rfi_draft_survives_status_recovery_and_pending_save(admin, br
         assert not screen.errors, sorted(screen.errors)
 
 
-RECORD_CHAT_STREAMS = """
-(() => {
-  const original = window.fetch.bind(window);
-  window.__chatStreams = [];
-  window.fetch = async (input, init) => {
-    const response = await original(input, init);
-    const url = typeof input === 'string' ? input : input.url;
-    if (new URL(url, location.href).pathname === '/api/chat/stream') {
-      response.clone().text().then(text => window.__chatStreams.push(text), () => {});
-    }
-    return response;
-  };
-})();
-"""
+@pytest.fixture(autouse=True)
+def _chat_turns_run_in_the_request(monkeypatch):
+    """The test server has no background chat worker, so a sent message is answered inside its own request."""
+    monkeypatch.setenv('STUDIOOS_TURN_WORKER', 'inline')
 
 
 def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser, ai, monkeypatch):
@@ -684,12 +674,9 @@ def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser,
         '| --- | --- |\n'
         '| Cabinet | <img src=x onerror=alert(2)> |'
     )}
-    body = ProviderBody(
-        groq_delta(json.dumps(recording)), {'usage': {'prompt_tokens': 900, 'completion_tokens': 45}}, '[DONE]',
-    )
-    use_provider(monkeypatch, body)
+    reply_text = Reply(json.dumps(recording), usage=(900, 45))
+    use_provider(monkeypatch, reply_text)
     with browser.new_context(service_workers='block') as context:
-        context.add_init_script(RECORD_CHAT_STREAMS)
         screen = Screen(context, admin)
         page = screen.page
         page.locator('#chatInput').fill('Could you give me a quick update?')
@@ -720,13 +707,8 @@ def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser,
             '| Cabinets | Review samples |\n'
             '| Tiling | Confirm colour |'
         )
-        body.events = (groq_delta(json.dumps(recording)), *body.events[1:])
+        reply_text.text = json.dumps(recording)
         page.get_by_role('button', name='Regenerate', exact=True).click()
-        # Read the streamed reply inside the page. Asking the browser's debugging channel for a streamed response body
-        # afterwards is unreliable (Chromium may already have dropped it: "No data found for resource").
-        page.wait_for_function('window.__chatStreams.length >= 2')
-        events = page.evaluate('window.__chatStreams[window.__chatStreams.length - 1]')
-        assert '"replaced_messages"' in events, events
         expect(page.get_by_role('button', name='Regenerate', exact=True)).to_be_visible()
         expect(page.get_by_text('Two tasks are waiting on the finish schedule.')).to_be_visible()
         expect(page.locator('.cx-msg.ai .cx-text')).to_have_count(1)
@@ -735,8 +717,9 @@ def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser,
         page.locator('#chatInput').fill('Could you give me a revised update?')
         page.locator('#chatSend').click()
         expect(page.get_by_role('button', name='Regenerate', exact=True)).to_be_visible()
-        expect(page.get_by_text('Could you give me a quick update?', exact=True)).to_have_count(0)
-        expect(page.get_by_text('Could you give me a revised update?', exact=True)).to_be_visible()
+        thread = page.locator('#chatMessages')      # the side list keeps the conversation's first words as its title
+        expect(thread.get_by_text('Could you give me a quick update?', exact=True)).to_have_count(0)
+        expect(thread.get_by_text('Could you give me a revised update?', exact=True)).to_be_visible()
         assert not screen.errors
         if screenshot_dir := os.environ.get('STUDIOOS_CHAT_SCREENSHOT_DIR'):
             expect(page.get_by_text('Feedback saved.', exact=True)).to_be_hidden(timeout=7000)
@@ -750,8 +733,15 @@ def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser,
 def test_chat_stops_a_live_reply_over_plain_http(admin, browser, ai, monkeypatch):
     make_records(admin)
     give_email(admin)
-    body = ProviderBody(groq_delta('{"intent":"answer","reply":"Here is the fictional'), pause=True)
-    use_provider(monkeypatch, body)
+    use_provider(monkeypatch, Reply('{"intent":"answer","reply":"Here is the fictional answer."}'))
+    release, answer = Event(), providers._post_json
+
+    def held(*args):
+        release.wait(20)
+        return answer(*args)
+
+    monkeypatch.setattr(providers, '_post_json', held)
+    monkeypatch.setenv('STUDIOOS_TURN_WORKER', 'thread')
     before = tickets()
 
     with socket.socket() as listener:
@@ -762,6 +752,7 @@ def test_chat_stops_a_live_reply_over_plain_http(admin, browser, ai, monkeypatch
         ))
         thread = Thread(target=server.run, kwargs={'sockets': [listener]}, daemon=True)
         thread.start()
+        turn_worker.start()
         try:
             deadline = time.monotonic() + 5
             while not server.started and time.monotonic() < deadline:
@@ -781,27 +772,23 @@ def test_chat_stops_a_live_reply_over_plain_http(admin, browser, ai, monkeypatch
                 page.locator('#chatInput').fill('Could you advise on the plan?')
                 expect(page.locator('#chatSend')).to_be_enabled()
                 page.locator('#chatSend').click()
-                expect(page.locator('#cxStreamText')).to_have_text('Here is the')
                 page.get_by_role('button', name='Stop', exact=True).click()
+                release.set()
                 expect(page.get_by_text('Reply stopped', exact=True)).to_be_visible()
                 expect(page.locator('#chatInput')).to_be_enabled()
-            deadline = time.monotonic() + 5
-            while last_call()['status'] == 'reserved' and time.monotonic() < deadline:
-                time.sleep(0.01)
-            assert body.closed
             assert tickets() == before
-            assert last_call()['status'] == 'unknown_billing'
+            expect_no_reply = [m for m in SessionLocal().query(ChatMessage).all() if 'fictional answer' in (m.content or '')]
+            assert not expect_no_reply
         finally:
+            release.set()
+            turn_worker.stop()
             server.should_exit = True
             thread.join(timeout=5)
 
 
 def test_chat_financial_reply_shows_verified_figures_and_source(admin, browser, ai, monkeypatch):
     make_records(admin)
-    use_provider(monkeypatch, ProviderBody(
-        groq_delta('{"intent":"query_budget","data":{"project":"Fictional Lake House"}}'),
-        {'usage': {'prompt_tokens': 900, 'completion_tokens': 45}}, '[DONE]',
-    ))
+    use_provider(monkeypatch, Reply('{"intent":"query_budget","data":{"project":"Fictional Lake House"}}', usage=(900, 45)))
     with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as context:
         screen = Screen(context, admin)
         page = screen.page
@@ -825,13 +812,11 @@ def test_forget_chat_keeps_the_visible_conversation(admin, browser):
         page.locator('#chatInput').fill(message)
         page.locator('#chatSend').click()
         expect(page.get_by_role('button', name='Regenerate', exact=True)).to_be_visible()
-        page.get_by_role('button', name='Past conversations').click()
         page.get_by_role('button', name='Forget this chat', exact=True).click()
         page.get_by_role('dialog').filter(has_text='Stop using this chat as memory?').get_by_role(
             'button', name='Continue', exact=True).click()
         expect(page.get_by_text('Memory is off for this chat.', exact=True)).to_be_visible()
-        page.get_by_role('button', name='Close', exact=True).click()
-        expect(page.get_by_text(message, exact=True)).to_be_visible()
+        expect(page.locator('#chatMessages').get_by_text(message, exact=True)).to_be_visible()
         assert not screen.errors
 
 
@@ -912,18 +897,14 @@ def test_chat_search_source_opens_the_document_screen(admin, browser, ai, tmp_pa
     document = save(admin, propose(admin, 'intake_file_accept', {
         'intake_id': item, 'project_id': project, 'name': 'Fictional tile agreement',
     }))['id']
-    request = {'choices': [{'delta': {'tool_calls': [{'index': 0, 'id': 'call_search', 'type': 'function',
-                'function': {'name': 'search_records', 'arguments': '{"query":"kitchen tile samples"}'}}]}}]}
-    usage = {'x_groq': {'usage': {'prompt_tokens': 900, 'completion_tokens': 45}}}
-    calls = iter((ProviderBody(request, usage, '[DONE]'),
-                  ProviderBody(groq_delta('{"intent":"answer","reply":"We chose matte gray."}'), usage, '[DONE]')))
-    use_provider(monkeypatch, lambda: next(calls))
+    use_provider(monkeypatch, Reply(calls=[('call_search', 'search_records', '{"query":"kitchen tile samples"}')]),
+                 Reply('{"intent":"answer","reply":"We chose matte gray."}'))
     with browser.new_context(service_workers='block') as context:
         screen = Screen(context, admin)
         page = screen.page
         page.locator('#chatInput').fill('What did we agree about the kitchen tile samples?')
         page.locator('#chatSend').click()
-        source = page.get_by_role('button', name='Source: Fictional tile agreement')
+        source = page.locator('#chatMessages').get_by_role('button', name='Source: Fictional tile agreement')
         expect(source).to_be_visible()
         source.click()
         expect(page.locator(f'[data-record-type="document"][data-record-id="{document}"]')).to_be_focused()
@@ -1631,9 +1612,6 @@ def test_firm_task_card_is_literal_and_can_draft_at_phone_width(admin, browser, 
         'project_id': project['id'], 'title': title, 'assignee': 'admin', 'due_date': '2000-01-01',
     })
     assert task.status_code == 200, task.text
-    stream = write(admin, 'post', '/api/chat/stream', {'message': 'What tasks are open for me?'})
-    assert 'event: result' in stream.text, stream.text
-    assert 0 <= stream.text.find('event: record_cards') < stream.text.index('event: result')
     with browser.new_context(service_workers='block', viewport={'width': 390, 'height': 844}) as context:
         screen = Screen(context, admin)
         page = screen.page
@@ -4064,3 +4042,55 @@ def test_long_references_and_large_sales_amounts_stay_readable_on_a_phone(admin,
             expect(page.locator('#mainContent .sales-register tbody').get_by_text(number).first).to_be_visible()
             assert page.evaluate(fits, width) == []
             assert not screen.errors, sorted(screen.errors)
+
+
+def test_a_change_with_a_list_is_edited_in_ordinary_boxes(admin, browser):
+    """A task template's checklist used to be edited as raw code."""
+    made = write(admin, 'post', '/api/tasks/templates', {'name': 'Fictional skirting check', 'title': 'Check the skirting',
+                                                          'checklist': ['Level', 'Joints', 'Polish']})
+    assert made.status_code == 200, made.text
+    ticket = made.json()['ticket_id']
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('tickets')
+        page.locator(f'[data-action="open-ticket"][data-id="{ticket}"]').first.click()
+        page.get_by_role('button', name='Edit change', exact=True).click()
+        box = page.locator('#entryDialog')
+        expect(box.get_by_label('Value').first).to_have_value('Level')
+        assert box.locator('textarea').count() == 0      # no raw code anywhere
+        box.get_by_label('Value').nth(1).fill('Mitred joints')
+        box.get_by_role('group', name='Checklist 3').get_by_label('Remove this one').check()
+        box.get_by_role('button', name='Save changes').click()
+        expect(box).to_be_hidden()
+        assert not screen.errors, sorted(screen.errors)
+    after = admin.get(f'/api/tickets/{ticket}').json()['items'][0]['after']
+    assert after['checklist'] == ['Level', 'Mitred joints'] and after['title'] == 'Check the skirting'
+
+
+def test_a_proposed_design_is_edited_in_ordinary_boxes(admin, browser):
+    """The design of a new kind of record used to be edited as raw code."""
+    parked = write(admin, 'post', '/api/new-types/intake',
+                   {'text': 'Record fictional client site-visit feedback: date, who attended, rating out of 5, comments'})
+    assert parked.status_code == 200, parked.text
+    holding = parked.json()['holding_item']
+    before = holding['proposal']
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('newtypes')
+        page.locator(f'[data-action="open-new-type"][data-id="{holding["id"]}"]').click()
+        page.get_by_role('button', name='Edit design', exact=True).click()
+        box = page.locator('#entryDialog')
+        rating = box.get_by_role('group', name='Field: Rating')
+        rating.get_by_label('Description').fill('Fictional score from the client')
+        rating.get_by_label('Largest allowed').fill('10')
+        box.get_by_role('group', name='Field: Comments').get_by_label('Remove this one').check()
+        box.get_by_role('button', name='Save changes').click()
+        expect(box).to_be_hidden()
+        assert not screen.errors, sorted(screen.errors)
+    after = admin.get(f'/api/new-types/{holding["id"]}').json()['proposal']
+    fields = {f['name']: f for f in after['fields']}
+    assert fields['rating']['description'] == 'Fictional score from the client' and fields['rating']['max'] == 10
+    assert 'comments' not in fields and set(fields) == {f['name'] for f in before['fields']} - {'comments'}
+    assert [row['field'] for row in after['dictionary']] == [f['name'] for f in after['fields']]

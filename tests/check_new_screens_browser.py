@@ -11,6 +11,7 @@ import time
 import pytest
 
 from tests.conftest import write
+from tests.check_screens_smoke import give_email
 from tests.test_bank_reconciliation_batch import prepared
 
 playwright = pytest.importorskip('playwright.sync_api')
@@ -32,6 +33,7 @@ def page(admin):
     with playwright.sync_playwright() as p:
         browser = p.chromium.launch()
         ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+        give_email(admin)        # a new account is asked for an email before anything else
         for cookie in admin.cookies.jar:
             ctx.add_cookies([{'name': cookie.name, 'value': cookie.value, 'url': f'http://127.0.0.1:{port}'}])
         pg = ctx.new_page()

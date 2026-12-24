@@ -25,9 +25,9 @@ def test_leave_through_the_screen_and_through_chat_saves_the_same_record(admin, 
     screen = ask(site, 'Casual', a, a + dt.timedelta(days=1), reason='Fictional family function')
     assert screen.status_code == 200, screen.text
 
-    replies.append(_call('open_form', {'forms': ['people_leave_draft']}, 'o1'))
-    replies.append(_call('propose_people_leave_draft', {
-        'operation': 'request_leave', 'leave_type': 'Casual', 'from_date': b.isoformat(),
+    replies.append(_call('open_form', {'forms': ['request_own_leave']}, 'o1'))
+    replies.append(_call('propose_request_own_leave', {
+        'leave_type': 'Casual', 'from_date': b.isoformat(),
         'to_date': (b + dt.timedelta(days=1)).isoformat(), 'reason': 'Fictional family function'}, 'p1'))
     replies.append(_text('Leave drafted for approval.'))
     r = write(site, 'post', '/api/chat', {'message': 'I need two days casual leave'})

@@ -83,8 +83,7 @@ services:
       STUDIOOS_CHAT_CARDS: ${STUDIOOS_CHAT_CARDS:-false}
       STUDIOOS_AGENT_CHAT: ${STUDIOOS_AGENT_CHAT:-false}
       STUDIOOS_AGENT_DRAFTS: ${STUDIOOS_AGENT_DRAFTS:-false}
-      # The new chat (V2) is the only chat. Its extras are off unless switched on here. Approving from chat stays out on purpose.
-      STUDIOOS_CHAT_V2: "true"
+      # Chat extras, off unless switched on here. Approving from chat stays out on purpose.
       # AI spending limits in US dollars. Empty = no separate limit (the studio-wide daily limit still applies).
       STUDIOOS_USER_DAILY_USD_CAP: ${STUDIOOS_USER_DAILY_USD_CAP:-}
       STUDIOOS_TURN_USD_CAP: ${STUDIOOS_TURN_USD_CAP:-}

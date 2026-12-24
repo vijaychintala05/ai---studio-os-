@@ -206,7 +206,7 @@ def test_no_approved_sop_is_not_reported_as_nothing_saved():
     from studioos import agent_chat, agent_pilot
     source = (ROOT / 'studioos' / 'agent_pilot.py').read_text()
     assert 'This does not mean none is ' in source and 'Never say that no step is saved.' in source
-    assert 'never say that no SOP or step is saved' in agent_chat.system_prompt(drafts=False, v2=True)
+    assert 'never say that no SOP or step is saved' in agent_chat.system_prompt(drafts=False)
     assert agent_pilot.FIND_SOP == 'find_sop'
 
 

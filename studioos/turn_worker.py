@@ -304,7 +304,7 @@ def _running() -> bool:
 
 
 def start():
-    """Start the worker threads (the app calls this when V2 is on). Returns the first thread, or None.
+    """Start the worker threads (the app calls this at start-up). Returns the first thread, or None.
 
     ``STUDIOOS_TURN_WORKERS`` (default 3) turns can run at once, each person and each conversation still one at a time.
     One more small thread only reaps turns whose lease ran out, so a hung call can never keep its turn forever even
@@ -313,7 +313,7 @@ def start():
     Every start has its own generation number. A thread of an older start (one that did not end in time after ``stop()``)
     sees that the number moved on and leaves, so it can neither block a new start nor run alongside it."""
     global _THREAD, _THREADS, _GENERATION
-    if mode() != 'thread' or not ai_turns.enabled() or _running():
+    if mode() != 'thread' or _running():
         return None
     _GENERATION += 1
     generation = _GENERATION

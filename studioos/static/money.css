@@ -238,7 +238,7 @@
   .bf-choice,.btn,.sense-filter-pill{transition:none}
 }
 @media print{
-  .money-action-bar,.money-utility-actions,.money-filter-row,.sense-books-bar{display:none!important}
+  .money-action-bar,.money-utility-actions,.money-filter-row{display:none!important}
 }
 
 /* Visual audit L5: on a tablet the six Books buttons sit as two rows of three, not five and one. */

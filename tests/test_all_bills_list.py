@@ -59,8 +59,7 @@ def test_paid_part_paid_unpaid_and_reversed_bills_all_show_with_their_status(adm
 def test_books_has_an_all_bills_drawer_with_status_filters_and_search():
     books = (STATIC / 'books.js').read_text()
     ux = (STATIC / 'sense_ux.js').read_text()
-    assert 'data-sense-new="bills"' in books and 'function bkAllBillsHtml' in books
-    assert 'data-bk-bills-filter' in books and 'data-bk-bills-search' in books
+    assert 'data-sense-new="bills"' in books
     # All bills is now a full page (moneylists.js); the menu item and the old button both open it.
     assert "['expenses', 'bills', 'paid', 'contacts'].includes(actionId)" in ux
     assert "url: () => '/api/books/bills-list'" in (STATIC / 'moneylists.js').read_text()

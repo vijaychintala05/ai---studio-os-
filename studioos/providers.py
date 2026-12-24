@@ -259,19 +259,12 @@ def _decode(text):
     return out
 
 
-def _one_live_request(provider, model, prompt, message, url, headers, body, read_output, read_usage, *, stream=None):
+def _one_live_request(provider, model, prompt, message, url, headers, body, read_output, read_usage):
     """The single-call path used outside the in-app lookup loop."""
     max_calls=int(os.environ.get('STUDIOOS_MAX_MODEL_CALLS_PER_MESSAGE','1'))
     if max_calls!=1:
         raise RuntimeError('Prototype supports exactly one model request and zero provider tool calls per message')
-    if stream is not None:
-        from .provider_stream import stream_request
-
-        url, body = stream_request(provider, url, body)
-
     def call():
-        if stream is not None:
-            return stream(provider, url, headers, body)
         result = _post_json(url, headers, body)
         return read_output(result), read_usage(result)
 
@@ -340,7 +333,6 @@ def _metered_live_request(provider, model, body, call, *, image_tokens=0):
             settle(callid,ins,outs,recorded)
         return raw
     except BaseException as e:
-        # A disconnect can cancel the async transport before the usage event.
         # Keep the existing conservative reservation in that case.
         fail_closed(callid,e)
         raise
@@ -528,11 +520,9 @@ class LookupFallback(Exception):
 def _lookup_failed(error):
     """Known ways a model's lookup step fails: it invents or misuses a lookup, the provider reports a failed tool call or a
     bad request. Not retried: wrong keys (401/403), limits (429), provider outages (5xx), spending caps, or anything else."""
-    from .provider_stream import ProviderStreamError, ToolCallError
+    from .provider_usage import ToolCallError
 
     if isinstance(error, ToolCallError):
-        return True
-    if isinstance(error, ProviderStreamError):
         return True
     return isinstance(error, RuntimeError) and 'returned HTTP 400' in str(error)
 
@@ -549,7 +539,7 @@ def extract(message, projects, provider, context=None, parties=None, costs=None,
 
 
 def _extract(message, projects, provider, context=None, parties=None, costs=None, budget_lines=None, ontology=None, records=None,
-             *, stream=None, preview_answer=True, lookup_identity=None, lookup_projects=None, model_override=None,
+             *, lookup_identity=None, lookup_projects=None, model_override=None,
              use_lookups=True):
     if provider == "demo": return offline_parse(message, projects, parties, costs, budget_lines, ontology=ontology)
     from .privacy_mask import Masker
@@ -605,14 +595,6 @@ def _extract(message, projects, provider, context=None, parties=None, costs=None
             prompt += HISTORY_HEADER + snippet
 
     def masked_request(*args):
-        def preview(raw):
-            from .provider_stream import answer_preview
-
-            if not preview_answer or chat_figures.money_question(original_message):
-                return ''
-            text = answer_preview(raw, masker)
-            return '' if chat_figures.unverified_numbers(original_message, text) else text
-
         def restore(raw, field=''):
             if isinstance(raw, dict):
                 return {key: restore(value, key) for key, value in raw.items()}
@@ -629,18 +611,10 @@ def _extract(message, projects, provider, context=None, parties=None, costs=None
             access = chat_lookups.LookupAccess(*lookup_identity, allowed)
 
             def ask(payload):
-                if stream is None:
-                    def call():
-                        result = _post_json(url, headers, payload)
-                        return result['choices'][0]['message'], read_usage(result)
-                    return _metered_live_request(name, model, payload, call)
-                from .provider_stream import stream_request
-
-                stream_url, stream_body = stream_request(name, url, payload)
-                stream.check()
-                return _metered_live_request(name, model, stream_body, lambda: stream.provider(
-                    name, stream_url, headers, stream_body, preview,
-                ))
+                def call():
+                    result = _post_json(url, headers, payload)
+                    return result['choices'][0]['message'], read_usage(result)
+                return _metered_live_request(name, model, payload, call)
 
             try:
                 extracted = chat_tool_loop.run(body, lookup_tools, access, masker, ask, _decode)
@@ -648,13 +622,8 @@ def _extract(message, projects, provider, context=None, parties=None, costs=None
                 if _lookup_failed(error):
                     raise LookupFallback() from error
                 raise
-        elif stream is None:
-            extracted = _one_live_request(*args)
         else:
-            def transport(provider, url, headers, body):
-                return stream.provider(provider, url, headers, body, preview)
-
-            extracted = _one_live_request(*args, stream=transport)
+            extracted = _one_live_request(*args)
         if 'query_scope' in extracted:
             return extracted  # A governed query returns backend wording and values.
         if lookup_identity is not None and records is not None:
@@ -722,7 +691,7 @@ def _extract(message, projects, provider, context=None, parties=None, costs=None
 
 
 def _provider_usage(provider, response):
-    from .provider_stream import _usage
+    from .provider_usage import _usage
 
     return _usage(provider, response.get('usageMetadata' if provider == 'gemini' else 'usage') or {})
 

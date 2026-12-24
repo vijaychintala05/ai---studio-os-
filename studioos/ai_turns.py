@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import uuid
 from datetime import timedelta
@@ -43,11 +42,6 @@ class TurnError(Exception):
         super().__init__(message)
         self.status = status
         self.message = message
-
-
-def enabled() -> bool:
-    """The one V2 switch, off by default. The older chat switches keep their own meanings."""
-    return os.environ.get('STUDIOOS_CHAT_V2', '').strip().lower() == 'true'
 
 
 def current_scope(db, user) -> str:

@@ -44,7 +44,7 @@ needs_node = pytest.mark.skipif(shutil.which('node') is None, reason='node is no
 @needs_node
 @pytest.mark.parametrize('role', ROLES)
 def test_at_most_five_places_in_the_left_menu(role):
-    ids = run_node(f"navSectionsFor({json.dumps(role)}, ROLE_MENU[{json.dumps(role)}]).map(s => s.id)")
+    ids = run_node(f"NAV_SECTIONS.filter(s => navTabsFor(s, {json.dumps(role)}, ROLE_MENU[{json.dumps(role)}]).length > 0).map(s => s.id)")
     assert 1 <= len(ids) <= 7, ids   # People (phase 1) is the seventh place for the owner and managers
 
 
@@ -59,7 +59,7 @@ def test_every_menu_section_has_a_button_in_the_page():
 @needs_node
 def test_places_by_role():
     def ids(role):
-        return run_node(f"navSectionsFor({json.dumps(role)}, ROLE_MENU[{json.dumps(role)}]).map(s => s.id)")
+        return run_node(f"NAV_SECTIONS.filter(s => navTabsFor(s, {json.dumps(role)}, ROLE_MENU[{json.dumps(role)}]).length > 0).map(s => s.id)")
     assert ids('admin') == ['home', 'inbox', 'mywork', 'projects', 'people', 'money', 'settings'] == ids('manager')
     assert ids('accounts') == ['home', 'inbox', 'mywork', 'projects', 'people', 'money']
     assert ids('site_engineer') == ['home', 'inbox', 'mywork', 'projects', 'people'] == ids('architect')
@@ -204,7 +204,7 @@ def test_sign_in_waits_for_the_page_to_load():
 @needs_node
 def test_my_work_tab_under_inbox_by_role_and_strict_csp():
     assert run_node("navSectionOf('mywork')") == 'mywork'
-    ids = run_node("navSectionsFor('admin', undefined).map(s => s.id)")
+    ids = run_node("NAV_SECTIONS.filter(s => navTabsFor(s, 'admin', undefined).length > 0).map(s => s.id)")
     assert ids.index('mywork') == ids.index('inbox') + 1
     for role in ('admin', 'manager', 'architect', 'site_engineer', 'accounts'):
         got = set(run_node(f"navEntriesFor({json.dumps(role)}, ROLE_MENU[{json.dumps(role)}]).map(e => e.view)"))
