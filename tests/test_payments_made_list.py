@@ -36,8 +36,7 @@ def test_payments_to_suppliers_show_in_one_list_with_bill_supplier_and_pdf_kind(
 def test_books_has_a_payments_made_drawer_with_search():
     books = (STATIC / 'books.js').read_text()
     ux = (STATIC / 'sense_ux.js').read_text()
-    assert 'data-sense-new="paid"' in books and 'function bkPaymentsMadeHtml' in books
-    assert 'data-bk-paid-search' in books
+    assert 'data-sense-new="paid"' in books
     # Payments made is now a full page (moneylists.js); the menu item and the old button both open it.
     assert "['expenses', 'bills', 'paid', 'contacts'].includes(actionId)" in ux
     assert "url: () => '/api/books/payments-made'" in (STATIC / 'moneylists.js').read_text()

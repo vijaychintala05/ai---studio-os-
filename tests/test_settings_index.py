@@ -5,7 +5,7 @@ from .test_nav_menu import CSS, NAV, needs_node, run_node
 @needs_node
 def test_every_settings_screen_is_in_exactly_one_group():
     got = run_node("""(() => { const tabs = navPrimaryTabsFor(NAV_SECTIONS.find(s => s.id === 'settings'), 'admin', ROLE_MENU.admin);
-      const groups = navGroupTabs(tabs);
+      const groups = NAV_SETTINGS_GROUPS.map(name => ({name, tabs: tabs.filter(t => t.group === name)})).filter(g => g.tabs.length);
       return {all: tabs.map(t => t.view + (t.tab || '')).sort(), grouped: groups.flatMap(g => g.tabs.map(t => t.view + (t.tab || ''))).sort(),
               names: groups.map(g => g.name)}; })()""")
     assert got['grouped'] == got['all']

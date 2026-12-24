@@ -939,95 +939,8 @@ function bkFilterExpenses(root) {
   if (none) none.hidden = shown > 0;
 }
 
-/* Every supplier bill, paid or not, like Zoho's Bills list. Bills due & Pay lists only what is owed; this is where a
-   paid, part-paid or reversed bill can be found again. Filter by status or search by supplier or bill number. */
+// How each bill status is coloured (the All bills page, moneylists.js).
 const BK_BILL_STATUS_TONE = {Overdue: 'critical', Open: 'warn', 'Partly paid': 'warn', Paid: 'good', Reversed: ''};
-function bkAllBillsHtml(d) {
-  const rows = d?.bills || [];
-  if (!rows.length) return '<p class="muted">No supplier bills posted yet.</p>';
-  const counts = d.counts || {};
-  const order = ['Overdue', 'Open', 'Partly paid', 'Paid', 'Reversed'].filter(k => counts[k]);
-  const pills = `<div class="sense-books-bar" role="group" aria-label="Filter bills by status">` +
-    `<button type="button" class="sense-filter-pill active" data-bk-bills-filter="" aria-pressed="true">All (${Number(d.total || rows.length)})</button>` +
-    order.map(k => `<button type="button" class="sense-filter-pill" data-bk-bills-filter="${esc(k)}" aria-pressed="false">${esc(k)} (${Number(counts[k])})</button>`).join('') + `</div>`;
-  const search = `<label class="form-label" for="bkBillsSearch">Search supplier or bill number</label>` +
-    `<input type="search" id="bkBillsSearch" class="form-input" data-bk-bills-search autocomplete="off">`;
-  const body = rows.map(b => {
-    const due = b.due_date ? `Due ${esc(bkDay(b.due_date))}` : 'No due date';
-    const late = b.status === 'Overdue' && b.days_overdue > 0 ? ` · ${Number(b.days_overdue)} days late` : '';
-    const acts = b.kind === 'direct_bill'
-      ? `<div class="money-row-actions"><button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="bill" data-dp-id="${Number(b.id)}" data-dp-title="${esc(b.invoice_number)}">Details</button><a class="btn btn-secondary btn-sm" href="/api/books/bills/${Number(b.id)}/pdf" target="_blank" rel="noopener">PDF</a></div>`
-      : '<span class="muted">From a purchase order</span>';
-    const find = `${b.supplier_name} ${b.invoice_number}`.toLowerCase();
-    return `<tr data-bk-bill-row data-status="${esc(b.status)}" data-find="${esc(find)}"><td>${esc(bkDay(b.bill_date) || '')}</td>` +
-      `<td><button type="button" class="link-btn" data-sense-open-party="${Number(b.supplier_id)}">${esc(b.supplier_name || 'Supplier')}</button>` +
-      `<div class="muted"><span class="code-mono">${esc(b.invoice_number)}</span> · ${due}${late}</div></td>` +
-      `<td>${pill(b.status, BK_BILL_STATUS_TONE[b.status] || '')}</td><td class="num">${esc(bkRs(b.amount_paise))}</td>` +
-      `<td class="num">${esc(bkRs(b.owed_paise))}</td><td>${acts}</td></tr>`;
-  }).join('');
-  const more = Number(d.total) > rows.length ? `<p class="muted">Showing the newest ${rows.length} of ${Number(d.total)} bills.</p>` : '';
-  return pills + search + `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Bill date</th><th>Supplier and bill</th><th>Status</th><th class="num">Amount</th><th class="num">Still owed</th><th></th></tr></thead><tbody>${body}</tbody></table></div>` +
-    `<p class="muted" id="bkBillsNone" hidden>No bills match.</p>` + more;
-}
-
-/* Show only the bills that match the chosen status and the search words. Rows are hidden, not redrawn, so the
-   search box keeps its focus while typing. */
-function bkFilterAllBills(root) {
-  if (!root) return;
-  const active = root.querySelector('[data-bk-bills-filter].active');
-  const status = active ? active.dataset.bkBillsFilter : '';
-  const words = (root.querySelector('[data-bk-bills-search]')?.value || '').trim().toLowerCase();
-  let shown = 0;
-  root.querySelectorAll('[data-bk-bill-row]').forEach(tr => {
-    const ok = (!status || tr.dataset.status === status) && (!words || tr.dataset.find.includes(words));
-    tr.hidden = !ok;
-    if (ok) shown += 1;
-  });
-  const none = root.querySelector('#bkBillsNone');
-  if (none) none.hidden = shown > 0;
-}
-
-/* Every payment made to a supplier, like Zoho's Payments Made list. Until now a payment could only be found on its
-   supplier's page. Search by supplier, bill number or reference; reversing stays on the supplier's page. */
-function bkPaymentsMadeHtml(d) {
-  const rows = d?.payments || [];
-  if (!rows.length) return '<p class="muted">No payments to suppliers posted yet.</p>';
-  const search = `<label class="form-label" for="bkPaidSearch">Search supplier, bill number or reference</label>` +
-    `<input type="search" id="bkPaidSearch" class="form-input" data-bk-paid-search autocomplete="off">`;
-  const body = rows.map(p => {
-    const kind = encodeURIComponent(p.pdf_kind || '');
-    const links = p.pdf_kind
-      ? `<div class="money-row-actions"><a class="btn btn-secondary btn-sm" href="/api/books/payments/${Number(p.id)}/pdf?kind=${kind}" target="_blank" rel="noopener">Voucher PDF</a>` +
-        `<a class="btn btn-secondary btn-sm" href="/api/books/payments/${Number(p.id)}/remittance.pdf?kind=${kind}" target="_blank" rel="noopener">Remittance advice</a></div>`
-      : '';
-    const find = `${p.supplier_name} ${p.bill_number} ${p.reference || ''}`.toLowerCase();
-    const who = p.supplier_id
-      ? `<button type="button" class="link-btn" data-sense-open-party="${Number(p.supplier_id)}">${esc(p.supplier_name || 'Supplier')}</button>`
-      : esc(p.supplier_name || 'Supplier');
-    const ref = p.reference ? ` · Ref <span class="code-mono">${esc(p.reference)}</span>` : '';
-    const matched = p.matched ? ` ${pill('Matched to bank', 'good')}` : '';
-    return `<tr data-bk-paid-row data-find="${esc(find)}"><td>${esc(bkDay(p.payment_date) || '')}</td>` +
-      `<td>${who}<div class="muted">Bill <span class="code-mono">${esc(p.bill_number)}</span>${ref}</div></td>` +
-      `<td>${esc(p.paid_through)}${matched}</td><td class="num">${esc(bkRs(p.amount_paise))}</td><td>${links}</td></tr>`;
-  }).join('');
-  return `<p>Total paid: <strong>${esc(bkRs(d.total_paise))}</strong> across ${rows.length} payments.</p>` + search +
-    `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Paid to</th><th>Paid through</th><th class="num">Amount</th><th></th></tr></thead><tbody>${body}</tbody></table></div>` +
-    `<p class="muted" id="bkPaidNone" hidden>No payments match.</p>` +
-    `<p class="muted">To reverse a payment, open the supplier and use Reverse payment there.</p>`;
-}
-
-function bkFilterPaymentsMade(root) {
-  if (!root) return;
-  const words = (root.querySelector('[data-bk-paid-search]')?.value || '').trim().toLowerCase();
-  let shown = 0;
-  root.querySelectorAll('[data-bk-paid-row]').forEach(tr => {
-    const ok = !words || tr.dataset.find.includes(words);
-    tr.hidden = !ok;
-    if (ok) shown += 1;
-  });
-  const none = root.querySelector('#bkPaidNone');
-  if (none) none.hidden = shown > 0;
-}
 
 /* Changing a recorded expense: the fields of New expense (same labels), filled with what was posted. The old entry is
    reversed and a corrected one posted once approved, so only what changed is sent, with the reason. */
@@ -1750,17 +1663,6 @@ document.addEventListener('click', e => {
       });
     return;
   }
-  const billsFilter = e.target.closest('[data-bk-bills-filter]');
-  if (billsFilter) {
-    const bar = billsFilter.parentElement;
-    bar.querySelectorAll('[data-bk-bills-filter]').forEach(b => {
-      const on = b === billsFilter;
-      b.classList.toggle('active', on);
-      b.setAttribute('aria-pressed', String(on));
-    });
-    bkFilterAllBills(bar.parentElement);
-    return;
-  }
   const reverseEntry = e.target.closest('[data-bk-reverse-entry]');
   if (reverseEntry) {
     const ref = reverseEntry.dataset.ref || 'this entry';
@@ -2001,8 +1903,6 @@ document.addEventListener('keydown', e => {
 });
 
 document.addEventListener('input', e => {
-  if (e.target.matches?.('[data-bk-bills-search]')) { bkFilterAllBills(e.target.parentElement); return; }
-  if (e.target.matches?.('[data-bk-paid-search]')) { bkFilterPaymentsMade(e.target.parentElement); return; }
   const creditForm = e.target.closest('#bkApplySourceForm[data-due-bill]');
   if (creditForm && e.target.name === 'amount') { bkUpdateCreditPreview(creditForm); return; }
   const jrForm = e.target.closest('#bkJournalForm');

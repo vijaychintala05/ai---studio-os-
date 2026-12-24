@@ -159,7 +159,6 @@ body{background:var(--page);color:var(--ink);font-family:var(--font);-webkit-fon
 .sense-tab[aria-selected="true"]{color:var(--ink);font-weight:600}
 .sense-tab[aria-selected="true"]::after{transform:scaleX(1)}
 
-.sense-books-bar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);margin-bottom:var(--space-4)}
 .sense-filter-bar{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px;padding:4px;margin-bottom:var(--space-4);
   background:var(--subtle);border:var(--line-width) solid var(--line);border-radius:var(--radius-card);max-width:100%}
 .sense-filter-pill{min-height:36px;padding:0 14px;border-radius:var(--radius-pill);border:var(--line-width) solid transparent;
