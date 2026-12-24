@@ -84,7 +84,7 @@ def scope_key(role, projects):
 
 class QueryResolver(graph_query.Resolver):
     def __init__(self, db, user):
-        super().__init__(db, user)
+        super().__init__(db, user, site=True)
         self.projects = active_projects(db, self.allowed)
         self._screen_nodes_loaded = set()
 
@@ -210,7 +210,7 @@ def _add_custom_columns(db, base, result):
 
 def query(db, user, args):
     base = args['type']
-    catalog = graph_query.catalog(db)
+    catalog = graph_query.report_catalog(db)
     catalog['system_bases'] = SYSTEM_MODELS
     catalog['types'].update(chat_query_records.catalog_entries(user))
     if base not in SYSTEM_MODELS and base not in catalog['types']:

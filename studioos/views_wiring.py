@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from . import graph_core as G
 from . import graph_query as gq
+from . import snag_facts
 from . import universal_engine as u
 from . import views_core as V
 from .access import visible_project_ids
@@ -28,13 +29,14 @@ def ask(db: Session, user, question: str, *, use_ai: bool = True) -> dict:
     """Question -> report definition (AI if on, else offline), described in words, run on what this
     person may see, with the first rows. Saves nothing. ``use_ai=False`` keeps the question inside StudioOS."""
     from . import ai_wiring
-    cat = gq.catalog(db)
+    cat = gq.report_catalog(db)
     projects = select(Project.name).where(Project.deleted_at.is_(None)).order_by(Project.name)
     allowed = visible_project_ids(db, user)
     if allowed is not None:
         projects = projects.where(Project.id.in_(allowed))
     out = V.question_to_report(question, cat, u._today(), ai_wiring.gateway(db) if use_ai else None, _aliases(db), _people(db),
-                               user_id=getattr(user, 'id', None), projects=db.scalars(projects).all())
+                               user_id=getattr(user, 'id', None), projects=db.scalars(projects).all(),
+                               known=snag_facts.known_values(db, allowed))
     from .improve_wiring import log_question       # v0.15.0: "asked often" becomes a suggestion
     log_question(db, user, question, out.get('report') if out['status'] == 'ok' else None)
     db.commit()       # keep the call-log rows even though nothing else is written
@@ -74,7 +76,7 @@ def possible_displays(cat: dict, defn: dict) -> list[dict]:
 
 
 def show(db: Session, user, definition: dict, display: dict | None) -> dict:
-    cat = gq.catalog(db)
+    cat = gq.report_catalog(db)
     try:
         disp = V.check_display(display, definition, cat)
         result = gq.run_report(db, user, definition)
@@ -88,7 +90,7 @@ def show_union(db: Session, user, definitions: list, display: dict | None) -> di
     Only lists of records can be joined this way; totals would count a record twice."""
     if len(definitions) == 1:
         return show(db, user, definitions[0], display)
-    cat = gq.catalog(db)
+    cat = gq.report_catalog(db)
     merged, first, largest, incomplete = {}, None, 0, False
     try:
         for definition in definitions:
