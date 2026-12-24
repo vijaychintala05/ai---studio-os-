@@ -213,14 +213,22 @@ async function outboxListOpen() {
     navigator.onLine === false ? '' : '<button type="button" class="btn btn-primary" data-outbox="flush">Send now</button>');
 }
 
+let outboxPaintTurn = 0;
 async function outboxPaint() {
+  const turn = ++outboxPaintTurn;
   outboxListPaint();
-  let chip = document.getElementById('outboxChip');
   const owner = state.user?.id, session = state.session;
-  if (owner == null) { if (chip) chip.hidden = true; return; }
   let items = [];
-  try { items = await outboxFor(owner); } catch (e) { /* none */ }
-  if (session !== state.session) return;
+  if (owner != null) {
+    try { items = await outboxFor(owner); } catch (e) { /* none */ }
+  }
+  if (turn !== outboxPaintTurn || session !== state.session || owner !== state.user?.id) return;
+  // Concurrent reads can both start before a notice exists. Find it only
+  // after the latest read wins, and remove duplicate notices from older clients.
+  const [first, ...extras] = document.querySelectorAll('#outboxChip');
+  extras.forEach(extra => extra.remove());
+  let chip = first;
+  if (owner == null) { if (chip) chip.hidden = true; return; }
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
   if (!items.length && !offline) { if (chip) chip.hidden = true; return; }
   if (!chip) {

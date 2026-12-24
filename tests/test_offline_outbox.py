@@ -232,3 +232,49 @@ def test_the_list_escapes_text_and_warns_before_a_photo_is_deleted():
     assert 'Snag &lt;b>' in html and '<not>' not in html
     assert 'Kept on this phone for 4 more days' in html and 'data:image/jpeg;base64,QUJD' in html
     assert html.count('data-remove-draft') == 1                          # only a refused item can be thrown away from here
+
+
+@pytest.mark.skipif(not NODE, reason='node is not installed')
+def test_overlapping_outbox_paints_leave_only_current_notice():
+    # Controlled asynchronous reads: exercise the real paint function, not a parallel implementation.
+    code = OUTBOX.split('// ------------------------------------------------------------------ storage')[0].replace("'use strict';", '') + r'''
+let chips = [], reads = [];
+let state = {session:1,user:{id:7}}, navigator = {onLine:true};
+const esc = String, outboxListPaint = () => {};
+const outboxFor = owner => new Promise(resolve => reads.push({owner,resolve}));
+const make = () => ({hidden:false, innerHTML:'', setAttribute(){},
+                      remove(){chips=chips.filter(c=>c!==this);}});
+const document = {
+  querySelectorAll:()=>chips.slice(), getElementById:id=>id==='outboxChip'?chips[0]:null,
+  createElement:make, body:{insertBefore:chip=>chips.push(chip)}
+};
+const take = rows => reads.shift().resolve(rows);
+''' + '\nlet outboxPaintTurn = 0;\n' + cut(OUTBOX, 'async function outboxPaint()') + r'''
+(async()=>{
+  const row={id:1,label:'Fictional report'};
+  const a=outboxPaint(), b=outboxPaint();
+  take([row]); take([row]); await Promise.all([a,b]);
+  const first=[chips.length,chips[0].hidden,chips[0].innerHTML.includes('1 waiting')];
+  // Delayed earlier read must not restore the previous notice after replay.
+  const older=outboxPaint(), newer=outboxPaint();
+  reads.pop().resolve([]); await newer;
+  take([row]); await older;
+  const empty=[chips.length,chips[0].hidden];
+  // Existing duplicate is removed, and a genuine offline queue is still visible.
+  chips.push(make()); navigator.onLine=false;
+  const offline=outboxPaint(); take([row]); await offline;
+  const offlineResult=[chips.length,chips[0].hidden,chips[0].innerHTML.includes('Offline.'),chips[0].innerHTML.includes('Send now')];
+  navigator.onLine=true;
+  const refused=outboxPaint(); take([{...row,failed:true,reason:'Fictional refusal'}]); await refused;
+  const refusedResult=[chips[0].hidden,chips[0].innerHTML.includes('Retry'),chips[0].innerHTML.includes('Fictional refusal')];
+  const prior=outboxPaint();
+  state.session++;state.user=null;await outboxPaint();
+  take([row]);await prior;
+  const signedOut=chips[0].hidden;
+  console.log(JSON.stringify([first,empty,offlineResult,refusedResult,signedOut]));
+})().catch(e=>{console.error(e);process.exit(1);});
+'''
+    result = subprocess.run(['node', '-e', code], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == [[1, False, True], [1, True], [1, False, True, False],
+                                         [False, True, True], True]
