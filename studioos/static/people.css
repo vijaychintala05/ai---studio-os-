@@ -1,0 +1,58 @@
+/* People uses the signed-in shell and its theme tokens at every width. */
+.pe-tools, .pe-alert, .pe-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-block: 14px;
+}
+.pe-tools .form-input, .pe-tools .g-field {
+  flex: 1 1 140px;
+  min-width: 0;
+  max-width: 100%;
+}
+.pe-tools #peSearch { flex-grow: 2; }
+.pe-alert {
+  padding: 12px 16px;
+  background: var(--warn-bg);
+  color: var(--warn);
+  border-inline-start: 3px solid var(--warn-edge);
+  border-radius: 8px;
+}
+.pe-grid, .pe-members {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+  gap: 16px;
+}
+.pe-grid { align-items: start; }
+.pe-grid .panel { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.pe-grid .panel-head { background: var(--sel); padding: 16px 20px; }
+.pe-grid .panel-title { font-size: 19px; }
+.pe-row { justify-content: space-between; padding-block: 12px; margin: 0; border-bottom: 1px solid var(--line); }
+.pe-row small, .pe-members small { color: var(--muted); }
+.pe-row:last-of-type { margin-bottom: 14px; }
+.pe-members {
+  grid-column: 1 / -1;
+  border-radius: 10px;
+  border: 1px solid var(--edge);
+  padding: 16px;
+  max-height: 40vh;
+  overflow: auto;
+}
+.pe-members label { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.pe-members input { width: 18px; height: 18px; accent-color: var(--ok); }
+.pe-members small { margin-inline-start: auto; }
+#peRows .pe-initials, .pe-grid .pe-initials {
+  background: var(--ok-bg);
+  color: var(--ok);
+  border-radius: 10px;
+  width: 38px;
+  height: 38px;
+}
+#peRows tr:nth-child(3n+2) .pe-initials { background: var(--info-bg); color: var(--info); }
+#peRows tr:nth-child(3n) .pe-initials { background: var(--warn-bg); color: var(--warn); }
+@media (max-width: 600px) {
+  .pe-tools #peSearch { flex-basis: 100%; }
+  .pe-tools .btn, .pe-members label { min-height: 44px; }
+  .pe-grid { grid-template-columns: minmax(0, 1fr); }
+}

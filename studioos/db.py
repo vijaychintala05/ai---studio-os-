@@ -2432,7 +2432,7 @@ _TRACKED = frozenset({
     'universal_view_definitions', 'universal_workflow_notices', 'universal_workflows', 'view_spec_versions',
     'view_specs', 'work_budgets', 'work_deletions', 'work_holidays', 'work_leave', 'work_templates',
     'work_transition_log', 'work_workflows', 'project_areas', 'project_classifications', 'project_delivery_versions',
-    'people_profiles', 'people_jobs', 'people_leave_policies', 'people_leave_adjustments', 'people_attendance_corrections',
+    'people_teams', 'people_team_members', 'people_profiles', 'people_jobs', 'people_leave_policies', 'people_leave_adjustments', 'people_attendance_corrections',
     'finance_direct_bills',
     'finance_direct_bill_lines',
     'finance_direct_bill_payments',

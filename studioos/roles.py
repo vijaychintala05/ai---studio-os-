@@ -42,10 +42,10 @@ BROAD_SCOPE_ROLES = ('admin', 'manager')                 # a system or role view
 RECORD_APPROVER_ROLES = ('manager', 'accounts')          # approvers named on graph records (Admin can always approve)
 ADMIN_ONLY = ('admin',)
 
-# People tab (phase 1). Who may open the directory and org chart (a viewer sees only themselves), and who may propose a
+# People tab (phase 1). Who may open the directory and org chart (other staff see only themselves), and who may propose a
 # change to a person's details or job. The owner approves; a salary stays owner only (ADMIN_ONLY) and an hourly cost
 # stays with RATE_ROLES. Emergency contacts and leave are seen by PEOPLE_INSIGHT_ROLES and the person themselves.
-PEOPLE_DIRECTORY_ROLES = ('admin', 'manager', 'architect', 'site_engineer', 'accounts')
+PEOPLE_DIRECTORY_ROLES = MANAGE_ROLES
 PEOPLE_EDIT_ROLES = MANAGE_ROLES
 
 # Who may propose each kind of change. Anyone allowed here still only creates a draft; a person approves it.
