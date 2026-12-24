@@ -13,7 +13,7 @@ import pytest
 import uvicorn
 from studioos import intake_core, intake_wiring
 from studioos.ai_usage import last_call
-from studioos.db import SessionLocal, SiteReport
+from studioos.db import SessionLocal, SiteReport, User
 
 from .conftest import approved_form, write
 from .test_chat_conversation_mode import ai, make_records, tickets  # noqa: F401  (fixture)
@@ -420,6 +420,13 @@ def browser():
         instance.close()
 
 
+def give_email(client):
+    """Everyone needs an email address before StudioOS opens; tests that are not about that start with one."""
+    me = client.get('/api/auth/me')
+    if me.status_code == 200 and me.json().get('email_needed'):
+        assert write(client, 'post', '/api/auth/email', {'email': 'person@example.com'}).status_code == 200
+
+
 class Screen:
     def __init__(self, context, client, timeout=5000, wait_until='load'):
         self.client = client
@@ -431,6 +438,7 @@ class Screen:
         self.page.on('console', self.console)
         self.page.on('response', self.response)
         self.page.route('**/*', self.relay)
+        give_email(client)
         self.page.goto(ORIGIN, wait_until=wait_until, timeout=timeout)
         expect(self.page.locator('#mainContent :is(h1, #chatInput)').first).to_be_visible(timeout=timeout)
 
@@ -741,6 +749,7 @@ def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser,
 
 def test_chat_stops_a_live_reply_over_plain_http(admin, browser, ai, monkeypatch):
     make_records(admin)
+    give_email(admin)
     body = ProviderBody(groq_delta('{"intent":"answer","reply":"Here is the fictional'), pause=True)
     use_provider(monkeypatch, body)
     before = tickets()
@@ -1467,6 +1476,29 @@ def test_print_preview_uses_report_filters_and_shows_feedback(admin, browser):
         assert not screen.errors, sorted(screen.errors)
     finally:
         context.close()
+
+
+def test_email_address_is_needed_before_studioos_opens(admin, browser):
+    with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        with SessionLocal() as db:
+            db.query(User).update({User.email: None})
+            db.commit()
+        page.reload()
+        expect(page.get_by_role('heading', name='Add your email')).to_be_visible()
+        expect(page.locator('.shell')).to_have_attribute('inert', '')
+        page.locator('#myEmail').fill('meera@example.com')
+        page.locator('#myEmailAgain').fill('mera@example.com')
+        page.get_by_role('button', name='Save and continue').click()
+        expect(page.locator('#emailError')).to_have_text('The two email addresses do not match.')
+        page.locator('#myEmailAgain').fill('meera@example.com')
+        page.get_by_role('button', name='Save and continue').click()
+        expect(page.locator('#loginLayer')).not_to_be_visible()
+        page.reload()
+        expect(page.locator('#mainContent :is(h1, #chatInput)').first).to_be_visible()
+        expect(page.locator('#loginLayer')).not_to_be_visible()
+        assert not screen.errors, sorted(screen.errors)
 
 
 def test_account_sign_out_back_and_fresh_login(admin, browser):

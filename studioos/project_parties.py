@@ -84,6 +84,13 @@ def contact_projects(db, party_id, allowed, *, amounts):
                     .join(GLJournal, GLJournal.id == GLLine.journal_id).join(GLAccount, GLAccount.id == GLLine.account_id)
                     .where(GLLine.project_id.in_(scope), GLLine.supplier_id == party_id,
                            GLJournal.status == 'posted', GLAccount.kind == 'expense').group_by(GLLine.project_id)).all())
+    from .project_split import split_costs
+    shared = split_costs(db, GLLine.supplier_id == party_id, GLAccount.kind == 'expense')
+    in_scope = set(db.scalars(scope)) if shared else ()
+    for cost in shared:
+        for project_id in cost.parts:
+            if project_id in in_scope:
+                spending[project_id] = spending.get(project_id, 0) + cost.net(project_id)
     billed = defaultdict(int)
     reversed_ids = select(FinanceReversal.original_journal_id)
     for model, sign in ((SalesInvoice, 1), (SalesCreditNote, -1)):

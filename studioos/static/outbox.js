@@ -1,11 +1,11 @@
 'use strict';
 /* StudioOS outbox: when there is no signal, the drafts a person makes on site (a site report, a task, a time entry, a work change, the
-   evening status) are kept on the phone and sent when the connection is back. Only requests that make a DRAFT for approval are kept;
+   evening status, a check-in) are kept on the phone and sent when the connection is back. Only requests that make a DRAFT for approval are kept;
    nothing is ever approved or changed by this. Kept in IndexedDB on this device; a send the server refuses is shown to the person
    instead of being retried. Also registers the service worker (sw.js) so the app opens offline.
    Loaded after app.js and the screen modules. No inline styles (strict CSP). */
 
-const OUTBOX_PATHS = [/^\/api\/site-reports$/, /^\/api\/site-expenses$/, /^\/api\/tasks$/, /^\/api\/time\/propose$/, /^\/api\/work\/propose$/, /^\/api\/rhythm\/status\/reply$/, /^\/api\/site\/save$/];
+const OUTBOX_PATHS = [/^\/api\/site-reports$/, /^\/api\/site-expenses$/, /^\/api\/tasks$/, /^\/api\/time\/propose$/, /^\/api\/work\/propose$/, /^\/api\/rhythm\/status\/reply$/, /^\/api\/site\/save$/, /^\/api\/attendance\/check-in$/];
 const OUTBOX_SITE_KINDS = {snag: 'Snag', snag_step: 'Snag update', check: 'Checklist', report: 'Daily report'};   // settings and checklist forms need signal
 const OUTBOX_PHOTO_KEEP_MS = 7 * 24 * 60 * 60 * 1000;   // owner decision, 23 Dec 2026: an unsent photo stays on the phone for up to 7 days
 const OUTBOX_LABELS = {
@@ -15,6 +15,7 @@ const OUTBOX_LABELS = {
   '/api/time/propose': 'Time entry',
   '/api/work/propose': 'Work change',
   '/api/rhythm/status/reply': 'Evening status',
+  '/api/attendance/check-in': 'Check-in',
 };
 function outboxLabel(path, body) {
   if (path === '/api/site/save') {

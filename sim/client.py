@@ -28,7 +28,9 @@ class App:
 
     def login(self,username='admin',password=OWNER_PASSWORD):
         self.login_credentials=(username,password)
-        return self.call('POST','/api/auth/login',{'username':username,'password':password})
+        signed=self.call('POST','/api/auth/login',{'username':username,'password':password})
+        if signed.get('email_needed'):self.call('POST','/api/auth/email',{'email':'person@example.com'})   # StudioOS does not open without one
+        return signed
 
     def approve(self,proposal,confirm=()):
         path=f'/api/tickets/{proposal["ticket_id"]}'

@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import csv
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from io import StringIO
+from typing import NamedTuple
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -29,21 +30,55 @@ def _effective_date(entry_date: str | None, posted_at) -> str:
     return posted_at.date().isoformat() if posted_at else ''
 
 
+class PostedLine(NamedTuple):
+    id: int                     # the account
+    code: str
+    name: str
+    kind: str
+    source_event: str
+    entry_date: str | None
+    posted_at: datetime
+    side: str
+    amount_paise: int
+    project_id: int | None
+    journal_id: int
+    line_id: int
+
+
+def _by_project(db, entity_id, rows, project_id):
+    """Put each project's part of a shared supplier bill on that project (project_split). For one project, also its part
+    of what was paid on its bills, since a bill payment is posted without a project."""
+    from .project_split import payment_cash, split_costs
+
+    def part(line, journal, account, project, paise):
+        return PostedLine(account.id, account.code, account.name, account.kind, journal.source_event, journal.entry_date,
+                          journal.posted_at, line.side, paise, project, journal.id, line.id)
+    in_books = GLJournal.entity_id == entity_id
+    shared = {c.line.id: [part(c.line, c.journal, c.account, pid, paise) for pid, paise in c.parts.items()
+                          if paise and (project_id is None or pid == project_id)]
+              for c in split_costs(db, in_books, project_id=project_id)}
+    if project_id is None:
+        return [x for r in rows for x in shared.get(r.line_id, (r,))]
+    paid = [part(line, journal, account, project_id, paise)
+            for line, journal, account, paise in payment_cash(db, project_id, in_books) if paise]
+    return sorted([*rows, *(x for parts in shared.values() for x in parts), *paid], key=lambda r: r.line_id)
+
+
 def _posted_lines(db: Session, entity_id: int, *, project_id: int | None = None,
                   date_from: str | None = None, date_to: str | None = None):
     stmt = (
         select(GLAccount.id, GLAccount.code, GLAccount.name, GLAccount.kind,
                GLJournal.source_event, GLJournal.entry_date, GLJournal.posted_at,
-               GLLine.side, GLLine.amount_paise, GLLine.project_id, GLJournal.id.label('journal_id'))
+               GLLine.side, GLLine.amount_paise, GLLine.project_id, GLJournal.id.label('journal_id'),
+               GLLine.id.label('line_id'))
         .join(GLLine, GLLine.account_id == GLAccount.id)
         .join(GLJournal, GLJournal.id == GLLine.journal_id)
         .where(GLJournal.entity_id == entity_id, GLJournal.status == 'posted')
     )
     if project_id is not None:
         stmt = stmt.where(GLLine.project_id == project_id)
-    rows = db.execute(stmt).all()
     out = []
-    for r in rows:
+    for r in _by_project(db, entity_id, db.execute(stmt).all(), project_id):
         dstr = _effective_date(r.entry_date, r.posted_at)
         if date_from and dstr and dstr < date_from:
             continue
@@ -399,9 +434,9 @@ def project_profitability(db: Session, entity_id: int, *, date_from: str | None 
 def project_accounting_summary(db: Session, project_id: int) -> dict:
     """Complete relational project accounting view: linked company/client, budget vs actuals,
     revenue/invoiced/collected, COGS & OpEx breakdown, PO commitments vs billed, and margin."""
-    from .db import (FinanceDirectBill, FinanceDirectBillLine, FinancePurchaseOrder,
-                     FinanceReversal, Party, SalesInvoice)
-    from .direct_bills import direct_bill_outstanding, po_billed_paise
+    from .db import FinancePurchaseOrder, FinanceReversal, Party, SalesInvoice
+    from .direct_bills import po_billed_paise
+    from .project_split import project_bills
     from .sales_receipts import invoice_outstanding
 
     proj = db.get(Project, project_id)
@@ -458,22 +493,8 @@ def project_accounting_summary(db: Session, project_id: int) -> dict:
 
     # Supplier bills for this project, both kinds the Books bills list shows. A direct bill split across projects counts
     # here only for this project's share of its lines, so two projects never each claim the whole bill.
-    bill_ids = list(db.scalars(select(FinanceDirectBillLine.bill_id).where(FinanceDirectBillLine.project_id == proj.id).distinct()).all())
-    bill_total = bill_owed = 0
-    for bid in bill_ids:
-        b = db.get(FinanceDirectBill, bid)
-        if b and b.journal_id and b.journal_id not in rev_ids:
-            lines = db.execute(select(FinanceDirectBillLine.project_id, FinanceDirectBillLine.amount_paise)
-                               .where(FinanceDirectBillLine.bill_id == b.id)).all()
-            whole = sum(int(a or 0) for _p, a in lines)
-            mine = sum(int(a or 0) for p, a in lines if p == proj.id)
-            owed = direct_bill_outstanding(db, b.id)
-            if whole and mine != whole:
-                bill_total += b.amount_paise * mine // whole
-                bill_owed += owed * mine // whole
-            else:
-                bill_total += b.amount_paise
-                bill_owed += owed
+    direct = project_bills(db, proj.id)
+    bill_total, bill_owed = direct['billed_paise'], direct['owed_paise']
     from .accounting_kernel import outstanding as po_bill_outstanding
     from .db import FinanceSupplierBill
     for b in db.scalars(select(FinanceSupplierBill).join(FinancePurchaseOrder, FinancePurchaseOrder.id == FinanceSupplierBill.po_id)

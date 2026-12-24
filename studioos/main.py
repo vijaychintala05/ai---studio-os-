@@ -122,6 +122,8 @@ from .time_routes import router as time_router   # v0.18.0: time, calendar, rate
 app.include_router(time_router)
 from .people_routes import router as people_router   # People tab phase 1: directory, person record, work calendar
 app.include_router(people_router)
+from .attendance_routes import router as attendance_router   # checking in from a phone, approvals, who is in today
+app.include_router(attendance_router)
 from .rhythm_routes import router as rhythm_router   # v0.19.0: morning list, project health
 app.include_router(rhythm_router)
 from .period_routes import router as period_router   # v0.20.0: area locks, legal holds, tax profile
@@ -437,7 +439,7 @@ async def secure_api(request:Request, call_next):
     response.headers['X-Frame-Options']='DENY'
     response.headers['Referrer-Policy']='no-referrer'
     # v0.8.0: microphone allowed for voice input in the chat (this site only).
-    response.headers['Permissions-Policy']='camera=(self), microphone=(self), geolocation=(), payment=()'
+    response.headers['Permissions-Policy']='camera=(self), microphone=(self), geolocation=(self), payment=()'
     # v0.6.3: only StudioOS's own files may run or style the page. No inline
     # scripts, inline styles or outside sources. FastAPI's /docs pages load
     # scripts from a CDN, so they are left out.
@@ -2740,7 +2742,7 @@ def _action_reply(db, session, action):
         db.commit()
     clarification = action.get('clarify_ops')
     if isinstance(clarification, dict):
-        allowed = {'project_budget_and_rates': {'project'}, 'time_workload_read': {'assignee', 'due_date'}}
+        allowed = {'project_budget_and_rates': {'project'}, 'books_project_accounting': {'project'}, 'time_workload_read': {'assignee', 'due_date'}}
         key, missing = clarification.get('action'), clarification.get('missing')
         if isinstance(key, str) and key in allowed and missing in allowed[key]:
             extra = clarification.get('fields') if isinstance(clarification.get('fields'), dict) else {}
@@ -2869,6 +2871,10 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     if which:
         return _preview_reply(db, session, which)
     if not v.attachment_ids and not session.pending:
+        from .project_question import answer as project_answer
+        project_money = project_answer(db, user, msg)
+        if project_money:
+            return _preview_reply(db, session, project_money['text'], links=project_money['links'])
         from .cost_question import answer as cost_answer
         cost = cost_answer(db, user, msg)
         if cost:
@@ -2937,17 +2943,17 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             return _action_reply(db, session, run_ai_action(db, user, 'books_ledger_query',
                                  {'report': 'parties', 'party': msg}, original.id))
     if pending_read and pending_read.get('intent') == 'chat_ops_read':
-        from .chat_actions import OPS_READ_Q, run_ai_action
+        from .chat_actions import OPS_READ_Q, PROJECT_MONEY_Q, run_ai_action
         from .chat_capabilities import parse_report_request
         try:
             active_ops = datetime.fromisoformat(pending_read['expires']) > datetime.now(timezone.utc)
         except (KeyError, ValueError, TypeError):
             active_ops = False
-        allowed = {'project_budget_and_rates': {'project'}, 'time_workload_read': {'assignee', 'due_date'}}
+        allowed = {'project_budget_and_rates': {'project'}, 'books_project_accounting': {'project'}, 'time_workload_read': {'assignee', 'due_date'}}
         action_key, missing = pending_read.get('action'), pending_read.get('missing')
         session.pending = None
         db.commit()
-        if active_ops and isinstance(action_key, str) and action_key in allowed and missing in allowed[action_key] and not (OPS_READ_Q.fullmatch(msg) or parse_report_request(msg)):
+        if active_ops and isinstance(action_key, str) and action_key in allowed and missing in allowed[action_key] and not (OPS_READ_Q.fullmatch(msg) or PROJECT_MONEY_Q.fullmatch(msg) or parse_report_request(msg)):
             if msg.casefold() in ('cancel', 'discard', 'stop'):
                 return _preview_reply(db, session, 'Selection cancelled.')
             saved = pending_read.get('fields') if isinstance(pending_read.get('fields'), dict) else {}

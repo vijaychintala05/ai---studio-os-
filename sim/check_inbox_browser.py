@@ -13,6 +13,13 @@ import tempfile
 from playwright.sync_api import expect, sync_playwright
 
 
+def add_email(page):
+    """The first sign-in asks for an email address before StudioOS opens."""
+    page.locator("#myEmail").fill("person@example.com")
+    page.locator("#myEmailAgain").fill("person@example.com")
+    page.get_by_text("Save and continue").click()
+
+
 def check(browser, url, password):
     page = browser.new_page(viewport={"width": 1440, "height": 900})
     page.goto(url)
@@ -20,6 +27,7 @@ def check(browser, url, password):
     page.locator("#loginUsername").fill("admin")
     page.locator('input[type=password]:visible').fill(password)
     page.get_by_text("Sign in securely").click()
+    add_email(page)
     page.get_by_text("Log an expense", exact=True).first.wait_for()
     page.get_by_text("People", exact=True).first.click()
     page.locator("button:visible").filter(has_text="+").first.click()
@@ -103,6 +111,7 @@ def check(browser, url, password):
     viewer.locator("#loginUsername").fill("fictionalviewer")
     viewer.locator("input[type=password]:visible").fill(password)
     viewer.get_by_text("Sign in securely").click()
+    add_email(viewer)
     viewer.get_by_text("Open", exact=True).first.click()
     viewer.get_by_text("No projects yet", exact=True).wait_for()
     expect(viewer.get_by_text("New project", exact=True)).not_to_be_visible()

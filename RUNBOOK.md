@@ -256,6 +256,14 @@ Alerts are on by default: once the key is set, each phone that has not chosen ye
 Phone alerts are used for Needs-action and Urgent notices, and for holidays. Other normal notices stay in the bell list. An overdue task is told to the person on the first day, to their manager (People, Job, Reports to; every manager when none is set) after one more working day, and to the Admin after three. Quiet hours (9 pm to 7 am by default) hold everything except Urgent. The alert on the lock screen shows only the notice title; the details are fetched inside the app after you sign in.
 The server must be able to reach Apple's push service (`web.push.apple.com`), Google's (`fcm.googleapis.com`) and Mozilla's (`updates.push.services.mozilla.com`).
 
+## Attendance (checking in from a phone)
+1. In the office, on a phone, open **People, Attendance, Office and times** as the Admin. Tap **Use this phone's place**, check the area (100 m) and times (10:00, late after 30 minutes), then **Turn on check-in**. Nothing happens for anyone until this is done.
+2. Everyone taps **Check in** on Home. In the office the place is enough; anywhere else StudioOS asks for a selfie. The phone asks once to allow location. With no signal the check-in is kept on the phone and sent later (up to 48 hours); the approver is told the time is the phone's own.
+3. The Admin approves under **Attendance, To approve**. Until then the day is not counted as present. A refused check-in needs a reason and can be tried again.
+4. Reminders: "time to check in" at each person's start time, one list of who is late or missing to the Admin and managers just after the late time, and waiting check-ins to the Admin at 11 am and 5 pm. None on a day off, a holiday or leave. The Admin is never chased.
+5. Part-time staff: **People**, open the person, **Change**, **Job**, tick their own working days and times. Leave and capacity use those days too.
+Exact places and selfies are deleted from the database 50 days after the check-in; older database backups still hold them until those backups are removed. Before go-live, ask your lawyer or accountant to check the notice staff get about location and selfies, and how long attendance must be kept.
+
 ## Email notices
 Email notices are the same notices as the bell and phone alerts, also sent by email. Each person chooses under the bell,
 **Email and calendar**: **No email**, **Only things that need me** (Needs-action and Urgent, the default) or **Every notice**.
@@ -265,7 +273,8 @@ Email notices are the same notices as the bell and phone alerts, also sent by em
    (with an app password made for StudioOS, not your normal password) or Zoho Mail. Keep the password private like any other.
 2. Set `STUDIOOS_APP_URL` to the staff address, for example `https://app.sensestudios.in`, so emails can link to StudioOS and
    calendar links use the right address. Restart StudioOS.
-3. Each person needs an email address on their StudioOS account. Open the bell, then **Email and calendar**, then
+3. Each person needs an email address on their StudioOS account. Anyone without one is asked for it right after signing in
+   (or the next time they open StudioOS) and cannot go further until it is saved. Open the bell, then **Email and calendar**, then
    **Send me a test email**.
 Each email arrives as a card in StudioOS colours: a label (Urgent, Needs your action or For your information), the notice,
 each task on its own row and an **Open in StudioOS** button. It also carries a plain-text copy for older mail apps. The card

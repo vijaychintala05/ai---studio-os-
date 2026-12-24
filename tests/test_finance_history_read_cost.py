@@ -78,7 +78,7 @@ def test_text_history_batches_lines_preserving_limits_scope_and_reversals(admin)
     with measure_request('finance approval at 24 entries') as approval:
         saved = write(admin, 'post', f'/api/tickets/{proposed["ticket_id"]}/approve-and-save')
     assert saved.status_code == 200 and saved.json()['status'] == 'committed', saved.text
-    assert len(approval) <= 104, len(approval)  # +1: the accounts lock area is read once at approval; +1: the reconciled-bank-period guard is read once; +2: the budget-breach check reads the project's open breaches once and its orders still to bill, so alerts use the Budget screen's known costs
+    assert len(approval) <= 105, len(approval)  # +1: the project's part of supplier bills shared between projects is read once (project_split); +1: the accounts lock area is read once at approval; +1: the reconciled-bank-period guard is read once; +2: the budget-breach check reads the project's open breaches once and its orders still to bill, so alerts use the Budget screen's known costs
 
 
 def test_chart_ideas_preserve_review_counts_without_loading_whole_ticket_items(admin, monkeypatch):
