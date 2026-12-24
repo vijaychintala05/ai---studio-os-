@@ -215,9 +215,6 @@ def test_owner_brief_is_gated_current_at_read_and_prepared_once(admin, monkeypat
     configure('chat_brief_paused', True)
     assert key not in alerts(admin)
     configure('chat_brief_paused', False)
-    monkeypatch.setenv('STUDIOOS_CHAT_V2', 'false')
-    assert key not in alerts(admin)
-    assert write(admin, 'post', retry_url).json()['outcome'] == 'paused'
 
 
 

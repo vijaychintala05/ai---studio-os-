@@ -9,7 +9,7 @@ from studioos.migrations import LATEST_VERSION, apply_migrations
 from tests.conftest import approved_form, write
 from tests.test_chat_conversation_mode import ai, ask, make_records, tickets  # noqa: F401 (fixture)
 from tests.test_chat_lookups import model_rounds, tool  # noqa: F401 (fixture)
-from tests.test_chat_stream import ProviderBody, groq_delta, use_provider
+from tests.provider_replies import Reply, use_provider
 from tests.test_finance_expense import expense_data
 from tests.test_v098_universal_accounting import finance_setup, propose, save
 
@@ -38,15 +38,11 @@ def test_chat_overwrites_a_model_total_with_verified_figures_and_restores_the_ca
     assert history['messages'][-1]['figures'] == result['figures']
 
 
-def test_unverified_amounts_never_appear_in_the_stream_or_saved_reply(admin, ai, monkeypatch):
+def test_unverified_amounts_never_appear_in_the_reply_or_saved_reply(admin, ai, monkeypatch):
     make_records(admin)
-    body = ProviderBody(
-        groq_delta('{"intent":"answer","reply":"The total is ₹987654 according to our records."}'),
-        {'usage': {'prompt_tokens': 900, 'completion_tokens': 52}}, '[DONE]',
-    )
-    use_provider(monkeypatch, body)
-    response = write(admin, 'post', '/api/chat/stream', {'message': 'Could you tell me the current budget?'})
-    assert '987654' not in response.text and 'event: answer' not in response.text
+    use_provider(monkeypatch, Reply('{"intent":"answer","reply":"The total is ₹987654 according to our records."}'))
+    response = write(admin, 'post', '/api/chat', {'message': 'Could you tell me the current budget?'})
+    assert '987654' not in response.text
     assert chat_figures.NO_FIGURES in response.text
     with SessionLocal() as db:
         assert db.scalar(select(ChatFigureSnapshot.message_id)) is None

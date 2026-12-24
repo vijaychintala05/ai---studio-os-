@@ -5,12 +5,12 @@ import json
 import httpx
 import pytest
 
-from studioos import provider_stream, providers
+from studioos import providers
 from studioos.ai_usage import last_call, usage_totals
 from tests.conftest import write
 from tests.test_chat_conversation_mode import ai, ask, make_records, tickets  # noqa: F401 (fixture)
 from tests.test_chat_lookups import answer, model_rounds, tool  # noqa: F401 (fixture)
-from tests.test_chat_stream import ProviderBody, groq_delta
+from tests.provider_replies import Reply, use_provider
 
 @pytest.fixture(autouse=True)
 def lookups_on(ai, monkeypatch):
@@ -26,39 +26,28 @@ def error_event(code='tool_use_failed'):
                       'failed_generation': 'Asha Made Up raw text ' + SECRET}}
 
 
-def install_stream(monkeypatch, *bodies):
-    """Each model request gets the next scripted stream; the requests are recorded."""
-    sent, queue = [], list(bodies)
-    real = httpx.AsyncClient
-
-    def handle(request):
-        sent.append(json.loads(request.content))
-        assert last_call()['status'] == 'reserved'
-        return httpx.Response(200, stream=queue.pop(0))
-
-    monkeypatch.setattr(provider_stream.httpx, 'AsyncClient',
-                        lambda **kwargs: real(transport=httpx.MockTransport(handle), **kwargs))
-    return sent
-
-
 def good(text):
-    return ProviderBody(groq_delta(json.dumps({'intent': 'answer', 'reply': text})), USAGE, '[DONE]')
+    return Reply(json.dumps({'intent': 'answer', 'reply': text}))
 
 
-def chat_stream(client, message):
-    response = write(client, 'post', '/api/chat/stream', {'message': message})
+def failed_lookup():
+    return Reply(error=f'Groq returned HTTP 400: {SECRET} Asha Made Up raw text')
+
+
+def chat_text(client, message):
+    response = write(client, 'post', '/api/chat', {'message': message})
     assert response.status_code == 200
     return response.text
 
 
 # ---- the failure that was seen on the NAS ----------------------------------------------------------------------------------
 
-def test_a_failed_tool_call_in_the_stream_is_retried_without_lookups(admin, ai, monkeypatch):
+def test_a_failed_tool_call_is_retried_without_lookups(admin, ai, monkeypatch):
     make_records(admin)
-    sent = install_stream(monkeypatch, ProviderBody(error_event()), good('The chart of accounts is on the Books screen.'))
+    sent = use_provider(monkeypatch, failed_lookup(), good('The chart of accounts is on the Books screen.'))
     before = tickets()
-    text = chat_stream(admin, 'what are the chart of accounts available')
-    assert 'The chart of accounts is on the Books screen.' in text and 'event: result' in text
+    text = chat_text(admin, 'what are the chart of accounts available')
+    assert 'The chart of accounts is on the Books screen.' in text
     assert len(sent) == 2 and 'tools' in sent[0] and 'tools' not in sent[1]            # second try is the ordinary path
     assert 'Fictional Lake House' in sent[1]['messages'][0]['content']                 # ...which has the records in its prompt
     assert SECRET not in text and 'AI provider error' not in text
@@ -67,38 +56,27 @@ def test_a_failed_tool_call_in_the_stream_is_retried_without_lookups(admin, ai, 
 
 def test_the_failed_first_call_keeps_its_full_reservation_and_both_calls_are_metered(admin, ai, monkeypatch):
     make_records(admin)
-    install_stream(monkeypatch, ProviderBody(error_event()), good('Fine.'))
-    chat_stream(admin, 'what are the chart of accounts available')
+    use_provider(monkeypatch, failed_lookup(), good('Fine.'))
+    chat_text(admin, 'what are the chart of accounts available')
     assert usage_totals()['calls'] == 2          # the failed call is counted too, at its full reservation
 
 
-def test_if_the_retry_also_fails_the_person_gets_a_plain_message_with_only_the_error_code(admin, ai, monkeypatch):
+def test_if_the_retry_also_fails_the_person_gets_a_plain_message_without_provider_text(admin, ai, monkeypatch):
     make_records(admin)
-    sent = install_stream(monkeypatch, ProviderBody(error_event()), ProviderBody(error_event('server_error')))
-    text = chat_stream(admin, 'what are the chart of accounts available')
+    sent = use_provider(monkeypatch, failed_lookup(), Reply(error='Groq returned HTTP 500'))
+    text = chat_text(admin, 'what are the chart of accounts available')
     assert len(sent) == 2                                                               # one retry, never more
-    assert 'The AI provider stopped before finishing its reply (code: server_error)' in text
+    assert 'AI provider error' in text
     assert SECRET not in text and 'Asha Made Up' not in text and 'raw text' not in text
 
 
-def test_the_error_code_is_shown_when_there_is_nothing_to_retry(admin, ai, monkeypatch):
+def test_the_reason_is_shown_when_there_is_nothing_to_retry(admin, ai, monkeypatch):
     make_records(admin)
     monkeypatch.setenv('STUDIOOS_CHAT_TOOLS', 'false')                                  # no lookups, so no second chance
-    sent = install_stream(monkeypatch, ProviderBody(error_event('rate_limit_exceeded')))
-    text = chat_stream(admin, 'how are things?')
-    assert len(sent) == 1 and 'code: rate_limit_exceeded' in text and 'busy or its limit' in text
+    sent = use_provider(monkeypatch, Reply(error='Groq returned HTTP 429: rate limit reached'))
+    text = chat_text(admin, 'how are things?')
+    assert len(sent) == 1 and 'busy or its limit' in text
     assert SECRET not in text
-
-
-@pytest.mark.parametrize('weird', [{'error': 'plain text'}, {'error': {'code': 'has spaces and <b>html</b>'}},
-                                   {'type': 'error'}, {'error': {'code': 'x' * 80}}])
-def test_odd_error_events_never_put_provider_text_in_the_reply(weird):
-    assert provider_stream._error_code(weird) == ''
-
-
-def test_error_codes_are_short_and_plain():
-    assert provider_stream._error_code({'error': {'code': 'tool_use_failed', 'type': 'invalid_request_error'}}) == 'tool_use_failed'
-    assert provider_stream._error_code({'type': 'error', 'error': {'type': 'overloaded_error'}}) == 'overloaded_error'
 
 
 # ---- the same recovery without streaming ------------------------------------------------------------------------------------

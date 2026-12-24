@@ -44,12 +44,6 @@ def events(client, turn_id, after=0):
     return client.get(f'/api/ai/turns/{turn_id}/events?after_seq={after}').json()
 
 
-def test_everything_is_off_until_chat_v2_is_on(admin, monkeypatch):
-    monkeypatch.delenv('STUDIOOS_CHAT_V2', raising=False)
-    assert send(admin).status_code == 404
-    assert admin.get('/api/ai/turns/anything').status_code == 404
-
-
 def test_sending_stores_a_queued_turn_with_its_conversation(v2):
     r = send(v2)
     assert r.status_code == 202

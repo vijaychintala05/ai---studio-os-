@@ -274,7 +274,7 @@ function cxWelcome(hideGreeting = false) {
 }
 function cxThinking() {
   const label = state.thinkingText || 'Thinking…';
-  return `<div class="cx-msg ai thinking"><div class="cx-avatar" aria-hidden="true">${CX_MARK}</div><div class="cx-body"><div class="cx-thinking-row" id="cxThinkingStatus" role="status" aria-label="${esc(label)}"><div class="cx-dots"><span></span><span></span><span></span></div><span class="cx-thinking-label">${esc(label)}</span></div><div class="cx-text" id="cxStreamText" aria-live="off" hidden></div></div></div>`;
+  return `<div class="cx-msg ai thinking"><div class="cx-avatar" aria-hidden="true">${CX_MARK}</div><div class="cx-body"><div class="cx-thinking-row" id="cxThinkingStatus" role="status" aria-label="${esc(label)}"><div class="cx-dots"><span></span><span></span><span></span></div><span class="cx-thinking-label">${esc(label)}</span></div></div></div>`;
 }
 
 function cxReminders() {
@@ -1279,7 +1279,7 @@ let cxHistoryRequest = 0;
 async function cxMountWorkspace() {
   const root = $('cx');
   const session = state.session;
-  if (!root || root.closest('.sense-drawer-ask') || state.historyOpen || !await cxChatV2()) return;
+  if (!root || root.closest('.sense-drawer-ask') || state.historyOpen) return;
   if (!root.isConnected || session !== state.session || root.classList.contains('cx-workspace')) return;
   root.classList.add('cx-workspace');
   const bar = root.querySelector('.cx-bar');
@@ -1360,7 +1360,6 @@ function afterChatRender() {
       node.replaceChildren(cxFormatReply(message?.reply));
     }
   });
-  cxShowStreamText(state.streamText || '');
   if (state.historyOpen) document.querySelector('.cx-drawer [data-action="cx-history-close"]')?.focus();
   const scroll = $('chatMessages');
   if (scroll) {
@@ -1466,98 +1465,13 @@ async function cxSaveFeedback(message, rating, reason) {
   });
 }
 
-function cxShowStreamText(text) {
-  const preview = $('cxStreamText');
-  if (!preview) return;
-  const scroll = $('chatMessages');
-  const follow = scroll && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 80;
-  preview.textContent = text;
-  preview.hidden = !text;
-  $('cxThinkingStatus').hidden = !!text;
-  if (follow) scroll.scrollTop = scroll.scrollHeight;
-  cxUpdateJump();
-}
-
-async function cxStreamChat(body, controller, session) {
-  const response = await cxReachable(fetch('/api/chat/stream', {
-    method: 'POST', credentials: 'same-origin', signal: controller.signal,
-    headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf()},
-    body: JSON.stringify(body),
-  }));
-  if (response.status === 401 && session === state.session && state.user) {
-    showLogin('Your session ended. Sign in again.');
-    throw new DOMException('', 'AbortError');
-  }
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({}));
-    throw new Error(plainRequestError(response.status, data.detail));
-  }
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let cards;
-  try {
-    while (true) {
-      const {value, done} = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, {stream: true}).replace(/\r\n/g, '\n');
-      let next;
-      while ((next = buffer.indexOf('\n\n')) >= 0) {
-        const lines = buffer.slice(0, next).split('\n').filter(l => l && !l.startsWith(':'));
-        buffer = buffer.slice(next + 2);
-        const evLine = lines.find(l => l.startsWith('event: '));
-        const dataLines = lines.filter(l => l.startsWith('data: ')).map(l => l.slice(6));
-        if (!evLine || !dataLines.length) continue;
-        let payload;
-        try { payload = JSON.parse(dataLines.join('\n')); } catch (e) { continue; }
-        const event = evLine.trim();
-        if (event === 'event: record_cards') cards = payload;
-        if (event === 'event: result') return cards ? {...payload, record_cards: cards} : payload;
-        if (event === 'event: error') throw new Error(plainRequestError(payload.status, payload.detail));
-        if (event === 'event: answer' && session === state.session) {
-          state.streamText = payload.text;
-          cxShowStreamText(payload.text);
-        }
-      }
-    }
-  } finally {
-    await reader.cancel().catch(() => {});
-    reader.releaseLock();
-  }
-  throw new Error('The reply was interrupted. Try again.');
-}
-
-// ---- Chat V2 (turns that survive a dropped connection). Used only when the server says v2 is on (STUDIOOS_CHAT_V2).
-// The old /api/chat/stream path above is untouched and stays the default.
+// ---- Sending a message: stored turns that survive a dropped connection.
 const CX_TURN_KEY = 'studioos-chat-turn';
 const CX_TURN_POLL_MS = 1500;
 const CX_TURN_SEND_TRIES = 8;
-let cxConfigPromise = null;
-
-function cxChatV2() {
-  if (!cxConfigPromise) {
-    cxConfigPromise = api('/api/ai/config').then(c => c && c.v2 === true).catch(() => { cxConfigPromise = null; return false; });
-  }
-  return cxConfigPromise;
-}
-
-const CX_PAUSED_TURN = 'This reply is paused. Check Chat history and Tickets before sending it again. Reload when the new chat is back on.';
-
-async function cxV2IsPaused() {
-  try {
-    const config = await api('/api/ai/config');
-    return config?.v2 === false;
-  } catch (e) { return false; } // Unknown is not a confirmed rollback.
-}
-
-async function cxRecoverablePause(error) {
-  return error?.status === 404 && await cxV2IsPaused();
-}
 
 async function cxSendTextTurn(body, controller, session, requestId = '') {
-  // Only a new request can use legacy chat. A retry has an existing V2 identity, even during rollback.
-  if (requestId || await cxChatV2()) return cxTurnChat(body, controller, session, requestId);
-  return cxStreamChat(body, controller, session);
+  return cxTurnChat(body, controller, session, requestId);
 }
 
 function cxNewRequestId() {
@@ -1777,12 +1691,10 @@ async function cxTurnChat(body, controller, session, requestId = '') {
     cxTurnClear();
     return result;
   } catch (err) {
-    const paused = await cxRecoverablePause(err);
-    if (paused) err.message = CX_PAUSED_TURN;
-    else cxTurnClear();
+    cxTurnClear();
     if (err?.name === 'AbortError') controller.abort();     // a turn cancelled elsewhere counts as stopped
     // A send that never got an answer may be retried by hand with the SAME request id: the server then returns the same turn.
-    if (err && !rec.status && (paused || !cxDefinite(err))) { err.requestId = rec.request_id; err.requestBody = rec.body; }
+    if (err && !rec.status && !cxDefinite(err)) { err.requestId = rec.request_id; err.requestBody = rec.body; }
     throw err;
   } finally {
     state.chatTurn = null;
@@ -1845,12 +1757,6 @@ async function cxResumeTurn() {
     state.sessionId = rec.session_id;
     try { sessionStorage.setItem('studioos-chat-id', state.sessionId); } catch (e) {}
   }
-  const pausedAtLoad = await cxV2IsPaused();
-  if (session !== state.session || state.thinking) return;
-  if (pausedAtLoad) {
-    notify(CX_PAUSED_TURN, true);
-    return;
-  }
   const text = String(rec.body.message || '');
   const outgoing = state.messages.filter(m => m.role === 'user').at(-1)?.reply === text ? null : {role: 'user', reply: text, createdAt: new Date().toISOString()};
   if (outgoing) state.messages.push(outgoing);
@@ -1868,13 +1774,11 @@ async function cxResumeTurn() {
     if (r.session_id) state.sessionId = r.session_id;
     if (!(r.message_id && state.messages.some(m => m.id === r.message_id))) pushReply(r);
   } catch (err) {
-    const paused = await cxRecoverablePause(err);
-    if (paused) err.message = CX_PAUSED_TURN;
-    else cxTurnClear();
+    cxTurnClear();
     if (rec.status === 'cancelled') controller.abort();
     if (session === state.session && !controller.signal.aborted) {
       const mark = outgoing || state.messages.filter(m => m.role === 'user').at(-1);
-      if (mark) { mark.failed = true; mark.errorText = err.message || 'Could not send'; mark.retryPayload = cxRetryPayload(text, [], rec.body, (!rec.status && (paused || !cxDefinite(err))) ? rec.request_id : ''); }
+      if (mark) { mark.failed = true; mark.errorText = err.message || 'Could not send'; mark.retryPayload = cxRetryPayload(text, [], rec.body, (!rec.status && !cxDefinite(err)) ? rec.request_id : ''); }
       notify(err.message, true);
     } else if (outgoing) outgoing.stopped = true;
   } finally {
@@ -1994,7 +1898,6 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
   if (!retryFiles) { cxForgetComposer(); state.draftText = ''; cxClearAttachments(); }
   state.thinking = true;
   state.chatController = controller;
-  state.streamText = '';
   state.feedbackFor = null;
   state.chatRevision = null;
   state.thinkingText = files.length ? (files.length === 1 ? 'Uploading attachment…' : `Uploading ${files.length} attachments…`) : 'Thinking…';
@@ -2057,7 +1960,6 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
   } finally {
     if (session === state.session) {
       state.chatController = null;
-      state.streamText = '';
       state.thinking = false;
       state.thinkingText = '';
       render();

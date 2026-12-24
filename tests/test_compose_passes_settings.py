@@ -49,7 +49,7 @@ def test_phone_alerts_can_be_switched_on_and_the_new_chat_extras_start_off():
     compose = (ROOT / 'compose.yaml').read_text(encoding='utf-8')
     app = compose.split('environment: &app_env', 1)[1].split('\n  connector:', 1)[0]
     assert 'STUDIOOS_VAPID_PRIVATE_KEY: ${STUDIOOS_VAPID_PRIVATE_KEY:-}' in app
-    assert 'STUDIOOS_CHAT_V2: "true"' in app      # the owner made the new chat the only one
+    assert 'STUDIOOS_CHAT_V2' not in compose      # there is one chat now, and no switch for it
     for name in ('CHAT_AUTOMATIONS', 'CHAT_SCHEDULED_BRIEF', 'CHAT_LEAVE_CONFLICTS', 'CHAT_SITE_BLOCKERS'):
         assert f'STUDIOOS_{name}: ${{STUDIOOS_{name}:-false}}' in app
     assert 'STUDIOOS_CHAT_APPROVE:' not in app      # approving from chat is still the owner's decision

@@ -512,7 +512,6 @@
   "GET /api/agents",
   "POST /api/agents/review",
   "POST /api/chat",
-  "POST /api/chat/stream",
   "POST /api/chat/attachment",
   "GET /api/waiting",
   "POST /api/waiting/check",
@@ -683,7 +682,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 614,
+ "route_count": 613,
  "routes": [
   {
    "dependencies": [],
@@ -3156,17 +3155,6 @@
     "GET"
    ],
    "path": "/api/chat/sessions",
-   "status_code": null
-  },
-  {
-   "dependencies": [
-    "current_user"
-   ],
-   "handler": "chat_events",
-   "methods": [
-    "POST"
-   ],
-   "path": "/api/chat/stream",
    "status_code": null
   },
   {

@@ -587,34 +587,6 @@ def test_a_lookup_in_the_reserved_round_is_not_run_but_a_proposal_is():
 # With AI Chat V2 off, the older chat is exactly as it was
 # ======================================================================================================================
 
-def test_with_v2_off_nothing_new_appears(admin, one_company, model, drafts, monkeypatch):  # noqa: F811
-    monkeypatch.delenv('STUDIOOS_CHAT_V2', raising=False)
-    assert agent_loop.MAX_ROUNDS_WITH_FORMS == 5
-    project_id, _ = _lake_house()
-    replies, bodies = model
-    site = _login('site.dw')
-    replies.append(_call('draft_action', _expense_args(project_id), 'a1'))
-    replies.append(_text('Your expense draft is ready for you to check and approve.'))
-    out = _ask(site, 'add an expense of 2,500 for cement at Fictional Lake House, paid from my pocket')
-    offered = {t['name'] for t in bodies[0]['tools']}
-    assert not offered & set(agent_pilot.READ_TOOLS)                      # no pilot tools
-    assert all(agent_loop.RESERVED_NOTE not in b['system'] for b in bodies)  # no reserved round
-    assert out.get('item_id') and 'drafts' not in out
-    assert 'Draft number' not in out['reply'] and 'Draft ready for your approval' not in out['reply']
-    assert agent_pilot.NO_DRAFT_NOTE not in out['reply']
-    with SessionLocal() as db:
-        assert db.scalar(select(func.count()).select_from(AiDraft)) == 0
-        assert db.scalar(select(func.count()).select_from(ChatMessageSource)) == 0
-
-
-def test_with_v2_off_a_reply_that_sounds_like_a_draft_is_left_alone(admin, one_company, model, drafts, monkeypatch):  # noqa: F811
-    monkeypatch.delenv('STUDIOOS_CHAT_V2', raising=False)
-    replies, bodies = model
-    replies.append(_text('Your expense draft is ready for you to approve on the card.'))
-    out = _ask(admin, 'add an expense of 2,500 for cement')
-    assert agent_pilot.NO_DRAFT_NOTE not in out['reply']
-
-
 def test_generic_query_cannot_read_unapproved_or_future_sops(admin, world):  # noqa: F811
     from studioos import data_workspace
     ids = _add_sops()

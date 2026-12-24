@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import re
 import socket
-from threading import Thread
+from threading import Event, Thread
 import time
 from urllib.parse import parse_qs, urlsplit
 
@@ -13,11 +13,12 @@ import pytest
 import uvicorn
 from studioos import intake_core, intake_wiring
 from studioos.ai_usage import last_call
-from studioos.db import SessionLocal, SiteReport, User
+from studioos import providers, turn_worker
+from studioos.db import ChatMessage, SessionLocal, SiteReport, User
 
 from .conftest import approved_form, write
 from .test_chat_conversation_mode import ai, make_records, tickets  # noqa: F401  (fixture)
-from .test_chat_stream import ProviderBody, groq_delta, use_provider
+from .provider_replies import Reply, use_provider
 from .test_chat_search import upload as upload_search_document
 from .test_intake_document_files import PNG as CHAT_PHOTO
 from .test_m3_ui_reports import post_example_invoice
@@ -656,20 +657,10 @@ def test_work_mgmt_rfi_draft_survives_status_recovery_and_pending_save(admin, br
         assert not screen.errors, sorted(screen.errors)
 
 
-RECORD_CHAT_STREAMS = """
-(() => {
-  const original = window.fetch.bind(window);
-  window.__chatStreams = [];
-  window.fetch = async (input, init) => {
-    const response = await original(input, init);
-    const url = typeof input === 'string' ? input : input.url;
-    if (new URL(url, location.href).pathname === '/api/chat/stream') {
-      response.clone().text().then(text => window.__chatStreams.push(text), () => {});
-    }
-    return response;
-  };
-})();
-"""
+@pytest.fixture(autouse=True)
+def _chat_turns_run_in_the_request(monkeypatch):
+    """The test server has no background chat worker, so a sent message is answered inside its own request."""
+    monkeypatch.setenv('STUDIOOS_TURN_WORKER', 'inline')
 
 
 def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser, ai, monkeypatch):
@@ -684,12 +675,9 @@ def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser,
         '| --- | --- |\n'
         '| Cabinet | <img src=x onerror=alert(2)> |'
     )}
-    body = ProviderBody(
-        groq_delta(json.dumps(recording)), {'usage': {'prompt_tokens': 900, 'completion_tokens': 45}}, '[DONE]',
-    )
-    use_provider(monkeypatch, body)
+    reply_text = Reply(json.dumps(recording), usage=(900, 45))
+    use_provider(monkeypatch, reply_text)
     with browser.new_context(service_workers='block') as context:
-        context.add_init_script(RECORD_CHAT_STREAMS)
         screen = Screen(context, admin)
         page = screen.page
         page.locator('#chatInput').fill('Could you give me a quick update?')
@@ -720,13 +708,8 @@ def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser,
             '| Cabinets | Review samples |\n'
             '| Tiling | Confirm colour |'
         )
-        body.events = (groq_delta(json.dumps(recording)), *body.events[1:])
+        reply_text.text = json.dumps(recording)
         page.get_by_role('button', name='Regenerate', exact=True).click()
-        # Read the streamed reply inside the page. Asking the browser's debugging channel for a streamed response body
-        # afterwards is unreliable (Chromium may already have dropped it: "No data found for resource").
-        page.wait_for_function('window.__chatStreams.length >= 2')
-        events = page.evaluate('window.__chatStreams[window.__chatStreams.length - 1]')
-        assert '"replaced_messages"' in events, events
         expect(page.get_by_role('button', name='Regenerate', exact=True)).to_be_visible()
         expect(page.get_by_text('Two tasks are waiting on the finish schedule.')).to_be_visible()
         expect(page.locator('.cx-msg.ai .cx-text')).to_have_count(1)
@@ -750,8 +733,15 @@ def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser,
 def test_chat_stops_a_live_reply_over_plain_http(admin, browser, ai, monkeypatch):
     make_records(admin)
     give_email(admin)
-    body = ProviderBody(groq_delta('{"intent":"answer","reply":"Here is the fictional'), pause=True)
-    use_provider(monkeypatch, body)
+    use_provider(monkeypatch, Reply('{"intent":"answer","reply":"Here is the fictional answer."}'))
+    release, answer = Event(), providers._post_json
+
+    def held(*args):
+        release.wait(20)
+        return answer(*args)
+
+    monkeypatch.setattr(providers, '_post_json', held)
+    monkeypatch.setenv('STUDIOOS_TURN_WORKER', 'thread')
     before = tickets()
 
     with socket.socket() as listener:
@@ -762,6 +752,7 @@ def test_chat_stops_a_live_reply_over_plain_http(admin, browser, ai, monkeypatch
         ))
         thread = Thread(target=server.run, kwargs={'sockets': [listener]}, daemon=True)
         thread.start()
+        turn_worker.start()
         try:
             deadline = time.monotonic() + 5
             while not server.started and time.monotonic() < deadline:
@@ -781,27 +772,23 @@ def test_chat_stops_a_live_reply_over_plain_http(admin, browser, ai, monkeypatch
                 page.locator('#chatInput').fill('Could you advise on the plan?')
                 expect(page.locator('#chatSend')).to_be_enabled()
                 page.locator('#chatSend').click()
-                expect(page.locator('#cxStreamText')).to_have_text('Here is the')
                 page.get_by_role('button', name='Stop', exact=True).click()
+                release.set()
                 expect(page.get_by_text('Reply stopped', exact=True)).to_be_visible()
                 expect(page.locator('#chatInput')).to_be_enabled()
-            deadline = time.monotonic() + 5
-            while last_call()['status'] == 'reserved' and time.monotonic() < deadline:
-                time.sleep(0.01)
-            assert body.closed
             assert tickets() == before
-            assert last_call()['status'] == 'unknown_billing'
+            expect_no_reply = [m for m in SessionLocal().query(ChatMessage).all() if 'fictional answer' in (m.content or '')]
+            assert not expect_no_reply
         finally:
+            release.set()
+            turn_worker.stop()
             server.should_exit = True
             thread.join(timeout=5)
 
 
 def test_chat_financial_reply_shows_verified_figures_and_source(admin, browser, ai, monkeypatch):
     make_records(admin)
-    use_provider(monkeypatch, ProviderBody(
-        groq_delta('{"intent":"query_budget","data":{"project":"Fictional Lake House"}}'),
-        {'usage': {'prompt_tokens': 900, 'completion_tokens': 45}}, '[DONE]',
-    ))
+    use_provider(monkeypatch, Reply('{"intent":"query_budget","data":{"project":"Fictional Lake House"}}', usage=(900, 45)))
     with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as context:
         screen = Screen(context, admin)
         page = screen.page
@@ -912,12 +899,8 @@ def test_chat_search_source_opens_the_document_screen(admin, browser, ai, tmp_pa
     document = save(admin, propose(admin, 'intake_file_accept', {
         'intake_id': item, 'project_id': project, 'name': 'Fictional tile agreement',
     }))['id']
-    request = {'choices': [{'delta': {'tool_calls': [{'index': 0, 'id': 'call_search', 'type': 'function',
-                'function': {'name': 'search_records', 'arguments': '{"query":"kitchen tile samples"}'}}]}}]}
-    usage = {'x_groq': {'usage': {'prompt_tokens': 900, 'completion_tokens': 45}}}
-    calls = iter((ProviderBody(request, usage, '[DONE]'),
-                  ProviderBody(groq_delta('{"intent":"answer","reply":"We chose matte gray."}'), usage, '[DONE]')))
-    use_provider(monkeypatch, lambda: next(calls))
+    use_provider(monkeypatch, Reply(calls=[('call_search', 'search_records', '{"query":"kitchen tile samples"}')]),
+                 Reply('{"intent":"answer","reply":"We chose matte gray."}'))
     with browser.new_context(service_workers='block') as context:
         screen = Screen(context, admin)
         page = screen.page
@@ -1631,9 +1614,6 @@ def test_firm_task_card_is_literal_and_can_draft_at_phone_width(admin, browser, 
         'project_id': project['id'], 'title': title, 'assignee': 'admin', 'due_date': '2000-01-01',
     })
     assert task.status_code == 200, task.text
-    stream = write(admin, 'post', '/api/chat/stream', {'message': 'What tasks are open for me?'})
-    assert 'event: result' in stream.text, stream.text
-    assert 0 <= stream.text.find('event: record_cards') < stream.text.index('event: result')
     with browser.new_context(service_workers='block', viewport={'width': 390, 'height': 844}) as context:
         screen = Screen(context, admin)
         page = screen.page

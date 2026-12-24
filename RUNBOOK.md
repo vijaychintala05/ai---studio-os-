@@ -452,8 +452,8 @@ Staff see the records and fields their role and project access permit. Task card
 A button is usable for ten minutes and once per card action. Ask for the task again to get fresh buttons.
 Set the switch to `false` to return to the existing chat and views paths. Previously served query results are hidden in chat history while the switch is off.
 
-Clients that implement the StudioOS card catalog can pass `"card_protocol": "a2ui-v0.9.1"` to `/api/chat` or
-`/api/chat/stream`. The final reply carries an ordered `a2ui` message array for that catalog. StudioOS validates
+Clients that implement the StudioOS card catalog can pass `"card_protocol": "a2ui-v0.9.1"` to `/api/chat`. The
+final reply carries an ordered `a2ui` message array for that catalog. StudioOS validates
 the component tree before conversion. The browser uses the built-in renderer with its existing format.
 
 ## Chart of accounts: moving, merging, opening balances (v91)

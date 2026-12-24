@@ -82,7 +82,7 @@ async def lifespan(_app):
     from .improve_wiring import start_scheduler, stop_scheduler
     start_scheduler()
     from . import turn_worker
-    turn_worker.start()          # AI Chat V2 turns; does nothing unless STUDIOOS_CHAT_V2=true
+    turn_worker.start()          # runs stored chat turns
     try:
         yield
     finally:
@@ -2189,16 +2189,15 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
 
     from . import ai_turns, chat_sources
     source_info, source_hidden = {}, set()
-    if ai_turns.enabled():          # reply sources exist only with AI Chat V2; with it off, history is exactly as before
-        try:
-            with db.begin_nested():     # a savepoint, so a failing query cannot leave the PostgreSQL transaction unusable (a 500)
-                source_info = chat_sources.session_sources(db, user, session_id)
-                source_hidden = chat_sources.hidden_message_ids(db, user, session_id, source_info) if source_info else set()
-        except Exception:           # fail closed: if the check breaks, every reply that has recorded sources is hidden
-            from .ai_turn_models import ChatMessageSource
-            source_info = {}
-            source_hidden = set(db.scalars(select(ChatMessageSource.message_id).join(
-                ChatMessage, ChatMessage.id == ChatMessageSource.message_id).where(ChatMessage.session_id == session_id)))
+    try:
+        with db.begin_nested():     # a savepoint, so a failing query cannot leave the PostgreSQL transaction unusable (a 500)
+            source_info = chat_sources.session_sources(db, user, session_id)
+            source_hidden = chat_sources.hidden_message_ids(db, user, session_id, source_info) if source_info else set()
+    except Exception:           # fail closed: if the check breaks, every reply that has recorded sources is hidden
+        from .ai_turn_models import ChatMessageSource
+        source_info = {}
+        source_hidden = set(db.scalars(select(ChatMessageSource.message_id).join(
+            ChatMessage, ChatMessage.id == ChatMessageSource.message_id).where(ChatMessage.session_id == session_id)))
 
     def visible_content(message):
         if message.speaker != 'assistant':
@@ -2337,6 +2336,14 @@ def _still_asking(pending) -> bool:
 _TRIAL_BALANCE = re.compile(r'\btrial[\s-]*balance\b', re.I)
 
 
+def _answers_a_draft_question(session, msg: str) -> bool:
+    """True when a draft is waiting for one detail (a supplier's name, say) and this message reads as that detail rather
+    than a new question or a new entry, so it goes to the draft without an AI call."""
+    from .views_core import classify
+    pending = session.pending
+    return bool(isinstance(pending, dict) and {'data', 'missing'} <= set(pending) and classify(msg)['kind'] == 'unsure')
+
+
 def _ordinary_chat_can_answer(msg: str) -> bool:
     """True when the built-in chat can do something with this message without the AI: draft a money or work entry, give
     the trial balance, or list what is pending."""
@@ -2390,16 +2397,15 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
         history = context_for_model(db, session, user.id, memory_scope,
                                     exclude=(original_id, *db.info.get('chat_revision', ())))
     sink = {}
-    v2 = ai_turns.enabled()         # everything added by AI Chat V2 stays off while it is off
     try:
         text, blocks = agent_chat.answer(db, user, msg, provider, model=model, key=key, post=post,
                                          # With V2: one stable id per user message (the 'm' keeps it apart from the older path's
                                          # bare numbers), so the two tries inside one turn (here and at the fallback call) share
                                          # draft keys. Without V2 the id is new each time, as before.
-                                         sink=sink, source_id=f'm{original_id}' if v2 else uuid.uuid4().hex, message_id=original_id,
+                                         sink=sink, source_id=f'm{original_id}', message_id=original_id,
                                          history=history)
     except AgentError:
-        if v2 and not _ordinary_chat_can_answer(msg):
+        if not _ordinary_chat_can_answer(msg):
             return ('I could not complete this request. Try a smaller step or open the relevant screen.', [], None, {})
         return None             # the ordinary chat answers instead, so the person still gets an answer or a form
     except Exception as error:      # the cost cap, a provider error: say so plainly, change nothing
@@ -2407,27 +2413,21 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
             return None             # M30: the Books report answers this one without the AI
         return (f'{friendly_ai_error(error)} No record changed.', [], None, {})
     extra = {}
-    if v2:
-        if sink.get('sources'):
-            db.info['reply_sources'] = set(sink['sources'])     # picked up (and cleared) by finish_chat for this reply
-        if sink.get('balance_choices'):
-            db.info['balance_choices'] = sink['balance_choices']
-        extra = {'questions': list(sink.get('questions') or [])}      # a question card (which company, which client)
-        links = [*(sink.get('document_links') or []), *(sink.get('report_links') or [])]
-        if links:
-            extra['links'] = links
+    if sink.get('sources'):
+        db.info['reply_sources'] = set(sink['sources'])     # picked up (and cleared) by finish_chat for this reply
+    if sink.get('balance_choices'):
+        db.info['balance_choices'] = sink['balance_choices']
+    extra = {'questions': list(sink.get('questions') or [])}      # a question card (which company, which client)
+    links = [*(sink.get('document_links') or []), *(sink.get('report_links') or [])]
+    if links:
+        extra['links'] = links
     proposals = sink.get('proposals') or []
-    if not proposals and text == agent_loop.LIMIT_REPLY and not blocks and (not v2 or _ordinary_chat_can_answer(msg)):
+    if not proposals and text == agent_loop.LIMIT_REPLY and not blocks and _ordinary_chat_can_answer(msg):
         return None                     # it ran out of lookups with nothing to show: the ordinary chat answers instead
     if not proposals:
-        return (agent_pilot.without_false_claim(text, False, agent_chat.drafts_enabled()) if v2 else text), blocks, None, extra
+        return agent_pilot.without_false_claim(text, False, agent_chat.drafts_enabled()), blocks, None, extra
     try:
         with db.begin_nested():          # all or nothing: one failing step leaves no half-made ticket
-            if not v2:
-                item = None
-                for proposal in proposals:
-                    item = _agent_draft_item(db, user, session, original_id, proposal, provider)
-                return text, blocks, item, extra
             items = [_agent_draft_item(db, user, session, original_id, proposal, provider) for proposal in proposals]
             drafts = _register_agent_drafts(db, user, items)
         extra['drafts'] = drafts
@@ -2494,14 +2494,13 @@ def _update_preview_from_chat(db, session, user, msg, original):
     if not ticket or ticket.status in ('committed','reversed'):return None
     items=db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id==ticket.id).order_by(ApprovalTicketItem.id.desc())).all()
     if not items:return None
-    from . import ai_turns, chat_forms
-    if ai_turns.enabled():
-        from .ai_turn_models import AiDraft
-        versioned_ids = set(db.scalars(select(AiDraft.ticket_item_id).where(
-            AiDraft.session_id == session.id, AiDraft.owner_id == user.id)))
-        if any(item.id in versioned_ids and item.status == 'pending' for item in items):
-            # A free-text matcher cannot establish the version or which item the person reviewed.
-            return None
+    from . import chat_forms
+    from .ai_turn_models import AiDraft
+    versioned_ids = set(db.scalars(select(AiDraft.ticket_item_id).where(
+        AiDraft.session_id == session.id, AiDraft.owner_id == user.id)))
+    if any(item.id in versioned_ids and item.status == 'pending' for item in items):
+        # A free-text matcher cannot establish the version or which item the person reviewed.
+        return None
     rows=filter_projects(project_data(db),visible_project_ids(db,user))
     for item in items:
         if item.status!='pending' or item.item_type not in chat_forms.CHAT_PO_PAYMENT_TYPES:continue
@@ -2574,25 +2573,6 @@ def chat(v:ChatIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
     # Every model call in this turn counts for this person, and the turn has its own id (made here, never taken from the browser).
     with ai_usage.billing_context(user_id=user.id, turn_id=uuid.uuid4().hex, purpose='chat'):
         return _complete_chat_turn(v,user,db)
-
-
-@app.post('/api/chat/stream')
-async def chat_events(v:ChatIn,user:User=Depends(current_user)):
-    """Use the same chat turn and approval rules over a cancellable connection."""
-    from sqlalchemy import event
-    from .chat_stream import response_for
-
-    def turn(stream):
-        stream.check()
-        # Own the session in the worker for the lifetime of the streamed turn.
-        with SessionLocal() as db:
-            db.info['write_source'] = 'api:POST /api/chat/stream'
-            event.listen(db, 'before_commit', lambda _session: stream.check())
-            from . import ai_usage
-            with ai_usage.billing_context(user_id=user.id, turn_id=uuid.uuid4().hex, purpose='chat'):
-                return _complete_chat_turn(v,user,db,stream=stream)
-
-    return response_for(turn)
 
 
 class ChatAttachmentIn(BaseModel):
@@ -2689,8 +2669,8 @@ def chat_attachment(value: ChatAttachmentIn, user: User = Depends(current_user),
     return enrich_chat_reply(db, user, _preview_reply(db, session, text, item=item))
 
 
-def _complete_chat_turn(v, user, db, *, stream=None):
-    reply=enrich_chat_reply(db,user,_chat_turn(v,user,db,stream=stream))
+def _complete_chat_turn(v, user, db):
+    reply=enrich_chat_reply(db,user,_chat_turn(v,user,db))
     if isinstance(reply,dict) and not reply.get('preview') and not reply.get('ask') and not reply.get('holding_item') and not reply.get('build_request'):
         from .projectchat import team_chat_offer   # only an offer: the person decides whether anything is posted
         offer=team_chat_offer(db,user,v.message)
@@ -2791,7 +2771,7 @@ def _action_reply(db, session, action):
     return _preview_reply(db, session, action['text'], links=action.get('links'), questions=action.get('questions'), action_scope=scope)
 
 
-def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
+def _chat_turn(v:ChatIn,user:User,db:Session):
     from . import ai_usage
     ai_usage.require_context()      # fail closed: a chat turn must say who it is for (the chat and connector entry points do)
     if v.attachment_ids:
@@ -2880,10 +2860,12 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         if cost:
             return _preview_reply(db, session, cost)
     from . import agent_chat, ai_turns
-    interactive = ai_turns.enabled() and agent_chat.agent_first(provider)
+    interactive = agent_chat.agent_first(provider)
     if (agent_chat.drafts_enabled() and agent_chat.enabled(provider, msg) and not v.attachment_ids
             and msg.casefold() not in _OLD_FLOW_WORDS
-            and (interactive or (not session.pending and not chat_converse.bare_create_intent(original.content)))):   # "new supplier": the draft below asks
+            and not chat_converse.bare_create_intent(original.content)   # "new supplier": the draft below asks, without an AI call
+            and not _answers_a_draft_question(session, msg)
+            and (interactive or not session.pending)):
         # STUDIOOS_AGENT_DRAFTS=true: the agent is asked first. The older matchers below stay as the fallback when no
         # model key is set, for attachments, and while an older question is waiting for its answer.
         agent_reply = _agent_reply(db, user, msg, provider, session, original.id, memory_scope)
@@ -3267,10 +3249,6 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
                     return _preview_reply(db, session, agent_text, blocks=agent_blocks, item=agent_item, **agent_extra)
             ontology = build_ai_context(db, user, allowed)
             records = chat_converse.records_for(db, user, allowed) if provider != 'demo' and chat_converse.enabled() else None
-            stream_options = {}
-            if stream is not None:
-                stream_options = {'stream': stream, 'preview_answer': records is not None
-                                  and not chat_converse.bare_create_intent(original.content)}
             lookup_options = {}
             context = None
             if records is not None:
@@ -3284,15 +3262,10 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             extracted = extract(msg, projects, provider, records=records,
                                 context=context,
                                 parties=_visible_parties(db, allowed, user), costs=costs, budget_lines=budget_lines,
-                                ontology=ontology, **lookup_options, **stream_options)
-            if stream is not None:
-                stream.check()
+                                ontology=ontology, **lookup_options)
     except Exception as error:
         from .ai_gateway import GatewayRefused
         from .providers import friendly_ai_error
-        from .provider_stream import ChatStopped
-        if isinstance(error,ChatStopped):
-            raise
         from .chat_gaps import record_gap
         reason = ('ai_off' if error.outcome == 'off' else 'model_refused') if isinstance(error, GatewayRefused) else 'provider_error'
         record_gap(db, {'reason': reason})
@@ -3822,7 +3795,7 @@ def _needs_confirmation(item):
 def chat_card(db,user,ticket):
     card=ticket_view(db,user,ticket)
     from . import ai_turns
-    if ai_turns.enabled() and card['items']:
+    if card['items']:
         from .ai_turn_models import AiDraft
         from .ai_drafts_store import effective_status
         by_item = {item['id']: item for item in card['items']}

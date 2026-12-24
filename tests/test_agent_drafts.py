@@ -25,7 +25,7 @@ def _form_fields(key):
     from studioos.chat_actions import action_fields_schema
     from studioos.tickets import ALLOWED_FIELDS
     names = set()
-    for operation, (module, name, kind) in structured.OPERATIONS[key].items():
+    for operation, (module, name, kind) in structured._operations_for(key).items():
         if module:
             fields = {f['name'] for f in action_fields_schema(structured._model(module, name))}
         else:

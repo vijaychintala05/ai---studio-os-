@@ -4,7 +4,7 @@ import os
 import re
 
 from . import chat_lookups, chat_query
-from .provider_stream import ToolCallError
+from .provider_usage import ToolCallError
 
 MODELS = frozenset({'openai/gpt-oss-120b'})
 MAX_ROUNDS = 8

@@ -29,7 +29,7 @@ def _owner(db):
 
 def _ready(db):
     from . import ai_turns
-    return _server_enabled() and ai_turns.enabled() and not settings.value('chat_brief_paused', db)
+    return _server_enabled() and not settings.value('chat_brief_paused', db)
 
 
 def _history(db, limit=7):

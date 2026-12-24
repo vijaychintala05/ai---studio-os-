@@ -26,7 +26,7 @@ def server_enabled():
 
 
 def enabled():
-    return server_enabled() and ai_turns.enabled()
+    return server_enabled()
 
 
 def _context(db, key):
