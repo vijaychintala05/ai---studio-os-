@@ -62,7 +62,7 @@ def admin_needs_2fa(user) -> bool:
     return bool(user and user.role=='admin' and admin_2fa_required() and not user.totp_enabled)
 
 # While setup is pending, the Admin may only reach these paths.
-TWO_FACTOR_SETUP_PATHS = ('/api/auth/me','/api/auth/logout','/api/auth/change-password','/api/auth/2fa')
+TWO_FACTOR_SETUP_PATHS = ('/api/auth/me','/api/auth/logout','/api/auth/change-password','/api/auth/2fa','/api/auth/email')
 
 def idle_minutes(db=None) -> int:
     """Sign out after this many minutes without a request (default 30). The All settings screen can change it

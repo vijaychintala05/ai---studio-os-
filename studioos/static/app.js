@@ -22,6 +22,9 @@ function tdsSections(){return (state.facts&&state.facts.tds_sections)||[];}   //
 function tdsSectionOptions(selected,withRates){return '<option value="">None</option>'+tdsSections().map(s=>`<option value="${esc(s.code)}"${s.code===selected?' selected':''}>${esc(s.code.replace('_TECH',' Technical'))} (${esc(s.label)}${withRates?', '+esc(s.rate):''})</option>`).join('');}
 function defaultTermsDays(){const d=Number(state.facts&&state.facts.default_payment_terms_days);return Number.isInteger(d)?d:30;}   // the server's DEFAULT_PAYMENT_TERMS_DAYS
 function closedTaskStatuses(){return (state.facts&&state.facts.closed_task_statuses)||['done','closed','cancelled'];}   // the server's CLOSED_TASK_STATUSES
+// A name a person typed, turned into the short key the server stores. A few random letters keep two of the same name apart.
+function plainFieldKey(text){let k=String(text||'').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'').slice(0,50);if(!/^[a-z]/.test(k)||k.length<2)k='item_'+k;if(/^(system|finance|gl|audit|ticket|approval)(_|$)/.test(k)||['project_id','id','status','created_at','deleted_at','source_ticket_id','record_type','reference','version'].includes(k))k='our_'+k;return k.replace(/_+$/,'');}
+function plainKey(text,fallback){return plainFieldKey(String(text||'').trim()||fallback)+'_'+Math.random().toString(36).slice(2,6).padEnd(4,'0');}
 function taskPriorities(){return (state.facts&&state.facts.task_priorities)||[];}   // the server's TASK_PRIORITIES, lowest first
 function studioProjectTypes(){return (state.facts&&state.facts.project_types)||[];}   // the server's PROJECT_TYPES
 function taskIsClosed(t){return t&&(t.is_closed??closedTaskStatuses().includes(String(t.status||'').toLowerCase()));}
@@ -179,7 +182,6 @@ function activityList(limit=7,everyday=false,from=state.activity) {
     return `<div class="activity-row"><div class="activity-symbol">${icon}</div><div><div class="activity-text">${esc(summary)}${details}</div><div class="activity-time">${time(a.created_at)} · ${esc(a.actor)}</div></div></div>`;
   }).join('');
 }
-function safetyBanner(){const s=state.safety;if(!isAdmin()||!s||s.overall!=='fail')return '';const bad=s.checks.filter(c=>c.level==='fail').map(c=>esc(c.title)).join(' · ');return `<div class="notice fail"><span><strong>Data safety needs attention:</strong> ${bad}</span><button class="btn btn-secondary btn-sm" data-view="safety">Open Data safety</button></div>`;}
 function overview() { return homeView(); }   // Overview now lives on Home
 function roleDisplayLabel(role){const map={admin:'Owner',manager:'Manager',architect:'Architect',accounts:'Accounts',site_engineer:'Site engineer',viewer:'Viewer'};return map[role]||(role?String(role).replaceAll('_',' '):'Team member');}
 function draftSentMessage(approverHint){return `Sent for approval${approverHint?' to '+approverHint:''}. It is not saved yet. Find it in Inbox → Waiting.`;}
@@ -317,10 +319,6 @@ function previewCard(preview){if(!preview?.items?.length)return '';
  ${preview.items.map(i=>`<div class="preview-item"><strong>${esc(plainChangeCopy(i.title || 'Proposed change'))}</strong> · ${esc(statusWords(i.status))}${evidenceGrid(i)}
  ${(i.flags||[]).map(f=>`<div class="preview-flag">⚑ ${esc(plainChangeCopy(f))}</div>`).join('')}</div>`).join('')}
  <button class="btn btn-primary preview-open" data-action="open-ticket" data-id="${Number(preview.id)}">Open full review</button></section>`;}
-function chatBubble(m){
- const link=m.ticket_id?`<div class="chat-actions"><button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(m.ticket_id)}">Review change #${Number(m.ticket_id)}</button></div>`:'';
- return `<div class="message ${m.role==='user'?'user':'assistant'}">${m.role==='assistant'?'<div class="message-avatar">✦</div>':''}<div class="bubble">${text(m.reply)}${m.preview?previewCard(m.preview):''}${m.holding_item?newTypeCard(m.holding_item):''}${link}</div></div>`;
-}
 
 function requirementRows(h){
  const design=h.proposal||{};
@@ -654,7 +652,7 @@ function account(){const t=state.twoFactor||{};return head('My account','Your pa
  <section class="panel"><div class="panel-head"><div><div class="panel-title">Change password</div><div class="panel-sub">Your other devices will be signed out.</div></div></div><div class="panel-body"><form id="changePasswordForm" class="form-grid">${accountField('cp','Current password','current_password','password','current-password')}${accountField('cp','New password (12+ characters)','new_password','password','new-password','minlength="12"')}${accountField('cp','Repeat new password','repeat_password','password','new-password','minlength="12"')}<button class="btn btn-primary" type="submit">Change password</button></form></div></section></div>`+(typeof passkeyPanel==='function'?passkeyPanel():'');}
 
 
-function agents(){const a=state.agents||{agents:[],hooks:[],write_events:0,chat_messages:0,context_summaries:0};return head('Automatic checks','Editable Markdown roles. Enforced safety checks remain in the backend.')+`<div class="stats"><div class="stat"><div class="stat-top">Defined specialist agents</div><div class="stat-value">${a.agents?.length||0}</div></div><div class="stat"><div class="stat-top">Enabled lifecycle hooks</div><div class="stat-value">${a.hooks?.filter(h=>h.status==='enabled').length||0}</div></div><div class="stat"><div class="stat-top">Journalled business changes</div><div class="stat-value">${a.write_events||0}</div></div><div class="stat"><div class="stat-top">Retained chat messages</div><div class="stat-value">${a.chat_messages||0}</div></div></div><div class="grid-2"><section class="panel"><div class="panel-head"><div><div class="panel-title">Specialist agents</div><div class="panel-sub">The checks that run automatically and what each may do</div></div></div><div class="panel-body">${(a.agents||[]).map(x=>`<div class="provider-row"><div><div class="provider-title">${esc(x.name)}</div><div class="provider-desc" title="${esc(x.definition_file)}">${esc(x.permissions)}</div></div>${pill(x.defined?'Defined':'Missing',x.defined?'good':'critical')}</div>`).join('')}</div></section><section class="panel"><div class="panel-head"><div><div class="panel-title">Automatic lifecycle hooks</div><div class="panel-sub">Safe allowlisted handlers; no arbitrary scripts</div></div></div><div class="panel-body">${(a.hooks||[]).map(x=>`<div class="provider-row"><div><div class="provider-title" title="${esc(x.handler)}">${esc(x.event.replaceAll('_',' '))}</div></div>${pill(x.status,'good')}</div>`).join('')}<div class="info-card"><h3>Lossless conversation history</h3><p>Context summaries: ${a.context_summaries||0}. Original messages are always retained and chat write events point to the original instruction.</p></div><div class="info-card"><h3>Upgrade safety guard</h3><p>Every upgrade involving existing records must create a verified database backup before database changes begin. The upgrade stops if backup fails.</p></div></div></section></div><section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Schema reviewer — try an idea</div><div class="panel-sub">Advisory review only. Never applies migrations.</div></div></div><div class="panel-body"><form id="agentReviewForm" class="chat-form"><textarea id="agentReviewInput" class="chat-input" rows="2" placeholder="e.g. Add supplier GSTIN field and track subcontractor advances" required></textarea><button class="btn btn-primary" type="submit">Review</button></form><div id="agentReviewResult" class="muted mt-12">No proposed change has been reviewed in this session.</div></div></section>`;}
+function agents(){const a=state.agents||{agents:[],hooks:[],write_events:0,chat_messages:0,context_summaries:0};return head('Automatic checks','Editable Markdown roles. Enforced safety checks remain in the backend.')+`<div class="stats"><div class="stat"><div class="stat-top">Defined specialist agents</div><div class="stat-value">${a.agents?.length||0}</div></div><div class="stat"><div class="stat-top">Enabled lifecycle hooks</div><div class="stat-value">${a.hooks?.filter(h=>h.status==='enabled').length||0}</div></div><div class="stat"><div class="stat-top">Journalled business changes</div><div class="stat-value">${a.write_events||0}</div></div><div class="stat"><div class="stat-top">Retained chat messages</div><div class="stat-value">${a.chat_messages||0}</div></div></div><div class="grid-2"><section class="panel"><div class="panel-head"><div><div class="panel-title">Specialist agents</div><div class="panel-sub">The checks that run automatically and what each may do</div></div></div><div class="panel-body">${(a.agents||[]).map(x=>`<div class="provider-row"><div><div class="provider-title">${esc(x.name)}</div><div class="provider-desc" title="${esc(x.definition_file)}">${esc(x.permissions)}</div></div>${pill(x.defined?'Defined':'Missing',x.defined?'good':'critical')}</div>`).join('')}</div></section><section class="panel"><div class="panel-head"><div><div class="panel-title">Automatic lifecycle hooks</div><div class="panel-sub">Safe allowlisted handlers; no arbitrary scripts</div></div></div><div class="panel-body">${(a.hooks||[]).map(x=>`<div class="provider-row"><div><div class="provider-title" title="${esc(x.handler)}">${esc(x.event.replaceAll('_',' '))}</div></div>${pill(x.status,'good')}</div>`).join('')}<div class="info-card"><h3>Lossless conversation history</h3><p>Context summaries: ${a.context_summaries||0}. Original messages are always retained and chat write events point to the original instruction.</p></div><div class="info-card"><h3>Upgrade safety guard</h3><p>Every upgrade involving existing records must create a verified database backup before database changes begin. The upgrade stops if backup fails.</p></div></div></section></div><section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Schema reviewer — try an idea</div><div class="panel-sub">Advisory review only. Never applies migrations.</div></div></div><div class="panel-body"><form id="agentReviewForm" class="chat-form"><textarea id="agentReviewInput" aria-label="Change to check" class="chat-input" rows="2" placeholder="e.g. Add supplier GSTIN field and track subcontractor advances" required></textarea><button class="btn btn-primary" type="submit">Review</button></form><div id="agentReviewResult" class="muted mt-12">No proposed change has been reviewed in this session.</div></div></section>`;}
 
 document.addEventListener('DOMContentLoaded',()=>{try{window.__pristineState=JSON.parse(JSON.stringify(state));}catch(e){}});   // every screen's starting values, taken once all scripts have loaded
 function clearSessionData(){
@@ -670,11 +668,12 @@ function clearSessionData(){
 const AUTH_SCREENS={
  loginForm:['Welcome to StudioOS',"Sign in to your studio's private command centre.",'loginUsername'],
  setupForm:['Set up StudioOS','Create the owner account. This is done once. The setup code is in the settings you installed StudioOS with.','setupCode'],
- forgotForm:['Reset your password','You need your phone and one of the recovery codes saved when you turned on two-factor login.','forgotUsername']};
+ forgotForm:['Reset your password','You need your phone and one of the recovery codes saved when you turned on two-factor login.','forgotUsername'],
+ emailForm:['Add your email','StudioOS sends your work reminders here. You need an email address to continue.','myEmail']};
 function showAuthForm(id){
  for(const key of Object.keys(AUTH_SCREENS)){const form=$(key);form.hidden=key!==id;if(key!==id&&key!=='loginForm')form.reset();}
  const [title,intro,focus]=AUTH_SCREENS[id];$('authTitle').textContent=title;$('authIntro').textContent=intro;
- $('setupError').textContent='';$('forgotError').textContent='';$(focus).focus();
+ $('setupError').textContent='';$('forgotError').textContent='';$('emailError').textContent='';$(focus).focus();
 }
 async function offerSetup(){try{if((await api('/api/auth/setup')).needed&&!state.user)showAuthForm('setupForm');}catch(error){/* the sign-in form stays */}}
 async function authSubmit(e,errorId,busyText,send){
@@ -700,6 +699,14 @@ $('forgotForm').addEventListener('submit',e=>authSubmit(e,'forgotError','Saving�
  showAuthForm('loginForm');$('loginUsername').value=v.username;$('loginPassword').value='';
  $('loginError').textContent=`Password changed. Wait for a new code on your phone, then sign in. Recovery codes left: ${Number(r.recovery_codes_left)}.`;
 }));
+$('emailForm').addEventListener('submit',e=>authSubmit(e,'emailError','Saving…',async v=>{
+ const email=v.email.trim();
+ if(email.toLowerCase()!==v.email_again.trim().toLowerCase())throw new Error('The two email addresses do not match.');
+ await api('/api/auth/email',{method:'POST',body:JSON.stringify({email})});
+ $('emailForm').reset();enterApp();
+ api('/api/notifications/email/test',{method:'POST'}).then(()=>notify('Email saved. We sent you a test email.')).catch(()=>notify('Email saved. A test email could not be sent yet.'));
+}));
+$('emailSignOut').addEventListener('click',signOut);
 function showLogin(message=''){
  keepTyping();
  for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();
@@ -730,7 +737,9 @@ function updateIdentity(){
  if(footAvatar)footAvatar.textContent=displayName.slice(0,1).toUpperCase();
  applyRoleMenu();
 }
-function signedIn(r){state.user=r.user;state.roles=r.roles||{};state.mustSetup2fa=!!r.two_factor_setup_required;if(state.mustSetup2fa)state.view='account';$('loginError').textContent='';$('toasts').replaceChildren();$('loginLayer').classList.add('hidden');document.querySelector('.shell').inert=false;}
+function signedIn(r){state.user=r.user;state.roles=r.roles||{};state.mustSetup2fa=!!r.two_factor_setup_required;if(state.mustSetup2fa)state.view='account';$('loginError').textContent='';$('toasts').replaceChildren();if(r.email_needed)askForEmail();else enterApp();}
+function enterApp(){$('loginLayer').classList.add('hidden');document.querySelector('.shell').inert=false;}
+function askForEmail(){document.querySelector('.shell').inert=true;$('loginLayer').classList.remove('hidden');showAuthForm('emailForm');}   // nobody goes further without an address that reminders can reach
 async function initialize(){try{let r=await api('/api/auth/me');signedIn(r);await refresh();}catch(err){if(err instanceof TypeError&&siteOffStart())return;showLogin();if(err instanceof TypeError)$('loginError').textContent='StudioOS cannot be reached. Check your connection.';offerSetup();}}   // no answer at all is not a refusal: site work can go on (offline.js)
 $('loginForm').addEventListener('submit',async e=>{
  e.preventDefault();$('loginError').textContent='';

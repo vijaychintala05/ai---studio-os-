@@ -64,6 +64,7 @@ class PersonJob(Base):
     work_state: Mapped[str | None] = mapped_column(String(2), nullable=True)        # people_core.INDIA_STATES code
     work_location: Mapped[str] = mapped_column(String(120), default='')
     daily_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)        # None: the firm's working time a day
+    work_week: Mapped[str | None] = mapped_column(String(300), nullable=True)        # v112, people_core.work_week; None: the firm's days
     reason: Mapped[str] = mapped_column(Text, default='')
     created_by: Mapped[str] = mapped_column(String(100), default='')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

@@ -39,6 +39,15 @@ PROJECT_STAGES = (
 CLOSED_PROJECT_STAGES = ('Handover and closure', 'Completed', 'Closed', 'Cancelled')
 
 
+def known_stage(text) -> str | None:
+    """The real stage a person means, or None. A short name counts when only one stage starts with it ('Design')."""
+    want = str(text or '').strip().casefold()
+    names = dict.fromkeys(PROJECT_STAGES + CLOSED_PROJECT_STAGES)
+    exact = next((s for s in names if s.casefold() == want), None)
+    starts = [s for s in names if len(want) >= 4 and s.casefold().startswith(want + ' ')]
+    return exact or (starts[0] if len(starts) == 1 else None)
+
+
 def is_closed_stage(stage) -> bool:
     return str(stage or '').strip().casefold() in {s.casefold() for s in CLOSED_PROJECT_STAGES}
 
@@ -142,8 +151,8 @@ def validate_controls(data: dict) -> dict:
             raise ValueError('Default target margin must be between 0% and 90%.')
         out['default_margin_bps'] = v
     if 'default_project_stage' in data:
-        stage = str(data['default_project_stage'] or '').strip()
-        if not stage or len(stage) > 60:
+        stage = known_stage(data['default_project_stage'])
+        if stage is None or is_closed_stage(stage):
             raise ValueError('Choose a valid default project stage.')
         out['default_project_stage'] = stage
     if 'project_code_prefix' in data:

@@ -1,0 +1,17 @@
+/* Attendance: the check-in button, the selfie button, the approval list. Tokens only. */
+.at-bar{margin:var(--space-3) var(--space-4) 0;padding:var(--space-4);border:1px solid var(--line);border-radius:var(--radius-card);background:var(--card)}
+.at-bar p{margin:0 0 var(--space-2)}
+.at-bar p:last-child{margin-bottom:0}
+.at-in{min-height:52px;width:100%;max-width:360px;justify-content:center;font-size:var(--fs-body)}
+.at-list{list-style:none;margin:0;padding:0;display:grid;gap:var(--space-4)}
+.at-list li{display:grid;gap:var(--space-2);border-top:1px solid var(--line);padding-top:var(--space-3)}
+.at-list li:first-child{border-top:0;padding-top:0}
+.at-list .btn{min-height:44px}
+.at-who{overflow-wrap:anywhere}
+.at-selfie{width:140px;height:140px;object-fit:cover;border-radius:var(--radius-control);background:var(--photo)}
+.pe-week{border:1px solid var(--line);border-radius:var(--radius-control);padding:var(--space-3);display:grid;gap:var(--space-2);margin:0}
+.pe-week-day{display:grid;grid-template-columns:1fr 1fr;gap:0 var(--space-2);align-items:center;border-top:1px solid var(--line);padding:var(--space-1) 0 var(--space-3)}
+.pe-week-day label{grid-column:1/-1}
+@media (min-width:700px){.pe-week-day{grid-template-columns:90px 160px 160px}.pe-week-day label{grid-column:auto}}
+.pe-week-day label{display:flex;align-items:center;gap:var(--space-2);min-height:44px}
+.pe-week-day .form-input{min-width:0}

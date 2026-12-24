@@ -144,10 +144,62 @@ def handle_my_petty_cash_and_claims(db, user) -> dict:
     return _reply('\n'.join(lines))
 
 
+def _choose_project(db, user, wanted):
+    """(project, None), or (None, a reply that asks which one). A hidden project reads the same as a missing one."""
+    visible = visible_project_ids(db, user)
+    query = select(Project).where(Project.deleted_at.is_(None))
+    if visible is not None:
+        query = query.where(Project.id.in_(visible or {-1}))
+    projects = list(db.scalars(query.order_by(Project.name)))
+    link = [{'label': 'Open Projects', 'view': 'projects', 'kind': 'screen'}]
+    wanted = str(wanted or '').strip()
+    if not wanted:
+        if not projects:
+            return None, _reply('No projects are available to you yet.', link)
+        return None, _reply('Which project? ' + ', '.join(p.name for p in projects[:20]), link, ['project'])
+    matches = [p for p in projects if str(p.id) == wanted or p.name.casefold() == wanted.casefold()]
+    if len(matches) != 1:
+        return None, _reply('I could not find that project. Which project?', link, ['project'])
+    return matches[0], None
+
+
 def handle_project_accounting(db, user, project_name: str = '') -> dict:
+    """The project page's Money section in words, from the same reader (financial_statements.project_accounting_summary)."""
     if user is None or user.role not in FINANCE_WRITE:
         return _no('viewing project accounting')
-    return handle_ledger_read(db, user, 'ledger_reports', {'report': 'project_costs', 'project': project_name})
+    project, question = _choose_project(db, user, project_name)
+    if project is None:
+        if question.get('questions'):
+            question['clarify_ops'] = {'action': 'books_project_accounting', 'missing': 'project', 'fields': {}}
+        return question
+    from .financial_statements import project_accounting_summary
+
+    data = project_accounting_summary(db, project.id)
+    cash, pnl = data['cash'], data['pnl']
+    contract, left = project.contract_value_paise, data['budget_remaining_paise']
+    lines = [f"Money summary for {project.name}:",
+             f"- Client contract value: {'not decided' if contract is None else _rs(contract)}",
+             f"- Approved budget: {'not decided' if data['budget_undecided'] else _rs(data['budget_paise'])}",
+             f"- Costs so far: {_rs(data['actual_cost_paise'])} (staff time {_rs(data['staff_time_paise'])})",
+             f"- Ordered, not yet billed: {_rs(data['po_remaining_paise'])}"]
+    if left is not None:
+        lines.append(f"- Budget left after orders: {_rs(left)}" if left >= 0 else f"- Over budget after orders by {_rs(-left)}")
+    lines += [f"- Supplier bills: {_rs(data['bills_total_paise'])}; owed to suppliers {_rs(cash['owed_to_suppliers_paise'])}",
+              f"- Invoiced to the client: {_rs(data['invoiced_paise'])}; received {_rs(data['received_paise'])}"
+              + (f" and TDS held back {_rs(data['tds_withheld_paise'])}" if data['tds_withheld_paise'] else '')
+              + f"; owed by the client {_rs(data['receivable_paise'])}",
+              f"- Net profit in Books (invoiced less costs): {_rs(pnl['net_profit_paise'])}",
+              f"- Cash position: {_rs(cash['cash_position_paise'])} "
+              f"(received {_rs(cash['cash_in_paise'])}, paid out {_rs(cash['paid_out_paise'])})"]
+    for label, key in (('Client advance not yet used', 'client_advances_unused_paise'),
+                       ('Supplier advances not yet set against a bill', 'supplier_advances_open_paise'),
+                       ('Staff claims not yet paid back', 'staff_claims_unpaid_paise')):
+        if cash[key]:
+            lines.append(f'- {label}: {_rs(cash[key])}')
+    if project.company_id is None:
+        lines.append('This project has no company yet, so Books has no entries for it.')
+    lines.append('Approved entries only, the same figures as the Money section of the project page.')
+    return _reply('\n'.join(lines), [{'label': 'Open Projects', 'view': 'projects', 'kind': 'screen'}])
 
 
 # ---- Package 4: Reports and tax -------------------------------------------------------------------------------
@@ -303,27 +355,15 @@ def handle_ledger_read(db, user, action_key: str, fields: dict):
             return _reply(f'{name}: no supplier balance is available in this view.', link)
         return _reply(f"{name}: supplier bills outstanding across companies {_rs(int(data['owed_paise']))}.", link)
     if report == 'project_costs':
-        visible = visible_project_ids(db, user)
-        query = select(Project).where(Project.deleted_at.is_(None))
-        if visible is not None:
-            query = query.where(Project.id.in_(visible or {-1}))
-        projects = list(db.scalars(query.order_by(Project.name)))
-        project = fields.get('project') or fields.get('project_id')
         link = [{'label': 'Open Projects', 'view': 'projects', 'kind': 'screen'}]
-        if project is None or not str(project).strip():
-            if not projects:
-                return _reply('No projects are available to you yet.', link)
-            result = _reply('Which project? ' + ', '.join(p.name for p in projects[:20]), link, ['project'])
-            result['clarify_project'] = True
+        project, result = _choose_project(db, user, fields.get('project') or fields.get('project_id'))
+        if project is None:
+            if result.get('questions'):
+                result['clarify_project'] = True
             return result
-        matches = [p for p in projects if str(p.id) == str(project) or p.name.casefold() == str(project).strip().casefold()]
-        if len(matches) != 1:
-            result = _reply('I could not find that project. Which project?', link, ['project'])
-            result['clarify_project'] = True
-            return result
-        data = routes.project_posted_costs(project_id=matches[0].id, user=user, db=db)
+        data = routes.project_posted_costs(project_id=project.id, user=user, db=db)
         entries = data.get('entries') or []
-        lines = [f"Posted costs for {matches[0].name}: {_rs(int(data['posted_material_expense_net_paise']))}."]
+        lines = [f"Posted costs for {project.name}: {_rs(int(data['posted_material_expense_net_paise']))}."]
         lines.extend(f"- Journal #{row['journal_id']}: {row['side']} {_rs(int(row['amount_paise']))}" for row in entries[:20])
         lines.append(f"Basis: {data['basis']}.")
         if len(entries) > 20 or data.get('truncated'):

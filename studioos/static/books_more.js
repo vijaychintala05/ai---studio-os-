@@ -147,7 +147,49 @@ function bmBankPanel() {
     (d ? '<form id="bmPeriodForm" class="section-gap"><div class="g-form"><label class="g-field"><span>Period starts</span><input type="date" name="date_from" class="form-input" required></label>' +
       '<label class="g-field"><span>Period ends</span><input type="date" name="date_to" class="form-input" required></label>' +
       '<label class="g-field"><span>Statement closing balance (₹, minus if overdrawn)</span><input name="closing" class="form-input" required inputmode="decimal"></label></div>' +
-      '<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form>' + bmFeedSection() + bmCatSection() + bmDepositSection() + bmAccessSection() : ''));
+      '<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form>' + bmFeedSection() + bmCatSection() + bmMatchSection() + bmDepositSection() + bmAccessSection() : ''));
+}
+
+// Several statement lines against several entries in one go: for example one deposit slip that covers three receipts.
+function bmMatchTotals(lines, journals, extra) {
+  const statement = lines.reduce((s, l) => s + l, 0), books = journals.reduce((s, j) => s + j, 0) + (extra || 0);
+  return {statement, books, difference: statement - books};
+}
+
+function bmBookEntries() {
+  const by = new Map();
+  ((state.bm.book || {}).movements || []).filter(m => !m.bank_reconciled).forEach(m => {
+    const row = by.get(m.journal_id) || {id: m.journal_id, date: m.date, what: m.what, paise: 0};
+    row.paise += m.side === 'debit' ? m.amount_paise : -m.amount_paise;
+    by.set(m.journal_id, row);
+  });
+  return [...by.values()];
+}
+
+function bmMatchSection() {
+  const b = state.bm;
+  if (!b.feed || !b.book) return '';
+  const lines = (b.feed.uncategorised || []).slice(0, 100), entries = bmBookEntries().slice(-200).reverse();
+  const accts = (b.accounts || []).map(x => [x.id, `${x.code} · ${x.name}`]);
+  const table = (name, rows, label, none) => `<div class="w-table-wrap"><table class="w-table"><thead><tr><th></th><th scope="col">Date</th><th scope="col">${label}</th><th scope="col">Amount</th></tr></thead><tbody>${rows.map(r =>
+    `<tr><td><input type="checkbox" name="${name}" value="${Number(r.id)}" data-paise="${Number(r.paise)}" aria-label="Match ${bmEsc(r.text)}"></td><td>${bmEsc(r.date || '')}</td><td>${bmEsc(r.text)}</td><td class="b-num">${bmEsc(bmRs(r.paise))}</td></tr>`).join('') || `<tr><td colspan="4">${none}</td></tr>`}</tbody></table></div>`;
+  return '<h3>Match several at once</h3><p class="muted">Use this when one bank line covers several entries, or several lines cover one entry. Tick both sides until the difference is zero.</p><form id="bmMatchForm">' +
+    table('match_line', lines.map(l => ({id: l.id, date: l.booking_date, text: l.statement_reference, paise: l.signed_amount_paise})), 'Statement says', 'Every line is matched or set aside.') +
+    table('match_journal', entries.map(x => ({id: x.id, date: x.date, text: x.what, paise: x.paise})), 'Entry in the books', 'No entry is waiting to be matched.') +
+    '<div class="g-form">' + fieldRow('match', 'adjust', {label: 'Bank charge or interest to add (₹, optional)', attrs: 'inputmode="decimal"'}) +
+    fieldRow('match', 'adjust_side', {label: 'It is', kind: 'select', blank: false, options: [['debit', 'A charge the bank took'], ['credit', 'Interest or a refund the bank gave']]}) +
+    fieldRow('match', 'adjust_account', {label: 'Account for it', kind: 'select', blank: 'Choose an account', options: accts}) +
+    fieldRow('match', 'note', {label: 'Note', maxlength: 300}) + '</div>' +
+    '<p id="bmMatchTotal" class="muted" role="status">Nothing ticked yet.</p><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send the match for approval</button></div></form>';
+}
+
+function bmMatchState(f) {
+  const ticked = n => Array.from(f.querySelectorAll(`input[name=${n}]:checked`));
+  const typed = String(f.adjust.value || '').trim(), adjust = typed ? bmPaise(typed) : 0;
+  const lines = ticked('match_line'), journals = ticked('match_journal');
+  const total = bmMatchTotals(lines.map(x => Number(x.dataset.paise)), journals.map(x => Number(x.dataset.paise)),
+    adjust ? (f.adjust_side.value === 'debit' ? -adjust : adjust) : 0);
+  return {adjust, total, lineIds: lines.map(x => Number(x.value)), journalIds: journals.map(x => Number(x.value))};
 }
 
 function bmTagsPanel() {
@@ -156,7 +198,42 @@ function bmTagsPanel() {
   return bmPanel('Reporting tags', 'Up to 5 tags with up to 200 options each. A tag never changes the books; it gives reports another way to cut the figures.',
     `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Tag</th><th scope="col">Options</th></tr></thead><tbody>${rows || '<tr><td colspan="2">No tags yet.</td></tr>'}</tbody></table></div>` +
     '<form id="bmTagForm" class="section-gap"><div class="g-form"><label class="g-field"><span>Tag name</span><input name="name" class="form-input" required maxlength="60"></label>' +
-    '<label class="g-field"><span>Options, separated by commas</span><input name="options" class="form-input" required></label></div><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form>');
+    '<label class="g-field"><span>Options, separated by commas</span><input name="options" class="form-input" required></label></div><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form>' + bmTagEntries(t));
+}
+
+// Marking posted entries with a tag. Tags never change an amount.
+function bmTagEntries(tags) {
+  if (!tags.length) return '';
+  const book = state.bm.tagBook;
+  const range = '<h3>Mark entries with a tag</h3><form id="bmTagFindForm"><div class="g-form">' + fieldRow('tag', 'date_from', {label: 'Entries from', kind: 'date', required: true, value: state.bm.tagRange?.from}) +
+    fieldRow('tag', 'date_to', {label: 'To', kind: 'date', required: true, value: state.bm.tagRange?.to}) + '</div><div class="money-form-actions"><button type="submit" class="btn btn-secondary">Show entries</button></div></form>';
+  if (!book) return range;
+  const choices = tags.flatMap(t => (t.options || []).map((o, i) => [`${Number(t.id)}:${i}`, `${t.name}: ${o}`]).concat([[`${Number(t.id)}:-1`, `Take “${t.name}” off`]]));
+  const rows = book.journals.map(j => {
+    const names = [...new Set((j.lines || []).map(l => l.name))].join(', ');
+    const paise = (j.lines || []).filter(l => l.side === 'debit').reduce((s, l) => s + l.amount_paise, 0);
+    return `<tr><td><input type="checkbox" name="tag_journal" value="${Number(j.journal_id)}" aria-label="Tag entry ${Number(j.journal_id)}"></td><td>${bmEsc(j.date)}</td><td>${bmEsc(names)}</td><td class="b-num">${bmEsc(bmRs(paise))}</td></tr>`;
+  }).join('');
+  return range + (rows ? `<form id="bmTagEntriesForm" class="section-gap">${fieldRow('tag', 'choice', {label: 'Mark the ticked entries as', kind: 'select', required: true, blank: 'Choose a tag', options: choices})}` +
+    `<div class="w-table-wrap"><table class="w-table"><thead><tr><th></th><th scope="col">Date</th><th scope="col">Accounts</th><th scope="col">Amount</th></tr></thead><tbody>${rows}</tbody></table></div>` +
+    (book.truncated ? '<p class="muted">Only the first entries are shown. Choose a shorter period to see the rest.</p>' : '') +
+    '<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form>' : '<p class="muted">No entries in that period.</p>');
+}
+
+// Tax clients held back from their payments, by client, to check against Form 26AS.
+function bmTdsPanel() {
+  const d = state.bm.tds, r = state.bm.tdsRange || {};
+  const rows = ((d || {}).clients || []).map(c => `<tr><td>${bmEsc(c.client_name)}</td><td class="b-num">${Number(c.receipts)}</td><td class="b-num">${bmEsc(bmRs(c.tds_paise))}</td></tr>`).join('');
+  return bmPanel('Tax deducted by clients', 'The tax (TDS) each client held back from their payments to you. Check it against Form 26AS before you file.',
+    `<form id="bmTdsForm"><div class="g-form">${fieldRow('tds', 'date_from', {label: 'From', kind: 'date', value: r.from})}${fieldRow('tds', 'date_to', {label: 'To', kind: 'date', value: r.to})}</div><div class="money-form-actions"><button type="submit" class="btn btn-secondary">Show</button></div></form>` +
+    (d ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Client</th><th scope="col">Receipts</th><th scope="col">Tax held back</th></tr></thead><tbody>${rows || '<tr><td colspan="3">No client held back tax in this period.</td></tr>'}</tbody><tfoot><tr><th scope="row">Total</th><td></td><td class="b-num">${bmEsc(bmRs(d.total_tds_paise))}</td></tr></tfoot></table></div>` : ''));
+}
+
+async function bmLoadTds() {
+  const r = state.bm.tdsRange || {}, q = new URLSearchParams();
+  if (r.from) q.set('date_from', r.from);
+  if (r.to) q.set('date_to', r.to);
+  state.bm.tds = await api(`/api/books/reports/tds-receivable?entity_id=${bmEntity()}&${q.toString()}`);
 }
 
 function bmAssetsPanel(ch) {
@@ -297,7 +374,7 @@ function bmToolbar() {
   const b = (k, l) => `<button type="button" class="btn btn-secondary btn-sm" data-action="bm-tool" data-tool="${k}" aria-pressed="${state.bm.tool === k}">${bmEsc(l)}</button>`;
   return '<h2 class="w-sub section-gap">Other reports</h2><div class="money-filter-row" role="group" aria-label="Other reports"><div class="money-toolbar-group">' +
     b('reports', 'More reports') + '<button type="button" class="btn btn-secondary btn-sm" data-action="bm-report" data-kind="expenses_by_category">Expenses by category</button>' + '<button type="button" class="btn btn-secondary btn-sm" data-action="bm-report" data-kind="expenses_by_project">Expenses by project</button>' +
-    '</div></div><h2 class="w-sub">Books tools</h2><div class="money-filter-row" role="group" aria-label="More Books tools"><div class="money-toolbar-group">' + b('bank', 'Bank reconciliation') + b('tags', 'Reporting tags') + b('assets', 'Fixed assets') + b('expenses', 'Expense tools') + b('journals', 'Journal tools') + b('budgets', 'Yearly budgets') + b('gstr', 'GSTR-2B check') + b('items', 'Item list') + '</div></div>';
+    '</div></div><h2 class="w-sub">Books tools</h2><div class="money-filter-row" role="group" aria-label="More Books tools"><div class="money-toolbar-group">' + b('bank', 'Bank reconciliation') + b('tags', 'Reporting tags') + b('assets', 'Fixed assets') + b('expenses', 'Expense tools') + b('journals', 'Journal tools') + b('budgets', 'Yearly budgets') + b('gstr', 'GSTR-2B check') + b('tds', 'Tax deducted by clients') + b('items', 'Item list') + '</div></div>';
 }
 
 function bmToolPanel() {
@@ -309,6 +386,7 @@ function bmToolPanel() {
     case 'journals': return bmJournalPanel();
     case 'budgets': return bmBudgetPanel();
     case 'gstr': return bmGstrPanel();
+    case 'tds': return bmTdsPanel();
     case 'expenses': return bmExpensePanel();
     case 'items': return bmItemsPanel();
     default: return '';
@@ -360,7 +438,7 @@ async function bmLoad(tool) {
   if (tool === 'reports') { try { const o = await api('/api/books/journal-options'); b.jaccounts = o.accounts.filter(a => Number(a.entity_id) === ent); b.jparties = o.parties; } catch (e) { b.jaccounts = []; b.jparties = []; } }
   if (tool === 'reports') { try { b.saved = (await api('/api/books/reports/saved')).reports; } catch (e) { b.saved = []; } }
   if (tool === 'bank') {
-    b.banks = await api(`/api/finance-ledger/banks/${ent}`); b.dash = null; b.feed = null; b.cat = null;
+    b.banks = await api(`/api/finance-ledger/banks/${ent}`); b.dash = null; b.feed = null; b.book = null; b.cat = null;
     b.accounts = ((await api(`/api/finance-ledger/chart/${ent}`)).accounts || []).filter(a => !a.is_group && a.active !== false);
   }
   if (tool === 'budgets') b.accounts = ((await api(`/api/finance-ledger/chart/${ent}`)).accounts || []).filter(a => !a.is_group && a.active !== false);
@@ -370,6 +448,8 @@ async function bmLoad(tool) {
     b.accounts = ((await api(`/api/finance-ledger/chart/${ent}`)).accounts || []).filter(a => !a.is_group && a.active !== false);
     b.jprev = null; b.jcsv = null;
   }
+  if (tool === 'tds') { b.tds = null; await bmLoadTds(); }
+  if (tool === 'tags') b.tagBook = null;
   if (tool === 'tags') b.tags = (await api(`/api/books/tags?entity_id=${ent}`)).tags;
   if (tool === 'items') b.itemList = await api('/api/books/items');
   if (tool === 'assets') {
@@ -469,6 +549,7 @@ document.addEventListener('change', async e => {
       const id = state.bm.bankId;
       state.bm.dash = id ? await api(`/api/books/bank-dashboard/${id}`) : null;
       state.bm.feed = id ? await api(`/api/books/bank-feed/${id}`) : null;
+      state.bm.book = id ? await api(`/api/finance-ledger/bank-book/${id}`) : null;
       state.bm.setAside = id ? await api(`/api/books/bank-lines/set-aside?bank_id=${id}`) : null;
       state.bm.pending = id ? await api(`/api/books/deposits/pending?bank_id=${id}`) : null;
       render(); return;
@@ -502,7 +583,7 @@ document.addEventListener('change', async e => {
 });
 
 document.addEventListener('submit', async e => {
-  const f = e.target.closest('#bmReportForm, #bmSaveForm, #bmPeriodForm, #bmTagForm, #bmAssetForm, #bmDepForm, #bmLinesForm, #bmBackForm, #bmDepositForm, #bmAccessForm, #bmScheduleForm, #bmCatForm, #bmSplitForm, #bmBulkForm, #bmFindForm, #bmImportForm, #bmJTemplateForm, #bmJImportForm, #bmBudgetYearForm, #bmBudgetCopyForm');
+  const f = e.target.closest('#bmMatchForm, #bmTagFindForm, #bmTagEntriesForm, #bmTdsForm, #bmReportForm, #bmSaveForm, #bmPeriodForm, #bmTagForm, #bmAssetForm, #bmDepForm, #bmLinesForm, #bmBackForm, #bmDepositForm, #bmAccessForm, #bmScheduleForm, #bmCatForm, #bmSplitForm, #bmBulkForm, #bmFindForm, #bmImportForm, #bmJTemplateForm, #bmJImportForm, #bmBudgetYearForm, #bmBudgetCopyForm');
   if (!f) return;
   e.preventDefault();
   const b = state.bm, ent = bmEntity();
@@ -519,6 +600,33 @@ document.addEventListener('submit', async e => {
     }
     const ticked = n => Array.from(f.querySelectorAll(`input[name=${n}]:checked`)).map(x => Number(x.value));
     const key = p => p + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+    if (f.id === 'bmMatchForm') {
+      const m = bmMatchState(f);
+      if (!m.lineIds.length) { notify('Tick at least one bank line.', true); return; }
+      if (m.adjust === null || m.adjust < 0) { notify('Enter the charge or interest like 118 or 118.50', true); return; }
+      if (m.adjust && !f.adjust_account.value) { notify('Choose the account for the charge or interest.', true); return; }
+      if (!m.journalIds.length && !m.adjust) { notify('Tick at least one entry in the books.', true); return; }
+      if (m.total.difference) { notify(`The two sides differ by ${bmRs(Math.abs(m.total.difference))}. Tick entries until they agree.`, true); return; }
+      const adjustments = m.adjust ? [{account_id: Number(f.adjust_account.value), side: f.adjust_side.value, amount_paise: m.adjust}] : [];
+      bmTicket(await api('/api/books/bank-matches', {method: 'POST', body: JSON.stringify({bank_id: Number(b.bankId), statement_line_ids: m.lineIds, journal_ids: m.journalIds, adjustments, note: f.note.value.trim(), request_key: key('match')})}), 'Approve it to match them.'); return;
+    }
+    if (f.id === 'bmTagFindForm') {
+      b.tagRange = {from: f.date_from.value, to: f.date_to.value};
+      const q = new URLSearchParams({kind: 'day_book', entity_id: String(ent), preset: 'custom', date_from: b.tagRange.from, date_to: b.tagRange.to});
+      b.tagBook = await api('/api/books/reports/run?' + q.toString()); render(); return;
+    }
+    if (f.id === 'bmTagEntriesForm') {
+      const ids = ticked('tag_journal');
+      if (!ids.length) { notify('Tick at least one entry.', true); return; }
+      if (ids.length > 200) { notify('Tick at most 200 entries at a time.', true); return; }
+      const [tagId, at] = f.choice.value.split(':').map(Number), tag = (b.tags || []).find(t => Number(t.id) === tagId);
+      if (!tag) { notify('Choose a tag.', true); return; }
+      bmTicket(await api('/api/books/tags/assign', {method: 'POST', body: JSON.stringify({entity_id: ent, tag_id: tagId, option: at < 0 ? null : tag.options[at], journal_ids: ids, request_key: key('tag')})}), 'Approve it to mark the entries.'); return;
+    }
+    if (f.id === 'bmTdsForm') {
+      b.tdsRange = {from: f.date_from.value, to: f.date_to.value};
+      await bmLoadTds(); render(); return;
+    }
     if (f.id === 'bmLinesForm') {
       const ids = ticked('line');
       if (!ids.length) { notify('Tick at least one line.', true); return; }
@@ -639,3 +747,14 @@ document.addEventListener('submit', async e => {
     }
   } catch (err) { notify(err.message, true); }
 });
+
+// The running difference while someone ticks lines and entries.
+function bmShowMatchTotal(e) {
+  const f = e.target.closest?.('#bmMatchForm');
+  if (!f) return;
+  const m = bmMatchState(f), out = document.getElementById('bmMatchTotal');
+  if (out) out.textContent = m.adjust === null ? 'Enter the charge or interest like 118 or 118.50'
+    : `Bank lines ${bmRs(m.total.statement)} · Books ${bmRs(m.total.books)} · ${m.total.difference ? 'Difference ' + bmRs(m.total.difference) : 'They agree'}`;
+}
+document.addEventListener('change', bmShowMatchTotal);
+document.addEventListener('input', bmShowMatchTotal);

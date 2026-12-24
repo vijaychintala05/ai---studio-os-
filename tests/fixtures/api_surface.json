@@ -185,6 +185,12 @@
   "POST /api/people/leave/{leave_id}/cancel",
   "GET /api/people/{person_id}/leave",
   "GET /api/people/{person_id}",
+  "GET /api/attendance/today",
+  "POST /api/attendance/check-in",
+  "GET /api/attendance/board",
+  "POST /api/attendance/decide",
+  "PUT /api/attendance/office",
+  "GET /api/attendance/checkins/{checkin_id}/photo",
   "GET /api/rhythm/mine",
   "GET /api/rhythm/projects",
   "POST /api/rhythm/status/reply",
@@ -411,6 +417,7 @@
   "POST /api/auth/setup",
   "POST /api/auth/forgot-password",
   "GET /api/auth/me",
+  "POST /api/auth/email",
   "GET /api/auth/2fa",
   "POST /api/auth/2fa/setup",
   "POST /api/auth/2fa/enable",
@@ -676,7 +683,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 607,
+ "route_count": 614,
  "routes": [
   {
    "dependencies": [],
@@ -1079,6 +1086,84 @@
   {
    "dependencies": [
     "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager')]"
+   ],
+   "handler": "board",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/attendance/board",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('accounts', 'admin', 'architect', 'manager', 'site_engineer')]"
+   ],
+   "handler": "check_in",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/attendance/check-in",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('accounts', 'admin', 'architect', 'manager', 'site_engineer')]"
+   ],
+   "handler": "photo",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/attendance/checkins/{checkin_id}/photo",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "decide",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/attendance/decide",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "set_office",
+   "methods": [
+    "PUT"
+   ],
+   "path": "/api/attendance/office",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('accounts', 'admin', 'architect', 'manager', 'site_engineer')]"
+   ],
+   "handler": "today",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/attendance/today",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
     "get_db"
    ],
    "handler": "two_factor_status",
@@ -1146,6 +1231,18 @@
     "POST"
    ],
    "path": "/api/auth/change-password",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "save_my_email",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/email",
    "status_code": null
   },
   {

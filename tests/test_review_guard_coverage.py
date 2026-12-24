@@ -150,6 +150,8 @@ def test_connector_finance_totals_use_exact_costs_and_payments(admin, monkeypatc
     }))
     result = call(admin, token, 'get_budget_summary')
     totals = result['structuredContent']['totals']
-    assert (totals['known_costs_paise'], totals['paid_to_vendors_paise'], totals['still_payable_paise']) == (144, 0, 57)
+    assert (totals['known_costs_paise'], totals['paid_to_vendors_paise'], totals['still_payable_paise']) == (144, 39, 105)
+    shares = {row['project']: (row['paid_to_vendors_paise'], row['still_payable_paise']) for row in result['structuredContent']['projects']}
+    assert shares['Fictional Cost Site'] == (22, 84) and shares['Fictional Other Cost Site'] == (17, 21)
     assert 'bills shared across projects' in result['content'][0]['text']
     assert admin.get(f'/api/finance-ledger/payables/{entity_id}').json()['outstanding_total_paise'] == 105

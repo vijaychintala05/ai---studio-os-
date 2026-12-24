@@ -156,12 +156,18 @@ def spent(db, things, project_ids=None, start=None, end=None):
         bills.setdefault((journal, account, project), []).append(names(text or note))
     day = func.coalesce(GLJournal.entry_date, cast(func.date(GLJournal.posted_at), String))
     query = _posted_expenses(GLJournal.id, GLJournal.entity_id, GLLine.account_id, GLLine.project_id, GLLine.side, GLLine.amount_paise, GLAccount.name)
+    dates = (day >= start.isoformat(), day <= end.isoformat()) if start else ()
+    # A bill shared between projects on one account posts with no project: read each project's part instead.
+    from .project_split import split_costs
+    shared = split_costs(db, GLAccount.kind == 'expense', *dates)
+    query = query.where(*dates, GLLine.id.not_in([cost.line.id for cost in shared]))
     if project_ids is not None:
         query = query.where(GLLine.project_id.in_(project_ids))
-    if start:
-        query = query.where(day >= start.isoformat(), day <= end.isoformat())
+    posted = [*db.execute(query), *((c.journal.id, c.journal.entity_id, c.account.id, project, c.line.side, paise, c.account.name)
+                                    for c in shared for project, paise in c.parts.items()
+                                    if project_ids is None or (project is not None and project in project_ids))]
     by_company, entries, mixed = {}, {}, {}
-    for journal, entity, account, project, side, paise, account_name in db.execute(query):
+    for journal, entity, account, project, side, paise, account_name in posted:
         signed = int(paise) if side == 'debit' else -int(paise)
         origin = undone.get(journal, journal)
         lines = bills.get((origin, account, project), [])

@@ -457,7 +457,9 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             reserve=reserve,
             extra_round_after=agent_drafts.OPEN_FORM if not v2 and forms else None,
             closing_prefix=agent_drafts.PREFIX if not v2 and forms else None, closing_text=DRAFTED_TEXT)
-        if not v2 and drafts_enabled() and claims_a_draft_without_one(text, sink):
+        # With V2 the reply also passes agent_pilot's own guard, which adds a note; this one covers what that guard misses.
+        noted = v2 and agent_pilot.without_false_claim(text, False) != text
+        if drafts_enabled() and not noted and claims_a_draft_without_one(text, sink):
             text = NO_DRAFT_MADE
         if sink.get('corrected_day'):
             text = say_the_right_day(text, *sink['corrected_day'])

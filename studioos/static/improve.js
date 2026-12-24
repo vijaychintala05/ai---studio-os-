@@ -24,7 +24,8 @@ function imLocalDate(d) {
 async function imLoad() {
   const im = state.im;
   const jobs = [imApi('/api/improve/summaries/mine').then(x => { im.mine = x.summaries; })];
-  if (isAdmin()) jobs.push(imApi('/api/improve/health').then(x => { im.health = x; }), imApi('/api/improve/suggestions').then(x => { im.sugg = x.suggestions; }));
+  if (isAdmin()) jobs.push(imApi('/api/improve/health').then(x => { im.health = x; }), imApi('/api/improve/suggestions').then(x => { im.sugg = x.suggestions; }),
+    imApi('/api/graph/reports').then(x => { im.reports = x; }).catch(() => { im.reports = []; }));
   if (roleIn('APPROVER_ROLES')) jobs.push(api('/api/graph/targets/system.user').then(x => { im.staff = x; }).catch(() => { im.staff = []; }));
   await Promise.all(jobs);
   im.loaded = true;
@@ -37,6 +38,21 @@ function imEvidence(e) {
   if (e.asked) return `Asked ${Number(e.asked)} times, e.g. ${(e.examples || []).map(x => '“' + esc(x) + '”').join(', ')}`;
   if (e.times) return `Corrected ${Number(e.times)} times`;
   return '';
+}
+
+// Set up a summary that StudioOS prepares by itself from saved reports. Each person sees only what they may see.
+function imSummaryForm(im) {
+  if (!isAdmin()) return '';
+  if (!(im.reports || []).length) return '<section class="panel v-pad"><div class="panel-title">Set up a regular summary</div><p class="muted">Save a report first; a summary is made from saved reports.</p></section>';
+  const tick = (name, value, label, on) => `<label class="checkbox-row"><input type="checkbox" name="${name}" value="${esc(value)}"${on ? ' checked' : ''}> <span>${esc(label)}</span></label>`;
+  return `<section class="panel v-pad"><div class="panel-title">Set up a regular summary</div><p class="muted">It starts after the change request is approved.</p><form id="imSummary" class="g-form">` +
+    fieldRow('summary', 'title', {label: 'Name', required: true, maxlength: 80, placeholder: 'Monday site summary', attrs: 'minlength="2"'}) +
+    fieldRow('summary', 'every', {label: 'How often', kind: 'select', blank: false, options: [['day', 'Every day'], ['week', 'Every week']]}) +
+    `<fieldset class="field"><legend>Reports in it (1 to 6)</legend>${im.reports.map(r => tick('reports', r.key, r.title)).join('')}</fieldset>` +
+    `<fieldset class="field"><legend>Who gets it: everyone in these roles</legend>${Object.entries(TP_ROLE_LABELS).map(([k, l]) => tick('roles', k, l)).join('')}</fieldset>` +
+    ((im.staff || []).length ? `<fieldset class="field"><legend>Or these people</legend>${im.staff.map(s => tick('user_ids', s.id, s.label)).join('')}</fieldset>` : '') +
+    `<fieldset class="field"><legend>How to send it</legend>${tick('channels', 'in_app', 'In StudioOS', true)}${tick('channels', 'email', 'Email')}${tick('channels', 'whatsapp', 'WhatsApp')}</fieldset>` +
+    `<div><button class="btn btn-primary btn-sm" type="submit">Send for approval</button></div></form></section>`;
 }
 
 function imView() {
@@ -62,6 +78,7 @@ function imView() {
       <label>Week of<input class="form-input" type="date" name="week" value="${today}"></label><button class="btn btn-primary btn-sm" type="submit">Prepare draft</button></form>
       ${im.reviewTicketId ? `<p class="muted">Change request #${Number(im.reviewTicketId)} opened. <button class="cx-link" type="button" data-im="open-ticket" data-id="${Number(im.reviewTicketId)}">Open change request</button></p>` : ''}
       ${im.facts ? `<pre class="rs-change">${esc(im.facts)}</pre>` : ''}</section>` : '') +
+    imSummaryForm(im) +
     `<section class="panel"><div class="panel-head"><div class="panel-title">My summaries</div></div>${(im.mine || []).length ? `<ul class="rs-history">${im.mine.map(m =>
       `<li><details><summary>${esc(m.summary)} · ${esc(m.period)}</summary><pre class="rs-change">${esc(m.text)}</pre></details></li>`).join('')}</ul>` : '<p class="muted v-pad">No summaries yet.</p>'}</section>`;
 }
@@ -78,6 +95,24 @@ render = function () {
   }
   _imRender();
 };
+
+document.addEventListener('submit', async e => {
+  if (e.target.id !== 'imSummary') return;
+  e.preventDefault();
+  const f = new FormData(e.target), all = n => f.getAll(n).map(String);
+  const data = {key: plainKey(f.get('title'), 'summary'), title: String(f.get('title')).trim(), roles: all('roles'), user_ids: all('user_ids').map(Number), reports: all('reports'), channels: all('channels'), every: String(f.get('every'))};
+  const btn = e.target.querySelector('[type="submit"]');
+  try {
+    if (!data.reports.length || data.reports.length > 6) throw new Error('Tick 1 to 6 reports.');
+    if (!data.roles.length && !data.user_ids.length) throw new Error('Tick who gets the summary.');
+    if (!data.channels.length) throw new Error('Tick at least one way to send it.');
+    btn.disabled = true;
+    const r = await imApi('/api/universal/proposals', {kind: 'metadata_summary', data, evidence: 'Regular summary set up on the System check screen'});
+    notify(`Change request #${r.ticket_id} opened. The summary starts once it is approved.`);
+    e.target.reset();
+  } catch (err) { notify(err.message, true); }
+  finally { btn.disabled = false; }
+});
 
 document.addEventListener('submit', async e => {
   if (e.target.id !== 'imReview') return;

@@ -228,16 +228,6 @@ async function mwRefetch(forceRefresh = false) {
   render();
 }
 
-async function mwLoadBrief(refresh = false) {
-  if (!state.user || state.user.role === 'viewer') return null;
-  try {
-    const b = await api('/api/my-work/brief' + (refresh ? '?refresh=1' : ''));
-    state.myworkBrief = b;
-    return b;
-  } catch (_) {
-    return null;
-  }
-}
 
 // The short version shown on Home. My work itself leads with mwFocus instead.
 function mwBriefCard(brief, opts = {}) {

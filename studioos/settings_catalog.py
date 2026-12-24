@@ -220,6 +220,8 @@ SETTINGS: tuple[Setting, ...] = (
        'invoices, what is still due and their receipts. They cannot change anything.', kind='bool', edit=PANEL, default=False),
     _s('my_notices', 'notices', 'My quiet hours, email and calendar', 'Each person chooses these for themselves.',
        edit=SCREEN, view='mysettings'),
+    _s('attendance_office', 'work', 'Office place and check-in times', 'Where the office is, when the day starts and when a check-in is late.',
+       edit=SCREEN, view='attendance'),
     _s('announcements', 'notices', 'Message everyone', 'Send one message to the whole studio, a role or a project team.',
        edit=SCREEN, view='announcements'),
     _s('smtp_host', 'notices', 'Mail server', 'The mail server that sends notices.', env='STUDIOOS_SMTP_HOST', default=''),
