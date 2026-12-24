@@ -294,7 +294,7 @@ function mwRow(item) {
         <span class="mw-row-context">${esc(item.project_name || 'Personal')}</span></span>
       <span class="mw-row-tags">${blocking}${waiting}${item.work_type && item.work_type !== 'task' ? `<span class="mw-row-type">${esc(typeLabel)}</span>` : ''}
         <span class="mw-row-proj">${esc(item.project_name || 'Personal')}</span></span>
-      <span class="mw-row-due${item.overdue ? ' mw-row-overdue' : ''}">${due}</span>
+      <span class="mw-row-due tk tk-due-${typeof tpDueInfo === 'function' ? tpDueInfo(item).tone : 'none'}">${due}</span>
     </button>
     ${actions ? `<div class="mw-row-actions">${actions}</div>` : ''}
   </article>`;

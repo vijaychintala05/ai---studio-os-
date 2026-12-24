@@ -760,8 +760,8 @@ async function openTaskDetailDrawer(taskId) {
         <div class="tp-drawer-bar">
           <div class="row-actions">
             ${tpStatusPillHtml(t.status)}
-            ${pill(t.priority || 'Medium', tpPriorityTone(t.priority))}
-            ${t.is_overdue ? '<span class="tag critical">Overdue</span>' : ''}
+            ${tpPriorityChip(t.priority)}
+            ${t.due_date ? tpDueChip(t) : ''}
           </div>
           <div class="row-actions">
             ${canEdit ? `<button type="button" class="btn btn-secondary btn-sm" data-tp-action="edit-detail-task" data-id="${Number(t.id)}">Edit task</button>` : ''}
@@ -1306,10 +1306,6 @@ function tpVisibilityToneClass(vis) {
   return '';
 }
 
-function tpPriorityTone(p) {
-  return p === 'Critical' ? 'critical' : p === 'High' ? 'warn' : 'gray';
-}
-
 function tpStatusWord(status) {
   const s = String(status || 'open').toLowerCase();
   if (s === 'cancelled') return 'Cancelled';
@@ -1320,6 +1316,41 @@ function tpStatusWord(status) {
 function tpStatusPillHtml(status) {
   const norm = tpNormStatus(status);
   return `<span class="tp-status-pill ${tpStatusToneClass(norm)}"><span class="tp-status-dot" aria-hidden="true"></span>${esc(tpStatusWord(status))}</span>`;
+}
+
+/* One look for priority and due date in every task view. The colours are --stage-*, --prio-* and --due-* in tokens.css:
+   cool colours say where the work is, warm colours say how pressing it is. Words or bars always say the same thing. */
+function tpPriorityChip(raw) {
+  const key = tpFilterPriority(raw);
+  const level = {critical: 3, high: 3, medium: 2, low: 1}[key] || 2;
+  const word = key.charAt(0).toUpperCase() + key.slice(1);
+  return `<span class="tk tk-prio ${tpPriorityToneClass(key)}" title="Priority: ${esc(word)}"><svg class="tk-bars" viewBox="0 0 12 12" aria-hidden="true">${[1, 2, 3].map(n =>
+    `<rect${n <= level ? '' : ' class="off"'} x="${(n - 1) * 4 + 0.5}" y="${12 - n * 4}" width="3" height="${n * 4}" rx="1"/>`).join('')}</svg>${esc(word)}</span>`;
+}
+
+const TP_DUE_SOON_DAYS = 7;   // the same week Home counts as "due soon"
+function tpDueInfo(t) {
+  const due = t.due_date || t.due || '';
+  const day = due ? dayText(due) : '';
+  if (!due) return {tone: 'none', text: 'No due date', day};
+  if (tpNormStatus(t.status) === 'done') return {tone: 'none', text: day, day};
+  const n = Math.round((Date.parse(due) - Date.parse(localTodayIso())) / 86400000);
+  if (n < 0) return {tone: 'over', text: `${-n} day${n === -1 ? '' : 's'} late`, day};
+  if (n === 0) return {tone: 'today', text: 'Due today', day};
+  if (n === 1) return {tone: 'soon', text: 'Due tomorrow', day};
+  return n <= TP_DUE_SOON_DAYS ? {tone: 'soon', text: `Due in ${n} days`, day} : {tone: 'later', text: day, day};
+}
+function tpDueChip(t) {
+  const d = tpDueInfo(t);
+  return `<span class="tk tk-due tk-due-${d.tone}" title="${esc(d.day ? 'Due ' + d.day : d.text)}"><svg class="tk-clock" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5"/><path d="M6 3.2V6l1.9 1.2"/></svg>${esc(d.text)}</span>`;
+}
+
+function tpPeople(t) {
+  const names = [t.assignee, ...(t.collaborators || [])].map(n => String(n || '').trim()).filter(Boolean);
+  if (!names.length) return '<span class="tp-av-none">Unassigned</span>';
+  const letters = n => n.split(/\s+/).slice(0, 2).map(w => w[0].toUpperCase()).join('');
+  return `<span class="tp-avs" role="img" aria-label="${esc(names.join(', '))}" title="${esc(names.join(', '))}">${names.slice(0, 3).map(n =>
+    `<span class="tp-av">${esc(letters(n))}</span>`).join('')}${names.length > 3 ? `<span class="tp-av">+${names.length - 3}</span>` : ''}</span>`;
 }
 
 function tpTaskBadgesHtml(t) {
@@ -1335,10 +1366,6 @@ function tpTaskBadgesHtml(t) {
 }
 
 function tpTaskCardHtml(t, {showProject, canAct, showMove}) {
-  const due = t.due_date || t.due || '';
-  const start = t.start_date || '';
-  const overdue = Boolean(t.is_overdue || t.overdue);
-  const collabNote = (t.collaborators || []).length ? ` +${t.collaborators.length}` : '';
   const curStatus = tpNormStatus(t.status);
   // a cancelled or closed task is not "Done": it shows its own word and is not offered the status menu, whose
   // choices would only reopen or mislabel it
@@ -1346,25 +1373,18 @@ function tpTaskCardHtml(t, {showProject, canAct, showMove}) {
   const moveControl = canAct && !t.workflow_step && !finishedOtherwise
     ? `<select class="tp-move-select ${tpStatusToneClass(curStatus)}" data-tp-move-id="${Number(t.id)}" aria-label="Change status for ${esc(t.title)}">${TP_KANBAN_COLUMNS.map(c => `<option value="${c.key}"${c.key === curStatus ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`
     : tpStatusPillHtml(t.status);
-  return `<article class="tp-task-card" tabindex="0" role="button" aria-label="Open task ${esc(t.title)}" data-record-type="task" data-record-id="${Number(t.id)}">
-    <div class="tp-task-card-head">
-      <div class="tp-task-card-title">${esc(t.title)}</div>
-      ${pill(t.priority || 'Medium', tpPriorityTone(t.priority))}
-    </div>
+  const canDrag = showMove && canAct && !t.workflow_step && !finishedOtherwise;
+  const canFinish = canAct && !t.workflow_step && curStatus !== 'done' && !showMove;
+  return `<article class="tp-task-card tp-card-${curStatus}" tabindex="0" role="button" aria-label="Open task ${esc(t.title)}" data-record-type="task" data-record-id="${Number(t.id)}"${canDrag ? ' data-tp-drag="1"' : ''}>
+    <div class="tp-task-card-head">${tpPriorityChip(t.priority)}${tpDueChip(t)}</div>
+    <div class="tp-task-card-title">${esc(t.title)}</div>
     ${t.description ? `<p class="tp-task-card-desc">${esc(t.description)}</p>` : ''}
+    ${showProject ? `<div class="tp-task-card-meta">${t.is_personal ? 'Personal' : esc(t.project || '—')}</div>` : ''}
     ${tpTaskBadgesHtml(t)}
-    <div class="tp-task-card-meta">
-      ${showProject ? `<span>${t.is_personal ? pill('Personal', 'ok') : esc(t.project || '—')}</span>` : ''}
-      <span>👤 ${esc(t.assignee || 'Unassigned')}${esc(collabNote)}</span>
-      ${start ? `<span>Start: ${esc(dayText(start))}</span>` : ''}
-      <span>Due: ${due ? (overdue ? pill(dayText(due), 'critical') : esc(dayText(due))) : '—'}</span>
-    </div>
     <div class="tp-task-card-foot">
-      <div>${moveControl}</div>
-      <div class="row-actions">
-        <button type="button" class="btn btn-secondary btn-sm" data-action="open-task-detail" data-id="${Number(t.id)}">Details</button>
-        ${(canAct && !t.workflow_step && curStatus !== 'done' && !showMove) ? `<button type="button" class="btn btn-secondary btn-sm" data-action="complete" data-id="${Number(t.id)}">Mark complete</button>` : ''}
-      </div>
+      ${moveControl}
+      ${canFinish ? `<button type="button" class="btn btn-secondary btn-sm" data-action="complete" data-id="${Number(t.id)}">Mark complete</button>` : ''}
+      ${tpPeople(t)}
     </div>
   </article>`;
 }
@@ -1514,9 +1534,7 @@ function tpRenderTimeline(list, {showProject}) {
       const cancelled = String(t.status || '').toLowerCase() === 'cancelled';
       const barCls = cancelled ? 'tp-tl-bar tp-tl-bar-cancelled'
         : overdue ? 'tp-tl-bar tp-tl-bar-overdue'
-        : curStatus === 'done' ? 'tp-tl-bar tp-tl-bar-done'
-        : t.is_personal ? 'tp-tl-bar tp-tl-bar-personal'
-        : 'tp-tl-bar';
+        : `tp-tl-bar tp-tl-bar-${curStatus}`;
       const dateLabel = (sStr && dStr ? `${dayText(sStr)} to ${dayText(dStr)}` : (sStr ? `Starts ${dayText(sStr)}` : `Due ${dayText(dStr)}`))
         + (cancelled ? ' · Cancelled' : '');
       return `<tr tabindex="0" data-record-type="task" data-record-id="${Number(t.id)}">
@@ -1541,9 +1559,7 @@ function tpRenderTimeline(list, {showProject}) {
     html += `<div class="tp-timeline-header">
       <span>Showing ${scheduled.length} scheduled task${scheduled.length === 1 ? '' : 's'} (${esc(ticks[0])} to ${esc(ticks[4])})</span>
       <div class="tp-timeline-legend">
-        <span><span class="tp-tl-swatch tp-tl-swatch-open"></span>Project</span>
-        <span><span class="tp-tl-swatch tp-tl-swatch-personal"></span>Personal</span>
-        <span><span class="tp-tl-swatch tp-tl-swatch-done"></span>Done</span>
+        ${TP_KANBAN_COLUMNS.map(c => `<span><span class="tp-tl-swatch tp-tl-swatch-${c.key}"></span>${esc(c.label)}</span>`).join('')}
         <span><span class="tp-tl-swatch tp-tl-swatch-cancelled"></span>Cancelled</span>
         <span><span class="tp-tl-swatch tp-tl-swatch-overdue"></span>Overdue</span>
       </div>
@@ -1603,14 +1619,14 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
 
   if (view === 'kanban') {
     const statuses = new Set(list.map(t => tpFilterStatus(t.status)));
+    const finished = key => TP_NON_COMPLETION.some(s => s.key === key);
     const cols = [...TP_KANBAN_COLUMNS, ...TP_NON_COMPLETION.filter(s => statuses.has(s.key))].map(col => {
       const items = list.filter(t => tpFilterStatus(t.status) === col.key);
-      return `<div class="tp-kanban-col" data-kanban-col="${col.key}">
-        <div class="tp-kanban-head"><span>${esc(col.label)}</span><span class="tp-kanban-count">${items.length}</span></div>
-        ${items.length
-          ? items.map(t => tpTaskCardHtml(t, {showProject: context === 'global', canAct, showMove: true})).join('')
-          : '<div class="tp-kanban-empty">No tasks</div>'}
-      </div>`;
+      return `<section class="tp-kanban-col ${finished(col.key) ? '' : tpStatusToneClass(col.key)}" data-kanban-col="${col.key}"${finished(col.key) ? '' : ' data-tp-drop="1"'} aria-label="${esc(col.label)}">
+        <div class="tp-kanban-head"><span class="tp-status-dot" aria-hidden="true"></span><span class="tp-kanban-name">${esc(col.label)}</span><span class="tp-kanban-count">${items.length}</span></div>
+        ${items.map(t => tpTaskCardHtml(t, {showProject: context === 'global', canAct, showMove: true})).join('')}
+        <div class="tp-kanban-empty"${items.length ? ' hidden' : ''}>No tasks</div>
+      </section>`;
     }).join('');
     return bar + `<div class="tp-kanban">${cols}</div>`;
   }
@@ -1627,17 +1643,16 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
   // Default: List view
   const showProject = context === 'global';
   const rows = list.map(t => {
-    const due = t.due_date || t.due || '';
     const start = t.start_date || '';
-    const overdue = Boolean(t.is_overdue || t.overdue);
+    const due = tpDueInfo(t);
     const collabNote = (t.collaborators || []).length ? ` <span class="muted">+${t.collaborators.length}</span>` : '';
     return `<tr tabindex="0" data-record-type="task" data-record-id="${Number(t.id)}">
       <td class="tp-col-task"><span class="tp-list-title">${esc(t.title)}</span>${tpTaskBadgesHtml(t)}</td>
       ${showProject ? `<td class="tp-col-project" data-label="Project / Scope">${t.is_personal ? pill('Personal', 'ok') : esc(t.project || '—')}${t.stage_name ? `<div class="muted">${esc(t.stage_name)}</div>` : ''}</td>` : ''}
       <td class="tp-col-compact" data-label="Assignee">${esc(t.assignee || 'Unassigned')}${collabNote}</td>
       <td class="tp-col-compact" data-label="Start date">${start ? esc(dayText(start)) : '—'}</td>
-      <td class="tp-col-compact" data-label="Due date">${due ? (overdue ? pill(dayText(due), 'critical') : esc(dayText(due))) : '—'}</td>
-      <td class="tp-col-compact" data-label="Priority">${pill(t.priority || 'Medium', tpPriorityTone(t.priority))}</td>
+      <td class="tp-col-compact" data-label="Due date">${due.day ? tpDueChip(t) + (due.text === due.day ? '' : `<div class="muted">${esc(due.day)}</div>`) : '—'}</td>
+      <td class="tp-col-compact" data-label="Priority">${tpPriorityChip(t.priority)}</td>
       <td class="tp-col-compact" data-label="Status">${canAct && !t.workflow_step && !['cancelled', 'closed'].includes(String(t.status || '').toLowerCase())
         ? `<select class="tp-move-select ${tpStatusToneClass(tpNormStatus(t.status))}" data-tp-move-id="${Number(t.id)}" aria-label="Status for ${esc(t.title)}">${TP_KANBAN_COLUMNS.map(c => `<option value="${c.key}"${c.key === tpNormStatus(t.status) ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`
         : tpStatusPillHtml(t.status)}</td>
@@ -1727,34 +1742,6 @@ document.addEventListener('change', e => {
   const ctx = flt.dataset.tpCtx;
   tpViewPrefs.filters[ctx][flt.dataset.tpFlt] = flt.value;
   if (typeof render === 'function') render();
-});
-
-document.addEventListener('change', async e => {
-  const sel = e.target.closest && e.target.closest('[data-tp-move-id]');
-  if (!sel) return;
-  const id = Number(sel.dataset.tpMoveId);
-  const nextStatus = sel.value;
-  sel.disabled = true;
-  try {
-    const res = await api(`/api/tasks/${id}/transition`, {
-      method: 'POST',
-      body: JSON.stringify({status: nextStatus}),
-    });
-    if (res.applied) {
-      notify(`Task moved to ${tpStatusWord(nextStatus)}.`);
-    } else {
-      notify(`Change request #${res.ticket_id} sent for approval. Track it in Inbox under Change requests.`);
-    }
-    await refresh();
-  } catch (err) {
-    notify(err.message, true);
-    if (nextStatus === 'in_review' && String(err.message || '').toLowerCase().includes('evidence')) {
-      await openTaskDetailDrawer(id);
-    }
-    await refresh();
-  } finally {
-    sel.disabled = false;
-  }
 });
 
 document.addEventListener('click', async e => {

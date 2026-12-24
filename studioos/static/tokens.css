@@ -99,3 +99,41 @@
   --books-deep:#474F2E; --books-white:#fff; --books-green:var(--ok);
   --books-sage:var(--sense-sage); --books-gold:var(--sense-ochre); --books-orange:var(--sense-amber); --books-red:var(--bad);
 }
+
+/* Task colours: the only place they are set. Every task view reads these, so a colour always means the same thing.
+   Stage (cool): where the work is. Priority and due date (one warm scale): how pressing it is. */
+:root,:root[data-theme="light"]{
+  --stage-open-bg:#E6E4DE;--stage-open:#55524C;--stage-open-edge:#8A8178;
+  --stage-in_progress-bg:#DCE8F3;--stage-in_progress:#1F4F7D;--stage-in_progress-edge:#3F7DB5;
+  --stage-in_review-bg:#E8E1F3;--stage-in_review:#563A86;--stage-in_review-edge:#8463B8;
+  --stage-blocked-bg:#F5DFEA;--stage-blocked:#86295A;--stage-blocked-edge:#B84A80;
+  --stage-done-bg:#E0EAD7;--stage-done:#43561F;--stage-done-edge:#6B8440;
+  --prio-critical-bg:#F8DCD9;--prio-critical:#97231F;--prio-critical-edge:#C43A32;
+  --prio-high-bg:#FBE3CF;--prio-high:#8A4208;--prio-high-edge:#D9741F;
+  --prio-medium-bg:#F8ECC4;--prio-medium:#6C5200;--prio-medium-edge:#C79A14;
+  --prio-low-bg:#E6E4DE;--prio-low:#55524C;--prio-low-edge:#A39C92;}
+:root[data-theme="dark"]{
+  --stage-open-bg:#3A3C42;--stage-open:#D2CFC8;--stage-open-edge:#8F8C86;
+  --stage-in_progress-bg:#223A52;--stage-in_progress:#A9CDF0;--stage-in_progress-edge:#5B9BD5;
+  --stage-in_review-bg:#392D55;--stage-in_review:#CDB9F2;--stage-in_review-edge:#9B7FD1;
+  --stage-blocked-bg:#4C2339;--stage-blocked:#F2B0CF;--stage-blocked-edge:#CF6397;
+  --stage-done-bg:#313D1F;--stage-done:#C2D69A;--stage-done-edge:#8FAE55;
+  --prio-critical-bg:#542523;--prio-critical:#FAB5AE;--prio-critical-edge:#E5675E;
+  --prio-high-bg:#54331A;--prio-high:#FBC394;--prio-high-edge:#E88B3C;
+  --prio-medium-bg:#483C12;--prio-medium:#F2D67A;--prio-medium-edge:#D6AE34;
+  --prio-low-bg:#3A3C42;--prio-low:#D2CFC8;--prio-low-edge:#7C7973;}
+:root[data-theme="sunlight"]{
+  --stage-open-bg:#EDEBE6;--stage-open:#33312D;--stage-open-edge:#5A534C;
+  --stage-in_progress-bg:#DDEBF8;--stage-in_progress:#0E3A63;--stage-in_progress-edge:#1F5F9E;
+  --stage-in_review-bg:#EBE3F8;--stage-in_review:#40256E;--stage-in_review-edge:#6A45A5;
+  --stage-blocked-bg:#FBE0EC;--stage-blocked:#6B1743;--stage-blocked-edge:#A02E68;
+  --stage-done-bg:#E2EFD5;--stage-done:#2E3B16;--stage-done-edge:#4F6A22;
+  --prio-critical-bg:#FDDEDB;--prio-critical:#7A1512;--prio-critical-edge:#B02A22;
+  --prio-high-bg:#FFE4CC;--prio-high:#6B2F02;--prio-high-edge:#B8570A;
+  --prio-medium-bg:#FFF0BF;--prio-medium:#4F3C00;--prio-medium-edge:#8F6A00;
+  --prio-low-bg:#EDEBE6;--prio-low:#33312D;--prio-low-edge:#6E6B65;}
+:root{
+  --due-over-bg:var(--prio-critical-bg);--due-over:var(--prio-critical);--due-over-edge:var(--prio-critical-edge);
+  --due-today-bg:var(--prio-high-bg);--due-today:var(--prio-high);--due-today-edge:var(--prio-high-edge);
+  --due-soon-bg:var(--prio-medium-bg);--due-soon:var(--prio-medium);--due-soon-edge:var(--prio-medium-edge);
+  --due-later-bg:var(--prio-low-bg);--due-later:var(--prio-low);--due-later-edge:var(--prio-low-edge);}
