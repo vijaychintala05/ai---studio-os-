@@ -47,7 +47,7 @@ Records and governed lists behind `/api/work-mgmt/*` (lists defined once in `stu
   - `drawing_statuses`: `draft`, `in_review`, `revision_requested`, `approved`, `issued_gfc`.
   - When `send_for_revision` is ticked (`true`), `revision_assignee_id` is required (active user dropdown) and status transitions to `revision_requested`.
 - **RFIs & Submittals (`project_rfis`):** `rfi_kinds`: `rfi`, `submittal`; `rfi_statuses`: `open`, `answered`, `approved`, `closed`.
-- **BOQ Quantity Progress (`boq_items`):** `boq_units`: `sqft`, `rft`, `sqm`, `cum`, `bags`, `nos`, `kg`, `lot`; `rate_paise` stored in whole integer paise.
+- **BOQ Quantity Progress (`boq_items`):** `boq_units`: `sqft`, `rft`, `sqm`, `cum`, `bags`, `nos`, `kg`, `lot`, `sheets`, `litres`, `sets`, `m`; `rate_paise` stored in whole integer paise.
 - **Leave & Holidays (`leave_requests`):** the place of record for leave (owner decision D2, 9 Dec 2026). `leave_kinds`: `leave`, `sick`, `holiday`, `other` (one list, defined in `studioos/time_rules_core.py`); `leave_statuses`: `pending`, `approved`, `rejected`, `cancelled`. New leave from My time is saved here as `approved`; the workload and calendar read it. Older `work_leave` rows keep counting until cancelled. The `leave_request` pack type is for firms without this table — see section 6.
 
 ### Governance, Approvals & Audit
@@ -221,7 +221,7 @@ details, journal or ticket numbers, keys or secrets. A table not listed here doe
 | `projects` | Projects | Assigned projects (all for admin, manager and money roles) |
 | `tasks` | Tasks, status, priority, dates | Tasks the person may see |
 | `time_entries` | Minutes logged per person and date; rates and cost only for rate roles | Own entries; everyone's for admin and manager |
-| `work_leave` | Leave and holidays | Own; everyone's for admin and manager |
+| `work_leave` | Approved leave and holidays, from `leave_requests` (the record) and the older `work_leave` rows not cancelled | Own; everyone's for admin and manager |
 | `site_reports` | Site notes per project | Assigned projects |
 | `staff` | Names and roles | Self; everyone for admin and manager |
 | `sales_invoices` | Posted, not reversed client invoices | Admin, manager, accounts |
@@ -255,8 +255,11 @@ with the person's access fingerprint; a reopened conversation shows them only wh
 re-validates them first.
 
 `tests/test_data_workspace_ontology.py` fails when a governed value list drifts from its source or a table here is
-undocumented. Open question for the owner: `form_fields.PRIORITIES` (Low, Medium, High, Urgent) and
-`task_panel.PRIORITIES` (Low, Medium, High, Critical) disagree; the agent accepts both until one is chosen.
+undocumented. Task priorities are one list, `work_rules_core.TASK_PRIORITIES` (Low, Medium, High, Critical). `Urgent` is
+an older word that saved tasks may still hold, so it is read but no longer offered.
+
+A supplier is stored as `parties.kind = vendor`. The agent is given the stored kinds with their labels
+(`project_links.CLIENT_KINDS`, `VENDOR_KINDS`), so it looks for the value that exists.
 
 ---
 

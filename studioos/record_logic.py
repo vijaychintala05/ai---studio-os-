@@ -187,6 +187,18 @@ def coerce_value(f: dict, value):
     return value
 
 
+# "Issue GFC drawings", "please issue the invoice": here "issue" means "send out". It is not a site issue (a snag).
+_ISSUE_VERB = re.compile(
+    r'^\s*(?:please\s+|kindly\s+)?(?:re-?)?issue\s+(?:(?:the|a|an|all|new|final|revised|updated|latest)\s+)*'
+    r'(?:gfc|drawings?|revisions?|invoices?|bills?|receipts?|purchase\s+orders?|work\s+orders?|pos?|cheques?|'
+    r'credit\s+notes?|debit\s+notes?|quotations?|letters?|certificates?)\b'
+    r'(?!\s+(?:is|are|was|were|not|mismatch|missing|wrong|error|query|problem|delay|damaged?)\b)', re.I)
+
+
+def issue_means_send_out(message: str) -> bool:
+    return bool(_ISSUE_VERB.search(str(message or '')))
+
+
 def title_match_score(title: str, message: str) -> int:
     """How well a record type's title matches a message: 0 = no match, else the number of
     title words. The main (last) word must appear; at most one other may be missing."""

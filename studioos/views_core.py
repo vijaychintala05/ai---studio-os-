@@ -78,6 +78,18 @@ def classify(message: str, type_words=()) -> dict:
     return {'kind': 'unsure', 'why': 'no clear sign'}
 
 
+_ASKING = re.compile(r'^\s*(?:which|who|whose|how\s+(?:many|much|long)|what(?!\s+an?\b)|'
+                     r'(?:when|where|why)\s+(?:is|are|was|were|did|do|does|will|has|have)\b|'
+                     r'kitne|kitna|kitni|kaun)\b', re.I)
+
+
+def asks_about_records(message: str) -> bool:
+    """True for a plain question ("What issues are open at ...?"), so a message that only NAMES a kind of record is answered
+    and never drafted as a new record. An entry ("Snag at ...", "Timesheet: ...") or any doubt is False."""
+    text = str(message or '').strip()
+    return classify(text)['kind'] == 'question' and bool(text.endswith('?') or _ASKING.search(text))
+
+
 # ------------------------------------------------------------------ question -> report definition (offline)
 
 COUNT_WORDS = re.compile(r'\b(how many|count|number of|kitne|kitni|kitna)\b', re.I)
@@ -383,6 +395,44 @@ def describe(defn: dict, catalog: dict) -> str:
     return ' '.join(parts) + '. Only records you are allowed to see are counted.'
 
 
+# ------------------------------------------------------------------ what the offline reader could not use
+
+_PLACE = re.compile(r'\b(?:in|inside|at|near|from|on|for|about|with)\s+(?:the\s+|an?\s+)?'
+                    r'(.+?)(?=\s+(?:in|inside|at|near|from|on|for|about|with|by|per|and|that|which|where)\b|[?.,;]|$)', re.I)
+_PLAIN_WORDS = frozenset(
+    'today yesterday aaj this last past next week weeks month months year day days hafte mahine is and or of to me my us we our all any '
+    'each every now date total number count site project projects person people staff status record records list report table late overdue '
+    'open closed pending done one two 7 30 it them the a an time far so more most less than detail details'.split())
+
+
+def not_used(question: str, defn: dict, catalog: dict, aliases: dict | None = None, people=(), projects=()) -> list[str]:
+    """Limits in the question ("in the kitchen") that the offline reader did not turn into a filter.
+
+    Without this, "Snags in the kitchen" listed every snag and looked like an answer about the kitchen."""
+    base = defn['base']
+    known = set(_PLAIN_WORDS)
+    names = [G.node_title(catalog, base), base.replace('_', ' ').replace('system.', ''), *((aliases or {}).get(base) or [])]
+    names += [n for n in projects if re.search(r'(?<!\w)' + re.escape(n) + r'(?!\w)', question, re.I)]
+    names += [p.get('name') or '' for p in people if (p.get('name') or '').casefold() in question.casefold()]
+    for name, f in _fields_of(catalog, base).items():
+        names += [name.replace('_', ' '), f.get('meaning') or '', *(f.get('options') or [])]
+    for text in names:
+        for word in _words(text):
+            known |= {word, word + 's', word + 'es'}
+    left = []
+    for m in _PLACE.finditer(str(question or '')):
+        phrase = ' '.join(m.group(1).split())
+        if any(w not in known for w in _words(phrase)) and phrase not in left:
+            left.append(phrase)
+    return left
+
+
+def _not_used_words(phrases: list[str]) -> str:
+    if not phrases:
+        return ''
+    return 'I could not narrow this by ' + ' or '.join(f'"{p}"' for p in phrases) + ', so it covers more than you asked. '
+
+
 # ------------------------------------------------------------------ question -> report through the AI gateway
 
 def ai_prompt(catalog: dict, today: dt.date) -> str:
@@ -444,7 +494,9 @@ def question_to_report(question: str, catalog: dict, today: dt.date, gateway=Non
     except (Unsure, G.GraphError) as ex:
         return {'status': 'unsure', 'ask': str(ex) if isinstance(ex, Unsure) else
                 'I could not turn that into a report. Try "how many open issues by owner".'}
-    return {'status': 'ok', 'report': defn, 'words': describe(defn, catalog), 'source': 'offline'}
+    missed = not_used(question, defn, catalog, aliases, people, projects)
+    return {'status': 'ok', 'report': defn, 'words': _not_used_words(missed) + describe(defn, catalog), 'source': 'offline',
+            **({'not_used': missed} if missed else {})}
 
 
 # ------------------------------------------------------------------ display forms

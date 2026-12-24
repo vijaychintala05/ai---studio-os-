@@ -4,7 +4,8 @@ The AI never touches the live database. For each conversation a temporary in-mem
 filled with only the rows and columns the person may see, following the same rules the screens use:
 
 - projects, tasks and site reports: only projects the person is assigned to (``access.visible_project_ids``);
-- time entries and leave: everyone's for people-insight roles, otherwise only the person's own;
+- time entries and leave: everyone's for people-insight roles, otherwise only the person's own; leave is approved leave
+  only, from the place of record (``leave_requests``) and the older ``work_leave`` rows that were never cancelled;
 - money and rate columns: only for roles that may see rates (``roles.RATE_ROLES``);
 - staff names: everyone's for people-insight roles, otherwise only the person's own;
 - client and supplier names: only the parties the person may see (``party_access``), never tax identifiers.
@@ -31,6 +32,7 @@ from .db import (AccountingEntity, FinanceDirectBill, FinanceDirectBillPayment, 
 from .party_access import visible_party_ids
 from .roles import ALL_ROLES, MONEY_READ_ROLES, PEOPLE_INSIGHT_ROLES, RATE_ROLES
 from .time_models import TimeEntry, WorkLeave
+from .work_mgmt_models import LeaveRequest
 
 
 MAX_ROWS = 200
@@ -62,7 +64,7 @@ class TableSpec:
     model: type
     meaning: str
     columns: tuple[Column, ...]
-    scope: str           # projects | own_or_people | people | parties | finance
+    scope: str           # projects | own_or_people | leave | people | parties | finance
     filters_deleted: bool = True
     roles: tuple = ()    # when set, only these roles get the table at all (money tables)
     facts: object = None  # a function returning sentences derived from the rules in code, never typed here
@@ -87,6 +89,24 @@ def _entry_statuses():
 def _leave_kinds():
     from .work_mgmt_routes import LEAVE_KINDS
     return tuple((v, v.capitalize()) for v in LEAVE_KINDS)
+
+
+def _party_kinds():
+    """The stored kinds with the words people use. A supplier is stored as "vendor": without this list the AI looked for
+    kind = 'supplier' and found nobody."""
+    from .project_links import CLIENT_KINDS, VENDOR_KINDS
+
+    def label(kind):
+        if kind in CLIENT_KINDS and kind in VENDOR_KINDS:
+            return 'Client and supplier'
+        return 'Client' if kind in CLIENT_KINDS else 'Supplier'
+    return tuple((kind, label(kind)) for kind in dict.fromkeys(CLIENT_KINDS + VENDOR_KINDS))
+
+
+def _party_facts():
+    from .project_links import CLIENT_KINDS, VENDOR_KINDS
+    return [f"A client has one of these kinds: {', '.join(CLIENT_KINDS)}.",
+            f"A supplier has one of these kinds: {', '.join(VENDOR_KINDS)}."]
 
 
 def _roles():
@@ -127,12 +147,15 @@ TABLES: tuple[TableSpec, ...] = (
                Column('rate_paise_per_hour', 'rate_paise_per_hour', 'Hourly rate in paise (rates only)', money=True),
                Column('cost_paise', 'cost_paise', 'Cost in paise (rates only)', money=True)),
               'own_or_people'),
-    TableSpec('work_leave', WorkLeave,
-              'Leave, holidays and absence for a person, from start_date to end_date (inclusive).',
-              (Column('id', 'id', 'Leave number'), Column('user_id', 'user_id', 'Person number (see staff)'),
-               Column('start_date', 'start_date', 'First day (YYYY-MM-DD)'),
-               Column('end_date', 'end_date', 'Last day (YYYY-MM-DD)'), Column('kind', 'kind', 'Kind of leave', values=_leave_kinds)),
-              'own_or_people', filters_deleted=False),
+    TableSpec('work_leave', LeaveRequest,
+              'Approved leave, holidays and absence for a person, from start_date to end_date (inclusive). '
+              'Requests that are waiting, refused or cancelled are not listed.',
+              (Column('id', 'id', 'Leave number. Blank for older leave, which is cancelled on the screen; count with COUNT(*)'),
+               Column('user_id', 'user_id', 'Person number (see staff)'),
+               Column('start_date', 'from_date', 'First day (YYYY-MM-DD)'),
+               Column('end_date', 'to_date', 'Last day (YYYY-MM-DD)'), Column('kind', 'kind', 'Kind of leave', values=_leave_kinds),
+               Column('half_day', 'half_day', "'first' or 'second' when only that half of the day is leave, blank for whole days")),
+              'leave', filters_deleted=False),
     TableSpec('site_reports', SiteReport,
               'Site progress notes written by site staff, per project, on a report date.',
               (Column('id', 'id', 'Report number'), Column('project_id', 'project_id', 'Project number'),
@@ -198,15 +221,17 @@ TABLES: tuple[TableSpec, ...] = (
               'expense_categories', roles=MONEY_READ_ROLES),
     TableSpec('parties', Party,
               'Clients and suppliers the person may see: name and kind. No tax identifiers.',
-              (Column('id', 'id', 'Party number'), Column('kind', 'kind', 'client or supplier'),
+              (Column('id', 'id', 'Party number'), Column('kind', 'kind', 'What the contact is to the firm', values=_party_kinds),
                Column('name', 'name', 'Name')),
-              'parties'),
+              'parties', facts=_party_facts),
 )
 BY_NAME = {spec.name: spec for spec in TABLES}
 
 
 def _rows(db, spec: TableSpec, user, allowed):
     """Source rows for one table, already limited to what this person may see."""
+    if spec.scope == 'leave':
+        return _leave_rows(db, user)
     model = spec.model
     query = select(model)
     if spec.filters_deleted and hasattr(model, 'deleted_at'):
@@ -245,6 +270,23 @@ def _rows(db, spec: TableSpec, user, allowed):
         return [r for r in db.scalars(query)
                 if r.journal_id is not None and r.journal_id not in reversed_journals]
     raise ValueError(f'Unknown scope for {spec.name}')
+
+
+def _leave_rows(db, user) -> list:
+    """Approved leave from both places, as the leave calendar shows it (time_routes.calendar): ``leave_requests`` is the
+    record (owner decision D2); an older ``work_leave`` row counts until it is cancelled. Reasons are never copied.
+
+    An older row has no number here. Both tables count from 1, and a leave cancelled from chat is always looked up in
+    ``leave_requests`` (chat_structured_drafts), so an old row's number could point at somebody else's leave."""
+    old = select(WorkLeave).where(WorkLeave.retired_at.is_(None))
+    new = select(LeaveRequest).where(LeaveRequest.status == 'approved')
+    if user.role not in PEOPLE_INSIGHT_ROLES:
+        old, new = old.where(WorkLeave.user_id == user.id), new.where(LeaveRequest.user_id == user.id)
+    rows = [SimpleNamespace(id=None, user_id=r.user_id, from_date=r.start_date, to_date=r.end_date,
+                            kind=r.kind, half_day=None) for r in db.scalars(old)]
+    rows += [SimpleNamespace(id=r.id, user_id=r.user_id, from_date=r.from_date, to_date=r.to_date,
+                             kind=r.kind, half_day=r.half_day) for r in db.scalars(new)]
+    return sorted(rows, key=lambda r: (r.from_date, r.user_id, r.id or 0))
 
 
 def _entity_ids(db, allowed) -> set:
