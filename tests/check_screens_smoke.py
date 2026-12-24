@@ -399,8 +399,7 @@ def test_chat_company_followup_reopens_and_opens_chart(admin, browser, monkeypat
         page.locator('#chatInput').fill(company)
         page.locator('#chatSend').click()
         expect(page.locator('.cx-msg.ai').last.get_by_text(account, exact=False)).to_be_visible()
-        page.get_by_role('button', name='Past conversations').click()
-        page.locator('[data-action="cx-open-session"]').first.click()
+        page.locator('[data-action="cx-open-session"]').first.click()      # a wide screen keeps past chats beside the chat
         expect(page.locator('.cx-msg.ai').last.get_by_text(account, exact=False)).to_be_visible()
         page.locator('.cx-msg.ai').last.get_by_role('button', name='Open Chart of accounts').click()
         expect(page.locator('#mainContent').get_by_text('Chart of accounts', exact=False).first).to_be_visible()
@@ -718,8 +717,9 @@ def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser,
         page.locator('#chatInput').fill('Could you give me a revised update?')
         page.locator('#chatSend').click()
         expect(page.get_by_role('button', name='Regenerate', exact=True)).to_be_visible()
-        expect(page.get_by_text('Could you give me a quick update?', exact=True)).to_have_count(0)
-        expect(page.get_by_text('Could you give me a revised update?', exact=True)).to_be_visible()
+        thread = page.locator('#chatMessages')      # the side list keeps the conversation's first words as its title
+        expect(thread.get_by_text('Could you give me a quick update?', exact=True)).to_have_count(0)
+        expect(thread.get_by_text('Could you give me a revised update?', exact=True)).to_be_visible()
         assert not screen.errors
         if screenshot_dir := os.environ.get('STUDIOOS_CHAT_SCREENSHOT_DIR'):
             expect(page.get_by_text('Feedback saved.', exact=True)).to_be_hidden(timeout=7000)
@@ -812,13 +812,11 @@ def test_forget_chat_keeps_the_visible_conversation(admin, browser):
         page.locator('#chatInput').fill(message)
         page.locator('#chatSend').click()
         expect(page.get_by_role('button', name='Regenerate', exact=True)).to_be_visible()
-        page.get_by_role('button', name='Past conversations').click()
         page.get_by_role('button', name='Forget this chat', exact=True).click()
         page.get_by_role('dialog').filter(has_text='Stop using this chat as memory?').get_by_role(
             'button', name='Continue', exact=True).click()
         expect(page.get_by_text('Memory is off for this chat.', exact=True)).to_be_visible()
-        page.get_by_role('button', name='Close', exact=True).click()
-        expect(page.get_by_text(message, exact=True)).to_be_visible()
+        expect(page.locator('#chatMessages').get_by_text(message, exact=True)).to_be_visible()
         assert not screen.errors
 
 
@@ -906,7 +904,7 @@ def test_chat_search_source_opens_the_document_screen(admin, browser, ai, tmp_pa
         page = screen.page
         page.locator('#chatInput').fill('What did we agree about the kitchen tile samples?')
         page.locator('#chatSend').click()
-        source = page.get_by_role('button', name='Source: Fictional tile agreement')
+        source = page.locator('#chatMessages').get_by_role('button', name='Source: Fictional tile agreement')
         expect(source).to_be_visible()
         source.click()
         expect(page.locator(f'[data-record-type="document"][data-record-id="{document}"]')).to_be_focused()

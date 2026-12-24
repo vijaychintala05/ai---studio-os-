@@ -20,6 +20,12 @@ from tests.test_agent_draft_wiring import _admin_id, _ids, _tool
 from tests.test_data_workspace import world  # noqa: F401
 
 
+@pytest.fixture(autouse=True)
+def _chat_turns_run_in_the_request(monkeypatch):
+    """The test server has no background chat worker, so a sent message is answered inside its own request."""
+    monkeypatch.setenv('STUDIOOS_TURN_WORKER', 'inline')
+
+
 def _m65_screen(context, client):
     return Screen(context, client, timeout=20_000, wait_until='domcontentloaded')
 
@@ -64,7 +70,7 @@ def test_metered_chat_on_phone(admin, world, metered, browser, width):
 
         def send(text):
             page.locator('#chatInput').fill(text)
-            with page.expect_response(lambda r: urlsplit(r.url).path in ('/api/chat', '/api/chat/stream')
+            with page.expect_response(lambda r: urlsplit(r.url).path == '/api/ai/turns'
                                       and r.request.method == 'POST'):
                 page.locator('#chatSend').tap()
 
@@ -73,14 +79,15 @@ def test_metered_chat_on_phone(admin, world, metered, browser, width):
         send('Add me to Fictional Lake House.')
         expect(page.get_by_text('Ready for you to approve.', exact=True).last).to_be_visible()
         assert not has_record()
+        expect(page.get_by_role('button', name='Approve and save', exact=True)).to_have_count(0)     # not from chat
+        page.get_by_role('button', name='Open change request', exact=True).last.tap()
         approve = page.get_by_role('button', name='Approve and save', exact=True).last
         expect(approve).to_be_visible()
-        with page.expect_response(lambda r: (urlsplit(r.url).path == '/api/chat/card-action'
-                                 or urlsplit(r.url).path.endswith('/approve-and-save'))
-                                  and r.request.method == 'POST') as saved:
+        with page.expect_response(lambda r: urlsplit(r.url).path.endswith('/approve-and-save')
+                                  and r.request.method == 'POST', timeout=20_000) as saved:      # waits out the Undo countdown
             approve.tap()
         assert saved.value.ok
-        expect(page.get_by_text('Saved. The record is now in StudioOS', exact=False).last).to_be_visible()
+        page.wait_for_load_state('networkidle')
         assert has_record()
         assert not script and len(requests) == 7 and max(requests) <= 30_000
 
@@ -181,7 +188,8 @@ def test_phone_reload_keeps_text_and_requires_receipt_reattachment(admin, browse
         expect(page.locator('#chatInput')).to_have_value(text)
         expect(page.get_by_text('A selected file was not saved.', exact=False)).to_have_count(0)
         assert not post_calls
-        page.locator('[data-action="new-conversation"]').first.click()
+        page.get_by_role('button', name='Past conversations').click()      # on a phone, new chat is inside this list
+        page.locator('.cx-drawer [data-action="new-conversation"]').click()
         expect(page.locator('#chatInput')).to_have_value('')
         assert page.evaluate("Object.keys(sessionStorage).some(key => key.startsWith('studioos-chat-composer:'))") is False
         assert not screen.errors, screen.errors
@@ -238,7 +246,7 @@ def test_successful_text_send_clears_scoped_recovery_after_server_ack(admin, wor
         screen.open_view('assistant')
         page.locator('#chatInput').fill('Fictional M65 read only question')
         key = page.evaluate('cxComposerKey()')
-        with page.expect_response(lambda response: urlsplit(response.url).path in ('/api/chat', '/api/chat/stream')
+        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/ai/turns'
                                  and response.request.method == 'POST') as sent:
             page.locator('#chatSend').tap()
         assert sent.value.ok, sent.value.text
