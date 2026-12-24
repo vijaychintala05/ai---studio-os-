@@ -9,7 +9,7 @@ function uGroupFields(fields,render){
 /* One generic renderer. It never executes metadata or JavaScript obtained from records. */
 let uTypes=[],uRelations=[],uSelected=null,uRecords=[],uFinance=null,uFinanceLoading=false,uNotice='',uEditing=null,uViews=[],uNotifications=[],uCalculations=[],uDocuments=[],uDocPreview=null,uDocHistory=[],uDocProjectId=0;
 function clearUniversalSession(){
- uTypes=[];uRelations=[];uSelected=null;uRecords=[];uFinance=null;uFinanceLoading=false;uNotice='';uEditing=null;
+ if(typeof uBuilder!=='undefined')uBuilder=null;uTypes=[];uRelations=[];uSelected=null;uRecords=[];uFinance=null;uFinanceLoading=false;uNotice='';uEditing=null;
  uViews=[];uNotifications=[];uCalculations=[];uDocuments=[];uDocPreview=null;uDocHistory=[];uDocProjectId=0;
 }
 const uText=x=>esc(x===null?'':typeof x==='object'?JSON.stringify(x):x);
@@ -168,7 +168,7 @@ function universalView(){
  })}<button class="btn btn-primary" type="submit">Send for approval</button></form></div></section>
  <section class="panel"><div class="panel-head"><div><h3>Records</h3><p class="muted">Saved only after a change request is approved</p></div></div><div class="panel-body"><div class="universal-filter"><label>Field<select class="form-input" id="uFilterField"><option value="">All records</option>${sel.ui_form.fields.filter(f=>['text','date','integer','decimal','enum'].includes(f.primitive)).map(f=>`<option value="${esc(f.key)}">${esc(f.label)}</option>`).join('')}</select></label><label>Operator<select id="uFilterOp" class="form-input"><option value="eq">Equals</option><option value="lte">On/before or ≤</option><option value="gte">On/after or ≥</option><option value="contains">Contains</option></select></label><label>Value<input id="uFilterValue" class="form-input" placeholder="Filter value"></label><button class="btn btn-secondary" data-u="filter">Apply filter</button></div><div class="universal-records">${uRecords.length?uRecords.map(r=>`<article class="newtype-card"><strong>#${r.id}</strong> · ${esc(r.type_key)} <button class="btn btn-secondary btn-sm" data-u="edit-record" data-id="${Number(r.id)}">Edit</button> <button class="btn btn-secondary btn-sm" data-u="delete-record" data-id="${Number(r.id)}">Soft delete</button> ${uRelations.some(q=>q.source_type===sel.key)?`<button class="btn btn-secondary btn-sm" data-u="link-record" data-id="${Number(r.id)}">Link related record</button>`:''} <small>Project ${r.project_id??'not specified'}</small><div class="universal-record-values">${Object.entries(r.values||{}).map(([k,v])=>`<div><strong>${esc(k)}:</strong> ${uText(v)}</div>`).join('')}</div></article>`).join(''):'<p class="muted">No records loaded. Use the filter or refresh button.</p>'}</div><button class="btn btn-secondary" data-u="load-records">Refresh records</button> <button class="btn btn-secondary" data-u="dashboard">Count dashboard</button> ${isAdmin()?'<button class="btn btn-secondary" data-u="new-view">Propose saved view</button> <button class="btn btn-secondary" data-u="new-workflow">Propose notification rule</button>':''}</div></section>`:'';
  return head('Custom record types','Build new business vocabulary as approved metadata. No per-type code changes or migrations.')+
- `<div class="universal-toolbar"><button class="btn btn-secondary" data-u="load-types">Refresh type catalog</button> ${isAdmin()?'<button class="btn btn-primary" data-u="new-type">Propose a new type</button>':''}</div><div class="universal-tabs">${tabs||'<p>No custom types loaded yet. Refresh the catalog.</p>'}</div><p class="muted" id="uNotice" role="status">${esc(uNotice)}</p>${body}
+ `<div class="universal-toolbar"><button class="btn btn-secondary" data-u="load-types">Refresh type catalog</button> ${isAdmin()?'<button class="btn btn-primary" data-u="new-type">Propose a new type</button>':''}</div><div class="universal-tabs">${tabs||'<p>No custom types loaded yet. Refresh the catalog.</p>'}</div><p class="muted" id="uNotice" role="status">${esc(uNotice)}</p>${typeof uBuilderHtml==='function'?uBuilderHtml():''}${body}
  <section class="panel"><div class="panel-body"><h3>Approved saved views</h3><button class="btn btn-secondary" data-u="load-views">Load views</button>
  ${uViews.map(v=>`<article class="newtype-card"><strong>${esc(v.title)}</strong> · ${esc(v.type_key)} <button class="btn btn-secondary btn-sm" data-u="run-view" data-key="${esc(v.key)}">Run</button> <a class="btn btn-secondary btn-sm" href="/api/universal/saved-views/${encodeURIComponent(v.key)}/export.csv">Export CSV</a></article>`).join('')}
  <h3>Approved calculations & document templates</h3><p class="muted">Exact decimal results and source-linked document drafts. Issuing needs its own Admin change request; it never posts accounting entries.</p>
@@ -583,47 +583,8 @@ document.addEventListener('click',async e=>{
    [uCalculations,uDocuments]=await Promise.all([api('/api/universal/calculations'),api('/api/universal/documents')]);
    uNotice=`${uCalculations.length} formulas, ${uDocuments.length} approved document templates`;render();return;
   }
-  if(action==='new-calculation'){
-   if(!uSelected)throw new Error('Select a metadata type first');
-   const field=uSelected.ui_form.fields.find(f=>['integer','decimal','money','quantity'].includes(f.primitive));
-   if(!field)throw new Error('The selected type needs a numeric field for a calculation');
-   const sample={key:'record_total',type_key:uSelected.key,title:'Calculated total',
-     expression:{op:'mul',args:[{field:field.key},{constant:'1.00'}]},output:'decimal',currency:null};
-   const raw=await askText('Safe formula: only field, constant, add, sub, mul, div, min, max. Exact decimal strings only.',JSON.stringify(sample));
-   if(!raw)return;
-   const r=await api('/api/universal/proposals',{method:'POST',body:JSON.stringify({kind:'metadata_calculation',
-      data:JSON.parse(raw),evidence:'Admin proposes a bounded decimal formula for '+uSelected.key})});
-   uNotice=`Formula change request #${r.ticket_id} awaits Admin approval`;render();return;
-  }
-  if(action==='new-document'){
-   if(!uSelected)throw new Error('Select a business type to ground the document in approved fields');
-   const request=await askText('Describe the document/report you need; this is untrusted input and creates only a draft proposal.',
-       'Create a reusable report from approved '+uSelected.title+' records.');
-   if(!request)return;
-   const typeKey=await askText('Unique machine key (lower_snake_case), e.g. inspection_certificate','custom_inspection_report');
-   if(!typeKey)return;
-   const title=await askText('Document display title','Fictional Business Report');
-   if(!title)return;
-   const provider=await askText('Template advisor: demo (offline) or configured openai/claude/gemini','demo')||'demo';
-   const advice=await api('/api/universal/documents/suggest',{method:'POST',body:JSON.stringify({
-     type_key:uSelected.key,key:typeKey,title,request_text:request,provider})});
-   const raw=await askText('Review and edit the suggested declarative template. Sending it needs an Admin change request.',JSON.stringify(advice.template,null,2));
-   if(!raw)return;
-   const r=await api('/api/universal/proposals',{method:'POST',body:JSON.stringify({kind:'metadata_document',
-     data:JSON.parse(raw),evidence:'Owner-requested document template: '+request.slice(0,2000)})});
-   uNotice=`Document template #${r.ticket_id} pending Admin approval. Advisor ${advice.provider}; not issued.`;
-   render();return;
-  }
-  if(action==='revise-document'){
-   const def=await api('/api/universal/documents/'+encodeURIComponent(b.dataset.key)+'/definition');
-   const revised={...def.definition};delete revised.version;
-   const raw=await askText('Edit the current approved metadata (a new version needs an Admin change request).',JSON.stringify(revised,null,2));
-   if(!raw)return;
-   const result=await api('/api/universal/proposals',{method:'POST',body:JSON.stringify({
-       kind:'metadata_document_revision',data:{template_key:def.key,expected_version:def.version,definition:JSON.parse(raw)},
-       evidence:'Human-reviewed document definition revision requested'})});
-   uNotice=`Template revision proposed in change request #${result.ticket_id}. No current documents changed.`;render();return;
-  }
+  if(['new-calculation','new-document','revise-document','new-view','new-workflow','extend-type','new-type','link-record'].includes(action)){await uOpenBuilder(action,action==='link-record'?Number(b.dataset.id):b.dataset.key);return;}
+  if(action==='close-builder'){uBuilder=null;render();return;}
   if(action==='history-document'){
    const sel=document.getElementById('uDocProject');const pid=Number(sel?.value||0);
    if(!pid)throw new Error('Select a project first');
@@ -667,24 +628,8 @@ document.addEventListener('click',async e=>{
   if(action==='load-views'){uViews=await api('/api/universal/saved-views');render();return;}
   if(action==='load-notices'){const x=await api('/api/universal/workflow-notices');uNotifications=x.notices;render();return;}
   if(action==='run-view'){const x=await api('/api/universal/saved-views/'+encodeURIComponent(b.dataset.key)+'/records');uNotice=`Saved view ${x.title}: ${x.total} visible records`;uRecords=x.records;render();return;}
-  if(action==='new-view'){
-   if(!uSelected)throw new Error('Select an approved type first');
-   const example={key:'upcoming_review',type_key:uSelected.key,title:'Upcoming reviews',filters:[],columns:uSelected.ui_form.fields.slice(0,3).map(f=>f.key)};
-   const raw=await askText('Define an approved saved view: allowed metadata fields, structured filters and columns only.',JSON.stringify(example));
-   if(!raw)return;
-   const t=await api('/api/universal/proposals',{method:'POST',body:JSON.stringify({kind:'metadata_view',data:JSON.parse(raw),evidence:'User requests bounded saved view on '+uSelected.key})});
-   uNotice=`View change request #${t.ticket_id} is awaiting Admin approval`;render();return;
-  }
-  if(action==='new-workflow'){
-   if(!uSelected)throw new Error('Select an approved type first');
-   const example={key:'review_new_record',type_key:uSelected.key,event:'record_created',condition:null,message:'Review this new record',action:'notify'};
-   const raw=await askText('Approved declarative workflow; only notify action is permitted.',JSON.stringify(example));
-   if(!raw)return;
-   const t=await api('/api/universal/proposals',{method:'POST',body:JSON.stringify({kind:'metadata_workflow',data:JSON.parse(raw),evidence:'User requests an internal review notification on '+uSelected.key})});
-   uNotice=`Notification workflow change request #${t.ticket_id} awaits Admin approval`;render();return;
-  }
   if(action==='load-types'){uTypes=await api('/api/universal/types');uRelations=await api('/api/universal/relationship-types');uNotice=`${uTypes.length} active or retired definitions`;render();return;}
-  if(action==='type'){uSelected=await api('/api/universal/types/'+encodeURIComponent(b.dataset.key));uRecords=[];await uLoadRecords();return;}
+  if(action==='type'){uBuilder=null;uSelected=await api('/api/universal/types/'+encodeURIComponent(b.dataset.key));uRecords=[];await uLoadRecords();return;}
   if(action==='load-records'){await uLoadRecords();return;}
   if(action==='filter'){
    const name=document.getElementById('uFilterField').value;
@@ -694,13 +639,6 @@ document.addEventListener('click',async e=>{
   }
   if(action==='dashboard'){
    const r=await api('/api/universal/dashboard/'+encodeURIComponent(uSelected.key));uNotice=`${uSelected.title}: ${r.value} approved records (accessible to you)`;render();return;
-  }
-  if(action==='extend-type'){
-   const raw=await askText('Add optional fields as a JSON array, e.g. [{"name":"asset_tag","type":"text","required":false}]');
-   if(!raw)return;
-   const r=await api('/api/universal/proposals',{method:'POST',body:JSON.stringify({kind:'metadata_type_extend',
-      data:{type_key:uSelected.key,fields:JSON.parse(raw)},evidence:'Owner requested an additive optional-field extension to '+uSelected.key})});
-   uNotice=`Extension ticket #${r.ticket_id} requires Admin approval`;render();return;
   }
   if(action==='edit-record'){
    const r=await api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${Number(b.dataset.id)}`);
@@ -722,28 +660,6 @@ document.addEventListener('click',async e=>{
      data:{type_key:uSelected.key,record_id:r.id,expected_version:r.current_version},
      evidence:'User requests reversible soft-delete of metadata record '+r.id})});
    uNotice=`Soft deletion is pending approval in ticket #${t.ticket_id}`;render();return;
-  }
-  if(action==='link-record'){
-   const available=uRelations.filter(q=>q.source_type===uSelected.key && q.status==='active');
-   if(!available.length)throw new Error('No approved relations for this type');
-   const names=available.map(q=>q.key+' → '+q.target_type).join(', ');
-   const rel=await askText('Approved relation key ('+names+')',available[0].key);
-   if(!rel)return;
-   if(!available.some(q=>q.key===rel))throw new Error('Choose an approved relation key');
-   const target=await askText('Existing target record / project / supplier numeric ID (verified by backend)');
-   if(!target)return;
-   if(!/^[1-9]\d*$/.test(target)||!Number.isSafeInteger(Number(target)))throw new Error('Valid target ID required');
-   const result=await api('/api/universal/proposals',{method:'POST',body:JSON.stringify({kind:'metadata_edge',
-      data:{relation_key:rel,source_id:Number(b.dataset.id),target_id:Number(target)},
-      evidence:'Human requests an approved typed relation from existing record '+b.dataset.id})});
-   uNotice=`Relation is pending Admin approval in ticket #${result.ticket_id}`;render();notify(uNotice);return;
-  }
-  if(action==='new-type'){
-   const raw=await askText('Define a new type using JSON with key, title and fields. No executable code.\nExample: {"key":"equipment","title":"Equipment","fields":[{"name":"serial_number","type":"text","required":true}]}');
-   if(!raw)return;
-   const d=JSON.parse(raw);
-   const r=await api('/api/universal/proposals',{method:'POST',body:JSON.stringify({kind:'metadata_type',data:d,evidence:'User proposed metadata type '+String(d.title||d.key||'').slice(0,100)})});
-   uNotice=`Draft ticket #${r.ticket_id} created; Admin approval required before activation`;render();return;
   }
   if(action==='load-companies'){uFinance=await api('/api/finance-ledger/entities');render();return;}
   if(action==='integrity'){

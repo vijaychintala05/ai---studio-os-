@@ -93,6 +93,8 @@ APP_VERSION="0.35.0"
 app = FastAPI(title="StudioOS - Provider-neutral Architecture Operations", version=APP_VERSION, lifespan=lifespan)
 STATIC = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+from .save_errors import RemoveHiddenNul, plain_answer
+app.add_middleware(RemoveHiddenNul)   # innermost: runs after sign-in checks
 app.add_middleware(GZipMiddleware,minimum_size=1000)   # v0.26: faster screens, big responses are compressed
 
 from .new_type_routes import router as new_type_router
@@ -422,10 +424,15 @@ async def secure_api(request:Request, call_next):
     if response is None:
         try:
             response=await call_next(request)
-        except Exception:
+        except Exception as error:
             import logging
-            logging.getLogger('studioos').exception('Unhandled error on %s %s', request.method, request.url.path)
-            response=JSONResponse(status_code=500,content={'detail':'Internal server error'})
+            known=plain_answer(error)
+            if known:
+                logging.getLogger('studioos').warning('The database refused %s %s: %s', request.method, request.url.path, type(error).__name__)
+                response=JSONResponse(status_code=known[0],content={'detail':known[1]})
+            else:
+                logging.getLogger('studioos').exception('Unhandled error on %s %s', request.method, request.url.path)
+                response=JSONResponse(status_code=500,content={'detail':'Internal server error'})
     if request.url.path.startswith(('/api/','/portal-api/')):
         response.headers['Cache-Control']='no-store'
     response.headers['X-Content-Type-Options']='nosniff'
@@ -928,6 +935,7 @@ def post_task_template(v: TaskTemplateIn, user: User = Depends(permit('admin')),
 @app.delete('/api/tasks/templates/{template_id}')
 def delete_task_template(template_id: int, user: User = Depends(permit('admin')), db: Session = Depends(get_db)):
     from . import task_controls
+    task_controls.find_template_to_delete(db, template_id)
     try:
         return _manual_draft(db, user, task_controls.TASK_TEMPLATE_DELETE_TYPE, {'template_id': template_id})
     except ValueError as e:
@@ -963,6 +971,7 @@ def apply_project_stage_templates(project_id: int, v: ApplyStageTemplatesIn, use
     today = chart_of_accounts.local_today()
     ticket = None
     items = []
+    reviewer = task_controls.default_reviewer(db, user, project.id)
     for tpl in templates:
         due = (today + _td(days=int(tpl['due_offset_days']))).isoformat() if tpl.get('due_offset_days') is not None else ''
         data = {
@@ -972,6 +981,8 @@ def apply_project_stage_templates(project_id: int, v: ApplyStageTemplatesIn, use
             'task_type': tpl.get('task_type') or 'general',
             'priority': tpl.get('priority') or 'Medium',
             'review_requirement': tpl.get('review_requirement') or 'none',
+            # An internal review needs a named person, or the request could never be approved.
+            **({'reviewer': reviewer} if tpl.get('review_requirement') in ('internal', 'internal_and_client') else {}),
             'checklist': [{'text': c, 'done': False} for c in (tpl.get('checklist') or [])],
             'due_date': due,
             'status': 'open',
@@ -2326,6 +2337,15 @@ def _still_asking(pending) -> bool:
 _TRIAL_BALANCE = re.compile(r'\btrial[\s-]*balance\b', re.I)
 
 
+def _ordinary_chat_can_answer(msg: str) -> bool:
+    """True when the built-in chat can do something with this message without the AI: draft a money or work entry, give
+    the trial balance, or list what is pending."""
+    from .providers import offline_parse
+    from .views_core import classify
+    return bool(_TRIAL_BALANCE.search(msg) or classify(msg)['kind'] == 'entry'
+                or offline_parse(msg, [])['data'].get('with_approvals'))
+
+
 def _books_without_ai(db, user, session, msg, source_id):
     """M30: with the AI unreachable, a trial-balance question is still answered by the Books report itself."""
     if not _TRIAL_BALANCE.search(msg):
@@ -2379,9 +2399,9 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
                                          sink=sink, source_id=f'm{original_id}' if v2 else uuid.uuid4().hex, message_id=original_id,
                                          history=history)
     except AgentError:
-        if v2 and not _TRIAL_BALANCE.search(msg):
+        if v2 and not _ordinary_chat_can_answer(msg):
             return ('I could not complete this request. Try a smaller step or open the relevant screen.', [], None, {})
-        return None
+        return None             # the ordinary chat answers instead, so the person still gets an answer or a form
     except Exception as error:      # the cost cap, a provider error: say so plainly, change nothing
         if _TRIAL_BALANCE.search(msg):
             return None             # M30: the Books report answers this one without the AI
@@ -2397,7 +2417,7 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
         if links:
             extra['links'] = links
     proposals = sink.get('proposals') or []
-    if not proposals and not v2 and text == agent_loop.LIMIT_REPLY and not blocks:
+    if not proposals and text == agent_loop.LIMIT_REPLY and not blocks and (not v2 or _ordinary_chat_can_answer(msg)):
         return None                     # it ran out of lookups with nothing to show: the ordinary chat answers instead
     if not proposals:
         return (agent_pilot.without_false_claim(text, False, agent_chat.drafts_enabled()) if v2 else text), blocks, None, extra
@@ -2415,7 +2435,7 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
     except HTTPException as error:
         return (f'{error.detail} No record changed.', blocks, None, extra)
     except ValueError as error:
-        if not v2 and [proposal['kind'] for proposal in proposals] == ['finance_expense']:
+        if [proposal['kind'] for proposal in proposals] == ['finance_expense']:
             return None                 # a detail is missing: the ordinary chat drafts it with a form to fill in, not a dead end
         return (f'{error} No record changed.', blocks, None, extra)
 

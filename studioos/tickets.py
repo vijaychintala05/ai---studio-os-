@@ -537,6 +537,8 @@ def _site_report_date_ok(value):
         day = None
     if day is None:
         raise ValueError('Enter the report date as a calendar date.')
+    if day.year < 2000:
+        raise ValueError('Check the year of the report date.')
     if day > local_today():
         raise ValueError('A site report cannot be dated after today.')
 
@@ -767,6 +769,10 @@ def validate_item(db:Session,item):
         if kind=='update_project':
             form_fields.details({k: d[k] for k in form_fields.PROJECT_FIELDS if k in d}, form_fields.PROJECT_FIELDS)
         _project_dates_in_order(db, d, kind)
+        stage_before = (item.before_data or {}).get('stage') if kind == 'update_project' else None
+        if d.get('stage') and d['stage'] != stage_before:      # an older project may keep the stage it already has
+            if project_budget.known_stage(d['stage']) is None:
+                raise ValueError(f'Choose a project stage: {", ".join(project_budget.PROJECT_STAGES)}.')
         if kind=='update_project' and isinstance(name,str) and any(p.id!=d.get('id') and p.name.casefold()==name.strip().casefold()
                                                                    for p in db.scalars(select(Project).where(Project.deleted_at.is_(None)))):
             raise ValueError('Another project already has this name')   # v0.9.4 (review M4)
@@ -785,6 +791,10 @@ def validate_item(db:Session,item):
         if not isinstance(d.get('name'),str) or len(d['name'].strip())<2:raise ValueError('Client/supplier name required')
         _valid_phone(d.get('phone'))
         if kind.startswith('update_') and not item.before_data:raise ValueError('Existing party ID required')
+        from . import validators as _validators
+        unchanged = item.before_data or {}      # an old record can still be edited; only a new value is checked
+        if str(d.get('email') or '').strip() and d['email'] != unchanged.get('email'):
+            _validators.email(d['email'])
         gst_t = str(d.get('gst_treatment') or 'unregistered').strip().lower()
         if gst_t not in ('registered_regular','registered_composition','unregistered','overseas','consumer'):
             raise ValueError('Choose a valid GST treatment (registered_regular, registered_composition, unregistered, overseas, consumer)')
@@ -799,6 +809,9 @@ def validate_item(db:Session,item):
         sc = str(d.get('state_code') or '').strip()
         if sc and (len(sc) != 2 or not sc.isdigit()):
             raise ValueError('State code must be a 2-digit GST state code (for example 29)')
+        from .gst_states import is_state_code
+        if sc and sc != str(unchanged.get('state_code') or '') and not is_state_code(sc):
+            raise ValueError(f'{sc} is not a GST state code (for example 29 is Karnataka).')
         before = (item.before_data or {}) if kind.startswith('update_') else {}
         if any(k in d and str(d.get(k) or '').strip().upper() != str(before.get(k) or '').strip().upper()
                for k in ('gstin', 'pan', 'state_code')):
@@ -1005,7 +1018,7 @@ def apply_item(db:Session,item,actor):
           contract_value_paise=c_val, contract_status=c_status,
           service_type=(d.get('service_type') or '').strip()[:60] or None,
           cost_centre=(d.get('cost_centre') or auto_cc).strip()[:40],
-          stage=d.get('stage') or project_budget.get_controls(db).get('default_project_stage', 'Enquiry'), **details)
+          stage=project_budget.known_stage(d.get('stage')) or project_budget.get_controls(db).get('default_project_stage', 'Enquiry'), **details)
         db.add(obj)
         # New named client becomes a separately linked, reversible party record.
         if 'client_id' not in d and d.get('client'):
@@ -1021,6 +1034,7 @@ def apply_item(db:Session,item,actor):
         before_budget=project_budget.effective_budget_paise(obj)
         for k,v in d.items():
             if k in ('id','amount_paise','custom'):continue
+            if k=='stage':v=project_budget.known_stage(v) or v      # 'Design' is saved as the stage's full name
             setattr(obj,k,v.strip() if k=='name' and isinstance(v,str) else clean_phone(v) if k=='client_phone' else v)
         if 'amount_paise' in d:
             # One budget: the approved figure, the legacy column and the Work project budget move together

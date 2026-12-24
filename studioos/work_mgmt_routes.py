@@ -58,6 +58,8 @@ def _iso(value: str | None, label: str) -> str | None:
     day = day_or_none(value)
     if day is None:
         raise HTTPException(422, f'{label} must be a date like 2026-04-30.')
+    if not 2000 <= day.year <= 2100:
+        raise HTTPException(422, f'Check the year of the {label.lower()}.')
     return day.isoformat()
 
 
@@ -593,24 +595,28 @@ def update_rfi(rfi_id: int, v: RfiPatch, user: User = Depends(permit(*WORK_WRITE
 
 # ---- 5. BOQ & Quantity Progress (integer paise) --------------------------------------------------------------
 
+MAX_BOQ_QTY = 1_000_000_000            # more than any building holds, in any unit
+MAX_BOQ_RATE_PAISE = 10 ** 12          # ₹1,000 crore for one unit
+
+
 class BoqIn(BaseModel):
     project_id: int
     item_code: str = Field(min_length=1, max_length=80)
     description: str = Field(min_length=1, max_length=240)
     unit: str = Field(default='sqft')
-    planned_qty: float = Field(gt=0)
-    completed_qty: float = Field(default=0.0, ge=0)
-    rate_paise: int = Field(default=0, ge=0)
+    planned_qty: float = Field(gt=0, le=MAX_BOQ_QTY)
+    completed_qty: float = Field(default=0.0, ge=0, le=MAX_BOQ_QTY)
+    rate_paise: int = Field(default=0, ge=0, le=MAX_BOQ_RATE_PAISE)
 
 
 class BoqPatch(BaseModel):
     """Every field the Add BOQ form asks for can be changed, except the project."""
-    completed_qty: float | None = Field(default=None, ge=0)
+    completed_qty: float | None = Field(default=None, ge=0, le=MAX_BOQ_QTY)
     item_code: str | None = Field(default=None, min_length=1, max_length=80)
     description: str | None = Field(default=None, min_length=1, max_length=240)
     unit: str | None = None
-    planned_qty: float | None = Field(default=None, gt=0)
-    rate_paise: int | None = Field(default=None, ge=0)
+    planned_qty: float | None = Field(default=None, gt=0, le=MAX_BOQ_QTY)
+    rate_paise: int | None = Field(default=None, ge=0, le=MAX_BOQ_RATE_PAISE)
 
 
 @router.get('/boq')

@@ -115,7 +115,6 @@ function cxGroupSessions(sessions, nowMs) {
 // --- end pure chat ux helpers
 function plain(s) { return String(s ?? '').replace(/\*\*/g, ''); }
 const greeting = () => studioGreeting();   // one greeting for the whole app (app.js)
-function firstName() { return (state.user?.display_name || state.user?.username || '').split(' ')[0]; }
 function cleanStored(text) { return String(text || '').split('\nPROPOSED ACTION:')[0]; }
 function cxOpenDraft() {
   const card = [...state.messages].reverse().find(m => m.card)?.card;
@@ -520,7 +519,7 @@ function cxAsks(allAsks, card) {
   return `<div class="cx-asks">${asks.map(a => `<div class="cx-ask"><div class="cx-ask-q">${esc(a.text)}</div>${
     a.choices?.length ? `<div class="cx-ask-choices">${a.choices.map((c, j) => `<button class="cx-choice" ${editable || !a.field ? '' : 'disabled'} data-action="cx-answer" data-ask="${esc(a.id)}" data-j="${j}">${esc(c.label)}</button>`).join('')}</div>`
     : /^Set up the company/i.test(a.text)   // Section B, defect 64: a set-up question gets a button, not a reply prompt
-      ? `<button class="btn btn-secondary btn-sm" type="button" data-action="cx-setup-company">Set up company</button>`
+      ? `<button class="btn btn-secondary btn-sm" type="button" data-view="ledger">Set up company</button>`
       : `<button class="cx-link" data-action="cx-reply-hint">Type your answer below</button>`}</div>`).join('')}</div>`;
 }
 

@@ -198,11 +198,26 @@ function nwPlanBody(p) {
       : x.scope === 'task' ? `Task: ${titleOf(x.ref_id)}` : String(x.scope || '');
   const budgetRows = b ? b.budgets.map(x => `<tr><td data-label="Budget">${esc(budgetFor(x))}</td><td class="num" data-label="Planned">${esc(nwRs(x.budget_paise))}</td><td class="num" data-label="Actual">${esc(nwRs(x.actual_paise))}${x.expense_basis==='posted_books'?'<div class="muted">Expenses from the books</div>':''}</td><td class="num" data-label="Forecast">${esc(nwRs(x.forecast_paise))}</td><td data-label="State">${pill(...(NW_HEALTH[x.tag] || [String(x.tag || '').replaceAll('_', ' '), 'gray']))}</td></tr>`).join('') : '';
   const open = b ? b.breaches.filter(x => x.open).length : 0;
+  const manage = roleIn('MANAGE_ROLES');
+  const overs = b ? b.breaches.map(x => { const bud = b.budgets.find(y => y.budget_id === x.budget_id);
+    return `<li>${esc(bud ? budgetFor(bud) : 'A budget that was replaced')}: spent ${esc(nwRs(x.actual_paise))} against ${esc(nwRs(x.budget_paise))}. ${x.open ? (manage ? `<button type="button" class="btn btn-secondary btn-sm" data-nw="budget-ack" data-id="${Number(x.id)}">Explain it</button>` : 'Not explained yet.') : 'Explained: ' + esc(x.note || '')}</li>`; }).join('') : '';
   return (s.baseline ? `<p class="muted">Compared with baseline “${esc(s.baseline.label)}”, frozen ${esc(time(s.baseline.frozen_at))}.</p>` : '<p class="muted">No baseline frozen yet, so slip is not shown.</p>') +
     (stages || empty('◈', 'No tasks on this project', 'Add tasks and group them into stages.')) +
     (m ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Money view</div><div class="panel-sub">The same figures as the project page and Books.</div></div></div><div class="v-tiles"><div class="v-tile"><div class="v-tile-value">${m.contract_value_paise == null ? 'Not decided' : esc(nwRs(m.contract_value_paise))}</div><div class="v-tile-label">Client contract value</div></div><div class="v-tile"><div class="v-tile-value">${m.approved_budget_paise == null ? 'Not decided' : esc(nwRs(m.approved_budget_paise))}</div><div class="v-tile-label">Approved budget</div></div><div class="v-tile"><div class="v-tile-value">${esc(nwRs(m.invoiced_paise || 0))}</div><div class="v-tile-label">Invoiced to client</div></div><div class="v-tile"><div class="v-tile-value">${esc(nwRs(m.received_paise || 0))}</div><div class="v-tile-label">Received from client</div></div><div class="v-tile"><div class="v-tile-value">${esc(nwRs(m.cost_to_date_paise))}</div><div class="v-tile-label">Posted costs</div></div><div class="v-tile"><div class="v-tile-value">${esc(nwRs(m.approved_time_paise))}</div><div class="v-tile-label">Approved staff time</div></div></div></section>` : '') +
     (b ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Budgets</div><div class="panel-sub">${open ? `${open} budget${open === 1 ? ' is' : 's are'} over the limit. ` : 'No budget is over the limit. '}${b.breach_rule === 'block' ? 'Spending past a budget is stopped until it is raised.' : 'Spending past a budget shows a warning.'}</div></div></div>` +
-      (budgetRows ? `<div class="w-table-wrap"><table class="w-table w-table-stack"><thead><tr><th>Budget</th><th>Planned</th><th>Actual</th><th>Forecast</th><th>State</th></tr></thead><tbody>${budgetRows}</tbody></table></div>` : empty('◫', 'No budgets set', 'Budgets are proposed as change requests.')) + '</section>' : '');
+      (budgetRows ? `<div class="w-table-wrap"><table class="w-table w-table-stack"><thead><tr><th>Budget</th><th>Planned</th><th>Actual</th><th>Forecast</th><th>State</th></tr></thead><tbody>${budgetRows}</tbody></table></div>` : empty('◫', 'No budgets set', 'Budgets are proposed as change requests.')) + (overs ? `<div class="panel-body"><div class="w-sub">Over budget</div><ul>${overs}</ul></div>` : '') + '</section>' : '');
+}
+
+// Set, change or remove a budget; and undo a link between two tasks.
+function nwBudgetForms(plan, titleOf, stageName) {
+  const s = plan.structure || {tasks: [], stages: []}, budgets = (plan.budgets || {}).budgets || [];
+  const what = '<option value="project:0">Whole project</option>' + (s.stages || []).map(x => `<option value="stage:${Number(x.id)}">Stage: ${esc(x.name)}</option>`).join('') +
+    (s.tasks || []).map(t => `<option value="task:${Number(t.id)}">Task: ${esc(t.title)}</option>`).join('');
+  const nameOf = b => b.scope === 'project' ? 'Whole project' : b.scope === 'stage' ? 'Stage: ' + stageName(b.ref_id) : 'Task: ' + titleOf(b.ref_id);
+  const links = (s.links || []).map(l => `<option value="${Number(l.id)}">${esc(titleOf(l.successor_id))} waits for ${esc(titleOf(l.predecessor_id))}</option>`).join('');
+  return (plan.budgets ? `<form id="nwBudgetForm" class="v-ask"><select class="form-input" name="what" aria-label="What the budget covers" required>${what}</select><input class="form-input" name="amount" inputmode="decimal" placeholder="Budget in ₹" aria-label="Budget in rupees" required><button class="btn btn-secondary" type="submit">Propose budget</button></form>` +
+      (budgets.length ? `<form id="nwBudgetOffForm" class="v-ask"><select class="form-input" name="budget" aria-label="Budget to remove" required><option value="">Budget to remove…</option>${budgets.map(b => `<option value="${Number(b.budget_id)}">${esc(nameOf(b))}</option>`).join('')}</select><button class="btn btn-secondary" type="submit">Propose removing it</button></form>` : '') : '') +
+    (links ? `<form id="nwUnlinkForm" class="v-ask"><select class="form-input" name="link" aria-label="Link to remove" required><option value="">Link to remove…</option>${links}</select><button class="btn btn-secondary" type="submit">Propose removing the link</button></form>` : '');
 }
 
 function nwPlanForms(pid) {
@@ -226,6 +241,7 @@ function nwPlanForms(pid) {
     `<form id="nwMoveForm" class="v-ask">${moveTaskCtrl}${stageCtrl}<button class="btn btn-secondary" type="submit">Propose move to stage</button></form>` +
     `<form id="nwTemplateForm" class="v-ask">${tplCtrl}` +
     `<input class="form-input" name="start" type="date" aria-label="Start date" required><button class="btn btn-secondary" type="submit">Propose applying the template</button></form>` +
+    nwBudgetForms(plan, id => (tasks.find(x => Number(x.id) === Number(id)) || {}).title || 'a task', id => (stages.find(x => Number(x.id) === Number(id)) || {}).name || 'a stage') +
     `</div></section>`;
 }
 
@@ -252,9 +268,10 @@ function nwPlanView() {
 // ------------------------------------------------------------------ Recycle list and templates (admin, manager)
 async function nwLoadRecycle() {
   const session = state.session;
-  const [recycle, templates, workflows] = await Promise.all([nwApi('/api/work/recycle'), nwApi('/api/work/templates'), nwApi('/api/work/workflows')]);
+  const [recycle, templates, workflows, stageTasks, taskOptions] = await Promise.all([nwApi('/api/work/recycle'), nwApi('/api/work/templates'), nwApi('/api/work/workflows'),
+    nwApi('/api/tasks/templates').catch(() => null), nwApi('/api/tasks/form-options').catch(() => null)]);
   if (session !== state.session) return;
-  state.nw.recycle = {recycle, templates, workflows};
+  state.nw.recycle = {recycle, templates, workflows, stageTasks, taskTypes: ((taskOptions || {}).task_types || []).filter(t => t.key !== 'personal')};
 }
 
 const nwSwitchView = switchView;
@@ -262,6 +279,25 @@ switchView = function (view) {
   if (view === 'recycle') state.nw.recycle = null;
   return nwSwitchView.apply(this, arguments);
 };
+
+// The ready-made tasks offered when a project enters a stage. Everyone here can read them; the Admin changes them.
+function nwStageTasks(d) {
+  if (!d.stageTasks) return '';
+  const {templates, can_edit: edit} = d.stageTasks, typeName = k => (d.taskTypes.find(t => t.key === k) || {}).label || String(k).replace(/_/g, ' ');
+  const starter = templates.some(t => t.builtin);
+  const rows = templates.map(t => `<tr><td>${esc(t.stage)}</td><td><strong>${esc(t.title)}</strong></td><td>${esc(typeName(t.task_type))}</td><td>${esc(t.priority)}</td><td>${t.due_offset_days == null ? '—' : Number(t.due_offset_days) + ' days'}</td>` +
+    `<td>${edit && !t.builtin ? `<button type="button" class="btn btn-secondary btn-sm" data-nw="stage-template-delete" data-id="${Number(t.id)}">Propose removing</button>` : ''}</td></tr>`).join('');
+  const row = (key, label, o = {}) => fieldRow('stage_task', key, {label, ...o});
+  const form = edit ? '<form id="nwStageTemplateForm" class="g-form">' + row('title', 'Task', {required: true, maxlength: 200, attrs: 'minlength="2"'}) +
+    row('stage', 'Project stage', {kind: 'select', required: true, options: state.facts?.project_stages || []}) +
+    row('task_type', 'Kind of task', {kind: 'select', blank: false, value: 'general', options: d.taskTypes.map(t => [t.key, t.label])}) +
+    row('priority', 'Priority', {kind: 'select', blank: false, value: 'Medium', options: taskPriorities()}) +
+    row('days', 'Due this many days after the stage starts', {kind: 'number', attrs: 'min="0" max="365"'}) + row('description', 'Details', {maxlength: 2000}) +
+    row('checklist', 'Checklist, one item per line', {kind: 'textarea'}) +
+    `<div><button class="btn btn-primary btn-sm" type="submit">Send for approval</button></div></form>` : '';
+  return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Ready-made tasks for each stage</div><div class="panel-sub">Offered when a project reaches the stage.${starter ? ' These are the starter tasks; once you add your own, yours take their place.' : ''}</div></div></div>` +
+    (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Stage</th><th>Task</th><th>Kind</th><th>Priority</th><th>Due after</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '') + (form ? `<div class="panel-body">${form}</div>` : '') + '</section>';
+}
 
 function nwRecycleView() {
   if (!roleIn('MANAGE_ROLES')) return head('Templates and recycle bin', 'Only the Admin and managers can see this.');
@@ -277,6 +313,7 @@ function nwRecycleView() {
     `<section class="panel"><div class="panel-head"><div><div class="panel-title">Deleted tasks</div><div class="panel-sub">Restoring opens a change request; the task returns when it is approved.</div></div></div>` +
     (del ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Task</th><th>Deleted by</th><th>When</th><th>Restorable until</th><th>Reason</th><th></th></tr></thead><tbody>${del}</tbody></table></div>`
       : empty('♻', 'Nothing in the recycle list', 'Deleted tasks appear here until the restore window ends.')) + '</section>' +
+    nwStageTasks(state.nw.recycle) +
     `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Project templates</div></div><div class="panel-body">${list(templates, 'templates')}</div></section>` +
     `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Workflows</div><div class="panel-sub">Step-by-step approval and status flows for tasks and records.</div></div><button type="button" class="btn btn-primary btn-sm" data-wf="new">+ New workflow</button></div><div class="panel-body">${list(workflows, 'workflows')}</div></section>`;
 }
@@ -400,6 +437,17 @@ document.addEventListener('click', async e => {
       notify(`Change request #${r.ticket_id} opened to restore "${b.dataset.title || 'the task'}". It returns when approved.`);
       await refresh();
       return;
+    } else if (b.dataset.nw === 'budget-ack') {
+      const note = (await askText('Why is this over budget, and what happens next? (at least 5 characters)', '', 'Send for approval'))?.trim();
+      if (!note) return;
+      if (note.length < 5) { notify('Write at least 5 characters.', true); return; }
+      const r = await nwApi('/api/budgets/propose', {kind: 'budget_ack', data: {breach_id: Number(b.dataset.id), note}});
+      notify(`Change request #${r.ticket_id} opened. The note is saved when it is approved.`);
+      return;
+    } else if (b.dataset.nw === 'stage-template-delete') {
+      if (!await askConfirm('Ask to remove this ready-made task?', 'Send for approval')) return;
+      await tpDeleteStageTemplate(b.dataset.id);
+      return;
     } else if (b.dataset.nw === 'use-template') {
       const r = await nwApi(`/api/viewspecs/templates/${encodeURIComponent(b.dataset.key)}/propose`, {scope: b.dataset.scope});
       notify(`Change request #${r.ticket_id} opened. The view appears once it is approved.`);
@@ -438,6 +486,30 @@ document.addEventListener('submit', async e => {
     notify(`Change request #${r.ticket_id} opened. Nothing changes until it is approved.`);
     e.target.reset();
   } catch (err) { notify(err.message, true); }
+});
+
+document.addEventListener('submit', async e => {
+  const id = e.target.id;
+  if (!['nwBudgetForm', 'nwBudgetOffForm', 'nwUnlinkForm', 'nwStageTemplateForm'].includes(id)) return;
+  e.preventDefault();
+  const f = new FormData(e.target), pid = state.nw.projectId, btn = e.target.querySelector('button[type="submit"]');
+  if (btn.disabled) return;
+  btn.disabled = true;
+  try {
+    if (id === 'nwStageTemplateForm') {
+      const days = String(f.get('days') || '').trim();
+      await tpAddStageTemplate({name: String(f.get('title')).trim(), title: String(f.get('title')).trim(), stage: String(f.get('stage')), task_type: String(f.get('task_type')), priority: String(f.get('priority')),
+        description: String(f.get('description') || '').trim() || null, checklist: String(f.get('checklist') || '').split('\n').map(x => x.trim()).filter(Boolean), due_offset_days: days === '' ? null : Number(days)});
+    } else {
+      const [scope, ref] = String(f.get('what') || '').split(':'), paise = id === 'nwBudgetForm' ? gkPaise(f.get('amount')) : 0;
+      if (paise === null || (id === 'nwBudgetForm' && paise <= 0)) throw new Error('Enter the budget in rupees, like 250000.');
+      const r = id === 'nwUnlinkForm' ? await nwApi('/api/work/propose', {kind: 'work_unlink', data: {link_id: Number(f.get('link'))}})
+        : await nwApi('/api/budgets/propose', id === 'nwBudgetForm' ? {kind: 'budget_set', data: {project_id: pid, scope, ref_id: Number(ref), amount_paise: paise}} : {kind: 'budget_retire', data: {budget_id: Number(f.get('budget'))}});
+      notify(`Change request #${r.ticket_id} opened. Nothing changes until it is approved.`);
+    }
+    e.target.reset();
+  } catch (err) { notify(err.message, true); }
+  finally { btn.disabled = false; }
 });
 
 document.addEventListener('submit', async e => {
