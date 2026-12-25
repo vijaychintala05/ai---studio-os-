@@ -2775,7 +2775,7 @@ def test_walkthrough_sales(admin, browser):
         review = p.get_by_role('dialog').last.inner_text()
         assert 'two decimal' in precision and '125.55' in precision
         assert 'not saved yet' not in notices
-        assert 'Rounding adjustment' in review and '0.43' in review
+        assert 'Rounding' in review and '0.43' in review
 
 
 @pytest.mark.parametrize('width', [390, 1440])

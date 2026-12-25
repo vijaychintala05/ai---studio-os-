@@ -649,6 +649,7 @@ document.addEventListener('click', async e => {
         evidence: 'Budget removed from the budget report', data: {entity_id: Number(state.rp.entityId),
           account_id: Number(clearBudget.dataset.rpClearBudget), year_month: month, reason}})});
       notify(`Budget removal sent for approval (change request #${res.ticket_id}).`);
+      if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Budget removal ready to check');
     } catch (err) { notify(err.message, true); clearBudget.disabled = false; }
     return;
   }
@@ -686,6 +687,7 @@ document.addEventListener('click', async e => {
       const res = await api('/api/universal/proposals', {method: 'POST', body: JSON.stringify({kind: 'finance_stop_recurring_entry',
         data: {recurring_entry_id: Number(stopRec.dataset.id), reason: String(reason).trim()}, evidence: 'Stop a recurring template from Tax and recurring'})});
       notify(`Stop sent for approval as change request #${res.ticket_id}. The template keeps running until it is approved.`);
+      if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Stop ready to check');
     } catch (err) {
       notify(err.message, true);
       if (stopRec.isConnected) stopRec.disabled = false;
@@ -792,6 +794,7 @@ document.addEventListener('submit', async e => {
         }),
       });
       notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Recurring template #${res.ticket_id} sent for approval.`);
+      if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Repeating entry ready to check');
       state.rp.opts = null;
       await rpInit();
       render();
@@ -848,6 +851,7 @@ document.addEventListener('submit', async e => {
       });
       ts.dataset.requestKey = formRequestKey();
       notify('Tax settings sent for approval. They are not saved yet. Find them in Inbox → Waiting.');
+      if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Tax settings ready to check');
     } catch (err) {
       notify(err.message, true);
     } finally {
@@ -873,6 +877,7 @@ document.addEventListener('submit', async e => {
       });
       bf.dataset.requestKey = formRequestKey();
       notify('Monthly budget sent for approval. It is not saved yet. Find it in Inbox → Waiting.');
+      if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Monthly budget ready to check');
     } catch (err) {
       notify(err.message, true);
     } finally {

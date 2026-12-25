@@ -644,7 +644,7 @@ async function showStaffClaims(entity){
 /* Paybacks that still stand, so a wrong one can be undone here; a bank-matched one needs the match reversed first. */
 function uStaffPaymentsHtml(rows){
  if(!rows.length)return '';
- const body=rows.map(r=>`<tr><td>${esc(r.payment_date)}</td><td>${esc(r.staff)}</td><td>${esc(r.note)}</td><td>${esc(r.paid_through)}</td><td class="num">${esc(uPaise(r.amount_paise))}</td><td>${r.bank_matched?'<span class="muted">Matched to bank statement</span>':`<button type="button" class="btn btn-secondary btn-sm" data-u-undo-staff-pay data-id="${Number(r.id)}" data-ref="${esc(r.staff+' · '+uPaise(r.amount_paise))}">Undo payback</button>`}</td></tr>`).join('');
+ const body=rows.map(r=>`<tr><td>${esc(dayText(r.payment_date))}</td><td>${esc(r.staff)}</td><td>${esc(r.note)}</td><td>${esc(r.paid_through)}</td><td class="num">${esc(uPaise(r.amount_paise))}</td><td>${r.bank_matched?'<span class="muted">Matched to bank statement</span>':`<button type="button" class="btn btn-secondary btn-sm" data-u-undo-staff-pay data-id="${Number(r.id)}" data-ref="${esc(r.staff+' · '+uPaise(r.amount_paise))}">Undo payback</button>`}</td></tr>`).join('');
  return `<h3 class="w-sub">Paid back</h3><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Paid on</th><th>Staff</th><th>Claim</th><th>Paid through</th><th class="num">Amount</th><th></th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
 document.addEventListener('click',async e=>{

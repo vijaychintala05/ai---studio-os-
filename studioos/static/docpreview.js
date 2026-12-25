@@ -63,7 +63,7 @@ function dpPartWords(h) {
 function dpRows(h, kind) {
   if (!h.rows.length) return '<p class="muted">Nothing has been paid against this yet.</p>';
   return `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Reference</th><th>Type</th><th class="num">Amount</th><th>Document</th></tr></thead><tbody>` +
-    h.rows.map(r => `<tr${r.reversed ? ' class="dp-reversed"' : ''}><td>${esc(r.date || '-')}</td><td>${esc(r.reference || '-')}</td>` +
+    h.rows.map(r => `<tr${r.reversed ? ' class="dp-reversed"' : ''}><td>${esc(r.date ? dayText(r.date) : '-')}</td><td>${esc(r.reference || '-')}</td>` +
       `<td>${esc(r.method || DP_TYPE_WORDS[r.kind] || '')}${r.reversed ? ' ' + pill('Reversed', 'warn') : ''}</td>` +
       `<td class="num">${esc(dpRs(r.amount_paise))}</td><td>${[dpRowLink(kind, r), dpUndoButton(kind, r)].filter(Boolean).join(' ')}</td></tr>`).join('') + '</tbody></table></div>' +
     (h.reversed_count ? '<p class="muted">Reversed entries stay on the record and are not counted in the totals.</p>' : '');

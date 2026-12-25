@@ -288,7 +288,7 @@ function aiExperiencePanel(){
     <p>In-app only. Change the reviewer, time or pause in All settings under Chat.</p>
     ${brief.can_retry?'<button type="button" class="btn btn-secondary btn-sm" data-action="retry-ask-studio-brief">Prepare today’s briefing</button>':''}
     ${brief.runs.length?`<ul>${brief.runs.map(run=>`<li>${esc(run.on)} · ${esc(briefOutcome[run.outcome]||run.outcome)}</li>`).join('')}</ul>`:'<p>No runs recorded.</p>'}`:'';
-  const reasons=data.reasons.map(row=>`<li>${esc(row.reason)} <span class="muted">· ${esc(row.date)}</span></li>`).join('');
+  const reasons=data.reasons.map(row=>`<li>${esc(row.reason)} <span class="muted">· ${esc(dayText(row.date))}</span></li>`).join('');
   content=`<p>Last ${Number(data.days)} days · ${Number(data.feedback.up||0)} helpful · ${Number(data.feedback.down||0)} not helpful</p>
    ${rows?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Provider and model</th><th>Calls</th><th>Reported spend</th><th>Reserved</th><th>5 seconds or more</th><th>Billing to check</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p>No metered calls in this period.</p>'}
    ${operationSummary}
@@ -1792,7 +1792,7 @@ document.addEventListener('change',async e=>{
   if(!doc||(doc.category||null)===value)return;
   picker.disabled=true;
   try{const r=await api('/api/tickets/proposals',{method:'POST',body:JSON.stringify({kind:'document_categorize',data:{document_id:id,category:value},evidence:'File category chosen on the Documents screen'})});
-   notify(`File category change #${r.ticket_id} sent for approval.`);}
+   notify(`File category change #${r.ticket_id} sent for approval.`);if(typeof senseOfferImmediateReview==='function')senseOfferImmediateReview(r.ticket_id,'File category ready to check');}
   catch(err){notify(err.message,true);}
   finally{picker.value=doc.category||'';picker.disabled=false;}   // the list shows the saved category until the ticket is approved
   return;}

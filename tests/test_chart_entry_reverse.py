@@ -20,7 +20,7 @@ def _js(name):
 
 @needs_node
 def test_posted_entries_get_a_reverse_button_for_the_money_team():
-    script = ("const esc = s => String(s ?? ''); const coaMoney = n => 'Rs ' + n; const pill = (t) => '<b>' + t + '</b>';"
+    script = ("const esc = s => String(s ?? ''); const coaMoney = n => 'Rs ' + n; const dayText = d => d; const pill = (t) => '<b>' + t + '</b>';"
               "let finance = true; const hasFinance = () => finance;\n") + _js('coaEntriesHtml') + r"""
 const entries = [{id: 11, date: '2026-11-02', narration: 'Fictional cement', ticket_id: 5, reversed: false, total_paise: 2100000,
                   lines: [{side: 'debit', account: '5000 Materials', amount_paise: 2100000}]},

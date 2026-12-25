@@ -481,6 +481,7 @@ document.addEventListener('submit', async e => {
       })});
       if (state.pp.id === projectId) { state.pp.contactEdit = null; render(); }
       notify(`Change request #${ticket.ticket_id} for the project contacts sent for approval. Track it in Inbox under Change requests.`);
+      if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(ticket.ticket_id, 'Project people ready to check');
     } catch (error) { notify(error.message, true); }
     finally { if (button) button.disabled = false; }
     return;

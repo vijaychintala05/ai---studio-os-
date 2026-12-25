@@ -424,7 +424,7 @@ def facts(db: Session, item, shown: dict | None = None, review: dict | None = No
             out += [(label(k), str(v)) for k, v in value.items() if v not in (None, '')]
             continue
         words = value_words(db, key, value, shown)
-        if words not in (None, '') and not (key == 'rounding_paise' and value == 0) and not (key == 'no_supplier' and value is False):
+        if words not in (None, '') and not (key == 'rounding_paise' and value == 0) and not (key in ('no_supplier', 'no_vendor') and value is False):
             out.append((label(key), words))
     seen, tidy = set(), []
     for pair in (out + extra if item.item_type in ('people_leave_request', 'sales_invoice') else extra + out):

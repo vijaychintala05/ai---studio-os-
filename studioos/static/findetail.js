@@ -86,7 +86,7 @@ function fdBills() {
     const b = gkGet(`fd:bill:${ui.fdBill}`, () => api(`/api/finance-ledger/bills/${Number(ui.fdBill)}`));
     detail = b && b.bill_id
       ? `<div class="money-subcard"><div class="money-toolbar"><h3 class="money-subcard-title">Supplier bill #${Number(b.bill_id)}</h3>${gkButton('close-bill', 'Close')}</div>` +
-        gkTable(['Bill', 'Value'], [['Bill date', esc(b.bill_date || 'Not recorded')], ['Due', esc(b.due_date || 'Not recorded')],
+        gkTable(['Bill', 'Value'], [['Bill date', esc(b.bill_date ? dayText(b.bill_date) : 'Not recorded')], ['Due', esc(b.due_date ? dayText(b.due_date) : 'Not recorded')],
         ['Amount', esc(gkRs(b.amount_paise))], ['Still owed', esc(gkRs(b.outstanding_paise))], ['Purchase order', `#${Number(b.po_id)}`],
         ['Posted in the books as', `journal ${Number(b.posted_journal_id)}`]], '') +
         `<p class="muted">Its documents are under Money → Attachments (supplier bill #${Number(b.bill_id)}).</p></div>`

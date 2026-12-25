@@ -56,7 +56,7 @@ def _js(name):
 
 @needs_node
 def test_staff_claims_screen_lists_paybacks_with_undo():
-    script = "const esc = s => String(s ?? ''); const uPaise = p => 'Rs ' + p;\n" + _js('uStaffPaymentsHtml') + r"""
+    script = "const esc = s => String(s ?? ''); const dayText = d => d; const uPaise = p => 'Rs ' + p;\n" + _js('uStaffPaymentsHtml') + r"""
 process.stdout.write(JSON.stringify({
   rows: uStaffPaymentsHtml([{id: 9, staff: 'Fictional A', note: 'Taxi', amount_paise: 5005, payment_date: '2026-09-02', paid_through: '1000 Bank', bank_matched: false},
                             {id: 10, staff: 'Fictional B', note: 'Paint', amount_paise: 200, payment_date: '2026-09-03', paid_through: '1000 Bank', bank_matched: true}]),

@@ -348,7 +348,7 @@ function pePersonView() {
     d.work_week ? peKv('Own working days', esc(d.work_week)) : '',
     peKv('Status', esc(p.status_label) + (p.last_working_day ? ` <small class="muted">last day ${esc(p.last_working_day)}</small>` : '')),
     peKv('Employee code', esc(p.employee_code)), peKv('Employment type', esc(p.employment_type_label)),
-    peKv(fieldLabel('person', 'joining_date'), esc(p.joining_date)), peKv(fieldLabel('person', 'email'), esc(p.email)), peKv(fieldLabel('person', 'phone'), esc(p.phone)),
+    peKv(fieldLabel('person', 'joining_date'), esc(p.joining_date ? dayText(p.joining_date) : '')), peKv(fieldLabel('person', 'email'), esc(p.email)), peKv(fieldLabel('person', 'phone'), esc(p.phone)),
     d.emergency_contact ? peKv('Emergency contact', esc([d.emergency_contact.name, d.emergency_contact.phone].filter(Boolean).join(', '))) : '',
   ].join('') + `</div>` + (p.login_still_on ? `<p>${pill('Left the firm but can still sign in', 'warn')}</p>` : '');
 
@@ -491,7 +491,7 @@ function peCalendarView() {
   const summary = `<div class="g-values">${days}${peKv('Weekly days off', esc(off))}${peKv('Working time a day', esc(peHours(cal.daily_minutes)))}</div>` +
     (cal.is_owner ? `<p class="muted">Weekly days off and working time a day are changed under Settings, Working time.</p>` : '');
   const where = [['', 'Every state'], ...cal.firm_states.map(s => [s.code, s.name])];
-  const holidays = gkStackTable(['Date', 'Holiday', 'Where', 'Length', ''], cal.holidays.map(h => [esc(h.date), esc(h.name),
+  const holidays = gkStackTable(['Date', 'Holiday', 'Where', 'Length', ''], cal.holidays.map(h => [esc(dayText(h.date)), esc(h.name),
     esc(h.state_name || 'Every state'), h.half_day ? 'Half day' : 'Full day',
     cal.can_edit_holidays ? gkButton('unholiday', 'Remove', `data-id="${Number(h.id)}"`) : '']), `No holidays in ${year} yet.`) +
     (cal.can_edit_holidays ? gkForm('holiday', gkInput('Date', 'date', 'required', 'date') + gkInput('Name', 'name', 'required maxlength="120"') +

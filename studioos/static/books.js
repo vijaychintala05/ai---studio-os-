@@ -1109,6 +1109,7 @@ document.addEventListener('submit', async e => {
     const res = await bkProposeExpenseChange('finance_correct_expense', data);
     state.bk.expenseEditId = null;
     notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Ticket #${res.ticket_id} sent for approval.`);
+    if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Expense ready to check');
     bkRedrawExpenses();
   } catch (err) {
     notify(err.message, true);
@@ -1393,6 +1394,7 @@ document.addEventListener('click', e => {
       try {
         const res = await bkProposeSupplierRefundUndo(undo.dataset.id, String(reason).trim());
         notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Undo #${res.ticket_id} sent for approval.`);
+        if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Undo ready to check');
       } catch (err) {
         notify(err.message, true);
         undo.disabled = false;
@@ -1629,9 +1631,10 @@ document.addEventListener('submit', async e => {
   const button = form.querySelector('button[type="submit"]');
   if (button) button.disabled = true;
   try {
-    await api(`/api/books/parties/${Number(form.dataset.party)}/edit`, {method: 'POST', body: JSON.stringify(body)});
+    const res = await api(`/api/books/parties/${Number(form.dataset.party)}/edit`, {method: 'POST', body: JSON.stringify(body)});
     state.bk.partyEdit = false;
     notify(typeof draftSentMessage === 'function' ? draftSentMessage() : 'Change sent for approval.');
+    if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Change ready to check');
     render();
   } catch (err) {
     notify(err.message, true);
@@ -1706,6 +1709,7 @@ document.addEventListener('click', e => {
         try {
           const res = await bkProposeAdvanceUndo(undoAdvance.dataset.id, undoAdvance.dataset.kind, String(reason).trim());
           notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Undo #${res.ticket_id} sent for approval.`);
+          if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Undo ready to check');
         } catch (err) {
           notify(err.message, true);
           undoAdvance.disabled = false;
@@ -1723,6 +1727,7 @@ document.addEventListener('click', e => {
         try {
           const res = await bkProposeEntryReversal(reverseEntry.dataset.kind, reverseEntry.dataset.id, String(reason).trim());
           notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Reversal #${res.ticket_id} sent for approval.`);
+          if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Reversal ready to check');
         } catch (err) {
           notify(err.message, true);
           reverseEntry.disabled = false;
@@ -1756,6 +1761,7 @@ document.addEventListener('click', e => {
       try {
         const res = await bkProposeExpenseChange('finance_reverse_expense', {expense_id: id, reason: String(reason).trim()});
         notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Ticket #${res.ticket_id} sent for approval.`);
+        if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Request ready to check');
       } catch (err) {
         notify(err.message, true);
         expenseAction.disabled = false;
@@ -1773,6 +1779,7 @@ document.addEventListener('click', e => {
         try {
           const res = await bkProposePaymentReversal(reversePayment.dataset.id, String(reason).trim(), reversePayment.dataset.payKind || 'direct');
           notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Reversal #${res.ticket_id} sent for approval.`);
+          if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Reversal ready to check');
         } catch (err) {
           notify(err.message, true);
           reversePayment.disabled = false;

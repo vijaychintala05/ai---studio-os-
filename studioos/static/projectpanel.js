@@ -629,6 +629,7 @@ document.addEventListener('submit', async e => {
         : await api('/api/budgets/propose', {method: 'POST', body: JSON.stringify({kind: 'budget_set', data: {project_id: pid, scope: 'project', amount_paise: paise}})});
       if (typeof closeSenseDrawer === 'function') closeSenseDrawer();
       notify(`Change request #${res.ticket_id} for the project budget sent for approval. Track it in Inbox under Change requests.`);
+      if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Project budget ready to check');
       await refresh();
     } catch (err) { send.disabled = false; notify(err.message, true); }
     return;
@@ -647,6 +648,7 @@ document.addEventListener('submit', async e => {
     try {
       const res = await api('/api/projects/controls', {method: 'POST', body: JSON.stringify(payload)});
       notify(`Change request #${res.ticket_id} for the project controls sent for approval. Track it in Inbox under Change requests.`);
+      if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Project settings ready to check');
       await refresh();
     } catch (err) { notify(err.message, true); }
   }

@@ -658,7 +658,7 @@ def collect_work_items(
             hrs = round((te.minutes or 0) / 60, 2)
             items.append(core.make_work_item(
                 item_id=f'timesheet:{te.id}',
-                title=f"Timesheet: {who} ({hrs} h on {te.work_date})",
+                title=f"Timesheet: {who} ({hrs:g} h on {te.work_date.day} {te.work_date:%b %Y})",
                 work_type='timesheet_approval',
                 expected_outcome='Approve or return the timesheet entry',
                 project_id=proj_id,
