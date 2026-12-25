@@ -1171,7 +1171,8 @@ function cxCard(card, asks, review = null) {
   if (saved) actions = `<div class="cx-actions">${isAdmin() ? `<button class="btn btn-secondary btn-sm" data-action="cx-undo" data-id="${Number(card.id)}">Undo</button>` : ''}<button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
   else if (rejected) actions = `<div class="cx-actions"><button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
   else if (reversed) actions = '';
-  else if (card.items.some(item => item.revision)) {
+  // A draft made by Sensy is approved on the Change requests screen, unless the owner has switched on approving from chat.
+  else if (card.items.some(item => item.revision) && !(card.chat_approve && card.can_approve === true)) {
     actions = `<div class="cx-actions"><button class="btn ${needs.must.length ? 'btn-secondary' : 'btn-primary'}" data-action="open-ticket" data-id="${Number(card.id)}">Open change request</button></div>`;
   }
   else if (card.can_approve === true) {

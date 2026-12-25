@@ -42,6 +42,7 @@ def _args(value) -> dict:
 
 
 CACHE_MARK = {'type': 'ephemeral'}
+LEFT_OUT = '{"note": "left out to make room; look it up again if needed"}'
 
 
 def _merged(turns) -> list[tuple[str, str]]:
@@ -65,7 +66,7 @@ class Anthropic:
     def request(self, model, system, messages, tools, max_tokens, allow_calls=True):
         from .providers import claude_cache_on, claude_speed
         body = {'model': model, 'max_tokens': max_tokens, 'system': system, 'messages': messages, **claude_speed(model)}
-        cached = claude_cache_on(model)
+        cached = claude_cache_on(model)     # the form list is marked here; main._agent_reply marks the fixed rules
         if tools:
             body['tools'] = [{'name': t['name'], 'description': t['description'],
                               'input_schema': t['parameters']} for t in tools]
@@ -96,6 +97,14 @@ class Anthropic:
         out.append({'role': 'user', 'content': [
             {'type': 'tool_result', 'tool_use_id': call.id, 'content': result} for call, result in results]})
         return out
+
+    def make_room(self, messages):
+        """Older lookup results replaced by a short note; the newest stays whole."""
+        answered = [i for i, m in enumerate(messages)
+                    if m['role'] == 'user' and isinstance(m['content'], list)]
+        return [{**m, 'content': [{**b, 'content': LEFT_OUT} if b.get('type') == 'tool_result' else b
+                                  for b in m['content']]} if i in answered[:-1] else m
+                for i, m in enumerate(messages)]
 
     def rules_changed(self, messages):
         """Leave out Claude's private thinking notes from earlier rounds. Each note is tied to the exact instructions and tool

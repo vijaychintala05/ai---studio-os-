@@ -227,3 +227,26 @@ def test_end_to_end_answer_from_the_private_copy(world, monkeypatch):  # noqa: F
         answer, blocks = agent_chat.answer(db, user, 'How many tasks are open?', 'claude', model='m', key='k', post=script)
     assert answer == 'One task is open.' and blocks == []
     assert 'untrusted_records' in script.bodies[1]   # the result came back wrapped as data
+
+
+def test_an_older_lookup_result_is_shortened_rather_than_failing_on_size():
+    """A long request used to stop at the size limit. The newest result stays whole; older ones are left out."""
+    from studioos import agent_loop, agent_providers
+
+    adapter = agent_providers.ADAPTERS['claude']
+    replies = [[{'type': 'tool_use', 'id': 't1', 'name': 'query', 'input': {}}],
+               [{'type': 'tool_use', 'id': 't2', 'name': 'query', 'input': {}}],
+               [{'type': 'text', 'text': 'Done.'}]]
+    sent = []
+
+    def post(url, headers, body):
+        sent.append(body)
+        return {'content': replies.pop(0)}
+
+    results = iter(['FIRST ' + 'x' * 3000, 'SECOND ' + 'y' * 3000])
+    text = agent_loop.run(adapter, model='claude-haiku-5-5', system='s', question='q', tools=[],
+                          execute=lambda *a: next(results), post=post, key='k',
+                          fits=lambda body: len(str(body['messages'])) < 5000)
+    assert text == 'Done.'
+    last = str(sent[-1]['messages'])
+    assert 'SECOND ' in last and 'FIRST ' not in last and 'left out to make room' in last

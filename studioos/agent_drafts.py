@@ -13,6 +13,7 @@ proposals (up to MAX_PROPOSALS items, all or nothing), and the chat shows it wit
 from __future__ import annotations
 
 import re
+from typing import get_args
 
 from . import chat_structured_drafts as structured
 
@@ -39,10 +40,20 @@ _JSON_TYPES = {'int': 'integer', 'Optional[int]': 'integer', 'float': 'number', 
 
 def _action_fields_schema(model_cls):
     from .chat_actions import action_fields_schema
-    return action_fields_schema(model_cls)
+    fields = action_fields_schema(model_cls)
+    for field in fields:      # a list of lines: say what one line holds, or the model sends it all as text
+        line = next(iter(get_args(model_cls.model_fields[field['name']].annotation)), None)
+        if field['type'] == 'list' and hasattr(line, 'model_fields'):
+            parts = action_fields_schema(line)
+            field['items'] = {'type': 'object', 'required': [p['name'] for p in parts if p['required']],
+                              'properties': {p['name']: {'type': 'number' if p['type'] == 'int | float'
+                                                         else _json_type(p['type'])} for p in parts}}
+    return fields
 
 
 def _json_type(field_type: str) -> str:
+    if field_type == 'list' or field_type.startswith('list['):
+        return 'array'
     return _JSON_TYPES.get(field_type, 'string')
 
 
@@ -90,6 +101,8 @@ def tools_for(user) -> list[dict]:
                         untyped.add(name)
                 elif name not in props or name in untyped:   # a form model's own type wins over an untyped field
                     props[name] = {'type': _json_type(field['type'])}
+                    if field.get('items'):
+                        props[name]['items'] = field['items']
                     if name == 'subtasks':
                         props[name]['items'] = {'type': 'string'}
                     untyped.discard(name)
@@ -223,7 +236,7 @@ def propose(key: str, args: dict, user, source_id: str, sink: dict | None = None
             return {'error': str(error)}
     if db is not None and kind == 'finance_expense':
         from . import agent_pilot
-        problem = agent_pilot.expense_company_problem(db, user, payload, sink)
+        problem = agent_pilot.expense_company_problem(db, user, payload, sink) or _supplier_problem(db, payload)
         if problem:
             return problem
     if sink is not None:
@@ -236,6 +249,60 @@ def propose(key: str, args: dict, user, source_id: str, sink: dict | None = None
             return {'error': f'At most {MAX_PROPOSALS} changes can be proposed in one message.'}
         proposals.append({'key': key, 'kind': kind, 'payload': payload})
     return {'status': 'Draft ready for review. Nothing has been posted or saved.', 'action': key}
+
+
+def expense_accounts(db, user) -> list[dict]:
+    """What an expense needs from Books, from the same reader as the expense screen, so it takes no lookups."""
+    from sqlalchemy import select
+    from .db import AccountingEntity, AccountingPolicy
+    from .paid_through import list_accounts
+
+    out = []
+    for company in db.scalars(select(AccountingEntity).order_by(AccountingEntity.id).limit(5)):
+        policy = db.scalar(select(AccountingPolicy).where(AccountingPolicy.entity_id == company.id))
+        out.append({'company': company.name, 'expense_account_id': policy.expense_account_id if policy else None,
+                    'paid_through': [{'id': a['id'], 'name': a['name'], 'kind': a['kind']}
+                                     for a in list_accounts(db, company.id, user, for_expense=True)][:12]})
+    return out
+
+
+def sales_accounts(db) -> list[dict]:
+    """The accounts an invoice or quotation books to, for each company."""
+    from sqlalchemy import select
+    from .chart_rules import postable_clause
+    from .db import AccountingEntity, GLAccount
+
+    out = []
+    for company in db.scalars(select(AccountingEntity).order_by(AccountingEntity.id).limit(5)):
+        rows = db.scalars(select(GLAccount).where(
+            GLAccount.entity_id == company.id, GLAccount.kind.in_(('income', 'revenue', 'debtor')), postable_clause(),
+        ).order_by(GLAccount.id).limit(12)).all()
+        out.append({'entity_id': company.id, 'company': company.name,
+                    'income': [{'id': a.id, 'name': a.name} for a in rows if a.kind in ('income', 'revenue')],
+                    'receivable': [{'id': a.id, 'name': a.name} for a in rows if a.kind == 'debtor']})
+    return out
+
+
+def _supplier_problem(db, payload: dict) -> dict | None:
+    """"No supplier" is only for small expenses. A small one with a new name is filed that way, the only way it can be
+    approved; a large one with "No supplier" is said now, so no draft looks ready and is then refused on approval."""
+    from .expense_entry import _no_vendor_limit
+    from .money_format import inr
+
+    amount, limit = payload.get('amount_paise'), _no_vendor_limit(db)
+    if type(amount) is not int:
+        return None
+    name = payload.get('suggested_vendor_name')     # only a site expense can be approved with a new name
+    if amount < limit:
+        if name is not None and payload.get('site_expense') is not True:
+            payload.pop('suggested_vendor_name')
+            payload.update(no_vendor=True, no_vendor_name=name)
+        return None
+    if payload.get('no_vendor') is not True:
+        return None         # a new name stays on the draft; its card says to add the supplier (main._expense_problems)
+    name = str(payload.get('no_vendor_name') or 'the person paid')[:120]
+    return {'error': f'An expense of {inr(limit)} or more needs a saved supplier, so nothing was drafted. Ask the '
+                     f'person whether to add {name} as a supplier; after they approve it, draft the expense.'}
 
 
 def action_tool(user) -> dict | None:
@@ -271,7 +338,12 @@ def run_action(db, user, args: dict, source_id, sink: dict | None = None) -> dic
             return problem
     result = run_ai_action(db, user, key, fields, source_id)   # unique per message: drafts key on it
     if isinstance(result, dict):
-        return {'reply': result.get('text') or 'That could not be drafted. Nothing was saved.'}
+        text = result.get('text') or 'That could not be drafted. Nothing was saved.'
+        if key == 'site_expense_draft' and not fields.get('personal_payment') and 'petty cash' in text:
+            # A site expense is paid from petty cash or one's own pocket; studio money goes on the costs form.
+            return {'error': text + ' If a studio bank or cash account paid, no petty cash account is needed: '
+                                    'open_form costs_and_payments and record_cost instead.'}
+        return {'reply': text}
     kind, payload, _questions, said = result
     if sink is not None:
         proposals = sink.setdefault('proposals', [])

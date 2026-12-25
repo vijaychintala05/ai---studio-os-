@@ -136,3 +136,27 @@ def test_other_adapters_pass_usage_to_meter(admin, world, metered, monkeypatch, 
     result = write(admin, 'post', '/api/chat', {'message': 'How many tasks are open?'})
     assert result.json()['reply'] == 'Fictional answer.'
     assert len(requests) == 1
+
+
+def test_a_change_request_still_fits_after_large_lookups(admin, world, metered):
+    """Seen with a live model: "Create a project ..." was refused at the size limit after a few lookups."""
+    script, requests = metered
+    sent = []
+
+    def turn(name, args, ident):
+        def play(body):
+            sent.append({t['name'] for t in body['tools']})
+            # a live model sends its thinking notes back with every lookup, which takes room too
+            return [{'type': 'thinking', 'thinking': 'Fictional notes. ' * 120, 'signature': 's'}, _tool(name, args, ident)]
+        return play
+
+    def ask(body):
+        sent.append({t['name'] for t in body['tools']})
+        return [{'type': 'text', 'text': 'Which company is this for?'}]
+
+    script.extend([turn('describe_data', {'tables': ['projects', 'parties', 'companies', 'tasks']}, 't1'),
+                   turn('describe_data', {'tables': ['users', 'sales_invoices']}, 't2'), ask])
+    r = write(admin, 'post', '/api/chat', {'message': 'Create a project called Fictional Villa for client Fictional Asha, budget 50 lakh'})
+    assert r.json()['reply'] == 'Which company is this for?', (r.json()['reply'], requests)
+    assert max(requests) <= 30_000
+    assert {'query', 'describe_data', 'open_form', 'propose_project_and_work_manage'} <= sent[-1]

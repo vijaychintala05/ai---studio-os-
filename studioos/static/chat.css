@@ -677,9 +677,6 @@
   .cx .cx-drawer, .cx-msg.thinking .cx-five i { animation: none; }
   .cx .cx-icon-btn, .cx .cx-chip, .cx-choice, .cx-starter, .cx-meta { transition: none; }
 }
-@media (max-width: 480px) {
-}
-
 /* Work Hub previews are shared by the chat card and the ticket reviewer. */
 .wm-preview {
   margin:12px 0; min-width:0; max-width:100%; border:1px solid var(--line);
