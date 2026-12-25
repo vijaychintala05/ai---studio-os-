@@ -23,7 +23,8 @@ def _like(q):
 
 
 @router.get('')
-def search(q: str = Query(min_length=2, max_length=80), project_id: int | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def search(q: str = Query(min_length=2, max_length=80), project_id: int | None = None, mention: bool = False,
+           user: User = Depends(current_user), db: Session = Depends(get_db)):
     q = q.strip()
     if len(q) < 2:
         raise HTTPException(422, 'Type at least 2 characters')
@@ -75,6 +76,6 @@ def search(q: str = Query(min_length=2, max_length=80), project_id: int | None =
         groups['contacts'] = [{'type': 'party', 'id': x.id, 'title': x.name, 'detail': x.kind, 'project_id': None} for x in db.scalars(stmt.order_by(Party.name).limit(PER_GROUP))]
     if project_id is None:
         from .bookkeeping_find import find_money
-        groups['invoices and bills'] = find_money(db, user, q)       # finance roles only; matches a number or an exact amount
+        groups['invoices and bills'] = find_money(db, user, q, by_name=mention)   # finance roles only; a number or an exact amount (a name too, for @ in chat)
     groups = {k: v for k, v in groups.items() if v}
     return {'query': q, 'project_id': project_id, 'groups': groups, 'total': sum(len(v) for v in groups.values())}
