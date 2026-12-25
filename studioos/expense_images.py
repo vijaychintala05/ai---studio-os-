@@ -23,6 +23,7 @@ ADDITIONAL_RECEIPT_KINDS = frozenset({'finance_po', 'finance_payment', 'finance_
 BOOKS_ITEM_KINDS = {
     'finance_expense': 'expense', 'finance_direct_bill': 'direct_bill', 'finance_po': 'purchase_order',
     'finance_payment': 'supplier_payment', 'finance_direct_bill_payment': 'direct_bill_payment',
+    'sales_receipt': 'sales_receipt',
 }
 
 

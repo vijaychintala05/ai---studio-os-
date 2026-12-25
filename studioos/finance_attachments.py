@@ -143,7 +143,7 @@ ENTRY_EVENTS = {
 }
 ENTRIES_LIMIT = 1000
 # A receipt sent with the draft is filed under these names (expense_images.BOOKS_ITEM_KINDS).
-_RECEIPT_KIND = {'payment': 'supplier_payment'}
+_RECEIPT_KIND = {'payment': 'supplier_payment', 'receipt': 'sales_receipt'}
 
 
 def entries(db: Session, entity_id: int, allowed: set[int] | None = None) -> dict:

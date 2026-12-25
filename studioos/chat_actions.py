@@ -261,6 +261,8 @@ _DRAFT_MODELS: dict[str, tuple[str, str]] = {
     'record_client_receipt': ('studioos.sales_routes', 'SalesReceiptIn'),
 }
 _SKIP_SCHEMA_FIELDS = frozenset({'request_key', 'idempotency_key'})
+# Chat drafts a client payment without these (files are attached by hand), and the AI's action list has a size limit.
+_SKIP_MODEL_FIELDS = {'SalesReceiptIn': frozenset({'note', 'receipt_ids'})}
 
 
 def _load_draft_model(key: str):
@@ -288,7 +290,7 @@ def action_fields_schema(model_cls) -> list[dict]:
         return []
     out = []
     for name, info in model_cls.model_fields.items():
-        if name in _SKIP_SCHEMA_FIELDS:
+        if name in _SKIP_SCHEMA_FIELDS or name in _SKIP_MODEL_FIELDS.get(model_cls.__name__, ()):
             continue
         ann = info.annotation
         tname = _type_name(ann)

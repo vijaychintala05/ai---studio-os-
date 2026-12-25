@@ -1889,6 +1889,7 @@ class SalesReceipt(Base):
     journal_id: Mapped[int | None] = mapped_column(ForeignKey('gl_journals.id'), nullable=True, index=True)
     ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
 
 class SalesAdvance(Base):
