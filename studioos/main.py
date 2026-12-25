@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field, StrictInt, field_validator
 from sqlalchemy import case, select, func, or_, text, delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
+from .activity_words import _plain_audit, _said_of_items, sender_names
 from .roles import PERSONAL_TASK_ROLES
 from .db import (SessionLocal, init_db, Project, Task, Cost, Payment, SiteReport,
                  Document, Audit, ChatBlockSnapshot, ChatFeedback, ChatFigureSnapshot, ChatRevision, ChatSession, Config, SchemaSuggestion, add_audit,
@@ -680,10 +681,7 @@ def _manual_draft(db, user, kind, data, evidence='Typed form reviewed as a draft
         new_client = _draft_new_client_first(db, user, session, data, source.id, 'form', client_details) if kind == 'create_project' else None
         ticket,item=add_proposal(db,session,kind,data,source.id,provider='form')
         validate_item(db,item)
-        send_checks.refuse_repeat(db,kind,item.after_data,skip_item_id=item.id)
-        questions=send_checks.questions(db,kind,item.after_data,skip_item_id=item.id)
-        send_checks.ask(kind,questions)
-        if questions:item.flags=list(dict.fromkeys([*(item.flags or []),*questions]))   # the approver reads the same words
+        send_checks.check_item(db,item)
     except (ValueError,send_checks.CheckFirst):
         db.rollback();raise
     try:db.commit()
@@ -1674,47 +1672,6 @@ def propose_petty_cash_topup(v: PettyCashTopupIn, user: User = Depends(current_u
             raise HTTPException(409, 'This request was already used for a different top-up.')
     return result
 
-def _plain_audit(x,said=None):
-    """'Ticket #14, item #14: update_task' read as 'Saved: Task update' (and the owner's self-approval note in plain words)
-    for Home's recent activity; the log itself is unchanged."""
-    from .chat_ux import ITEM_TITLES
-    if x.action=='owner_self_approval':
-        m=re.fullmatch(r'Owner approved their own money entry \(ticket #\d+, ([a-z ]+)\)',x.description or '')
-        kind=m.group(1).replace(' ','_') if m else ''
-        return f'Owner approved their own entry: {ITEM_TITLES[kind]}' if kind in ITEM_TITLES else None
-    m=re.fullmatch(r'Approved ticket #(\d+); ([a-z_]+); journal via deterministic engine',x.description or '')
-    if m:
-        name=ITEM_TITLES.get(m.group(2)) or m.group(2).removeprefix('finance_').replace('_',' ').capitalize()
-        return f'Saved to the books: {name} (request #{m.group(1)})'
-    m=re.fullmatch(r'[Tt]icket #\d+: standard \w+ v\d+ \(sha256 [0-9a-f]+\): (.+)',x.description or '')
-    if m:return f'Chart of accounts installed: {m.group(1)}'
-    m=re.match(r'Created ([a-z_]+) proposal\b',x.description or '')
-    if m:
-        name=ITEM_TITLES.get(m.group(1)) or m.group(1).removeprefix('finance_').replace('_',' ').capitalize()
-        return f'Asked for approval: {name}'
-    m=re.fullmatch(r'Approved expense from ticket #(\d+) posted to journal #\d+\.?',x.description or '')
-    if m:return f'Saved to the books: Expense (request #{m.group(1)})'
-    m=re.match(r'Ticket #(\d+), item #(\d+): ([a-z_]+)',x.description or '')
-    if m:
-        name=ITEM_TITLES.get(m.group(3)) or m.group(3).removeprefix('finance_').replace('_',' ').capitalize()
-        what=(said or {}).get(int(m.group(2)))
-        return f"Saved: {name}{f', {what}' if what else ''}"
-    # Anything else the log wrote for itself: without the code words and the data in brackets.
-    text=x.description or ''
-    plain=re.sub(r'\s*[\[{][^\[\]{}]*[\]}]','',text)
-    plain=re.sub(r'\b[a-z]+(?:_[a-z]+)+\b',lambda w:ITEM_TITLES.get(w.group(0)) or w.group(0).replace('_',' '),plain).strip()
-    return plain if plain and plain!=text else None
-
-def _said_of_items(db,rows):
-    """The name of what each saved request item was about (a task's title, an invoice number), read in one go."""
-    ids={int(m.group(1)) for x in rows if (m:=re.match(r'Ticket #\d+, item #(\d+):',x.description or ''))}
-    out={}
-    for ident,data in db.execute(select(ApprovalTicketItem.id,ApprovalTicketItem.after_data).where(ApprovalTicketItem.id.in_(ids or {-1}))):
-        values={**(data or {}),**((data or {}).get('values') or {} if isinstance((data or {}).get('values'),dict) else {})}
-        for key in ('title','name','invoice_number','po_number','quote_number','note_number','display_name'):
-            if isinstance(values.get(key),str) and values[key].strip():out[ident]=values[key].strip()[:80];break
-    return out
-
 # Sign-ins and the integrity lines behind each approval. They stay in the log, but they are not what people look for.
 SIGN_IN_ACTIONS=('login','logout','passkey_added','recovery_code_used','change_password','reset_password','forgot_password_reset','portal_sign_in')
 BOOKKEEPING_ACTIONS=('ticket_content_fingerprint','commit_ticket','approve_ticket_item')
@@ -1744,7 +1701,7 @@ def _studio_day_start(day):
 def audit_rows(db,query=None,limit=ACTIVITY_PAGE):
     query=query if query is not None else _activity_query()
     rows=db.scalars(query.limit(limit)).all();said=_said_of_items(db,rows)
-    names=dict(db.execute(select(User.username,User.display_name).where(User.username.in_({x.actor for x in rows} or {''}))).all())
+    names=sender_names(db,rows)
     return [{'id':x.id,'action':x.action,'entity_type':x.entity_type,'entity_id':x.entity_id,'description':x.description,'plain':_plain_audit(x,said),'actor':x.actor,'who':names.get(x.actor) or x.actor,'created_at':x.created_at.isoformat()} for x in rows]
 
 @app.get('/api/activity')

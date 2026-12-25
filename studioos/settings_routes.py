@@ -98,10 +98,12 @@ def history(user: User = Depends(permit(*ADMIN_ONLY)), db: Session = Depends(get
     rows = db.scalars(select(Audit).where(or_(
         Audit.entity_type == 'setting', Audit.entity_type.startswith(GUIDANCE_AUDIT_PREFIX, autoescape=True)))
         .order_by(Audit.created_at.desc(), Audit.id.desc()).limit(HISTORY_LIMIT))
-    out = []
+    from .activity_words import sender_names
+    rows, out = rows.all(), []
+    names = sender_names(db, rows)
     for row in rows:
         entry = {'id': row.id, 'when': row.created_at.isoformat() if row.created_at else None,
-                 'who': row.actor, 'what': row.description}
+                 'who': names.get(row.actor) or row.actor, 'what': row.description}
         said = _ticket_change(db, row)
         if said:
             entry['what'] = said

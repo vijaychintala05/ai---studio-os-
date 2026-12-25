@@ -1042,14 +1042,6 @@ def get_my_work_item(
         .order_by(Audit.id.desc())
         .limit(20)
     ).all()
-    history = [
-        {
-            'id': a.id,
-            'actor': a.actor,
-            'action': a.action,
-            'description': a.description,
-            'created_at': _iso(a.created_at),
-        }
-        for a in history_rows
-    ]
+    from .activity_words import task_history
+    history = task_history(db, history_rows)
     return {'item': found, 'attachments': attachments, 'history': history}

@@ -92,6 +92,7 @@ class Proposal(BaseModel):
 
 
 def _proposal(db,user,body):
+    from . import send_checks
     from .tickets import add_proposal, validate_item, UNIVERSAL_TYPES, FINANCE_TYPES, RETIRED_TRACKER_KINDS
     if user.role=='viewer':raise HTTPException(403,'Viewers cannot propose writes')
     if body.kind in RETIRED_TRACKER_KINDS:
@@ -156,6 +157,9 @@ def _proposal(db,user,body):
     try:
         ticket,item=add_proposal(db,session,body.kind,body.data,message.id,provider='rules')
         validate_item(db,item)
+        send_checks.check_item(db,item)
+    except send_checks.CheckFirst:
+        db.rollback();raise
     except (ValueError,TypeError,OverflowError,DataError) as ex:
         db.rollback();raise HTTPException(422,_plain_error(ex))
     add_audit(db,'propose_universal_action','approval_ticket',ticket.id,

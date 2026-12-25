@@ -55,6 +55,17 @@ def ask(kind: str, questions: list[str]) -> None:
         raise CheckFirst(questions, token)
 
 
+def check_item(db, item) -> None:
+    """Every request typed on a screen passes here once: repeats are refused, unusual things are asked about, and the
+    approver reads the same words."""
+    kind, data = item.item_type, item.after_data
+    refuse_repeat(db, kind, data, skip_item_id=item.id)
+    said = questions(db, kind, data, skip_item_id=item.id)
+    ask(kind, said)
+    if said:
+        item.flags = list(dict.fromkeys([*(item.flags or []), *said]))
+
+
 def waiting_items(db, *kinds, skip_item_id=None):
     stmt = select(ApprovalTicketItem).join(ApprovalTicket, ApprovalTicket.id == ApprovalTicketItem.ticket_id).where(
         ApprovalTicketItem.item_type.in_(kinds), ApprovalTicketItem.status.in_(('pending', 'approved')),

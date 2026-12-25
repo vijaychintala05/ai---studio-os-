@@ -676,7 +676,6 @@ async function openTaskDetailDrawer(taskId) {
           </div>
           <div class="row-actions">
             ${canEdit ? `<button type="button" class="btn btn-secondary btn-sm" data-tp-action="edit-detail-task" data-id="${Number(t.id)}">Edit task</button>` : ''}
-            <button type="button" class="btn btn-secondary btn-sm" data-tp-action="ask-about-task" data-id="${Number(t.id)}">Ask Sensy</button>
             ${canDeleteTask ? `<button type="button" class="tp-act-btn tp-act-del" data-nw="delete-task" data-id="${Number(t.id)}" title="Delete task" aria-label="Delete task">Delete</button>` : ''}
           </div>
         </div>
@@ -759,6 +758,10 @@ async function openTaskDetailDrawer(taskId) {
           </div>
         </div>
       </div>
+      ${(t.audit_history || []).length ? `<details class="tp-sys-details">
+        <summary>What happened <span class="muted">${t.audit_history.length}</span></summary>
+        <ul class="mw-history">${t.audit_history.map(h => `<li><strong>${esc(h.actor)}</strong>: ${esc(h.description)} <small class="muted">${esc(time(h.created_at))}</small></li>`).join('')}</ul>
+      </details>` : ''}
       <details class="tp-sys-details">
         <summary>System information <span class="muted">${esc(t.task_code)} · R${Number(t.revision_no || 1)} · Created ${esc(createdFmt)}</span></summary>
         <div class="tp-prop-grid tp-sys-grid">
