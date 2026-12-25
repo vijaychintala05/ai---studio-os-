@@ -44,12 +44,12 @@ function rsPickForm() {
   const p = state.rs.pick ||= {op: 'rename_field'}, types = state.rs.types || [];
   if (!types.length) return '<p class="muted">There are no record types to change yet.</p>';
   const type = types.find(t => t.key === p.type) || types[0], fields = type.fields || [];
-  const select = (name, label, rows, value) => `<label class="g-field"><span>${esc(label)}</span><select class="form-input" name="${name}">${rows.map(([k, l]) => `<option value="${esc(k)}"${k === value ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+  const select = (name, label, rows, value) => `<label class="field"><span>${esc(label)}</span><select class="form-input" name="${name}">${rows.map(([k, l]) => `<option value="${esc(k)}"${k === value ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
   return `<form id="rsPick" class="g-form">` + select('type', 'Record type', types.map(t => [t.key, t.title]), type.key) + select('op', 'What to do', Object.entries(RS_PICK), p.op) +
     (p.op === 'rename_type' ? '' : select('field', 'Which box', fields.map(f => [f.name, f.meaning || f.name.replaceAll('_', ' ')]), p.field)) +
-    (p.op === 'rename_field' || p.op === 'rename_type' ? `<label class="g-field"><span>New name</span><input class="form-input" name="name" required minlength="2" maxlength="60" value="${esc(p.name || '')}"></label>` : '') +
+    (p.op === 'rename_field' || p.op === 'rename_type' ? `<label class="field"><span>New name</span><input class="form-input" name="name" required minlength="2" maxlength="60" value="${esc(p.name || '')}"></label>` : '') +
     (p.op === 'retype_field' ? select('kind', 'It will hold', RS_KINDS, p.kind) : '') +
-    '<div class="g-field"><button type="submit" class="btn btn-primary">See what changes</button></div></form>';
+    '<div class="field"><button type="submit" class="btn btn-primary">See what changes</button></div></form>';
 }
 function rsPicked(p) {
   const change = {op: p.op, type_key: p.type};

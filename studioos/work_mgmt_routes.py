@@ -305,36 +305,6 @@ def other_review_month(month: str | None = None, user: User = Depends(permit(*AP
 
 # ---- 2. Team Capacity Board ----------------------------------------------------------------------------------
 
-BOARD_WINDOW_DAYS = 14   # the board looks two weeks ahead, the same hours-against-capacity check as assigning a task
-
-
-def _board_overload(db, person, mine, overdue):
-    """Overloaded by the same rule the Time workload check uses: estimated hours spread over working days against the
-    person's own working day from People. Only when none of their open tasks has an estimate does the board fall back
-    to counting tasks (6 open or 2 overdue), and it says which rule it used."""
-    import datetime as _dt
-    from . import time_rules_core as core
-    from .people_rules import current_job, daily_minutes_of
-    from .time_models import TaskEstimate
-    from .time_rules import holiday_dates, leave_dates, studio_today, week_off
-    estimates = dict(db.execute(select(TaskEstimate.task_id, TaskEstimate.minutes)
-                                .where(TaskEstimate.task_id.in_([t.id for t in mine] or [-1]))).all())
-    tasks = [{'id': t.id, 'minutes': getattr(t, 'estimated_minutes', 0) or estimates.get(t.id) or 0,
-              'start': getattr(t, 'start_date', '') or '', 'due': t.due_date or ''} for t in mine]
-    if not any(t['minutes'] and t['due'] for t in tasks):
-        return len(mine) >= 6 or overdue >= 2, 'task count'
-    today = studio_today()
-    try:
-        result = core.workload_check(
-            tasks=tasks, new_task={'id': None, 'minutes': 0, 'start': today.isoformat(),
-                                   'due': (today + _dt.timedelta(days=BOARD_WINDOW_DAYS - 1)).isoformat()},
-            capacity=daily_minutes_of(db, current_job(db, person)), off_weekdays=week_off(db),
-            holidays=holiday_dates(db, person.id), leave_days=leave_dates(db, person.id), today=today)
-    except ValueError:
-        return len(mine) >= 6 or overdue >= 2, 'task count'
-    return bool(result['overloaded_days']), 'hours'
-
-
 @router.get('/capacity')
 def team_capacity(user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
     allowed = visible_project_ids(db, user)
@@ -346,6 +316,9 @@ def team_capacity(user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session =
     closed_tasks = [t for t in all_tasks if t.status in CLOSED_TASK_STATUSES]
     today_iso = _firm_today().isoformat()
     people = list(db.scalars(select(User).where(User.active == True).order_by(User.display_name, User.username)))  # noqa: E712
+    # How busy each person is comes from the weekly workload, so this board and that screen always say the same.
+    from .schedule_rules import workload
+    loads = {p['id']: p for p in workload(db, user, weeks_ahead=1)['people']}
     board = []
     for u in people:
         name = u.display_name or u.username
@@ -353,11 +326,13 @@ def team_capacity(user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session =
         mine = [t for t in open_tasks if (t.assignee or '').strip().casefold() in keys]
         done = sum(1 for t in closed_tasks if (t.assignee or '').strip().casefold() in keys)
         overdue = sum(1 for t in mine if t.due_date and str(t.due_date) < today_iso)
-        overloaded, basis = _board_overload(db, u, mine, overdue)
+        load = loads.get(u.id)
+        week = load['weeks'][0] if load else {}
         board.append({
             'user_id': u.id, 'name': name, 'role': u.role,
             'open_tasks': len(mine), 'completed_tasks': done, 'overdue_tasks': overdue,
-            'overloaded': overloaded, 'overload_basis': basis,
+            'overloaded': week.get('load') in ('over', 'away_work'), 'overload_basis': 'hours' if week.get('load') != 'unknown' else 'not known, the tasks have no hours',
+            'load': week.get('load', ''), 'load_words': week.get('words', ''), 'planned_minutes': week.get('planned', 0), 'capacity_minutes': week.get('capacity', 0),
         })
     return {'capacity': board}
 

@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from . import db as M
 from .chat_ux import FIELD_LABELS, ITEM_TITLES, format_value
 from .money_format import inr
+from .validators import day_or_none
 
 MONTHS = 'January February March April May June July August September October November December'.split()
 
@@ -85,9 +86,8 @@ DAY_NAMES = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday',
 
 
 def day_words(value) -> str:
-    try:
-        d = dt.date.fromisoformat(str(value)[:10])
-    except ValueError:
+    d = day_or_none(str(value)[:10])
+    if d is None:
         return str(value)
     return f'{d.day} {MONTHS[d.month - 1][:3]} {d.year}'
 
@@ -227,9 +227,9 @@ def value_words(db: Session, key: str, value, shown: dict) -> str | None:
     if key in ('assignee', 'reviewer', 'client_reviewer', 'manager', 'owner'):
         return person_name(db, value)
     if key == 'state_code' or key == 'place_of_supply' or key == 'work_state':
-        from .gst_states import GST_STATES
+        from .gst_states import STATE_NAMES
         from .people_core import INDIA_STATES
-        return GST_STATES.get(str(value)) or INDIA_STATES.get(str(value)) or str(value)
+        return STATE_NAMES.get(str(value)) or INDIA_STATES.get(str(value)) or str(value)
     if key.endswith('account_id'):
         return record_name(db, 'GLAccount', value)
     if key in IDS:
@@ -263,9 +263,8 @@ def _reversal(db, item, d):
 def _leave(db, item, d):
     from . import people_leave as L
     who, start, end = d.get('user_id'), d.get('from_date'), d.get('to_date') or d.get('from_date')
-    try:
-        first, last = dt.date.fromisoformat(start), dt.date.fromisoformat(end)
-    except (TypeError, ValueError):
+    first, last = day_or_none(start), day_or_none(end)
+    if first is None or last is None:
         return []
     halves = sum(L.day_weights(db, first, last, L._state(db, who), who).values())
     if d.get('half_day'):

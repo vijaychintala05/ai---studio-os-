@@ -303,8 +303,7 @@ async function openProjectPanel(opts = {}) {
   }
   const companies = ppFormState.options?.companies || [];
   if (!companies.length) {
-    notify(isAdmin() ? 'Set up your company first.' : 'Ask the owner to set up the company first.', true);
-    if (isAdmin()) { switchView('ledger'); document.querySelector('[data-u="setup-finance"]')?.click(); }
+    companyNeeded();
     return;
   }
   const dlg = $('entryDialog');

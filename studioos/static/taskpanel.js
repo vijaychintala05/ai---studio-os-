@@ -479,8 +479,10 @@ async function openTaskPanel(opts = {}) {
   } else {
     tpState.editTaskId = null;
     delete d.dataset.editTaskId;
-    $('modalTitle').textContent = 'Create task';
-    $('saveEntry').textContent = 'Save task';
+    // A scope change, a drawing pin or a handover check has its own form, so it is named for what it makes.
+    const special = typeof operationAdd === 'object' ? operationAdd[opts.prefill?.task_type] : '';
+    $('modalTitle').textContent = special || 'Create task';
+    $('saveEntry').textContent = special ? special.replace('Add ', 'Save ') : 'Save task';
     tpResetDraft(opts);
   }
   try {

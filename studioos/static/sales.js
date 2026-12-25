@@ -1114,7 +1114,7 @@ function syncSalesProject(form, book) {
     const clients = book.options?.clients || [];
     const nameOf = id => (clients.find(c => Number(c.id) === Number(id)) || {}).name || '';
     const projectClient = nameOf(project.client_id) || "the project's client";
-    let text = `Client from the project: ${projectClient}. A project's documents go to its own client. To bill someone else, set Project to "No project".`;
+    let text = `Client from the project: ${projectClient}. A project's documents go to its own client. ${projectField.disabled ? 'This change stays with the same project. To bill someone else, make a new one.' : 'To bill someone else, set Project to "No project".'}`;
     const manual = client.dataset.manualClient;
     const replaced = manual && manual !== String(project.client_id) ? nameOf(manual) : '';
     if (replaced) text += ` ${replaced} was replaced.`;

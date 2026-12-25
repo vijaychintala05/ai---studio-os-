@@ -145,7 +145,7 @@ def test_remaining_four_phase3_screens_are_wired():
     assert "function pcReadiness(" in period_js
     assert "Period-close readiness" in period_js
     assert "Pending approval requests" in period_js
-    assert "Unmatched bank payments" in period_js
+    assert "Payments not matched to the bank" in period_js
 
 
 def test_bud01_bk15_and_prj06_backend_endpoints_accept_ui_payloads(admin):

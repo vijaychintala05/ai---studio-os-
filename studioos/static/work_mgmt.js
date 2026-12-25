@@ -240,7 +240,7 @@ function wmMilestonesTab() {
       <td>${Number(c.open_tasks)}</td>
       <td>${Number(c.completed_tasks || 0)}</td>
       <td>${Number(c.overdue_tasks)}</td>
-      <td>${c.overloaded ? '<span class="badge">Overloaded</span>' : 'Balanced'}</td>
+      <td>${!c.load ? '<span class="muted">Does not take project work</span>' : `${pill(c.load_words, {over: 'critical', away_work: 'critical', full: 'warn', unknown: 'warn'}[c.load] || 'good')}${c.planned_minutes ? `<div class="muted">${esc(scHours(c.planned_minutes))} planned of ${esc(scHours(c.capacity_minutes))}</div>` : ''}`}</td>
     </tr>`).join('');
 
   return wmEditPanel(['milestones']) + `
@@ -251,9 +251,9 @@ function wmMilestonesTab() {
       </div>
     </section>
     <section class="panel section-gap">
-      <div class="panel-head"><h2>Team Capacity Board</h2><span class="muted">Click a person to see their tasks</span></div>
+      <div class="panel-head"><h2>Team this week</h2><span class="muted">The same hours as Weekly workload. Open a person to see their tasks</span></div>
       <div class="panel-body">
-        <div class="w-table-wrap"><table class="w-table"><thead><tr><th>Person</th><th>Open tasks</th><th>Completed</th><th>Overdue</th><th>Load</th></tr></thead><tbody>${cRows}</tbody></table></div>
+        <div class="w-table-wrap"><table class="w-table"><thead><tr><th>Person</th><th>Open tasks</th><th>Completed</th><th>Overdue</th><th>This week</th></tr></thead><tbody>${cRows}</tbody></table></div>
       </div>
     </section>`;
 }

@@ -179,7 +179,7 @@ def test_attendance_fixes_that_are_refused(admin, team):
             off -= dt.timedelta(days=1)
     assert 'weekly off or holiday' in fix(site, sid, off).json()['detail']
     day = _past_working_day(sid, 2)
-    assert 'present, present half the day, or absent' in fix(site, sid, day, 'late').json()['detail']
+    assert 'Present, Present half the day, or Absent' in fix(site, sid, day, 'late').json()['detail']
     assert 'note' in fix(site, sid, day, note='').json()['detail'].lower()
     with SessionLocal() as db:
         db.add(LeaveRequest(user_id=sid, kind='leave', from_date=day.isoformat(), to_date=day.isoformat(),

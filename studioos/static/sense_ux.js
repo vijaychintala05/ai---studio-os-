@@ -302,8 +302,26 @@ function senseReviewRows(items) {
   }).join('');
 }
 
+// The message a form has just shown, so that one request never leaves two.
+function senseJustSaid() {
+  return [...document.querySelectorAll('#toasts .toast:not(.error):not(.is-leaving)')].filter(node => Date.now() - Number(node.dataset.at || 0) < 4000).pop();
+}
+// How every form ends once its request is sent. Someone who may approve it now gets it to check in the side panel; everyone else gets
+// one message that says it is waiting, with a button to see it.
 async function senseOfferImmediateReview(ticketId, heading = 'Draft created') {
   if (!ticketId) return;
+  let waiting = null;
+  const now = state.session;
+  try { waiting = await api(`/api/tickets/${Number(ticketId)}`); } catch (_) { /* the panel below says what happened */ }
+  if (state.session !== now) return;
+  const said = senseJustSaid();
+  if (waiting && waiting.can_approve !== true) {
+    const words = said?.querySelector('span')?.textContent || 'Sent for approval. It is not saved yet. Find it in Inbox → Waiting.';
+    said?.remove();
+    notify(words, false, null, typeof navCanOpen === 'function' && navCanOpen('tickets') ? {label: 'See it', run: () => openTicketReview(Number(ticketId))} : null);
+    return;
+  }
+  said?.remove();
   SENSE_DRAWER.review = null;
   SENSE_DRAWER.ticketId = Number(ticketId);
   const session = state.session;
@@ -317,7 +335,7 @@ async function senseOfferImmediateReview(ticketId, heading = 'Draft created') {
     'review'
   );
   try {
-    const ticket = await api(`/api/tickets/${Number(ticketId)}`);
+    const ticket = waiting || await api(`/api/tickets/${Number(ticketId)}`);
     const items = ticket.items || [];
     const summaryRows = senseReviewRows(items);
     // Only offer to approve what the server says this person may approve, and what the sheet could show.
@@ -413,9 +431,9 @@ document.addEventListener('click', async e => {
     const tid = Number(approveBtn.dataset.senseApprove);
     approveBtn.disabled = true;
     try {
-      await api(`/api/tickets/${tid}/approve-and-save`, {method: 'POST', body: JSON.stringify({})});
+      const saved = await api(`/api/tickets/${tid}/approve-and-save`, {method: 'POST', body: JSON.stringify({})});
       document.querySelectorAll(`#toasts [data-pending-ticket="${tid}"]`).forEach(node => node.remove());
-      notify('Approved and saved.');
+      notify('Approved and saved.', false, null, savedNext(saved));
       closeSenseDrawer();
       state.bk.home = null;
       state.bk.billOpts = null;

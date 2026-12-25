@@ -53,9 +53,12 @@ function scPanel(d) {
 function scFacts(p) {
   const f = p.finish, critical = p.tasks.filter(t => t.critical && !t.closed).length;
   const tile = (label, value, note, tone = '') => `<div class="sense-kpi"><div class="sense-kpi-label">${label}</div><div class="sense-kpi-val sc-date ${tone}">${esc(value)}</div><div class="sense-kpi-sub">${esc(note)}</div></div>`;
+  // Unfinished work with dates that have passed: no honest finish date until those dates are set again.
+  const behind = p.tasks.filter(t => t.late).length, unsure = behind && f.expected && f.expected <= p.today;
   const slip = f.planned && f.expected ? Math.round(scDay(f.expected) - scDay(f.planned)) : 0;
   return `<div class="sense-kpi-grid sc-facts">` +
     tile('Planned finish', f.planned ? dayText(f.planned) : 'Not set', p.project.end_date ? 'Project finish date ' + dayText(p.project.end_date) : 'No finish date on the project') +
+    unsure ? tile('Expected finish', 'Needs new dates', `${scPlural(behind, 'unfinished task')} ${behind === 1 ? 'has a date that has' : 'have dates that have'} passed`, 'sc-bad') :
     tile('Expected finish', f.expected ? dayText(f.expected) : 'All done', f.late_days ? `${scPlural(f.late_days, 'working day')} past the project’s finish date` : slip > 0 ? `${scPlural(slip, 'day')} later than planned` : 'As planned', f.late_days || slip > 0 ? 'sc-bad' : 'sc-ok') +
     tile('Critical tasks', String(critical), 'A day lost here moves the finish') +
     (f.baseline ? tile('Baseline finish', dayText(f.baseline), (p.baselines.find(b => b.id === p.baseline_id) || {}).label || 'Baseline') : '') + `</div>`;
@@ -513,7 +516,7 @@ function wlView() {
   if (!r.people.length) return empty('▤', 'Nobody to show yet', 'People who work on projects appear here.');
   const cell = (person, w, i) => {
     const pct = w.capacity ? Math.round(100 * w.planned / w.capacity) : w.planned ? 999 : 0, open = wl.open?.person === person.id && wl.open.week === i;
-    const tone = pct > 100 ? 'wl-over' : pct >= 80 ? 'wl-full' : 'wl-ok', words = !w.capacity ? (w.planned ? 'Away, but has work' : 'Away') : pct > 100 ? 'Too much' : pct >= 80 ? 'Full' : pct ? 'Has room' : 'Free';
+    const tone = ['over', 'away_work'].includes(w.load) ? 'wl-over' : ['full', 'unknown'].includes(w.load) ? 'wl-full' : 'wl-ok', words = w.words;
     return `<td><button type="button" class="wl-cell ${tone}" data-wl="cell" data-person="${Number(person.id)}" data-week="${i}" aria-expanded="${open}" aria-label="${esc(`${person.name}, week of ${dayText(w.week)}: ${scHours(w.planned)} planned of ${scHours(w.capacity)}. ${words}`)}">` +
       `<svg viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect class="sc-share-bg" width="100" height="6"/><rect class="wl-fill" width="${Math.min(100, pct)}" height="6"/></svg><span>${scHours(w.planned)}</span><small>${words}</small></button></td>`;
   };

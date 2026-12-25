@@ -149,4 +149,4 @@ def test_team_board_says_which_overload_rule_it_used(admin):
     body = admin.get('/api/work-mgmt/capacity')
     assert body.status_code == 200, body.text
     for row in body.json()['capacity']:
-        assert row['overload_basis'] in ('hours', 'task count')
+        assert row['overload_basis'] in ('hours', 'not known, the tasks have no hours')

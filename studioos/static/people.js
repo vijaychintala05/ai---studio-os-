@@ -134,7 +134,8 @@ function peWorkload(team, asSummary = false) {
     peKv('Hours logged / available', peHours(total('logged_minutes')) + ' / ' + peHours(total('capacity_minutes'))) +
     peKv('On notice', String(rows.filter(p => p.status === 'on_notice').length)) + '</div>';
   if (asSummary) return summary;
-  return gkPanel('Workload', rows[0]?.work.month || '', summary +
+  return gkPanel('Hours logged', `Time people entered${rows[0]?.work.month ? ' in ' + rows[0].work.month : ' this month'}. The work planned for them is in Weekly workload.`, summary +
+    '<div class="row-actions">' + gkButton('openWorkload', 'Open Weekly workload') + '</div>' +
     gkStackTable(['Name', 'Open tasks', 'Logged', 'Available', 'Remaining', 'Use'], rows.map(p => {
       const w = p.work;
       return [peMember(p), String(w.open_tasks), peHours(w.logged_minutes), peHours(w.capacity_minutes),
@@ -199,7 +200,7 @@ function pePeopleView() {
         '<div id="peRows">' + peRoster(people) + '</div>')],
       ['teams', 'Teams', () => peTeams(data, teams)],
       ['org', 'Org chart', () => gkPanel('Org chart', 'Who reports to whom today.', peOrgChart(shown))],
-      ['workload', 'Workload', () => filter + peWorkload(team)],
+      ['workload', 'Hours logged', () => filter + peWorkload(team)],
       ['attention', 'Needs attention', () => peAttention(data.people)]
     ]);
 }
@@ -717,6 +718,7 @@ gkScreen('leave', {
   click: {
     openPerson: el => peOpenPerson(el.dataset.id),
     month: el => { state.gk.ui.peMonth = el.dataset.month; },
+    openWorkload: () => { state.wm.tab = 'workload'; state.wm.loaded = false; switchView('workmgmt'); },
     review: el => senseOfferImmediateReview(Number(el.dataset.id), 'Request'),
     takeBack: async el => { if (await requestTakeBack(el.dataset.id)) gkForget('pe:'); },
     retryLeavePolicy: el => gkForget(`pe:policy:${Number(state.user?.id)}:${Number(el.dataset.year)}`),

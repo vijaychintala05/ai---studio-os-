@@ -80,7 +80,7 @@ function homeStudioMetrics(includeMoney = false, projects = {}, tasks = {}) {
   if (!summary) return [];
   const figures = [
     {title: 'Active projects', value: summary.projects, glyph: 'projects', view: 'projects', link: 'View projects', ...projects},
-    {title: 'Open tasks', value: summary.open_tasks, glyph: 'task', view: 'tasks', link: 'View tasks', ...tasks},
+    {title: 'Open tasks, everyone', value: summary.open_tasks, glyph: 'task', view: 'tasks', link: 'View tasks', ...tasks},
   ];
   if (includeMoney && hasFinance()) {
     figures.push(
@@ -385,6 +385,20 @@ function homeBudgetPanel() {
     <div class="panel-body"><ul>${items}</ul></div></section>`;
 }
 
+// A new studio: what to set up first, in order. It leaves Home when all three are done.
+function homeFirstSteps(d) {
+  const steps = d?.first_steps;
+  if (!steps) return '';
+  const waiting = companySetupWaiting();
+  const row = (done, title, words, button) => `<li class="hm-row"><span class="hm-ico hm-ico-${done ? 'good' : 'none'}">${icon(done ? 'done' : 'task', 16)}</span><div class="hm-grow"><strong>${esc(title)}</strong><p class="hub-empty">${esc(done ? 'Done' : words)}</p></div>${done ? '' : button}</li>`;
+  return `<section class="panel hub-list" id="homeFirstSteps"><div class="panel-head"><h2 class="panel-title">Set up your studio</h2></div><div class="panel-body"><ol class="hm-steps">` +
+    row(steps.company, '1. Your company', waiting ? 'Your setup is waiting for approval.' : 'Its name, GST state and bank account. Money and projects need it.',
+      waiting ? `<button type="button" class="btn btn-primary btn-sm" data-action="open-ticket" data-open-inbox data-id="${Number(waiting.id)}">Open the request</button>` : '<button type="button" class="btn btn-primary btn-sm" data-home="setup-company">Set up the company</button>') +
+    row(steps.people, '2. Your team', 'Add the people who work with you, each with their own sign-in.', '<button type="button" class="btn btn-secondary btn-sm" data-view="team">Add people</button>') +
+    row(steps.project, '3. Your first project', steps.company ? 'Its client, dates and budget.' : 'You can add it once the company is set up.', steps.company ? '<button type="button" class="btn btn-secondary btn-sm" data-sense-new="project-new">Add a project</button>' : '') +
+    '</ol></div></section>';
+}
+
 function homeView() {
   if (state.home.owner !== state.session) {
     state.home.owner = state.session;
@@ -406,7 +420,7 @@ function homeView() {
   const counts = homeHealthCounts(health);
   const projectFigure = counts ? {
     detail: counts.late || counts.risk
-      ? [counts.late && `${counts.late} delayed`, counts.risk && `${counts.risk} at risk`].filter(Boolean).join(' · ') : 'All on track',
+      ? [counts.late && `${counts.late} delayed`, counts.risk && `${counts.risk} at risk`].filter(Boolean).join(' · ') : counts.ok ? 'All on track' : 'No projects yet',
     tone: counts.late ? 'critical' : counts.risk ? 'warn' : '',
     visual: homeSegs([[counts.ok, 'hm-ok'], [counts.risk, 'hm-risk'], [counts.late, 'hm-late']],
       `${counts.ok} on track, ${counts.risk} at risk, ${counts.late} delayed`),
@@ -486,6 +500,7 @@ function homeView() {
     <div class="studio-top">${heading}${homeActionRail()}</div>
     ${currentHomePhoto() ? `<section class="site-quick-actions" aria-label="Photo upload">${homePhotoControls()}</section>` : ''}
     ${state.user?.role === 'viewer' ? '<p class="hm-note">You can look at projects but not change anything. Ask the owner if you need more access.</p>' : ''}
+    ${homeFirstSteps(d)}
     ${studioContinue()}
     ${metrics ? `<section class="hub-home-snapshot" aria-label="Studio snapshot"><div class="hub-metrics kpi-n${Math.min(tiles.length, 9)}">${metrics}</div></section>` : ''}
     ${d ? homeWeekRuler(week) : ''}
@@ -561,6 +576,7 @@ document.addEventListener('click', e => {
 
 document.addEventListener('click', e => {
   if (e.target.closest('[data-home="retry"]')) { homeLoad(); render(); return; }
+  if (e.target.closest('[data-home="setup-company"]')) { companyNeeded(); return; }
   if (e.target.closest('[data-home="ask"]')) { senseOpenAskDrawer(); return; }
   if (e.target.closest('[data-home="photo"]')) { $('homeCamera')?.click(); return; }
   if (e.target.closest('[data-home="retry-photo"]')) { void sendHomePhoto(currentHomePhoto()); return; }

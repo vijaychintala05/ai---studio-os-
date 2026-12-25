@@ -81,7 +81,7 @@ PROJECT_OPERATIONS = {
     'drawing_pin': _project_task('Drawing pin', 'Measure from the top left of this revision', [
         ('original_pin', 'Original pin', 'hidden'), ('revision_id', 'Drawing revision', 'drawing'), ('document_id', 'Tagged file', 'hidden'), ('page', 'Page (starts at 1)', 'number'),
         ('issue', 'Link snag or question', 'delivery'), ('x', 'From left (%)', 'number'), ('y', 'From top (%)', 'number')]),
-    'scope_change': _project_task('Scope change', 'Internal review only · no change to Books', [
+    'scope_change': _project_task('Scope change', 'What the client asked for. Add its price on the project page after saving', [
         ('reason', 'Requested change', 'textarea'), ('impact', 'Schedule impact (days, signed)', 'number'),
         ('reference', 'Quote or instruction reference', 'text')]),
     'handover': _project_task('Handover check', 'A check does not close the project', [

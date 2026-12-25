@@ -112,15 +112,32 @@ function bfPickersHtml() {
     `<button type="button" class="btn btn-secondary btn-sm" data-bf="toggle-import" aria-pressed="${Boolean(state.bf.importOpen)}">Import statement (CSV)</button></div></div></div></section>`;
 }
 
+// The first rows of a statement file for the preview. A comma inside quote marks belongs to its box: "50,000.00" is one amount.
+function bfCsvRows(text, most) {
+  const rows = [[]];
+  let box = '', quoted = false;
+  const close = () => { rows.at(-1).push(box.trim()); box = ''; };
+  for (let i = 0; i < text.length && rows.length <= most; i += 1) {
+    const c = text[i];
+    if (quoted) { if (c !== '"') box += c; else if (text[i + 1] === '"') { box += '"'; i += 1; } else quoted = false; }
+    else if (c === '"') quoted = true;
+    else if (c === ',') close();
+    else if (c === '\n') { close(); rows.push([]); }
+    else if (c !== '\r') box += c;
+  }
+  if (box || rows.at(-1).length) close();
+  return rows.filter(row => row.some(Boolean)).slice(0, most);
+}
+
 function bfImportHtml() {
   if (!state.bf.importOpen) return '';
   const docs = (state.bf.docs || []).filter(d => BF_EVIDENCE_TYPES.includes(String(d.doc_type || '').toLowerCase()));
   if (state.bf.evidenceId !== BF_THIS_FILE && !docs.some(d => d.id === state.bf.evidenceId)) state.bf.evidenceId = BF_THIS_FILE;
   const docOpts = `<option value="${BF_THIS_FILE}"${state.bf.evidenceId === BF_THIS_FILE ? ' selected' : ''}>The file I am importing</option>` + docs.map(d => `<option value="${Number(d.id)}"${d.id === state.bf.evidenceId ? ' selected' : ''}>${esc(d.name)}</option>`).join('');
   const csv = state.bf.csv;
-  const sampleRows = (csv && csv.text) ? csv.text.trim().split(/\r?\n/).slice(1, 4).map(r => r.split(',').slice(0, csv.headers.length)) : [];
+  const sampleRows = (csv && csv.text) ? bfCsvRows(csv.text, 4).slice(1).map(row => row.slice(0, csv.headers.length)) : [];
   const sampleHtml = sampleRows.length
-    ? `<div class="w-table-wrap section-gap"><table class="w-table"><thead><tr>${csv.headers.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${sampleRows.map(cols => `<tr>${cols.map(c => `<td>${esc(c.replace(/^"|"$/g, ''))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+    ? `<div class="w-table-wrap section-gap"><table class="w-table"><thead><tr>${csv.headers.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${sampleRows.map(cols => `<tr>${cols.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
     : '';
   const preview = csv
     ? `<p class="muted">${esc(csv.name)}: ${Number(csv.rows)} row${csv.rows === 1 ? '' : 's'} after the header. Rows already brought in are skipped.</p>` +

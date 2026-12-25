@@ -18,7 +18,7 @@ function deliveryAreaForm(area = {}) {
     <label${area.kind === 'trade' ? ' hidden' : ''}>Floor or zone<input class="form-input" name="zone" maxlength="80" value="${esc(area.zone || '')}"></label>
     <label>Name<input class="form-input" name="name" maxlength="80" required value="${esc(area.name || '')}"></label>
     ${area.id ? `<label><input type="checkbox" name="archived"${area.archived ? ' checked' : ''}> Archived</label>` : ''}`,
-    area.id ? 'Propose update' : 'Propose entry', fixed);
+    area.id ? 'Send the change for approval' : 'Send for approval', fixed);
 }
 
 function deliveryName(a) {
@@ -30,10 +30,9 @@ function deliveryDirectory(d) {
   const canEdit = deliveryWriteAllowed(d);
   const opts = kind => areas.filter(a => a.kind === kind).map(a =>
     `<option value="${a.id}">${esc(deliveryName(a))}</option>`).join('');
-  return `<section class="panel panel-body"><div class="panel-title">Room and trade directory</div>
-    <p>Filter work by location and trade. Reports can cover several rooms. Each record appears once.</p>
-    ${canEdit ? `<details><summary>Add a room or trade</summary>${deliveryAreaForm()}</details>
-      <details><summary>Rename, archive or restore</summary>${areas.map(a =>
+  return `<section class="panel panel-body"><div class="panel-title">Work by room and trade</div>
+    <p>Find tasks, snags and reports by where they are and whose trade they belong to.</p>
+    ${canEdit ? `<details><summary>Rename, archive or restore a room or trade</summary>${areas.map(a =>
         `<details class="ops-row"><summary>${esc(deliveryName(a))} · ${a.kind}</summary>${deliveryAreaForm(a)}</details>`).join('') || 'No entries yet.'}</details>` : ''}
     <div class="delivery-form" data-delivery-filter>
       <label>Find records<input class="form-input" name="search" type="search"></label>
@@ -83,7 +82,7 @@ document.addEventListener('toggle', e => {
       <option value="">Not assigned</option><option value="whole"${s.whole_project ? ' selected' : ''}>Whole project</option>
       ${options('room',s.rooms)}</select></label>
     <label>Trade<select class="form-input" name="trade"><option value="">Not assigned</option>${options('trade',[s.trade_id])}</select></label>`,
-    'Propose classification', `data-source="${s.source}" data-source-id="${s.id}" data-revision="${s.revision}"`);
+    'Send for approval', `data-source="${s.source}" data-source-id="${s.id}" data-revision="${s.revision}"`);
 }, true);
 
 function deliveryPack(d) {
@@ -98,7 +97,7 @@ function deliveryPack(d) {
     <p>Choose final client files. Files awaiting a decision stay out. An approved manifest does not release files or close the project.</p>
     ${include.length ? deliveryForm('work_handover', include.map(([ref,r]) =>
       `<label><input type="checkbox" name="documents" value="${esc(ref)}"> ${esc(r.title)} · v${r.version}</label>`).join(''),
-      'Propose manifest', `data-revision="${packs[0]?.version || 0}"`) : 'No eligible files. Review Files & Portal first.'}</details>
+      'Send for approval', `data-revision="${packs[0]?.version || 0}"`) : 'No eligible files. Review Files & Portal first.'}</details>
     ${packs.map(pack => `<details class="ops-row"><summary>Handover manifest v${pack.version}</summary>
       <ol>${pack.documents.map(file => `<li>${esc(file.title)} · ${esc(file.kind)} · v${file.version}
         ${released[file.reference] ? '' : ' · Check current release'}</li>`).join('')}</ol>
@@ -109,17 +108,41 @@ function deliveryPack(d) {
 function deliveryVariation(d, t) {
   if (!deliveryWriteAllowed(d) || !d.data.money) return '';
   const history = d.data.money.variations.filter(v => v.task_id === t.id);
-  const amount = n => n == null ? 'Undecided' : esc(ppRs(n));
-  return `<details><summary>Commercial review · ${history.length} versions</summary>
-    <p>Current contract · ${amount(d.project.contract_value_paise)}. For review only. No billing or contract change.</p>
-    ${history.map(v => `<p>v${v.version} · Difference ${amount(v.delta_paise)} · Proposed total ${amount(v.proposed_paise)}
-      · Estimated cost ${amount(v.cost_paise)}</p>`).join('')}
-    ${history[0]?.reference?acceptancePanel(history[0],'variation',[history[0].reference],d.data.tasks.released):''}
-    ${deliveryForm('work_variation', `<label>Client document for this exact estimate<select class="form-input" name="reference"><option value="">Internal estimate only</option>
-      ${Object.entries(d.data.tasks.released||{}).map(([key,v])=>`<option value="${esc(key)}">${esc(v.title)} v${v.version}</option>`).join('')}</select></label><label>Signed difference (₹)<input class="form-input" name="delta" type="number" step=".01" required></label>
-       <label>Private estimated cost (₹)<input class="form-input" name="cost" type="number" step=".01" min="0" required></label>`,
-       'Propose estimate', `data-task-id="${t.id}" data-revision="${history[0]?.version || 0}"`)}</details>`;
+  const amount = n => n == null ? 'not decided yet' : esc(ppRs(n));
+  const last = history[0], contract = d.project.contract_value_paise, sign = n => (n < 0 ? 'less' : 'more');
+  const said = last && d.data.money.scope_in_contract?.[`${t.id}:${last.version}`];
+  const next = !last ? '' : said === 'added' ? `<p>${pill('Added to the contract value', 'good')}</p>`
+    : said === 'waiting' ? `<p>${pill('Contract change waiting for approval', 'warn')}</p>`
+    : contract == null ? '<p class="muted">Set the contract value in Edit project details first. Then this price can be added to it.</p>'
+    : last.delta_paise ? `<p>Contract value now ${amount(contract)}. With this change: <strong>${amount(contract + last.delta_paise)}</strong>.</p>
+      <button type="button" class="btn btn-primary btn-sm" data-scope-contract="${Number(t.id)}">Add to the contract value</button>` : '';
+  return `${last ? `<p><strong>Price: ${amount(Math.abs(last.delta_paise))} ${sign(last.delta_paise)}</strong> · your cost ${amount(last.cost_paise)}</p>${next}` : ''}
+    <details${last ? '' : ' open'}><summary>${last ? 'Change the price' : 'Add its price'}</summary>
+    ${history.length > 1 ? history.slice(1).map(v => `<p class="muted">Earlier price ${v.version}: ${amount(Math.abs(v.delta_paise))} ${sign(v.delta_paise)}, your cost ${amount(v.cost_paise)}</p>`).join('') : ''}
+    ${last?.reference?acceptancePanel(last,'variation',[last.reference],d.data.tasks.released):''}
+    ${deliveryForm('work_variation', `<label>Price to the client (₹)<input class="form-input" name="delta" type="number" step=".01" required placeholder="Use a minus sign if the client pays less"></label>
+       <label>What it costs you (₹)<input class="form-input" name="cost" type="number" step=".01" min="0" required></label>
+       <label>The client file that shows this price (optional)<select class="form-input" name="reference"><option value="">None</option>
+      ${Object.entries(d.data.tasks.released||{}).map(([key,v])=>`<option value="${esc(key)}">${esc(v.title)} v${v.version}</option>`).join('')}</select></label>`,
+       'Send the price for approval', `data-task-id="${t.id}" data-revision="${last?.version || 0}"`)}
+    <p class="muted">Only the owner and managers see prices here.</p></details>`;
 }
+
+// The agreed price of a scope change goes into the project's contract value, as one request of its own.
+document.addEventListener('click', async e => {
+  const b = e.target.closest?.('[data-scope-contract]');
+  if (!b) return;
+  const d = state.pp.data, task = d.data.tasks.register.find(t => t.id === Number(b.dataset.scopeContract));
+  const last = d.data.money.variations.find(v => v.task_id === task.id);
+  b.disabled = true;
+  try {
+    const sent = await api('/api/tickets/proposals', {method: 'POST', body: JSON.stringify({kind: 'update_project',
+      data: {id: d.project.id, contract_value_paise: d.project.contract_value_paise + last.delta_paise},
+      evidence: `Scope change #${task.id} price ${last.version}: ${task.title}`})});
+    if (await ppLoad(d.project.id)) render();
+    await senseOfferImmediateReview(sent.ticket_id, 'Contract value change');
+  } catch (err) { notify(err.message, true); b.disabled = false; }
+});
 
 function deliveryState(d, t) {
   const f = t.fields;
@@ -147,7 +170,7 @@ function deliveryState(d, t) {
       ${deliveryForm('work_service',`<label>Next service step<select class="form-input" name="stage">
         ${steps[stage].map(s=>`<option value="${esc(s)}">${esc(statusWords(s))}</option>`).join('')}</select></label>
         <label>Reason, visit note or confirmation reference<textarea class="form-input" name="note" minlength="3" maxlength="500" required></textarea></label>`,
-        'Propose service update',`data-task-id="${t.id}" data-revision="${last?.revision||0}"`)}</details>`;
+        'Send for approval',`data-task-id="${t.id}" data-revision="${last?.revision||0}"`)}</details>`;
   }
   if (t.task_type !== 'warranty') return '';
   const cases = d.data.tasks.register.filter(x => x.task_type === 'service_case' && x.fields.warranty_id === String(t.id));

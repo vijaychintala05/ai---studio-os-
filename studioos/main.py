@@ -4178,6 +4178,9 @@ def chat_sessions(q:str=Query('',max_length=80),user:User=Depends(current_user),
                    func.coalesce(func.min(case((msg.speaker=='user',msg.id))),func.min(msg.id)).label('first_id'),
                    func.max(msg.id).label('last_id'))
             .join(ChatSession,ChatSession.id==msg.session_id).where(ChatSession.user_id==user.id)
+            # A form keeps its request in a conversation of its own, with no reply in it. Those are in Inbox, not in the chat history.
+            .where(or_(~select(ApprovalTicket.id).where(ApprovalTicket.session_id==msg.session_id).exists(),
+                       msg.session_id.in_(select(ChatMessage.session_id).where(ChatMessage.speaker=='assistant'))))
             .group_by(msg.session_id).subquery())
     first,last=aliased(msg),aliased(msg)
     ticket_items = select(ApprovalTicketItem.id).where(ApprovalTicketItem.ticket_id == ApprovalTicket.id)

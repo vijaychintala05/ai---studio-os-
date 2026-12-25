@@ -110,7 +110,7 @@ function ppSection(key, d) {
       `<div class="pp-photos">${(x.photos || []).map(ph => `<a href="${esc(ph.url)}" target="_blank" rel="noopener"><img class="pp-photo" src="${esc(ph.url)}" alt="${esc(ph.slot || 'Photo')} photo of ${esc(x.title)}" width="64" height="64" loading="lazy"></a>`).join('')}</div>` +
       `${canPhoto ? `<div class="pp-photo-add"><button type="button" class="btn btn-secondary btn-sm" data-pp="photo" data-id="${Number(x.id)}" data-slot="before">Photo before</button> <button type="button" class="btn btn-secondary btn-sm" data-pp="photo" data-id="${Number(x.id)}" data-slot="after">Photo after</button></div>` : ''}</li>`).join('');
     const shownNote = Number(d.shown || d.items.length) < Number(d.open) ? `, showing the ${Number(d.shown || d.items.length)} due soonest` : '';
-    return (rows ? `<p class="muted">${Number(d.open)} open${shownNote}</p><ul class="pp-snags">${rows}</ul><input type="file" id="ppPhotoInput" class="newtype-file-input" accept="image/jpeg,image/png" capture="environment" aria-label="Choose a photo" hidden>` : empty('◇', 'No open snags', 'Defects raised on this project appear here until they are closed.'));
+    return (rows ? `<p class="muted">${Number(d.open)} open${shownNote}</p><ul class="pp-snags">${rows}</ul><input type="file" id="ppPhotoInput" class="newtype-file-input" accept="image/jpeg,image/png" capture="environment" aria-label="Choose a photo" hidden>` : empty('◇', 'No open snags', 'Defects raised on this project appear here until they are closed.')) + (canPhoto && !state.pp.asRole ? '<div class="row-actions section-gap"><button type="button" class="btn btn-secondary" data-pp="add-snag">Report a snag</button></div>' : '');
   }
   if (key === 'site') {
     const more = Number(d.total) > d.items.length ? `<p class="muted">Showing the latest ${d.items.length} of ${Number(d.total)} reports.</p>` : '';
@@ -280,6 +280,8 @@ function ppView() {
     return head('Project', 'Loading…') + '<div class="loading">Loading…</div>';
   }
   const d = state.pp.data, p = d.project, [hl, tone] = PP_HEALTH[d.health.status] || [d.health.status, 'gray'];
+  // The mark beside the name is about dates. Money over the budget gets its own mark, for people who may see money.
+  const overBudget = Number(d.data?.money?.utilisation_pct) > 100;
   const blocker = d.health.blocking && d.health.status === 'at_risk' ? `<p class="muted">Blocking: ${esc(d.health.blocking.title)} (${esc(d.health.blocking.reason)})</p>` : '';
   const portalPanel = typeof paProjectPanel === 'function' ? paProjectPanel(p.id) : '';       // "Client portal" (staff roles only; portal_admin.js)
   const chat = state.pp.chat ? `<section class="panel" id="pp-chat"><div class="panel-head"><div><div class="panel-title">Team chat</div><div class="panel-sub">Everyone on this project reads this. Messages are not edited or deleted.</div></div><button type="button" class="btn btn-secondary btn-sm" data-pp="chat-refresh">Refresh</button></div><div class="panel-body">` +
@@ -347,7 +349,7 @@ function ppView() {
     `${fact(fieldLabel('project', 'end_date'), p.end_date ? esc(plDate(p.end_date)) : '')}${fact(fieldLabel('project', 'project_code'), esc(p.project_code || ''))}${fact('Company', esc(p.company_name || ''))}</div>`;
   const top = `<header class="pp-top"><div class="pp-trail"><button type="button" class="pp-back" data-pp="all">All projects</button>${switcher}` +
     `<span class="pp-trail-end">${!d.as_role && typeof automationShortcut === 'function' ? automationShortcut('runs') : ''}${canEditDetails ? '<button type="button" class="pp-back" data-pp="edit-details">Edit project details</button>' : ''}</span></div>` +
-    `<div class="pp-title-row"><div class="pp-title"><h1>${esc(p.name)}</h1>${d.data?.tasks && !(d.data.tasks.open + d.data.tasks.done) ? '' : pill(hl, tone)}</div><div class="pp-actions">${actions}</div></div>` +
+    `<div class="pp-title-row"><div class="pp-title"><h1>${esc(p.name)}</h1>${d.data?.tasks && !(d.data.tasks.open + d.data.tasks.done) ? '' : pill(overBudget && hl === 'On track' ? 'Dates on track' : hl, overBudget && tone === 'good' ? 'gray' : tone)}${overBudget ? ' ' + pill('Over budget', 'critical') : ''}</div><div class="pp-actions">${actions}</div></div>` +
     `${ppProgramme(p, d.stages, d.today)}${facts}</header>`;
   const page = inner => `${lookingAs}<div class="pp-page" data-tab-open="${activeTab}">${inner}</div>`;
   if (typeof projectWorkspace !== 'function') return page(top + tabBar + bodyPanel);
@@ -430,9 +432,10 @@ document.addEventListener('click', e => {
       menu.querySelector('summary').focus();
     } else document.querySelector('.ops-nav [aria-selected=true]')?.focus();
     return; }
-  if (b.dataset.pp === 'stop-as-role') { state.pp.asRole = null; await ppLoad(state.pp.id); return; }
+  if (b.dataset.pp === 'stop-as-role') { state.pp.asRole = null; ppLoad(state.pp.id).then(done => { if (done) render(); }); return; }
   if (b.dataset.pp === 'add-task') { openTaskPanel({projectId: state.pp.id}); return; }
   if (b.dataset.pp === 'all-files') { state.docPick = String(state.pp.id); switchView('documents'); return; }
+  if (b.dataset.pp === 'add-snag') { swSnagNew(state.pp.id); return; }
   if (b.dataset.pp === 'add-report') { modal('site', {projectId: state.pp.id}); return; }
   if (b.dataset.pp === 'add-expense') { modal('siteexpense', {projectId: state.pp.id}); return; }
   if (b.dataset.pp === 'jump') { e.preventDefault(); document.getElementById('pp-' + b.dataset.key)?.scrollIntoView({block: 'start'}); }

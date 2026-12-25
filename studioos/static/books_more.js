@@ -406,7 +406,7 @@ const BM_PAGES = {items: ['Item list', 'One name and one unit for each material 
   gstr: ['GSTR-2B check', 'Compare your supplier bills with the GST portal’s file.']};
 function bmToolPage() {
   const [title, sub] = BM_PAGES[state.bm.page], companies = state.rp.opts.companies;
-  return head(title, sub) + (companies.length > 1 ? '<section class="panel section-gap"><div class="panel-body"><div class="g-form"><label class="g-field"><span>Company</span><select id="rpCompany" class="form-input">' +
+  return head(title, sub) + (companies.length > 1 ? '<section class="panel section-gap"><div class="panel-body"><div class="g-form"><label class="field"><span>Company</span><select id="rpCompany" class="form-input">' +
     companies.map(c => `<option value="${Number(c.id)}"${c.id === state.rp.entityId ? ' selected' : ''}>${bmEsc(c.name)}</option>`).join('') + '</select></label></div></div></section>' : '') + bmToolPanel();
 }
 async function openBooksTool(tool) {

@@ -167,6 +167,9 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^GET /api/books/recurring/sources$', LINK, 'books'),   # saved entries a recurring template can repeat
     (r'^POST /api/books/parties/\{party_id\}/edit$', LINK, 'books'),   # edit a client or supplier on the Books screen
     (r'^GET /api/books/journals-and-transfers$', LINK, 'books'),   # past journals and money moves, reversed on the Books screen
+    (r'^GET /api/books/orders-list$', LINK, 'budget'),   # every approved purchase order, a list under Money
+    (r'^POST /api/sales/quotes/\{quote_id\}/decline$', LINK, 'sales'),   # note on a quote that the client said no; the reason is typed there
+    (r'^POST /api/tickets/\{ticket_id\}/withdraw$', LINK, 'tickets'),   # take back your own waiting request, on its own page
     (r'^GET /api/books/bills-list$', LINK, 'books'),   # every supplier bill with its status, on the Books screen
     (r'^GET /api/books/payments-made$', LINK, 'books'),   # every payment to a supplier, on the Books screen
     (r'^GET /api/books/contacts$', LINK, 'books'),   # suppliers and clients with what is owed, on the Contacts page
