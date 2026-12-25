@@ -104,6 +104,8 @@ def test_upgrade_project_delivery(tmp_path, monkeypatch):
             shapes = {name: table_shape(c, name) for name in added}
             pid = c.execute(Base.metadata.tables['projects'].insert().values(name='Fictional upgrade')).inserted_primary_key[0]
             c.execute(Base.metadata.tables['tasks'].insert().values(project_id=pid, title='Old task', room='Study'))
+            for name in ['site_report_lines', 'site_report_workers']:  # newer tables that point at project_areas
+                Base.metadata.tables[name].drop(c)
             for name in reversed(added):
                 Base.metadata.tables[name].drop(c)
             c.execute(text('DELETE FROM schema_migrations WHERE version>=105'))
