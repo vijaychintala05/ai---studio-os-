@@ -15,9 +15,10 @@ from sqlalchemy import func, select
 from . import people_core as core
 from . import time_rules_core as time_core
 from .db import Config, TicketRecordEvent, User, add_audit, now
-from .people_models import LeavePolicy, PersonJob, PersonProfile
+from .people_models import LeavePolicy, PeopleTeam, PeopleTeamMember, PersonJob, PersonProfile
 from .roles import ADMIN_ONLY, PEOPLE_EDIT_ROLES
 
+TEAM_TYPE = 'people_team_create'
 PROFILE_TYPE = 'person_profile_set'
 JOB_TYPE = 'person_job_change'
 STATES_TYPE = 'people_states_set'
@@ -30,6 +31,7 @@ PROFILE_KEYS = ('employee_code', 'employment_type', 'status', 'last_working_day'
 USER_KEYS = ('display_name', 'email', 'phone', 'joining_date')   # kept on the login record, edited with the details
 JOB_KEYS = ('designation', 'department', 'manager_id', 'work_state', 'work_location', 'daily_minutes', 'work_week')
 PEOPLE_FIELDS = {
+    TEAM_TYPE: {'name', 'lead_id', 'member_ids'},
     PROFILE_TYPE: {'user_id', *PROFILE_KEYS, *USER_KEYS},
     JOB_TYPE: {'user_id', 'effective_from', 'reason', *JOB_KEYS},
     STATES_TYPE: {'states'},
@@ -375,7 +377,44 @@ def _validate_attendance_fix(db, item, d):
     check_fix(db, item, d)
 
 
-_VALIDATORS = {PROFILE_TYPE: _validate_person_profile_set, JOB_TYPE: _validate_person_job_change,
+def teams(db):
+    members = {}
+    for row in db.scalars(select(PeopleTeamMember).order_by(PeopleTeamMember.user_id)):
+        members.setdefault(row.team_id, []).append(row.user_id)
+    return [{'id': team.id, 'name': team.name, 'lead_id': team.lead_id, 'member_ids': members.get(team.id, [])}
+            for team in db.scalars(select(PeopleTeam).order_by(PeopleTeam.name_key))]
+
+
+def _validate_team(db, item, d):
+    _need(_actor(db, item), ADMIN_ONLY)
+    name = ' '.join(core.check_text(d.get('name'), 'Team name', 1, 80).split())
+    key = name.casefold()
+    if db.scalar(select(PeopleTeam.id).where(PeopleTeam.name_key == key)) or any(
+            ' '.join(job['department'].split()).casefold() == key for job in jobs_in_force(db).values()):
+        raise ValueError('A team or department already has that name')
+    members = d.get('member_ids', [])
+    lead = d.get('lead_id')
+    if not isinstance(members, list) or any(type(uid) is not int or not 0 < uid <= 2147483647 for uid in [lead, *members]):
+        raise ValueError('Choose a team lead and current staff members')
+    ids = {lead, *members}
+    available = set(db.scalars(select(User.id).outerjoin(PersonProfile, PersonProfile.user_id == User.id).where(
+        User.active.is_(True), func.coalesce(PersonProfile.status, 'active') != 'exited')))
+    if not ids <= available:
+        raise ValueError('Choose people who still work here and have active logins')
+    return name, ids
+
+
+def _apply_team(db, item, d, actor):
+    name, ids = _validate_team(db, item, d)
+    team = PeopleTeam(name=name, name_key=name.casefold(), lead_id=d['lead_id'])
+    db.add(team)
+    db.flush()
+    db.add_all(PeopleTeamMember(team_id=team.id, user_id=uid) for uid in sorted(ids))
+    return 'people_team', team.id, 'create', f'Created team {name} with {len(ids)} members'
+
+
+_VALIDATORS = {TEAM_TYPE: _validate_team,
+               PROFILE_TYPE: _validate_person_profile_set, JOB_TYPE: _validate_person_job_change,
                STATES_TYPE: _validate_people_states_set, LEAVE_POLICY_TYPE: _validate_people_leave_policy_set,
                LEAVE_REQUEST_TYPE: _validate_leave_request, LEAVE_ADJUST_TYPE: _validate_leave_adjust,
                ATTENDANCE_FIX_TYPE: _validate_attendance_fix}
@@ -483,7 +522,8 @@ def _apply_leave_adjust(db, item, d, actor):
     return apply_adjust(db, item, d, actor)
 
 
-_APPLY = {PROFILE_TYPE: _apply_profile, JOB_TYPE: _apply_job, STATES_TYPE: _apply_states, LEAVE_POLICY_TYPE: _apply_leave_policy,
+_APPLY = {TEAM_TYPE: _apply_team,
+          PROFILE_TYPE: _apply_profile, JOB_TYPE: _apply_job, STATES_TYPE: _apply_states, LEAVE_POLICY_TYPE: _apply_leave_policy,
           LEAVE_REQUEST_TYPE: _apply_leave_request, LEAVE_ADJUST_TYPE: _apply_leave_adjust,
           ATTENDANCE_FIX_TYPE: _apply_attendance_fix}
 

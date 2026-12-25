@@ -321,7 +321,7 @@ document.addEventListener('click', e => {
   if (undo) {
     const ref = undoBtn.dataset.ref ? ` ${undoBtn.dataset.ref}` : '';
     const owedAgain = undoRoot.dpCtx.kind === 'bill' ? 'the supplier is owed this amount again' : 'the client owes this amount again';
-    dpAskReversal(undoBtn, `Why reverse ${undo.noun}${ref}? This drafts an approval request. Once approved, ${owedAgain}; the original entry and its reversal stay in the ledger history.${undo.also}`,
+    dpAskReversal(undoBtn, [`Why reverse ${undo.noun}`, {literal: ref}, `? This drafts an approval request. Once approved, ${owedAgain}; the original entry and its reversal stay in the ledger history.${undo.also}`],
       undo.kind, {[undo.key]: Number(undoBtn.dataset.id)}, `Reverse ${undo.noun} from ${undoRoot.dpCtx.kind} details`,
       `${undo.noun[0].toUpperCase()}${undo.noun.slice(1)} reversal`);
     return;

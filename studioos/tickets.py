@@ -43,7 +43,7 @@ from .work_rules_core import CLOSED_TASK_STATUSES
 from .work_rules import WORK_TYPES,WORK_FIELDS   # v0.17: work rules travel on the same approval path
 from .time_rules import TIME_TYPES,TIME_FIELDS   # v0.18: time, calendar, rates and estimates on the same path
 from .sitework_rules import SITEWORK_TYPES,SITEWORK_FIELDS   # site work: snags, checklists and reports from the site
-from .people_rules import PEOPLE_TYPES,PEOPLE_FIELDS   # v0.88: People tab phase 1, a person's record and the work calendar
+from .people_rules import PEOPLE_TYPES,PEOPLE_FIELDS,TEAM_TYPE   # v0.88: People tab phase 1, a person's record and the work calendar
 from .period_rules import PERIOD_TYPES,PERIOD_FIELDS   # v0.20: area locks, legal holds, party registration type
 from .budget_rules import BUDGET_TYPES,BUDGET_FIELDS   # v0.21: budgets and breach acknowledgements
 from .taxdata import TAX_TYPES,TAX_FIELDS   # v0.22 foundation: dated tax rule storage (empty)
@@ -1435,6 +1435,12 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
         return out
     def item_display_values(item):
         data = item.after_data or {}
+        if item.item_type == TEAM_TYPE:
+            lead = data.get('lead_id')
+            ids = list(dict.fromkeys([lead, *data.get('member_ids', [])]))
+            names = {u.id: u.display_name or u.username for u in db.scalars(select(User).where(User.id.in_(ids)))}
+            return {'display_values': {'lead_id': names.get(lead, 'Unknown'),
+                                       'member_ids': ', '.join(names.get(uid, 'Unknown') for uid in ids)}}
         if item.item_type == 'create_project' and ('project_plan' in data or 'milestones' in data):
             from .work_rules import project_plan_review
             saved = ticket.status in ('committed', 'reversed')

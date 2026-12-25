@@ -122,8 +122,7 @@ def test_profile_rules_and_who_sees_what(admin, team):
     own = team['site'].get(f'/api/people/{sid}').json()
     assert own['emergency_contact']['name'] == 'Fictional Kin' and 'jobs' in own and 'work' in own
     assert 'cost' not in own and 'salary' not in own and 'pay_history' not in own     # a site engineer never sees a cost
-    other = team['site'].get(f"/api/people/{team['manager_id']}").json()
-    assert 'emergency_contact' not in other and 'jobs' not in other and 'work' not in other
+    assert team['site'].get(f"/api/people/{team['manager_id']}").status_code == 404
 
     mgr = team['manager'].get(f'/api/people/{sid}').json()
     assert mgr['emergency_contact']['phone'] == '+91 90000 00000'
@@ -135,11 +134,12 @@ def test_profile_rules_and_who_sees_what(admin, team):
     assert owner['salary']['monthly_salary_paise'] == 4_160_000
     assert owner['cost']['leave_policy_set'] is False and owner['cost']['state_set'] is False
 
-    # A viewer sees only themself; the directory shows everyone to the others.
+    # Staff and viewers see only themselves.
     v = team['viewer'].get('/api/people').json()['people']
     assert [p['id'] for p in v] == [team['viewer_id']]
     assert team['viewer'].get(f'/api/people/{sid}').status_code == 404
-    assert len(team['site'].get('/api/people').json()['people']) >= 4
+    assert [p['id'] for p in team['site'].get('/api/people').json()['people']] == [sid]
+    assert len(team['manager'].get('/api/people').json()['people']) >= 4
 
     # Leaving the firm does not switch the login off in phase 1; the owner is told.
     save(admin, admin, 'person_profile_set', {'user_id': sid, 'status': 'exited', 'last_working_day': '2020-12-31'})
@@ -224,3 +224,47 @@ def test_v89_upgraded_schema_matches_fresh_schema(tmp_path):
     finally:
         fresh.dispose()
         upgraded.dispose()
+
+
+def test_team_creation_requires_admin_ticket_and_keeps_departments(admin, team):
+    kind = 'people_team_create'
+    data = {'name': 'Concept Studio', 'lead_id': team['manager_id'], 'member_ids': [team['site_id']]}
+    assert propose(team['manager'], kind, data).status_code == 400
+    assert propose(team['site'], kind, data).status_code == 403
+    draft = propose(admin, kind, data)
+    assert draft.status_code == 200, draft.text
+    assert admin.get('/api/people').json()['teams'] == []
+    result = write(admin, 'post', f"/api/tickets/{draft.json()['ticket_id']}/approve-and-save",
+                   {'confirmed': [], 'note': 'Fictional team'})
+    assert result.status_code == 200, result.text
+    saved = team['manager'].get('/api/people').json()['teams'][0]
+    assert saved['name'] == data['name'] and saved['lead_id'] == data['lead_id']
+    assert set(saved['member_ids']) == {team['site_id'], team['manager_id']}
+    assert propose(admin, kind, dict(data, name=' concept  STUDIO ')).status_code == 400
+    assert propose(admin, kind, dict(data, name='Design')).status_code == 400
+    assert propose(admin, kind, dict(data, name='Other', member_ids=[999999])).status_code == 400
+    save(admin, admin, kind, dict(data, name='Site review'))
+    assert len(admin.get('/api/people').json()['teams']) == 2
+    own = team['site'].get('/api/people').json()
+    assert own['teams'] == [] and own['people'][0]['department'] == 'Execution'
+    assert 'work' not in own['people'][0]
+    assert 'work' not in team['site'].get('/api/people?include_work=true').json()['people'][0]
+    roster = admin.get('/api/people?include_work=true').json()['people']
+    person = next(p for p in roster if p['id'] == team['site_id'])
+    assert person['work'] == admin.get(f"/api/people/{person['id']}").json()['work']
+
+
+def test_people_team_upgrade_matches_fresh(tmp_path):
+    fresh = create_engine(f'sqlite:///{tmp_path / "new.db"}')
+    upgraded = create_engine(f'sqlite:///{tmp_path / "old.db"}')
+    for engine in (fresh, upgraded):
+        Base.metadata.create_all(engine)
+        apply_migrations(engine)
+    with upgraded.begin() as conn:
+        conn.execute(text('DROP TABLE people_team_members'))
+        conn.execute(text('DROP TABLE people_teams'))
+        conn.execute(text('DELETE FROM schema_migrations WHERE version >= 113'))
+    apply_migrations(upgraded)
+    for table in ('people_teams', 'people_team_members'):
+        for method in ('get_columns', 'get_foreign_keys', 'get_unique_constraints', 'get_pk_constraint'):
+            assert str(getattr(inspect(fresh), method)(table)) == str(getattr(inspect(upgraded), method)(table))

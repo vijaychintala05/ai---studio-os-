@@ -2278,7 +2278,7 @@ def test_task_save_labels_match_clean_owner_outcomes(admin, browser, width):
         screen.open_view('tasks')
         page.get_by_role('button', name='New task', exact=False).first.tap()
         dialog = page.get_by_role('dialog', name='Create task')
-        dialog.get_by_role('switch', name='Personal task').tap()
+        expect(dialog.get_by_role('switch', name='Personal task')).to_be_checked()     # no project yet, so it can only be personal
         initial = 'Fictional field sketch for unit B'
         final = 'Fictional field sketch revised for unit B'
         dialog.locator('#f-title').fill(initial)
@@ -2414,8 +2414,10 @@ def test_project_site_report_shows_without_reload(admin, browser):
         dialog = page.locator('#entryDialog')
         dialog.get_by_label('Work done today').fill(note)
         dialog.get_by_label('People on site (number)').fill('0')
-        dialog.get_by_label('Materials received').fill('Fictional veneer')
-        dialog.get_by_label('Plan for tomorrow').fill('Review the measurements')
+        dialog.get_by_role('button', name='Materials received', exact=True).click()     # optional lines open on a tap
+        dialog.get_by_role('textbox', name='Materials received').fill('Fictional veneer')
+        dialog.get_by_role('button', name='Plan for tomorrow', exact=True).click()
+        dialog.get_by_role('textbox', name='Plan for tomorrow').fill('Review the measurements')
         dialog.get_by_role('button', name='Save site report', exact=True).click()
         expect(dialog).not_to_be_visible()
         expect(page.get_by_text(note, exact=False)).to_be_visible()
@@ -3147,9 +3149,9 @@ def test_operations_task_creation_and_scope(admin, browser, width):
         for detail in ('Room and trade', 'Task automation'):
             dialog.get_by_role('button', name='Add detail').click()
             dialog.get_by_role('button', name=detail, exact=True).click()
-        dialog.get_by_label('Room or area').fill('Kitchen')
+        dialog.get_by_role('textbox', name='Room or area').fill('Kitchen')
         dialog.get_by_label('Trade', exact=True).fill('Carpentry')
-        dialog.get_by_label('Task automation').select_option('survey')
+        dialog.get_by_label('Task automation', exact=True).select_option('survey')
         expect(dialog.get_by_text('Proof · measurement', exact=False)).to_be_visible()
         dialog.get_by_role('button', name='Save task').click()
         expect(dialog).not_to_be_visible()
@@ -4173,3 +4175,36 @@ def test_a_proposed_design_is_edited_in_ordinary_boxes(admin, browser):
     assert fields['rating']['description'] == 'Fictional score from the client' and fields['rating']['max'] == 10
     assert 'comments' not in fields and set(fields) == {f['name'] for f in before['fields']} - {'comments'}
     assert [row['field'] for row in after['dictionary']] == [f['name'] for f in after['fields']]
+
+
+def test_people_team_flow(admin, browser):
+    from .test_people_phase1 import staff
+    employee, uid = staff(admin, 'fictional.lead', 'architect', department='Design')
+    try:
+        with browser.new_context(viewport={'width': 1280, 'height': 900}, service_workers='block') as context:
+            screen = Screen(context, admin, timeout=12000)
+            page = screen.page
+            screen.open_view('people')
+            page.get_by_role('tab', name='Teams', exact=True).click()
+            page.locator('[data-gk-click="toggleTeam"]').click()
+            form = page.locator('[data-gk-submit="createTeam"]')
+            form.locator('[name=name]').fill('Fictional Workshop')
+            form.locator('[name=lead_id]').select_option(str(uid))
+            form.locator('button[type=submit]').click()
+            page.get_by_role('button', name='Draft team', exact=True).click()
+            expect(page.locator('#senseDrawer')).to_contain_text('Fictional.Lead')
+            page.locator('#senseDrawer [data-sense-approve]').click()
+            expect(page.locator('.pe-grid')).to_contain_text('Fictional Workshop')
+            page.locator('[data-team^="team:"]').first.click()
+            expect(page.locator('#peRows')).to_contain_text('Fictional.Lead')
+            page.locator('#peRows [data-gk-click=openPerson]').first.click()
+            expect(page.locator('[name=peProfile]')).to_have_value(str(uid))
+            assert not screen.errors
+        with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as context:
+            screen = Screen(context, employee, timeout=12000)
+            screen.open_view('people')
+            expect(screen.page.locator('#mainContent h1')).to_contain_text('Fictional.Lead')
+            expect(screen.page.locator('[name=peProfile], #peSearch, .pe-grid')).to_have_count(0)
+            assert not screen.errors
+    finally:
+        employee.close()

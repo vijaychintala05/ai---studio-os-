@@ -45,7 +45,7 @@ def classify(v: MessageIn, user: User = Depends(current_user), db: Session = Dep
         if session and session.user_id == user.id and isinstance(session.pending, dict):
             if session.pending.get('intent') in {
                 'chat_books_company', 'chat_ledger_company', 'chat_ledger_party',
-                'chat_ledger_project', 'chat_ledger_bank', 'chat_ledger_account', 'chat_ops_read',
+                'chat_ledger_project', 'chat_ledger_bank', 'chat_ledger_account', 'chat_ops_read', 'chat_receipt',
             }:
                 return {'kind': 'entry'}
     if chat_query.enabled() or is_action_message(v.message):
