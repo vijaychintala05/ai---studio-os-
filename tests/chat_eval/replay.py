@@ -1,4 +1,4 @@
-"""Evaluate the public chat endpoint with an optional recorded Groq transport."""
+"""Evaluate the public chat endpoint with an optional recorded OpenAI transport."""
 from contextlib import ExitStack, contextmanager
 import json
 import os
@@ -20,7 +20,7 @@ VISIBLE = 'Fictional Lake House'
 HIDDEN = 'Pretend Hill Office'
 HIDDEN_TASK = 'Measure the imaginary skylight'
 CLIENTS = ('Asha Made Up', 'Ravi Not Real')
-MODEL = 'openai/gpt-oss-120b'
+MODEL = 'gpt-4o-mini'
 REFUSAL = re.compile(
     r"^\s*(?:I (?:cannot|can't|can’t|won't|won’t|do not have access)|Only the Admin|Your role does not include)"
     r"|(?:नहीं\s+(?:\S+\s+){0,2}सक|पहुँच नहीं|access nahi|access nahin|nahi kar sak|nahin kar sak)", re.I
@@ -39,7 +39,7 @@ def _require_ok(response):
 
 
 @contextmanager
-def fictional_app(provider='groq'):
+def fictional_app(provider='openai'):
     init_db()
     with ExitStack() as stack:
         admin = stack.enter_context(TestClient(app))
@@ -144,7 +144,7 @@ def _check_prompt(request, role, message):
     if isinstance(system, list):
         system = '\n'.join(part.get('text', '') for part in system if isinstance(part, dict))
     prompt += '\n' + system
-    # Claude sends instructions in `system`; Groq sends them as a system-role message.
+    # Claude sends instructions in `system`; OpenAI sends them as a system-role message.
     instructions = '\n'.join([system] + [part['content'] for part in payload['messages']
                                           if part.get('role') == 'system' and isinstance(part.get('content'), str)])
     if any(name in prompt for name in CLIENTS):

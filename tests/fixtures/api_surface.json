@@ -450,7 +450,6 @@
   "POST /api/chat/forget",
   "POST /api/chat/feedback",
   "PATCH /api/chat/sessions/{session_id}",
-  "POST /api/chat/voice",
   "GET /api/chat/alerts",
   "POST /api/chat/alerts",
   "GET /api/settings/ai-experience",
@@ -711,7 +710,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 636,
+ "route_count": 635,
  "routes": [
   {
    "dependencies": [],
@@ -3280,17 +3279,6 @@
     "PATCH"
    ],
    "path": "/api/chat/sessions/{session_id}",
-   "status_code": null
-  },
-  {
-   "dependencies": [
-    "current_user"
-   ],
-   "handler": "chat_voice",
-   "methods": [
-    "POST"
-   ],
-   "path": "/api/chat/voice",
    "status_code": null
   },
   {

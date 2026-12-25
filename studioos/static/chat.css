@@ -678,11 +678,9 @@
   .cx .cx-icon-btn, .cx .cx-chip, .cx-choice, .cx-starter, .cx-meta { transition: none; }
 }
 @media (max-width: 480px) {
-  .cx-voice { gap: 6px; }
 }
 
 /* Recorded speech stays in a review field until the person adds it to their message. */
-.cx-voice-preview {
   display: grid;
   gap: 8px;
   margin-block: 8px;
@@ -692,12 +690,7 @@
   border: 1px solid var(--line);
   border-radius: 16px;
 }
-.cx-voice-preview label { font-weight: 600; }
-.cx-voice-preview textarea { width: 100%; min-height: 72px; font-size: 16px; resize: vertical; }
-.cx-voice-preview button, .cx-voice [data-action="cx-voice-cancel"] { min-height: 44px; }
 @media (max-width: 700px) {
-  .cx-voice { flex-wrap: wrap; }
-  .cx-voice [role="status"] { flex-basis: 100%; white-space: normal; }
 }
 
 /* Work Hub previews are shared by the chat card and the ticket reviewer. */

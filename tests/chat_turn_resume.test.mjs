@@ -175,67 +175,6 @@ test('Stop requests cancellation once and leaves the turn eligible for recovery'
   assert.equal(rec.status, undefined);
 });
 
-function voiceClient(state, overrides = {}) {
-  const scope = {
-    state, clearTimeout, setTimeout, AbortController, Blob, render() {}, notify() {},
-    $: () => null, esc: text => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;'),
-    ...overrides,
-  };
-  const helpers = source.slice(source.indexOf('let voiceCapture = null'), source.indexOf('async function cxVoiceWav('));
-  const capture = source.slice(source.indexOf('async function cxRecordVoice('), source.indexOf('async function toggleMic('));
-  return runInNewContext(helpers + capture +
-    '\n({cxVoiceContext, cxStageVoice, cxActiveVoicePreview, cxVoicePreviewHtml, cxUseVoicePreview, cxRecordVoice, cxCancelVoice})',
-    scope);
-}
-
-test('the transcript remains editable without replacing typed text or submitting a message', () => {
-  const state = {session: 1, sessionId: 'fictional-thread', scope: {project_id: 42}, draftText: 'Typed text'};
-  const voice = voiceClient(state);
-  assert.equal(voice.cxStageVoice(' </textarea><script> ', voice.cxVoiceContext()), true);
-  assert.equal(state.draftText, 'Typed text');
-  assert.doesNotMatch(voice.cxVoicePreviewHtml(), /<script>/);
-  assert.match(voice.cxVoicePreviewHtml(), /&lt;\/textarea>/);
-  voice.cxActiveVoicePreview().text = ' నమూనా project ';
-  assert.equal(voice.cxUseVoicePreview(), true);
-  assert.equal(state.draftText, 'Typed text నమూనా project');
-  assert.equal(voice.cxActiveVoicePreview(), null);
-});
-
-test('the transcript cannot be staged or used in a different project or login', () => {
-  const state = {session: 1, sessionId: 'fictional-thread', scope: {project_id: 42}};
-  const voice = voiceClient(state);
-  const context = voice.cxVoiceContext();
-  assert.equal(voice.cxStageVoice('Fictional voice', context), true);
-  state.scope.project_id = 43;
-  assert.equal(voice.cxUseVoicePreview(), false);
-  assert.equal(voice.cxStageVoice('Late fictional response', context), false);
-  state.scope.project_id = 42;
-  state.session++;
-  assert.equal(voice.cxVoicePreviewHtml(), '');
-});
-
-test('cancelling while the microphone opens stops its late stream without recording', async () => {
-  const state = {session: 1, sessionId: 'f', draftText: 'Existing text'};
-  let grant, begin, stopped = 0, posts = 0;
-  const stream = new Promise(resolve => { grant = resolve; });
-  const entered = new Promise(resolve => { begin = resolve; });
-  const voice = voiceClient(state, {
-    askConfirm: async () => true,
-    navigator: {mediaDevices: {getUserMedia: () => { begin(); return stream; }}},
-    api: async () => { posts++; },
-  });
-  const recording = voice.cxRecordVoice();
-  await entered;
-  assert.equal(state.voiceStatus, 'Opening microphone…');
-  voice.cxCancelVoice();
-  grant({getTracks: () => [{stop: () => { stopped++; }}]});
-  await recording;
-  assert.equal(stopped, 1);
-  assert.equal(posts, 0);
-  assert.equal(state.draftText, 'Existing text');
-  assert.equal(voice.cxActiveVoicePreview(), null);
-});
-
 test('offline sends keep the composer, attachments and retry identity without enqueueing a turn', async () => {
   const state = {draftText: 'Fictional site note', attachments: [{name: 'sample.pdf'}], messages: []};
   const notices = [];

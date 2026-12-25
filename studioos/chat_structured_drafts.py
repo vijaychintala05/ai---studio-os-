@@ -114,7 +114,7 @@ AGENT_ONLY = {'people_leave_draft': frozenset(OPERATIONS['people_leave_draft']),
 AGENT_LABELS = {
     'project_and_work_manage': ('New or changed suppliers (vendors), clients and projects; project stages, budgets '
                                 'and workflows'),
-    'timer_and_work_propose': 'Project notes, task comments, new tasks, task changes (progress, status, due date)',
+    'timer_and_work_propose': 'Project notes, task comments, new tasks (personal ones too), task changes (progress, status, due date)',
 }
 # Kinds whose chat fields are already the ticket's own field names: empty values are dropped so an update changes
 # only what the person said.
@@ -204,6 +204,18 @@ def _ask_for(errors) -> str:
     return ' '.join(asks) + ' Nothing was saved.'
 
 
+def _typed(field: str, value):
+    """Older forms declare no field types, so a model may send a number or a yes/no as text. Ids, paise and basis
+    points become numbers and "true"/"false" become yes/no; anything else is left for the form's own checks."""
+    if not isinstance(value, str):
+        return value
+    if value in ('true', 'false'):
+        return value == 'true'
+    if field.endswith(('_id', '_paise', '_bps')) and value.isascii() and value.isdigit():
+        return int(value)
+    return value
+
+
 def prepare(key, fields, source_id, *, agent=False):
     """Build a validated proposal payload without writes or provider calls."""
     choices = _operations_for(key)
@@ -232,7 +244,7 @@ def prepare(key, fields, source_id, *, agent=False):
     else:
         if set(supplied) - _allowed(kind):
             raise ValueError('Some details do not belong to this action. Check the details and try again.')
-        payload = supplied
+        payload = {field: _typed(field, value) for field, value in supplied.items()}
     if kind == LEAVE_REQUEST_TYPE:
         payload = {field: value for field, value in payload.items() if value is not None}
     if kind == MEMBERSHIP:
@@ -311,7 +323,9 @@ class AttendanceFixChatIn(BaseModel):
 
 
 class TaskCreateChatIn(BaseModel):
-    project_id: int = Field(gt=0)
+    """A new task: in a project, or ``personal`` (the person's own, in no project)."""
+    project_id: int | None = Field(default=None, gt=0)
+    personal: bool | None = None
     title: str = Field(min_length=2, max_length=200)
     description: str | None = Field(default=None, max_length=2000)
     due_date: str | None = Field(default=None, min_length=10, max_length=10)
@@ -323,7 +337,12 @@ class TaskCreateChatIn(BaseModel):
 def _work_note_payload(kind, payload):
     """Turn the chat fields into the ticket's own field names (tickets.ALLOWED_FIELDS), dropping empty ones."""
     clean = {k: (v.strip() if isinstance(v, str) else v) for k, v in payload.items() if v is not None}
-    project = clean.pop('project_id')
+    project = clean.pop('project_id', None)
+    if kind == 'create_task':
+        if clean.pop('personal', False):
+            return {'project': None, 'task_type': 'personal', **{k: v for k, v in clean.items() if v != ''}}
+        if project is None:
+            raise ValueError('Which project is this task for? For a task in no project, send personal as true. Nothing was saved.')
     if kind == 'task_comment':
         return {'id': clean['task_id'], 'project': project, 'note': clean['note']}
     return {'project': project, **{k: v for k, v in clean.items() if v != ''}}

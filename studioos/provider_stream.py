@@ -91,7 +91,7 @@ def _read_openai(stream, on_text) -> dict:
     for event in stream:
         if event.get('error'):
             _refuse(event['error'])
-        usage = event.get('usage') or (event.get('x_groq') or {}).get('usage') or usage
+        usage = event.get('usage') or usage
         for choice in event.get('choices') or []:
             delta = choice.get('delta') or {}
             if delta.get('content'):
@@ -134,7 +134,7 @@ def _read_gemini(stream, on_text) -> dict:
     return {'candidates': [{'content': {'role': 'model', 'parts': parts}}], 'usageMetadata': usage}
 
 
-READERS = {'claude': _read_claude, 'openai': _read_openai, 'groq': _read_openai, 'gemini': _read_gemini}
+READERS = {'claude': _read_claude, 'openai': _read_openai, 'gemini': _read_gemini}
 
 
 def read(provider: str, lines, on_text) -> dict:

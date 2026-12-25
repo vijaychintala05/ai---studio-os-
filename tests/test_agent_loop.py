@@ -65,7 +65,6 @@ def run_loop(provider, replies, executor=None, max_rounds=4):
 @pytest.mark.parametrize('provider,call,text', [
     ('claude', anthropic_call, anthropic_text),
     ('openai', openai_call, openai_text),
-    ('groq', openai_call, openai_text),
     ('gemini', gemini_call, gemini_text),
 ])
 def test_one_tool_then_answer(provider, call, text):
@@ -111,18 +110,12 @@ def test_the_loop_stops_at_the_round_limit_and_forbids_calls_on_the_last_round()
 
 @pytest.mark.parametrize('provider,call,check', [
     ('openai', openai_call, lambda b: b['tool_choice'] == 'none'),
-    ('groq', openai_call, lambda b: b['tool_choice'] == 'none'),
     ('gemini', gemini_call, lambda b: b['toolConfig']['functionCallingConfig']['mode'] == 'NONE'),
 ])
 def test_other_providers_forbid_calls_on_the_last_round(provider, call, check):
     replies = [call('describe_data', {}) for _ in range(2)]
     _, script, _ = run_loop(provider, replies, max_rounds=2)
     assert check(json.loads(script.bodies[-1]))
-
-
-def test_groq_is_sent_to_groq_not_to_openai():
-    assert ADAPTERS['groq'].url.startswith('https://api.groq.com/')
-    assert ADAPTERS['openai'].url.startswith('https://api.openai.com/')
 
 
 def test_every_tool_call_gets_a_result_even_beyond_the_per_round_limit():
@@ -234,3 +227,26 @@ def test_end_to_end_answer_from_the_private_copy(world, monkeypatch):  # noqa: F
         answer, blocks = agent_chat.answer(db, user, 'How many tasks are open?', 'claude', model='m', key='k', post=script)
     assert answer == 'One task is open.' and blocks == []
     assert 'untrusted_records' in script.bodies[1]   # the result came back wrapped as data
+
+
+def test_an_older_lookup_result_is_shortened_rather_than_failing_on_size():
+    """A long request used to stop at the size limit. The newest result stays whole; older ones are left out."""
+    from studioos import agent_loop, agent_providers
+
+    adapter = agent_providers.ADAPTERS['claude']
+    replies = [[{'type': 'tool_use', 'id': 't1', 'name': 'query', 'input': {}}],
+               [{'type': 'tool_use', 'id': 't2', 'name': 'query', 'input': {}}],
+               [{'type': 'text', 'text': 'Done.'}]]
+    sent = []
+
+    def post(url, headers, body):
+        sent.append(body)
+        return {'content': replies.pop(0)}
+
+    results = iter(['FIRST ' + 'x' * 3000, 'SECOND ' + 'y' * 3000])
+    text = agent_loop.run(adapter, model='claude-haiku-5-5', system='s', question='q', tools=[],
+                          execute=lambda *a: next(results), post=post, key='k',
+                          fits=lambda body: len(str(body['messages'])) < 5000)
+    assert text == 'Done.'
+    last = str(sent[-1]['messages'])
+    assert 'SECOND ' in last and 'FIRST ' not in last and 'left out to make room' in last

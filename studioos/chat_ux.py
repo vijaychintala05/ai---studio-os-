@@ -124,6 +124,9 @@ FIELD_LABELS = {
     'moves': 'Tasks that move', 'keep_gaps': 'Keep the gaps between tasks', 'rows': 'Tasks to add', 'source': 'From file',
     'shown': 'Client sees the schedule', 'link_type': 'How they are linked', 'lag_days': 'Wait (working days)',
     'link_id': 'Project contact link', 'role': 'Role on the project',
+    'client_id': 'Client', 'ar_account_id': 'Receivable account', 'invoice_number': 'Invoice number',
+    'invoice_date': 'Invoice date', 'supply_type': 'Supply', 'lines': 'Lines',
+    'deposit_account_id': 'Paid into', 'tds_paise': 'TDS', 'receipt_date': 'Received on',
     'project': 'Project', 'name': 'Name', 'client': 'Client', 'client_phone': 'Client phone',
     'location': 'Location', 'start_date': 'Start date', 'amount_paise': 'Amount', 'stage': 'Stage',
     'phone': 'Phone', 'gstin': 'GSTIN', 'trade': 'Trade', 'title': 'What', 'assignee': 'Assignee',
@@ -164,6 +167,12 @@ BOILERPLATE = ('Draft preview ready. No business record was saved.',
 from .money_format import inr   # the one rupee formatter
 
 
+def _line_words(line: dict) -> str:
+    said = f"{line.get('description') or 'Line'} · {line.get('quantity', 1)} × {inr(line.get('rate_paise') or 0)}"
+    rate = line.get('tax_rate_bps')
+    return said + (f' · GST {rate / 100:g}%' if type(rate) is int else '')
+
+
 def format_value(field: str, value) -> str:
     if value is None or value == '':
         return '—'
@@ -175,7 +184,11 @@ def format_value(field: str, value) -> str:
         return PAYMENT_MODES.get(str(value), str(value).replace('_', ' ').title())
     if field == 'kind':
         return KINDS.get(str(value), str(value))
-    if field in ('date', 'due_date', 'start_date') and isinstance(value, str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}', value):
+    if field == 'supply_type':
+        return {'intra': 'Within the state', 'inter': 'To another state'}.get(str(value), str(value))
+    if field == 'lines' and isinstance(value, list):
+        return '; '.join(_line_words(line) for line in value if isinstance(line, dict)) or '—'
+    if field in ('date', 'due_date', 'start_date', 'invoice_date', 'receipt_date') and isinstance(value, str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}', value):
         y, m, d = value.split('-')
         months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split()
         if 1 <= int(m) <= 12:

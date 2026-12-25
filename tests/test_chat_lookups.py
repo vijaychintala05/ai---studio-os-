@@ -78,7 +78,7 @@ def test_lookup_handles_overdue_tasks_across_more_than_40_projects(admin, model_
             'project_id': project['id'], 'title': f'Review the fictional drawing revision {index:02d}',
             'due_date': '2000-01-01',
         }).status_code == 200
-    assert write(admin, 'post', '/api/settings/provider', {'provider': 'groq'}).status_code == 200
+    assert write(admin, 'post', '/api/settings/provider', {'provider': 'openai'}).status_code == 200
 
     def choose(round_number, body):
         if round_number == 1:
@@ -168,10 +168,9 @@ def test_project_access_is_rechecked_between_model_rounds(admin, model_rounds):
     assert len(requests) == 1 and last_call()['status'] == 'settled'
 
 
-def test_unlisted_groq_model_uses_the_original_single_call(admin, model_rounds, monkeypatch):
+def test_with_lookups_off_the_original_single_call_is_used(admin, model_rounds, monkeypatch):
     make_records(admin)
-    monkeypatch.setenv('GROQ_MODEL', 'fictional-text-model')
-    monkeypatch.setenv('STUDIOOS_RATE_MODEL', 'fictional-text-model')
+    monkeypatch.setenv('STUDIOOS_CHAT_TOOLS', 'false')
 
     def choose(_number, payload):
         assert 'tools' not in payload and payload['response_format'] == {'type': 'json_object'}

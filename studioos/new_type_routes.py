@@ -326,7 +326,6 @@ class WorkflowEvaluateRequest(BaseModel):
 @router.post('/{inbox_id}/diagnose')
 def diagnose_capability(inbox_id:int,v:DiagnoseRequest,user:User=Depends(current_user),db:Session=Depends(_db)):
     from .evolution_runtime import heuristic_advice, live_advice
-    from .db import Config
     obj=_record(db,inbox_id,user)
     fit=obj.match_review or {}
     raw=(obj.raw_payload or {}).get('text','')
@@ -334,8 +333,8 @@ def diagnose_capability(inbox_id:int,v:DiagnoseRequest,user:User=Depends(current
         # There is no safe reason to send a suspected instruction-bearing input to
         # the AI architect. Preserve evidence and keep the proposal in review.
         raise HTTPException(409,'Untrusted or destructive source requires manual review')
-    selection=db.get(Config,'provider')
-    provider=selection.value if selection else __import__('os').getenv('STUDIOOS_PROVIDER','demo')
+    from .providers import chosen_provider
+    provider=chosen_provider(db)
     blueprint=(obj.proposed_design or {}).get('capability_blueprint')
     try:
         from . import ai_usage

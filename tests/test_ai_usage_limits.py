@@ -141,14 +141,6 @@ def test_settling_a_call_keeps_who_it_was_for(ledger):
     assert row['charged_micro'] == 120      # 100 input + 20 output tokens at $1 per million
 
 
-def test_voice_reservations_obey_the_person_limit_too(ledger, monkeypatch):
-    monkeypatch.setenv('STUDIOOS_WHISPER_USD_PER_HOUR', '0.04')
-    monkeypatch.setenv('STUDIOOS_USER_DAILY_USD_CAP', '0.0001')            # 10 s of audio costs about $0.00011
-    with ai_usage.billing_context(user_id=7, purpose='voice'):
-        with pytest.raises(RuntimeError, match='daily AI allowance'):
-            ai_usage.reserve_audio('groq', 'whisper-fictional', 5)
-
-
 def test_at_the_same_moment_the_limit_still_holds(ledger, monkeypatch):
     """Ten requests from one person at once: only the two the limit allows get a reservation."""
     monkeypatch.setenv('STUDIOOS_USER_DAILY_USD_CAP', '0.005')

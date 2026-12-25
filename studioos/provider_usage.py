@@ -7,7 +7,6 @@ class ToolCallError(ValueError):
 
 def _usage(provider, usage):
     keys = {
-        'groq': ('prompt_tokens', 'completion_tokens'),
         'openai': ('prompt_tokens', 'completion_tokens'),
         'claude': ('input_tokens', 'output_tokens'),
         'gemini': ('promptTokenCount', 'candidatesTokenCount'),
@@ -15,7 +14,7 @@ def _usage(provider, usage):
     if not all(key in usage for key in keys):
         return None
     inputs, outputs = (usage[key] for key in keys)
-    if provider in ('groq', 'openai'):
+    if provider == 'openai':
         cache = (usage.get('prompt_tokens_details') or {}).get('cached_tokens', 0)
         if type(cache) is not int or cache < 0:
             return None

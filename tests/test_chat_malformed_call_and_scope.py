@@ -1,4 +1,4 @@
-"""Chat failures seen on the test copy: a model's malformed tool call ended the whole turn (HTTP 400 tool_use_failed), the
+"""Chat failures seen on the test copy: a refused request ended the whole turn with a code (HTTP 400), the
 Books report tool demanded a field the report name already implies, and a project in view narrowed company-wide questions
 ("Show my projects" listed one project). Scripted model, fictional data only."""
 from __future__ import annotations
@@ -38,30 +38,28 @@ class Adapter:
         return messages
 
 
-def test_a_malformed_tool_call_is_retried_once_with_a_note_and_then_answers():
-    adapter, sent = Adapter(), []
-
-    def post(url, headers, body):
-        sent.append(1)
-        if len(sent) == 1:
-            raise RuntimeError('AI provider returned HTTP 400 (tool_use_failed)')
-        return {'text': 'Done.'}
-
-    text = agent_loop.run(adapter, model='m', system='S', question='q', tools=[], execute=lambda n, a: '{}', post=post, key='k')
-    assert text == 'Done.' and len(sent) == 2
-    assert agent_loop.BAD_CALL_NOTE not in adapter.systems[0] and agent_loop.BAD_CALL_NOTE in adapter.systems[1]
-
-
-def test_a_second_malformed_call_is_not_retried_again():
+def test_a_refused_request_hands_over_at_once_instead_of_being_sent_again():
+    """This used to be sent a second time with a note, which only helped with Groq (it checked the form itself). Groq is gone; the
+    same request would only be refused again, so the ordinary chat takes over."""
     sent = []
 
     def post(url, headers, body):
         sent.append(1)
-        raise RuntimeError('AI provider returned HTTP 400 (tool_use_failed)')
+        raise RuntimeError('AI provider returned HTTP 400 (invalid_request_error)')
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(agent_loop.AgentError):
         agent_loop.run(Adapter(), model='m', system='S', question='q', tools=[], execute=lambda n, a: '{}', post=post, key='k')
-    assert len(sent) == 2
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize('code', [401, 429, 500])
+def test_any_other_provider_error_is_still_told_to_the_person(code):
+    def post(url, headers, body):
+        raise RuntimeError(f'AI provider returned HTTP {code}')
+
+    with pytest.raises(RuntimeError, match=str(code)) as caught:
+        agent_loop.run(Adapter(), model='m', system='S', question='q', tools=[], execute=lambda n, a: '{}', post=post, key='k')
+    assert not isinstance(caught.value, agent_loop.AgentError)
 
 
 def test_the_provider_error_code_is_kept_and_its_message_is_not(monkeypatch):
