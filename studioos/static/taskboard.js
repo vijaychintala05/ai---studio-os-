@@ -22,14 +22,11 @@ function tpBoardGlide(before) {
   board.scrollLeft = before.left;
   window.scrollTo({top: before.top, behavior: 'instant'});   // a redraw must not move the page under the person
   if (tpStill()) return;
-  for (const card of tpBoardCards()) {
-    const was = before.rects.get(card.dataset.recordId);
-    if (!was) continue;
-    const is = card.getBoundingClientRect();
-    const dx = was.left - is.left, dy = was.top - is.top;
-    if (Math.abs(dx) + Math.abs(dy) < 2) continue;
-    card.animate([{transform: `translate(${dx}px,${dy}px)`}, {transform: 'none'}], {duration: 280, easing: TP_EASE});
-  }
+  // Measure everything first, then move: mixing the two makes the browser lay the page out again for every card.
+  const seen = r => r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
+  const moves = tpBoardCards().map(card => ({card, was: before.rects.get(card.dataset.recordId), is: card.getBoundingClientRect()}))
+    .filter(m => m.was && (seen(m.was) || seen(m.is)) && Math.abs(m.was.left - m.is.left) + Math.abs(m.was.top - m.is.top) >= 2);
+  moves.forEach(({card, was, is}) => card.animate([{transform: `translate(${was.left - is.left}px,${was.top - is.top}px)`}, {transform: 'none'}], {duration: 240, easing: TP_EASE}));
 }
 
 function tpBoardCounts() {
@@ -42,10 +39,73 @@ function tpBoardCounts() {
   });
 }
 
-/* The one way a status menu or a drop moves a task. */
-async function tpMoveTask(id, nextStatus) {
+// Every copy of a task the page holds: the task list, and the open project's own list.
+function tpTaskRecords(id) {
+  const project = state.pp?.data?.data?.tasks;
+  return [state.tasks, project?.all_items, project?.items].flatMap(list => Array.isArray(list) ? list : []).filter(t => Number(t.id) === Number(id));
+}
+
+/* Puts one card in the column for its stage, in the order the board is sorted by, and redraws that card only.
+   False when this card is not on a board on screen. */
+function tpBoardPlace(id, status) {
+  const card = tpBoardCard(id), col = document.querySelector(`#mainContent .tp-kanban-col[data-kanban-col="${status}"]`);
+  const records = tpTaskRecords(id);
+  if (!card || !col || !records.length) return false;
+  records.forEach(t => { t.status = status; });
+  const context = document.querySelector('#mainContent [data-tp-view]')?.dataset.tpCtx || 'global';
+  const held = card.classList.contains('tp-card-source');
+  const fresh = document.createElement('template');
+  fresh.innerHTML = tpTaskCardHtml(records[0], {showProject: context === 'global', canAct: true, showMove: true});
+  card.className = fresh.content.firstElementChild.className + (held ? ' tp-card-source' : '');
+  card.innerHTML = fresh.content.firstElementChild.innerHTML;
+  const there = [...col.querySelectorAll('.tp-task-card')].filter(c => c !== card);
+  const order = {status: 'all', priority: 'all', taskType: 'all', sort: tpViewPrefs.filters[context]?.sort || 'due'};
+  const pool = context === 'project' ? state.pp?.data?.data?.tasks?.all_items || state.tasks : state.tasks;
+  const ids = new Set([Number(id), ...there.map(c => Number(c.dataset.recordId))]);
+  const sorted = tpApplyInlineFilters((pool || []).filter(t => ids.has(Number(t.id))), order, context).map(t => Number(t.id));
+  const after = new Set(sorted.slice(sorted.indexOf(Number(id)) + 1));
+  const next = there.find(c => after.has(Number(c.dataset.recordId)));
+  if (next) next.before(card); else (there[there.length - 1] || col.querySelector('.tp-kanban-head')).after(card);
+  tpBoardCounts();
+  return true;
+}
+
+/* After a move, the counts and lists on other screens catch up in the background. Nothing on this screen is drawn again. */
+let tpSyncTimer = 0;
+function tpQuietSync() {
+  clearTimeout(tpSyncTimer);
+  tpSyncTimer = setTimeout(async () => {
+    if (tpDrag.live || tpDrag.busy.size) return tpQuietSync();
+    const session = state.session, project = state.view === 'project' ? state.pp?.id : null, page = ticketPageKey();
+    const paths = ['tasks', 'summary', 'work-queue', page, ...(project ? [`projects/${project}/page`] : [])];
+    const got = await Promise.allSettled(paths.map(path => api('/api/' + path)));
+    if (session !== state.session) return;
+    if (tpDrag.live || tpDrag.busy.size) return tpQuietSync();                   // a newer move is on its way: these answers are already old
+    const value = i => got[i]?.status === 'fulfilled' ? got[i].value : null;
+    if (value(0)) state.tasks = value(0);
+    if (value(1)) state.summary = value(1);
+    if (value(2)) state.workQueue = value(2);
+    if (value(3) && page === ticketPageKey()) { state.tickets = value(3); state.loadedTicketPage = page; }
+    if (value(4) && state.pp?.id === project) {
+      state.pp.data = value(4);
+      const d = value(4).data?.tasks, line = document.querySelector('#mainContent .pp-task-sum');
+      if (d && line) line.textContent = `${Number(d.open)} open, ${Number(d.overdue)} overdue, ${Number(d.done)} done`;
+    }
+    if (state.home) state.home.data = null;                                    // Home loads its own figures again when it is opened
+    if (typeof navRefresh === 'function') navRefresh();
+  }, 900);
+}
+
+/* The one way a status menu or a drop moves a task. `from` is the stage the card stood in before it was moved. */
+async function tpMoveTask(id, nextStatus, from) {
   if (tpDrag.busy.has(id)) return;
   tpDrag.busy.add(id);
+  const place = status => {
+    const before = tpBoardSnapshot();
+    if (!tpBoardPlace(id, status)) return false;
+    tpBoardGlide(before);
+    return true;
+  };
   let moved = false;
   let openDetails = false;
   try {
@@ -61,9 +121,13 @@ async function tpMoveTask(id, nextStatus) {
     openDetails = nextStatus === 'in_review' && String(err.message || '').toLowerCase().includes('evidence');
   }
   try {
-    const before = tpBoardSnapshot();
-    await refresh();
-    tpBoardGlide(before);
+    // On a board only the card moves. A list or a card grid has no column to move it to, so that is drawn again.
+    const stays = !moved && tpBoardCard(id)?.closest('.tp-kanban-col').dataset.kanbanCol === from;
+    if (from && (moved && tpBoardCard(id)?.closest('.tp-kanban-col').dataset.kanbanCol === nextStatus || stays || place(moved ? nextStatus : from))) {
+      const menu = tpBoardCard(id)?.querySelector('[data-tp-move-id]');
+      if (menu && stays) menu.value = from;
+      tpQuietSync();
+    } else await refresh();
     const card = tpBoardCard(id);
     if (card && moved) {
       card.classList.add('tp-card-landed');
@@ -80,7 +144,7 @@ document.addEventListener('change', e => {
   const sel = e.target.closest && e.target.closest('[data-tp-move-id]');
   if (!sel) return;
   sel.disabled = true;
-  tpMoveTask(Number(sel.dataset.tpMoveId), sel.value).finally(() => { sel.disabled = false; });
+  tpMoveTask(Number(sel.dataset.tpMoveId), sel.value, sel.closest('.tp-kanban-col')?.dataset.kanbanCol).finally(() => { sel.disabled = false; });
 });
 
 /* ---------------- Dragging ---------------- */
@@ -88,7 +152,7 @@ function tpDragStart() {
   const p = tpDrag.press;
   if (!p || !p.card.isConnected) { tpDrag.press = null; return; }
   clearTimeout(p.timer);
-  const rect = p.card.getBoundingClientRect();
+  const rect = p.card.getBoundingClientRect(), board = p.card.closest('.tp-kanban');
   const ghost = p.card.cloneNode(true);
   ghost.classList.add('tp-card-ghost');
   ghost.removeAttribute('tabindex');
@@ -96,46 +160,64 @@ function tpDragStart() {
   ghost.setAttribute('aria-hidden', 'true');
   ghost.inert = true;
   ghost.style.width = `${rect.width}px`;
-  document.body.append(ghost);
-  p.card.classList.add('tp-card-source');
-  document.body.classList.add('tp-dragging');
-  p.card.closest('.tp-kanban').classList.add('tp-kanban-live');
-  tpDrag.live = {...p, ghost, dx: p.x - rect.left, dy: p.y - rect.top, col: null, frame: 0};
+  ghost.style.transform = `translate3d(${rect.left}px,${rect.top}px,0)`;
+  const shield = document.createElement('div');           // carries the grabbing hand, so no other element has to change
+  shield.className = 'tp-drag-shield';
+  tpDrag.live = {...p, ghost, shield, board, dx: p.x - rect.left, dy: p.y - rect.top, col: null, frame: 0, still: tpStill()};
+  tpDragMeasure(tpDrag.live);
   tpDrag.press = null;
+  document.body.append(shield, ghost);
+  p.card.classList.add('tp-card-source');
+  board.classList.add('tp-kanban-live');
   if (p.touch && navigator.vibrate) navigator.vibrate(12);
   tpDragPaint();
 }
 
-// Runs while a card is held: follows the pointer, marks the column under it, and scrolls near an edge.
+// Where the board and its columns are, measured once: while a card is held only scrolling moves them.
+function tpDragMeasure(d) {
+  const r = d.board.getBoundingClientRect(), sx = d.board.scrollLeft, sy = window.scrollY;
+  d.area = {left: r.left, right: r.right, top: r.top + sy, bottom: r.bottom + sy, sx, sy, max: d.board.scrollWidth - d.board.clientWidth};
+  d.cols = [...d.board.querySelectorAll('.tp-kanban-col[data-tp-drop]')].filter(el => el.dataset.kanbanCol !== d.from)
+    .map(el => { const c = el.getBoundingClientRect(); return {el, left: c.left + sx, right: c.right + sx}; });
+}
+
+const tpDragAsk = d => { if (!d.frame) d.frame = requestAnimationFrame(tpDragPaint); };
+
+// Follows the pointer, marks the column under it, and scrolls near an edge. Runs when the pointer moves, not all the time.
 function tpDragPaint() {
   const d = tpDrag.live;
   if (!d) return;
-  if (!document.querySelector('#mainContent .tp-kanban')) { tpDragEnd(false); return; }   // the screen changed under the held card
-  d.ghost.style.transform = `translate3d(${d.x - d.dx}px,${d.y - d.dy}px,0)${tpStill() ? '' : ' rotate(2deg)'}`;
-  const under = document.elementFromPoint(d.x, d.y);
-  let col = under && under.closest('.tp-kanban-col[data-tp-drop]');
-  if (col && col.dataset.kanbanCol === d.from) col = null;
+  d.frame = 0;
+  if (!d.board.isConnected) { tpDragEnd(false); return; }   // the screen changed under the held card
+  d.ghost.style.transform = `translate3d(${d.x - d.dx}px,${d.y - d.dy}px,0)${d.still ? '' : ' rotate(2deg)'}`;
+  const a = d.area, y = d.y + a.sy;
+  const over = d.x >= a.left && d.x <= a.right && y >= a.top && y <= a.bottom;
+  const col = over ? d.cols.find(c => d.x + a.sx >= c.left && d.x + a.sx <= c.right)?.el || null : null;
   if (col !== d.col) {
     d.col?.classList.remove('tp-col-over');
     col?.classList.add('tp-col-over');
     d.col = col;
   }
-  const board = document.querySelector('#mainContent .tp-kanban');
-  if (board) {
-    const r = board.getBoundingClientRect();
-    if (d.x > r.right - 56) board.scrollLeft += 12;
-    else if (d.x < r.left + 56) board.scrollLeft -= 12;
-  }
-  if (d.y > window.innerHeight - 64) window.scrollBy(0, 12);
-  else if (d.y < 64) window.scrollBy(0, -12);
-  d.frame = requestAnimationFrame(tpDragPaint);
+  const sideways = d.x > a.right - 56 && a.sx < a.max ? 12 : d.x < a.left + 56 && a.sx > 0 ? -12 : 0;
+  const down = d.y > window.innerHeight - 64 ? 12 : d.y < 64 && a.sy > 0 ? -12 : 0;
+  if (sideways) d.board.scrollLeft += sideways;
+  if (down) window.scrollBy({top: down, behavior: 'instant'});
+  if (sideways || down) tpDragAsk(d);
 }
+document.addEventListener('scroll', () => {
+  const d = tpDrag.live;
+  if (!d) return;
+  d.area.sx = d.board.scrollLeft;
+  d.area.sy = window.scrollY;
+  tpDragAsk(d);
+}, {capture: true, passive: true});
+window.addEventListener('resize', () => { if (tpDrag.live) tpDragMeasure(tpDrag.live); });
 
 function tpDragClean(d) {
   cancelAnimationFrame(d.frame);
   d.col?.classList.remove('tp-col-over');
-  document.querySelector('.tp-kanban-live')?.classList.remove('tp-kanban-live');
-  document.body.classList.remove('tp-dragging');
+  d.board.classList.remove('tp-kanban-live');
+  d.shield.remove();
 }
 
 // The held card settles into its place, then the real card is shown there.
@@ -162,13 +244,11 @@ function tpDragEnd(drop) {
   if (!col || !card) { tpDragSettle(d, card); return; }
   const before = tpBoardSnapshot();
   before.rects.delete(String(d.id));
-  col.querySelector('.tp-kanban-head').after(card);   // shown at once; the server's answer confirms it or puts it back
-  const menu = card.querySelector('[data-tp-move-id]');
-  if (menu) menu.value = col.dataset.kanbanCol;
-  tpBoardCounts();
+  const status = col.dataset.kanbanCol;
+  tpBoardPlace(d.id, status);   // shown at once; the server's answer confirms it or puts it back
   tpBoardGlide(before);
   tpDragSettle(d, card);
-  tpMoveTask(d.id, col.dataset.kanbanCol);
+  tpMoveTask(d.id, status, d.from);
 }
 
 document.addEventListener('pointerdown', e => {
@@ -185,7 +265,8 @@ document.addEventListener('pointermove', e => {
   if (!d || e.pointerId !== d.pointer) return;
   d.x = e.clientX;
   d.y = e.clientY;
-  if (tpDrag.live || Math.hypot(d.x - d.x0, d.y - d.y0) < TP_DRAG_START_PX) return;
+  if (tpDrag.live) { tpDragAsk(d); return; }
+  if ( Math.hypot(d.x - d.x0, d.y - d.y0) < TP_DRAG_START_PX) return;
   if (d.touch) { clearTimeout(d.timer); tpDrag.press = null; } else tpDragStart();
 });
 document.addEventListener('pointerup', e => {
