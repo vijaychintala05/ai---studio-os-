@@ -14,7 +14,7 @@ from .hooks import log_compaction
 from .privacy_mask import Masker, PH
 
 COMPACT_EVERY=12
-RECENT_WINDOW=6
+RECENT_WINDOW=8
 MEMORY_AGE = timedelta(hours=24)
 ACTION_SCOPE_MARK = '\nCHAT-ACTION-SCOPE: '
 MEMORY_REDACTIONS = {'CLIENT': '[client name]', 'EMAIL': '[email address]',

@@ -59,13 +59,24 @@ def _action_allowed(key: str, user) -> bool:
     return user is not None and user.role in entry['roles']
 
 
+def _operations_allowed(key: str, user):
+    """None: every operation the role's forms allow. Otherwise the only operations this role may draft here."""
+    if _action_allowed(key, user):
+        return None
+    return frozenset(op for op in structured.SCREEN_ALSO.get(key, ())
+                     if structured.kind_allowed(structured.OPERATIONS[key][op][2], user))
+
+
 def tools_for(user) -> list[dict]:
     """One tool per draft operation this person may use. Empty when the drafts feature is off."""
     out = []
     for key in structured.OPERATIONS:
-        if not _action_allowed(key, user):
+        only = _operations_allowed(key, user)
+        if only is not None and not only:
             continue
         operations = structured.schemas(key, user, _action_fields_schema, agent=True)
+        if operations and only is not None:
+            operations = {name: fields for name, fields in operations.items() if name in only}
         if not operations:
             continue
         props, required_sets, untyped = {}, [], set()
@@ -103,9 +114,10 @@ def open_form_tool(user, forms: dict) -> dict:
     an Admin's first request almost as large as the prompt size limit (ai_usage.reserve), so a lookup round went
     over it. The agent opens only the forms the message needs; ``open_forms`` then adds their full propose_ tools."""
     from .chat_actions import ACTIONS
-    from .chat_structured_drafts import AGENT_LABELS
+    from .chat_structured_drafts import AGENT_LABELS, SCREEN_ALSO_LABELS
     labels = {a['key']: a['label'] for a in ACTIONS} | AGENT_LABELS
     keys = [name[len(PREFIX):] for name in forms]
+    labels |= {key: SCREEN_ALSO_LABELS[key] for key in keys if _operations_allowed(key, user)}
     listing = '; '.join(f'{key} ({labels.get(key, key)})' for key in keys)
     return {
         'name': OPEN_FORM,
@@ -168,11 +180,15 @@ def propose(key: str, args: dict, user, source_id: str, sink: dict | None = None
     """Validate a proposed draft. Returns data for the model; the validated proposal goes to ``sink``.
 
     With ``db`` (the chat always passes it) an expense is first checked for its company (agent_pilot)."""
+    only = _operations_allowed(key, user) if key in structured.OPERATIONS else None
     if (not structured.enabled() or key not in structured.OPERATIONS or not structured.available_for(key, user)
-            or not _action_allowed(key, user)):
+            or (only is not None and not only)):
         return {'error': 'That action is not available to you.'}
     details = {k: v for k, v in (args or {}).items() if v is not None and v != ''}
     kind = structured.operation_kind(key, details)
+    operation = details.get('operation', next(iter(structured.OPERATIONS[key]), None))
+    if only is not None and operation not in only:
+        return {'error': 'That action is not available to you. Tell the person who can do it instead.'}
     if kind is not None and not structured.kind_allowed(kind, user):
         return {'error': 'That action is not available to you. Tell the person who can do it instead.'}
     try:
@@ -187,6 +203,8 @@ def propose(key: str, args: dict, user, source_id: str, sink: dict | None = None
     elif kind == 'create_task':
         from .task_panel import settle_personal_task
         payload = settle_personal_task(payload, user)
+        if not structured.kind_allowed(kind, user, payload):
+            return {'error': 'Their role can only add tasks of their own (personal true). A manager or architect adds project tasks.'}
     if db is not None and kind == 'sales_receipt':
         from .access import can_access_project
         from .db import SalesInvoice

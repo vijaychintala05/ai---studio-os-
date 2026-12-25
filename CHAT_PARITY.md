@@ -11,19 +11,17 @@ How the list was made: `tests/api_surface.py` (every route), `studioos/chat_cove
 The route labels in `chat_coverage.py` are **not a reliable parity measure**: sales quotes, invoices, credit notes, advances,
 transfers and journals are labelled `unsupported` there although the agent can draft them. Treat the table below as the truth.
 
-Draft tools each role is offered today (admin / manager / accounts / architect / site engineer / viewer): 18 / 15 / 12 / 4 / 3 / 0.
-
 ## Status by tab
 
 | Tab | Screen action | Status | Notes |
 | --- | --- | --- | --- |
-| Work | Create / change project, client, supplier | Works | Admin and manager only (see "Role differences") |
-| Work | Create / change task, task comment, project note, move a task's status | Works | `timer_and_work_propose` |
+| Work | Create / change project, client, supplier | Works | Admin and manager. Accounts can add a new client or supplier |
+| Work | Create / change task, task comment, project note, move a task's status | Works | `timer_and_work_propose`. Subtasks; on a new task also a checklist and how often it repeats. Site engineers and accounts can add personal tasks |
 | Work | Log, edit, submit time; start / stop timer | Works | `time_and_status_propose` |
 | Work | Assign / remove a project member | Works | `project_members_admin` |
 | Work | Stages, dependencies, templates, budget, workflows | Works | `project_and_work_manage` |
 | Work | **Ask for leave, cancel leave, fix attendance** | **Drafts through People validation** | V2 uses `request_own_leave` for own leave. `people_leave_draft` covers cancellation and attendance, and retains the legacy leave request when V2 is off. Previous live runs do not verify the reconciled commit. |
-| Work | BOQ, drawings, RFIs, milestones: create and change | **Missing** | Chat can read them and open the screen only |
+| Work | BOQ, drawings, RFIs, milestones: create and change | Works | `propose_work_hub_change`, for the roles the screens allow |
 | Work | Approve or reject someone's leave | **Missing** | Chat lists what waits; deciding is on screen |
 | Money | Supplier bill, bill payment, expense, site expense, petty cash | Works | |
 | Money | Quote, accept quote, invoice, credit notes, advances, client receipt | Works | |
@@ -32,10 +30,11 @@ Draft tools each role is offered today (admin / manager / accounts / architect /
 | Money | **Approve / reject a cost; approve / reject / reverse a payment** | **Missing** | |
 | Money | Match a bank line | Partly | Categorise, exclude, restore, unreconcile and bulk are screen only |
 | Books | Period lock, tax settings, party tax profile | Works | admin, accounts |
-| Books | Create / change / merge accounts, bulk import, allocate bills, yearly account budgets | **Missing** | |
+| Books | Create / change / merge accounts | Works | Admin and accounts. Bank and card accounts are added on the Books screen, so account numbers stay out of chat |
+| Books | Bulk import of accounts, allocate bills, yearly account budgets | **Missing** | |
 | Books | Reports (P&L, trial balance, balance sheet, GST, ledgers, bank book) | Works | Reads |
 | Dashboard | Saved views, reports, dashboards | Works | `viewspecs_and_dashboards` |
-| Inbox | List what waits for approval | Works | Reads |
+| Inbox | List what waits for approval | Works | Each item has a Review button that opens its full review screen |
 | Inbox | **Approve / reject / return a ticket or item** | **Missing** | By design today: "the AI proposes, a person approves". Needs an owner decision on the confirm card |
 | People | A person's job, pay and profile changes | **Missing** | Link only (sensitive) |
 | Settings | Users, roles, approval limits, approval policy, AI keys, connectors, passwords, two-factor, PDF look, all settings | **Missing, on purpose** | Owner rule: sensitive screens are link-only. Changing it is a roles and permissions change: separate PR for the owner |
@@ -46,9 +45,8 @@ Draft tools each role is offered today (admin / manager / accounts / architect /
 
 ## Role differences (chat refuses what the screen allows)
 
-- A supplier or client can be drafted on the Books screen by `FINANCE_WRITE` roles, but chat only offers it to admin and manager
-  (`roles.INTENT_RULES`, `create_vendor` / `create_client`). An accounts person is refused in chat for something the screen lets them do.
-  This is a permissions change, so it is **not** in this PR. Owner decision needed.
+None known. Two earlier gaps are closed: accounts can add a supplier or client in chat, and site engineers and accounts can add a
+task of their own (no project), as the Tasks screen allows.
 
 ## Live-AI runs so far (Groq `openai/gpt-oss-120b`; Haiku could not be reached from here)
 

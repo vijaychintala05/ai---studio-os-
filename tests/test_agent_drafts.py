@@ -53,7 +53,10 @@ def test_one_tool_per_operation_key_the_role_may_use(drafts_on):
         names = {t['name'] for t in ad.tools_for(_user(role))}
         expected = {ad.tool_name(k) for k in structured.OPERATIONS
                     if structured.available_for(k, _user(role)) and ad._action_allowed(k, _user(role))}
-        assert names == expected, role
+        # Tools a role also gets for the narrower thing its screen allows (own tasks; accounts: a supplier or client).
+        narrow = {'accounts': {'project_and_work_manage', 'timer_and_work_propose'},
+                  'site_engineer': {'timer_and_work_propose'}}.get(role, set())
+        assert names == expected | {ad.tool_name(k) for k in narrow}, role
 
 
 def test_tool_properties_match_the_form_models_and_hide_internal_fields(drafts_on):

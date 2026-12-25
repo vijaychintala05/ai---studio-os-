@@ -142,7 +142,7 @@ def test_a_bad_note_makes_no_ticket_and_the_model_is_told_what_is_wrong(admin, w
     assert 'do not look right' in json.dumps(bodies[-1]['messages'][-1])
 
 
-def test_a_site_engineer_is_not_offered_new_tasks_but_can_add_notes(world, model, drafts):  # noqa: F811
+def test_a_site_engineer_cannot_add_a_project_task_but_can_add_notes(world, model, drafts):  # noqa: F811
     replies, bodies = model
     project_id, _ = _lake_house()
     site = _login('site.dw')
@@ -157,8 +157,8 @@ def test_a_site_engineer_is_not_offered_new_tasks_but_can_add_notes(world, model
     assert _tickets() == tickets
     tools = {t['name']: t for t in bodies[1]['tools']}       # the form's fields arrive once it is opened
     operations = tools['propose_timer_and_work_propose']['input_schema']['properties']['operation']['enum']
-    assert 'create_task' not in operations and 'project_note' in operations and 'task_comment' in operations
-    assert 'not available to you' in json.dumps(bodies[-1]['messages'][-1])
+    assert 'create_task' in operations and 'project_note' in operations and 'task_comment' in operations      # create_task: own tasks only
+    assert 'only add tasks of their own' in json.dumps(bodies[-1]['messages'][-1])
 
 
 def test_the_agent_sees_the_earlier_turns_of_the_same_conversation(admin, world, model, drafts):  # noqa: F811
@@ -229,5 +229,5 @@ def test_long_earlier_turns_are_shortened():
     history = {'summary': 'S' * 5000, 'recent_messages': [
         {'id': i, 'speaker': 'user', 'content': f'turn{i} ' + 'x' * 2000} for i in range(10)]}
     text = agent_chat.with_history(masker, 'Hello.', history)
-    assert 'turn5' not in text and 'turn6' in text and 'turn9' in text
-    assert len(text) < agent_chat.MAX_SUMMARY_CHARS + 4 * (agent_chat.MAX_HISTORY_CHARS + 20) + 200
+    assert 'turn4' not in text and 'turn5' in text and 'turn9' in text      # the newest that fit MAX_HISTORY_TOTAL
+    assert len(text) < agent_chat.MAX_SUMMARY_CHARS + agent_chat.MAX_HISTORY_TOTAL + agent_chat.MAX_HISTORY_TURNS * 20 + 200

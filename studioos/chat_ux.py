@@ -140,7 +140,7 @@ FIELD_LABELS = {
     'description': 'Description', 'subtasks': 'Subtasks', 'checklist': 'Checklist',
     'dependencies': 'Dependencies', 'review_requirement': 'Review requirement', 'reviewer': 'Reviewer',
     'client_reviewer': 'Client approver', 'attachments': 'Attachments', 'links': 'Links',
-    'tags': 'Tags', 'recurrence': 'Recurrence', 'reminders': 'Reminders', 'type_fields': 'Type details',
+    'tags': 'Tags', 'recurrence': 'Repeats', 'reminders': 'Reminders', 'type_fields': 'Type details',
     'service_type': 'Service type', 'cost_centre': 'Cost centre', 'contract_value_paise': 'Contract value',
     'contract_status': 'Contract status', 'budget_status': 'Budget status', 'invoice_id': 'Approved invoice',
     'category_id': 'Category', 'receipt_ids': 'Receipts', 'basis': 'Budget basis', 'margin_bps': 'Target margin', 'reason': 'Reason',
@@ -206,6 +206,11 @@ def format_value(field: str, value) -> str:
         return ', '.join(parts) or '—'
     if isinstance(value, bool):
         return 'Yes' if value else 'No'
+    if isinstance(value, dict) and set(value) <= {'frequency', 'interval', 'until'} and value.get('frequency'):
+        words = str(value['frequency']).capitalize()
+        if (value.get('interval') or 1) > 1:
+            words += f", every {value['interval']}"
+        return words + (f", until {value['until']}" if value.get('until') else '')
     if isinstance(value, dict):
         return ', '.join(f'{k.replace("_", " ")}: {v}' for k, v in value.items())
     return str(value)
