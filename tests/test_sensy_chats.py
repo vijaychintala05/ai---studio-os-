@@ -85,7 +85,7 @@ def test_the_upgrade_gives_the_same_table_as_a_new_database(tmp_path):
         with old.begin() as conn:
             conn.execute(text('ALTER TABLE chat_sessions DROP COLUMN title'))
             conn.execute(text('ALTER TABLE chat_sessions DROP COLUMN pinned_at'))
-            conn.execute(text('DELETE FROM schema_migrations WHERE version >= 116'))
+            conn.execute(text('DELETE FROM schema_migrations WHERE version >= 117'))
             conn.execute(text("INSERT INTO chat_sessions(id,created_at) VALUES ('fictional-old', CURRENT_TIMESTAMP)"))
         apply_migrations(old)
         apply_migrations(fresh)
@@ -95,7 +95,7 @@ def test_the_upgrade_gives_the_same_table_as_a_new_database(tmp_path):
         assert columns(old) == columns(fresh)
         with old.connect() as conn:
             assert conn.execute(text('SELECT title, pinned_at FROM chat_sessions')).one() == (None, None)
-            assert conn.scalar(text('SELECT MAX(version) FROM schema_migrations')) == LATEST_VERSION >= 116
+            assert conn.scalar(text('SELECT MAX(version) FROM schema_migrations')) == LATEST_VERSION >= 117
     finally:
         old.dispose()
         fresh.dispose()

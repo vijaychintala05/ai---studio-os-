@@ -224,7 +224,7 @@ Checking each step against the code before building changed these points:
 | 3. Live feel | The reply appears as it is written, with the current step under it. Stop works, and you can type the next message while it answers. Set `STUDIOOS_CHAT_STREAM=off` to turn live text off. |
 | 4. New screen | One reading column, a light chat list you can hide, and one message box. Long tables show 8 rows with a button for the rest. Sources sit under the answer; the Context panel is gone. |
 | 5. Knows what you mean | Type `@` to pick a record, `/` for an action. Ctrl+J (Cmd+J on a Mac) opens Sensy beside any screen. |
-| 6. Files and chats | Ask about an attached PDF or photo. Rename, pin and search inside chats (database change 116 adds two fields). |
+| 6. Files and chats | Ask about an attached PDF or photo. Rename, pin and search inside chats (database change 117 adds two fields). |
 | 7. Tidy up | If the AI cannot be reached, Sensy says so. A plain request such as "show tasks" still gets its list from the records. |
 
 Limits to know about:

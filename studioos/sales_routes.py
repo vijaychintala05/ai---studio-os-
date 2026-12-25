@@ -122,7 +122,7 @@ def sales_options(user: User = Depends(permit(*FINANCE_READ)), db: Session = Dep
                                               if kind == 'debtor' and len(matches) == 1},
                           'vendor_accounts': {party: matches[0] for (kind, party), matches in party_accounts.items()
                                               if kind == 'creditor' and len(matches) == 1},
-                          'deposit_accounts': [_choice(a) for a in accounts if a.kind in ('bank', 'cash')],
+                          'deposit_accounts': [{**_choice(a), 'kind': a.kind} for a in accounts if a.kind in ('bank', 'cash')],
                           'input_tax_accounts': [_choice(a) for a in accounts if a.kind == 'input_tax'],
                           'output_tax_accounts': [_choice(a) for a in accounts if a.id in
                                                   (defaults['cgst'], defaults['sgst'], defaults['igst'])],
@@ -537,7 +537,7 @@ def sales_invoice_payment_history(invoice_id: int, user: User = Depends(permit(*
     subject, body = compose_message('invoice', party=client.name if client else '', company=company.name if company else '',
                                     number=inv.invoice_number, total=hist['total_paise'], owed=hist['owed_paise'], due_date=inv.due_date,
                                     today=_today().isoformat())
-    accounts = [{'id': a.id, 'name': a.name} for a in db.scalars(select(GLAccount).where(
+    accounts = [{'id': a.id, 'name': a.name, 'kind': a.kind} for a in db.scalars(select(GLAccount).where(
         GLAccount.entity_id == inv.entity_id, GLAccount.kind.in_(('bank', 'cash')), postable_clause()).order_by(GLAccount.name))]
     # v88: expense accounts a bad debt can be written off to, the likeliest (named bad debt) first.
     expense = sorted(db.scalars(select(GLAccount).where(
@@ -715,7 +715,9 @@ class SalesReceiptIn(BaseModel):
     amount_paise: int = Field(gt=0)
     tds_paise: int = Field(default=0, ge=0)
     receipt_date: str = Field(min_length=10, max_length=10)
-    reference: str = Field(min_length=1, max_length=120)
+    reference: str = Field(default='', max_length=120)   # may be empty for cash
+    note: str = Field(default='', max_length=500)
+    receipt_ids: list[int] = Field(default_factory=list, max_length=5)
     request_key: str | None = Field(default=None, max_length=120)
 
 
@@ -727,7 +729,7 @@ class SalesAdvanceIn(BaseModel):
     advance_account_id: int
     amount_paise: int = Field(gt=0)
     receipt_date: str = Field(min_length=10, max_length=10)
-    reference: str = Field(min_length=1, max_length=120)
+    reference: str = Field(default='', max_length=120)   # may be empty for cash
     request_key: str | None = Field(default=None, max_length=120)
 
 
@@ -745,7 +747,7 @@ def create_sales_receipt_draft(v: SalesReceiptIn, user: User = Depends(permit(*F
     import uuid
     from .main import _manual_draft
     key = v.request_key or uuid.uuid4().hex
-    payload = v.model_dump(exclude={'request_key'})
+    payload = v.model_dump(exclude={'request_key'} | {k for k in ('note', 'receipt_ids') if not getattr(v, k)})
     payload['idempotency_key'] = f'srec:{user.id}:{key}'[:120]
     try:
         return _manual_draft(db, user, 'sales_receipt', payload,

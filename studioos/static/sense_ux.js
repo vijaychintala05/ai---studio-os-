@@ -285,7 +285,7 @@ function senseReviewRows(items) {
     return typeof v === 'object' ? JSON.stringify(v) : v;
   };
   const words = key => String(key).replace(/_paise$/, '').replace(/_bps$/, '').replace(/_id$/, '').replace(/_/g, ' ');
-  const hidden = ['request_key', 'idempotency_key'];
+  const hidden = ['request_key', 'idempotency_key', 'receipt_ids'];   // files are shown as files below
   return (items || []).map(it => {
     if (it.shared_review) {
       return `<dt><strong>Change</strong></dt><dd><strong>${esc(it.title)}</strong>${proposedValues(it, it.after)}${approvalFiles(it)}${approvalWarnings(it)}</dd>`;
@@ -297,7 +297,8 @@ function senseReviewRows(items) {
       const value = shown[k] !== undefined ? shown[k] : formatValue(k, v);
       return `<dt>${esc(words(k))}</dt><dd>${esc(value)}</dd>`;
     }).join('');
-    return `<dt><strong>Change</strong></dt><dd><strong>${esc(it.title || words(it.item_type || 'item'))}</strong></dd>${fields}`;
+    return `<dt><strong>Change</strong></dt><dd><strong>${esc(it.title || words(it.item_type || 'item'))}</strong></dd>${fields}` +
+      (it.attachments?.length ? `<dt>files</dt><dd>${approvalFiles(it)}</dd>` : '');
   }).join('');
 }
 

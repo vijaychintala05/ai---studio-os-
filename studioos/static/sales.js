@@ -31,11 +31,63 @@ const salesButton = (action, text, id = null, primary = false) =>
 // A new invoice, quote or credit note can be started from any tab. The button for the open tab is the main one.
 const salesCreateButtons = tab => [['invoice', 'New tax invoice', 'invoices'], ['quote', 'New quote', 'quotes'], ['credit', 'New credit note', 'credits']]
   .map(([action, text, own]) => salesButton(action, text, null, tab === own)).join('\n    ');
-const salesSelect = (name, label, choices, required = true, disabled = false) =>
-  `<div class="field"><label for="sales-field-${name}">${esc(label)}</label>
-    <select class="form-input" id="sales-field-${name}" name="${name}"${required ? ' required' : ''}${disabled ? ' disabled' : ''}>${choices}</select></div>`;
-const salesInput = (name, label, value = '', type = 'text', attributes = ' required') =>
-  `<label class="field"><span>${esc(label)}</span><input class="form-input" name="${name}" type="${type}" value="${esc(value)}"${attributes}></label>`;
+// The short money forms look like the New task form: the amount written large, everything else a chip (fields.js).
+// Forms with item lines keep the ordinary boxed fields.
+const SALES_COMPACT = ['receipt', 'advance', 'accept', 'apply', 'apply-credit', 'refund-retainer', 'refund-credit', 'undo-refund', 'undo-retainer'];
+let salesCompact = false;
+const SALES_CHIP_ICONS = {client_id: 'me', project_id: 'projects', invoice_id: 'payment', deposit_account_id: 'books', paid_from_account_id: 'books'};
+const SALES_CHIP_HINTS = {tds: 'TDS deducted (optional)', reference: 'Reference / UTR no.'};
+function salesSelect(name, label, choices, required = true, disabled = false) {
+  const control = `<select class="form-input" id="sales-field-${name}" name="${name}"${required ? ' required' : ''}${disabled ? ' disabled' : ''}>${choices}</select>`;
+  if (salesCompact) return fieldChip({id: `sales-field-${name}`, label: esc(label), icon: SALES_CHIP_ICONS[name], control});
+  return `<div class="field"><label for="sales-field-${name}">${esc(label)}</label>
+    ${control}</div>`;
+}
+function salesInput(name, label, value = '', type = 'text', attributes = ' required') {
+  const control = id => `<input class="form-input${id && ['reason', 'note'].includes(name) ? ' fc-brief' : ''}"${id ? ` id="${id}"` : ''} name="${name}" type="${type}" value="${esc(value)}"${attributes}>`;
+  if (!salesCompact) return `<label class="field"><span>${esc(label)}</span>${control('')}</label>`;
+  const id = `sales-field-${name}`;
+  if (name === 'amount') return `<div class="sales-lead"><label for="${id}">${esc(label)}</label><div class="fc-name fc-amount"><span class="fc-rupee" aria-hidden="true">₹</span>${control(id).replace('class="form-input', 'class="form-input fc-title')}</div></div>`;
+  if (name === 'reason' || name === 'note') return `<div class="sales-brief"><label class="sr-only" for="${id}">${esc(label)}</label>${control(id).replace('>', ` placeholder="${esc(label)}">`)}</div>`;
+  return fieldChip({id, label: esc(label), kind: type === 'date' ? 'date' : 'text', icon: type === 'date' ? 'calendar' : name === 'tds' ? 'payment' : 'scope',
+    control: type === 'date' ? control(id) : control(id).replace('>', ` placeholder="${esc(SALES_CHIP_HINTS[name] || label)}">`)});
+}
+// Photos or PDFs of the slip or cheque. They are uploaded as they are picked; their numbers go with the payment.
+const salesFilesField = () => `<div class="sales-brief sales-files"><label for="sales-field-files">Photo or PDF (optional, up to 5)</label>
+  <input type="file" id="sales-field-files" data-sales-files accept="image/jpeg,image/png,application/pdf" multiple>
+  <ul data-sales-file-list></ul></div>`;
+function salesReferenceRule(form) {   // cash has no UTR or cheque number
+  const field = form.elements.reference, account = form.elements.deposit_account_id;
+  if (!field || !account) return;
+  const chosen = salesCompany(salesBook())?.deposit_accounts.find(row => String(row.id) === account.value);
+  field.required = chosen?.kind !== 'cash';
+  field.placeholder = field.required ? 'Reference / UTR no.' : 'Reference (optional for cash)';
+}
+async function salesAddFiles(input) {
+  const form = input.form, submit = form.querySelector('[type="submit"]'), list = form.querySelector('[data-sales-file-list]');
+  const files = [...input.files];
+  input.value = '';
+  submit.disabled = true;   // a payment sent now would leave the file behind
+  for (const file of files) {
+    if (list.children.length >= 5) { notify('Attach up to five files per payment.', true); break; }
+    try {
+      const {filename, base64} = await encodeFile(file);
+      const saved = await api('/api/expense-images', {method: 'POST', body: JSON.stringify({filename, base64})});
+      list.insertAdjacentHTML('beforeend', `<li data-file-id="${Number(saved.id)}"><span>${esc(saved.filename)}</span> <button type="button" class="btn btn-secondary btn-sm" data-sales-action="remove-file">Remove</button></li>`);
+    } catch (error) {
+      notify(error.message || 'The file could not be added.', true);
+    }
+  }
+  submit.disabled = false;
+}
+document.addEventListener('change', event => {
+  if (event.target.matches?.('[data-sales-files]')) { salesAddFiles(event.target); return; }
+  const form = event.target.closest?.('[data-sales-form]');
+  if (form) salesReferenceRule(form);
+});
+document.addEventListener('click', event => {
+  event.target.closest?.('[data-sales-action="remove-file"]')?.closest('li').remove();
+});
 const salesAmount = (name, label, value = '', required = true) => salesInput(name, label, value,
   'text', ` inputmode="decimal" autocomplete="off"${required ? ' required' : ''}`);
 
@@ -412,7 +464,7 @@ function salesStatement(book) {
   const invoices = filteredInvoices.map(row => `<tr><th scope="row">${esc(row.invoice_number)}${row.reversed ? ' ' + pill('Reversed', 'gray') : ''}</th>
     <td>${esc(salesDay(row.invoice_date))}</td><td>${esc(salesDay(row.due_date))}</td><td class="num">${esc(salesMoney(row.total_paise))}</td>
     <td class="num">${row.reversed ? 'Not owed' : esc(salesMoney(row.owed_paise))}</td></tr>`);
-  const payments = (statement.payments || []).filter(row => inRange(row.receipt_date)).map(row => `<tr><th scope="row">${esc(row.reference)}</th>
+  const payments = (statement.payments || []).filter(row => inRange(row.receipt_date)).map(row => `<tr><th scope="row">${esc(row.reference)}${row.note ? `<div class="muted">${esc(row.note)}</div>` : ''}${row.attachments?.length ? approvalFiles(row) : ''}</th>
     <td>${esc(salesDay(row.receipt_date))}</td><td>${esc(row.invoice_number)}</td><td class="num">${esc(salesMoney(row.amount_paise))}</td>
     <td class="num">${row.tds_paise ? esc(salesMoney(row.tds_paise)) : '-'}</td>
     <td><a class="btn btn-secondary btn-sm" href="/api/sales/receipts/${Number(row.id)}/pdf" target="_blank" rel="noopener">Receipt PDF</a></td></tr>`);
@@ -642,6 +694,7 @@ async function salesSyncCreditInvoices(form, book) {
 
 function salesForm(book) {
   const {type, id, key} = book.form;
+  salesCompact = SALES_COMPACT.includes(type);
   const {options, statement} = book;
   const company = salesCompany(book);
   const quote = book.quotes?.find(row => row.id === id);
@@ -719,7 +772,8 @@ function salesForm(book) {
     fields = client() + `<div data-sales-invoice-picker>${book.clientId ? (unpaidRows.length ? invoicePicker(unpaidRows, chosen?.id ?? null) : '<p>No unpaid invoices for this client.</p>') : '<p class="muted">Choose a client to see unpaid invoices.</p>'}</div>` +
       salesAmount('amount', 'Received from client (₹)', chosen ? (Number(chosen.owed_paise) / 100).toFixed(2) : (pre.amount || '')) + salesAmount('tds', 'TDS deducted by client (₹, optional)', '', false) +
       deposit(pre.depositAccountId ?? company.accounts?.deposit ?? null) + salesInput('date', 'Payment date', pre.date || today, 'date', ` required max="${esc(today || '')}"`) +
-      salesInput('reference', 'Payment reference (UTR or cheque no.)', pre.reference || '', 'text', ' required maxlength="120"');
+      salesInput('reference', 'Payment reference (UTR or cheque no.)', pre.reference || '', 'text', ' required maxlength="120"') +
+      salesInput('note', 'Note (optional)', '', 'text', ' maxlength="500"') + salesFilesField();
   } else if (type === 'advance') {
     fields = client() + project() + deposit() + salesAmount('amount', 'Amount received (₹)') +
       salesInput('date', 'Payment date', today, 'date', ` required max="${esc(today || '')}"`) + salesInput('reference', 'Payment reference', '', 'text', ' required maxlength="120"');
@@ -794,13 +848,21 @@ function salesForm(book) {
   // A payment form opened from an invoice says what is owed before anything is typed.
   const paying = type === 'receipt' && (statement?.invoices || []).find(row => row.id === book.form.invoiceId && row.owed_paise > 0);
   const summary = paying ? esc(salesPaymentSummary(paying, book.form.prefill?.amount ? null : 0)) : '';
+  if (salesCompact) {
+    salesCompact = false;
+    return `<dialog class="modal fc-dialog" data-sales-dialog aria-labelledby="salesDialogTitle"><form data-sales-form="${type}" data-key="${esc(key)}">
+      <div class="modal-head"><h3 id="salesDialogTitle">${esc(SALES_FORM_TITLES[type])}</h3><button type="button" class="icon-btn" data-sales-action="close" data-fc-shut aria-label="Close" title="Close">✕</button></div>
+      <div class="fc-fields"><div class="fc"><p class="muted" aria-live="polite" data-sales-project-company hidden></p><div class="fc-chips sales-chips">${fields}</div>
+      <div class="money-total-bar" aria-live="polite" data-sales-total>${summary}</div><div class="notice fail" role="alert" data-sales-error hidden></div></div></div>
+      <div class="modal-actions"><button type="button" class="btn btn-secondary" data-sales-action="close">Cancel</button><button type="submit" class="btn btn-primary"${receiptDisabled ? ' disabled' : ''}>Send for approval</button></div></form></dialog>`;
+  }
   return salesPanel(SALES_FORM_TITLES[type], `<form data-sales-form="${type}" data-key="${esc(key)}">
     <p class="muted" aria-live="polite" data-sales-project-company hidden></p>
     <div class="form-grid">${fields}</div>${items}<div class="money-total-bar" aria-live="polite" data-sales-total>${summary}</div>
     <div class="notice fail" role="alert" data-sales-error hidden></div>
     <div class="money-form-actions"><button type="submit" class="btn btn-primary"${receiptDisabled ? ' disabled' : ''}>Send for approval</button>
     ${salesButton('close', 'Cancel')}</div></form>`,
-    `<button type="button" class="btn btn-secondary btn-sm" data-sales-action="close">Close</button>`, type === 'receipt' ? 'money-inline-panel money-pay-panel' : 'money-inline-panel');
+    `<button type="button" class="btn btn-secondary btn-sm" data-sales-action="close">Close</button>`, 'money-inline-panel');
 }
 
 // A quantity may have up to three decimals (2.5 sqft). It is worked in thousandths, as the server does, so the
@@ -1205,7 +1267,8 @@ function salesDraft(form, book) {
   }
   const tds = salesReadAmount(data, 'tds', true);
   salesAvailable(invoice, null, amount, tds);
-  return ['receipts', {invoice_id: invoice.id, deposit_account_id: id('deposit_account_id'), amount_paise: amount, tds_paise: tds,
+  const note = value('note'), files = [...(form.querySelectorAll?.('[data-file-id]') || [])].map(li => Number(li.dataset.fileId));
+  return ['receipts', {...(note ? {note} : {}), ...(files.length ? {receipt_ids: files} : {}), invoice_id: invoice.id, deposit_account_id: id('deposit_account_id'), amount_paise: amount, tds_paise: tds,
     tds_account_id: tds ? salesNeedAccount(accounts.tds_receivable, 'TDS receivable') : null,
     receipt_date: date, reference: value('reference'), request_key: key}];
 }
@@ -1350,12 +1413,24 @@ render = function () {
   $('mainContent').innerHTML = salesView(state.view);
   $('breadcrumb').textContent = label;
   const book = salesBook(), credit = document.querySelector('[data-sales-form="credit"]');
+  salesOpenDialog();
   if (credit && !book.form.vendor) {
     syncSalesProject(credit, book);
     salesSyncCreditInvoices(credit, book);
     salesPreview(credit, book);
   }
 };
+
+// A short money form opens over the page, like New task. Escape closes it the same way the ✕ does.
+function salesOpenDialog() {
+  const box = document.querySelector('dialog[data-sales-dialog]');
+  if (!box || box.open) return;
+  box.addEventListener('cancel', event => { event.preventDefault(); box.querySelector('[data-sales-action="close"]').click(); });
+  box.showModal();
+  fcMount(box);
+  salesReferenceRule(box.querySelector('[data-sales-form]'));
+  box.querySelector('.fc-title')?.focus();
+}
 
 const salesPreviousSwitchView = switchView;
 switchView = function (view) {
@@ -1636,9 +1711,12 @@ document.addEventListener('change', async event => {
       if (!active()) return;
       book.statement = statement;
       const rows = statement.invoices.filter(row => row.owed_paise > 0);
+      salesCompact = true;
       picker.innerHTML = rows.length ? salesSelect('invoice_id', 'Unpaid invoice',
         salesOption('', 'Choose an invoice', null) + rows.map(row => salesOption(row.id,
           `${row.invoice_number} · ${salesMoney(row.owed_paise)} due`, null)).join('')) : '<p>No unpaid invoices for this client.</p>';
+      salesCompact = false;
+      fcMount(form);
       if (submitBtn) submitBtn.disabled = rows.length === 0;
     } catch (error) {
       if (active()) picker.textContent = error.message;
