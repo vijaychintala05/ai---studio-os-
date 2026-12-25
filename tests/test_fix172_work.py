@@ -239,3 +239,35 @@ def test_the_activity_log_reads_in_plain_words():
     assert said('Deactivated fxstaff12: Left the firm') == 'Deactivated Fictional Ravi: Left the firm'
     assert said('Set project budget to ₹118,400.00 from invoice INV/26-27/002') == 'Set project budget to ₹1,18,400 from invoice INV/26-27/002'
     assert said('Ticket #188 applied metadata_record', 'universal_metadata_record') == 'Saved: Record'
+
+
+def test_quick_time_reads_as_time_in_a_tasks_history():
+    from types import SimpleNamespace as Row
+    from studioos.activity_words import _task_change
+    before = {'id': 1, 'title': 'Fictional drawing', 'status': 'open'}
+    assert _task_change(Row(item_type='update_task', before_data=before, after_data={**before, 'add_time_minutes': 120})) == 'Added 2 h of time'
+    assert _task_change(Row(item_type='update_task', before_data=before, after_data={**before, 'status': 'done'})) == 'Status: Not started to Done'
+
+
+def test_every_way_to_mark_a_task_blocked_asks_what_stops_it():
+    import pathlib
+    static = pathlib.Path('studioos/static')
+    board, panel = (static / 'taskboard.js').read_text(), (static / 'taskpanel.js').read_text()
+    asks = panel[panel.index('function tpAskBlocked'):][:300]
+    assert "initial: ''" in asks, 'without a starting value the question has no box to answer in'
+    assert "nextStatus === 'blocked' ? await tpAskBlocked()" in board and 'await tpAskBlocked()' in panel
+
+
+def test_a_saved_project_can_be_opened_from_its_message(admin):
+    """The message looks for the same field the server sends, so the button is really there."""
+    import pathlib
+    ticket = write(admin, 'post', '/api/projects', {'name': 'Fictional Attic', 'stage': 'Enquiry'}).json()['ticket_id']
+    saved = write(admin, 'post', f'/api/tickets/{ticket}/approve-and-save').json()
+    assert [r['type'] for r in saved['committed_records'] if r['id']] == ['project']
+    assert "row.type==='project'" in pathlib.Path('studioos/static/app.js').read_text()
+
+
+def test_a_request_opens_wherever_its_button_stands():
+    import pathlib
+    app = pathlib.Path('studioos/static/app.js').read_text()
+    assert "fromHome=!['tickets','approvals'].includes(state.view)" in app, 'Review did nothing on Files to sort'

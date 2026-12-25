@@ -126,6 +126,9 @@ def _task_change(item) -> str | None:
     changed = [f'{word}: {_task_value(key, before.get(key))} to {_task_value(key, after[key])}' for key, word in TASK_WORDS.items()
                if key in after and key in before and str(after[key] or '') != str(before[key] or '')
                and not (key == 'progress' and after.get('status') != before.get('status'))]
+    if type(after.get('add_time_minutes')) is int:
+        from .approval_facts import time_words
+        changed.append(f'Added {time_words(after["add_time_minutes"])} of time')
     return '; '.join(changed) or 'Changed the details'
 
 

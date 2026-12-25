@@ -97,7 +97,11 @@ function notify(message,error=false,pendingTicket=null,action=null){if(!message|
 }
 // Open one change request for review from anywhere (used by a message's Review button).
 // What to do next after a save: a new project can be opened straight from the message.
-function savedNext(result){const made=(result?.committed_records||[]).find(row=>row.kind==='project'&&row.item_type==='create_project');return made?{label:'Open the project',run:()=>openProject(made.id)}:null;}
+function savedNext(result){const made=(result?.committed_records||[]).find(row=>row.type==='project');return made?{label:'Open the project',run:()=>openProject(made.id)}:null;}
+// What to look at before approving, in the words the chat card uses. Several names that look alike make one line, not one each.
+function flagLines(flags){const alike=/^(possible_duplicate|near_match)/i, all=(flags||[]).map(String), twins=all.filter(f=>alike.test(f)).map(f=>f.replace(/^[^:]*:\s*/,'').replace(/^same phone( number)?$/,'the same phone number'));
+ const rest=all.filter(f=>!alike.test(f)).map(f=>typeof humanFlag==='function'?humanFlag(f):f.replaceAll('_',' ')).map(plainChangeCopy).map(f=>f.charAt(0).toUpperCase()+f.slice(1));
+ return [...(twins.length?[`Looks like something already entered: ${twins.slice(0,3).join(', ')}${twins.length>3?` and ${twins.length-3} more`:''}`]:[]),...rest];}
 async function openTicketReview(id){const gen=state.session;await switchView('tickets');if(gen!==state.session||state.view!=='tickets')return;try{state.ticketDetail=await api('/api/tickets/'+Number(id));if(gen!==state.session)return;render();document.getElementById('ticketReview')?.scrollIntoView();}catch(err){notify(err.message,true);}}
 const TYPING_KEY='studioos-kept-typing';
 function typingToKeep(username,chatText,dialogType,dialogValues,requestKey,chatContext){const hasValues=dialogValues&&Object.values(dialogValues).some(v=>String(v||'').trim());const chat=String(chatText||'').trim()?String(chatText):'';const filePending=chatContext?.attachmentPending===true;if(!chat&&!hasValues&&!filePending)return null;return {user:username,chat,chatContext:chat||filePending?chatContext:null,dialogType:hasValues?dialogType:'',dialogValues:hasValues?dialogValues:{},requestKey:hasValues?requestKey:''};}
@@ -329,9 +333,10 @@ function friendlyValue(k,value,itemType){   // names and rupees in review, not r
 function evidenceGrid(i){
  const data=i.after||{}, source=i.field_evidence||{};
  const keys=[...new Set([...Object.keys(data),...Object.keys(source)])].filter(k=>k!=='idempotency_key'&&k!=='request_key');   // internal request keys are not for people
- return `<div class="preview-fields">${keys.map(k=>{
+ const typed=/^Typed form|\n\{"/.test(state.ticketDetail?.summary||'')||!Object.values(source).some(x=>x?.source_words);   // a form: the person typed every value, so there is nothing to trace
+ const filled=k=>!typed||(data[k]!==null&&data[k]!==undefined&&data[k]!=='');                                                      // and a box left empty is not a missing one
+ return `<div class="preview-fields">${keys.filter(filled).map(k=>{
   const value=data[k], e=source[k]||{marker: value==null||value===''?'missing':'guessed'};
-  const typed=!Object.values(source).some(x=>x?.source_words);   // a form: the person typed every value, so there is nothing to trace
   const status=e.marker||'guessed', sourceText=typed?'':e.source_words?`<small>From your message: “${esc(e.source_words)}”</small>`:'<small>Not found in your message, so check it</small>';
   const named=i.display_values?.[k]??friendlyValue(k,value,i.item_type);const v=named!==null?named:value===null||value===undefined||value===''?'— missing —':(k.endsWith('_paise')&&Number.isInteger(value))?inr(value/100):typeof value==='object'?plainStructuredValue(value):String(value);
   return `<div class="preview-field"><div class="field-key">${esc(changeFieldLabel(k))}${typed?'':` <span class="source-chip ${esc(status)}">${esc(({guessed:'Check this',missing:'Missing',interpreted:'Worked out',sourced:'From your message'})[status]||statusWords(status))}</span>`}</div><div class="field-value">${esc(v)}</div>${sourceText}<button class="field-edit" data-action="edit-ticket-field" data-id="${Number(i.id)}" data-field="${esc(k)}">Edit field</button></div>`;
@@ -340,7 +345,7 @@ function evidenceGrid(i){
 function previewCard(preview){if(!preview?.items?.length)return '';
  return `<section class="ticket-preview" aria-label="Proposed changes"><div class="preview-title">Change request #${Number(preview.id)} · Review before saving <span class="tag warn">DRAFT</span></div>
  ${preview.items.map(i=>`<div class="preview-item"><strong>${esc(plainChangeCopy(i.title || 'Proposed change'))}</strong> · ${esc(statusWords(i.status))}${evidenceGrid(i)}
- ${(i.flags||[]).map(f=>`<div class="preview-flag">⚑ ${esc(plainChangeCopy(f))}</div>`).join('')}</div>`).join('')}
+ ${flagLines(i.flags).map(line=>`<div class="preview-flag">⚑ ${esc(line)}</div>`).join('')}</div>`).join('')}
  <button class="btn btn-primary preview-open" data-action="open-ticket" data-id="${Number(preview.id)}">Open full review</button></section>`;}
 
 function requirementRows(h){
@@ -638,7 +643,7 @@ function ticketDetail(t){
 }
 
 function approvalWarnings(item){
- return (item.flags||[]).map(flag=>`<p class="preview-flag">${esc(plainChangeCopy(flag.replaceAll('_',' ')))}</p>`).join('');
+ return flagLines(item.flags).map(line=>`<p class="preview-flag">${esc(line)}</p>`).join('');
 }
 function approvalFiles(c){
  const links=(c.attachments||[]).map(file=>{
@@ -1458,7 +1463,7 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
    if(a==='close-ticket'){const y=state.ticketListY;state.ticketDetail=null;render();if(typeof y==='number')window.scrollTo(0,y);return;}
   if(a==='withdraw-ticket'){await requestTakeBack(b.dataset.id);return;}
    if(a==='open-ticket'){
-     const gen=state.session, fromHome=b.hasAttribute('data-open-inbox');
+     const gen=state.session, fromHome=!['tickets','approvals'].includes(state.view);   // the request opens in Inbox, wherever its button stands
      if(fromHome)await switchView('tickets');
      if(gen!==state.session||(fromHome&&state.view!=='tickets'))return;
      // Beside the list: leave the list exactly where it was. On a phone or tablet the request takes the list's place.

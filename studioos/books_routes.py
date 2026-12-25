@@ -2359,6 +2359,7 @@ def recurring_source_payload(db: Session, kind: str, record_id: int, entity_id: 
 @router.get('/recurring/sources')
 def recurring_sources(entity_id: int, entry_kind: str, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """Saved bills, invoices or journals of one company that a recurring template can copy, newest first."""
+    from .approval_facts import day_words
     if entry_kind not in RECURRING_SOURCES:
         raise HTTPException(422, 'Entry kind must be direct_bill, sales_invoice, manual_journal or expense.')
     model, number_key, date_key, amount_key, word = RECURRING_SOURCES[entry_kind]
@@ -2371,7 +2372,7 @@ def recurring_sources(entity_id: int, entry_kind: str, user: User = Depends(perm
         if _source_hidden(db, r.journal_id, allowed):
             continue
         number = getattr(r, number_key) or f'#{r.id}'
-        out.append({'id': r.id, 'label': f'{word} {number} · {getattr(r, date_key)} · {inr(getattr(r, amount_key), always_decimals=True)}'})
+        out.append({'id': r.id, 'label': f'{word} {number} · {day_words(getattr(r, date_key))} · {inr(getattr(r, amount_key))}'})
     return {'sources': out[:50]}
 
 

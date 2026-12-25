@@ -18,7 +18,7 @@ function fieldLabel(entity, key) {
 function peopleChoices() {
   return (state.users || []).filter(u => u.active !== false && u.role !== 'viewer').map(u => {
     const name = u.display_name || u.username;
-    return [name, `${name} · ${typeof roleDisplayLabel === 'function' ? roleDisplayLabel(u.role) : u.role}`];
+    return [name, `${name} · ${typeof roleDisplayLabel === 'function' ? roleDisplayLabel(u.role) : String(u.role).replaceAll('_', ' ')}`];
   });
 }
 

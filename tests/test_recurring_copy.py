@@ -29,7 +29,7 @@ def test_template_copies_a_saved_bill_and_its_drafts_go_through(admin):
     sources = admin.get(f'/api/books/recurring/sources?entity_id={entity_id}&entry_kind=direct_bill')
     assert sources.status_code == 200, sources.text
     [src] = sources.json()['sources']
-    assert src['label'].startswith('Bill FICT-RENT · 2026-09-05')
+    assert src['label'].startswith('Bill FICT-RENT · 5 Sep 2026')
     assert admin.get(f'/api/books/recurring/sources?entity_id={entity_id}&entry_kind=sales_invoice').json() == {'sources': []}
 
     tpl = write(admin, 'post', '/api/books/recurring', {

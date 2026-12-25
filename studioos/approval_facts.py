@@ -54,7 +54,7 @@ LABELS = {
     'po_number': 'Order number', 'order_date': 'Order date', 'delivery_date': 'Deliver by', 'delivery_place': 'Deliver to', 'quote_id': 'Quote', 'credit_note_id': 'Credit note', 'note_number': 'Credit note number', 'note_date': 'Credit note date',
     'taxable_paise': 'Amount before GST', 'tax_paise': 'GST', 'total_paise': 'Total', 'subtotal_paise': 'Before GST', 'quote_number': 'Quote number',
     'quote_date': 'Quote date', 'valid_until': 'Valid until', 'bill_date': 'Bill date', 'payment_terms_days': 'Payment terms (days)', 'tds_section': 'TDS section',
-    'reference': 'Reference', 'payment_reference': 'Reference', 'reference_number': 'Invoice number', 'from_account_id': 'From', 'to_account_id': 'To',
+    'reference': 'Reference', 'vendor': 'Supplier', 'payment_reference': 'Reference', 'reference_number': 'Invoice number', 'from_account_id': 'From', 'to_account_id': 'To',
     'into_account_id': 'Into', 'transfer_date': 'Date', 'entry_date': 'Date', 'narration': 'Note', 'state_code': 'GST state', 'gst_treatment': 'GST treatment',
     'billing_address': 'Billing address', 'shipping_address': 'Shipping address', 'email': 'Email', 'pan': 'PAN', 'place_of_supply': 'Place of supply',
     'expense_account_id': 'Expense account', 'income_account_id': 'Income account', 'account_id': 'Account', 'signed_amount_paise': 'Amount',
@@ -78,6 +78,8 @@ CHOICES = {
     'cadence': {'monthly': 'Every month', 'quarterly': 'Every three months', 'yearly': 'Every year'},
     'entry_kind': {'direct_bill': 'Supplier bill', 'sales_invoice': 'Client invoice', 'manual_journal': 'Journal entry', 'expense': 'Expense'},
     'tax_mode': {'inclusive': 'Included in the amount', 'exclusive': 'On top of the amount', 'none': 'No GST'},
+    'gst_treatment': {'unregistered': 'Not registered', 'registered_regular': 'Registered, regular', 'registered_composition': 'Registered, composition',
+                      'consumer': 'Consumer', 'overseas': 'Outside India', 'sez': 'SEZ'},
     'priority': {'low': 'Low', 'medium': 'Medium', 'high': 'High', 'urgent': 'Urgent'},
     'area': {'sales': 'Sales', 'purchases': 'Purchases', 'bank': 'Bank', 'books': 'Accounting', 'time': 'Time'},
     'source_kind': {'advance': 'Advance', 'credit_note': 'Credit note', 'vendor_credit': 'Supplier credit', 'cash_advance': 'Cash advance'},
@@ -422,7 +424,7 @@ def facts(db: Session, item, shown: dict | None = None, review: dict | None = No
             out += [(label(k), str(v)) for k, v in value.items() if v not in (None, '')]
             continue
         words = value_words(db, key, value, shown)
-        if words not in (None, '') and not (key == 'rounding_paise' and value == 0):
+        if words not in (None, '') and not (key == 'rounding_paise' and value == 0) and not (key == 'no_supplier' and value is False):
             out.append((label(key), words))
     seen, tidy = set(), []
     for pair in (out + extra if item.item_type in ('people_leave_request', 'sales_invoice') else extra + out):

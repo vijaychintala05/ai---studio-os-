@@ -493,7 +493,7 @@ function rpTaxToolsView() {
       `</div><p class="muted">${esc(tp.place_of_supply.rule)}${tp.itc ? ' · ' + esc(tp.itc.reason) : ''}</p></div>`
     : '';
 
-  const recRows = (state.rp.recurring || []).map(r => `<tr><td><strong>${esc(r.title)}</strong></td><td>${esc(rpEventLabel(r.entry_kind))}</td><td>${esc(r.cadence)}</td><td>${esc(rpDay(r.next_run_date))}</td>` +
+  const recRows = (state.rp.recurring || []).map(r => `<tr><td><strong>${esc(r.title)}</strong></td><td>${esc({direct_bill: 'Supplier bill', sales_invoice: 'Client invoice', manual_journal: 'Journal entry', expense: 'Expense'}[r.entry_kind] || rpEventLabel(r.entry_kind))}</td><td>${esc({monthly: 'Every month', quarterly: 'Every 3 months', yearly: 'Every year'}[r.cadence] || r.cadence)}</td><td>${esc(rpDay(r.next_run_date))}</td>` +
     `<td><div class="money-row-actions">${r.due === false ? `<span class="muted">Due on ${esc(rpDay(r.next_run_date))}</span>` : `<button type="button" class="btn btn-secondary btn-sm" data-rp="gen-rec" data-id="${Number(r.id)}">Generate Draft</button>`}` +
     `<button type="button" class="btn btn-secondary btn-sm" data-rp="stop-rec" data-id="${Number(r.id)}" data-title="${esc(r.title)}">Stop</button></div></td></tr>`).join('');
 
