@@ -204,5 +204,9 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('focusout', e => e.target.closest?.('.fchip')?.classList.remove('is-typing'));
 
-// Compact controls drawn straight onto a page, not in a pop-up, show their words after each drawing.
-if (typeof onAfterRender === "function") onAfterRender(() => fcMount(document.getElementById("mainContent")));
+// Compact controls drawn straight onto a page, not in a pop-up, show their words as soon as they appear. Screens draw
+// themselves in several ways, so the page is watched. Each chip is painted once; painting changes its own words.
+new MutationObserver(() => document.querySelectorAll('.fc-page .fchip:not([data-painted])').forEach(chip => {
+  chip.dataset.painted = '';
+  fcPaintChip(chip);
+})).observe(document.documentElement, {childList: true, subtree: true});
