@@ -1,4 +1,4 @@
-"""UI/UX Pro Max checks for the StudioOS AI chat section. Fictional data only."""
+"""UI/UX Pro Max checks for the Ask Sensy chat section. Fictional data only."""
 from pathlib import Path
 
 
@@ -26,7 +26,7 @@ def test_chat_uses_svg_icons_instead_of_emojis_and_labels_ai():
     for icon_name in ("menu", "history", "newChat", "copy", "thumbUp", "thumbDown", "arrowDown", "stop"):
         assert f"{icon_name}:" in icons
     assert 'role="log" aria-label="Conversation"' in js
-    assert '<div class="cx-ai-label">StudioOS AI</div>' in js
+    assert '<div class="cx-ai-label">Sensy</div>' in js
     assert "cx-ai-pill" in js
     assert "cx-sample-card" in js
     for emoji in ("👍", "👎", "📎", "⏰"):

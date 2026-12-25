@@ -1,4 +1,4 @@
-/* StudioOS AI Chat — Architectural Polish & Accessibility Layer
+/* Ask Sensy — Architectural Polish & Accessibility Layer
    Loaded after styles.css and theme.css. Uses SENSE STUDIOS semantic tokens
    for full Light (Warm Alabaster), Dark (Obsidian Slate), and Sunlight (High Contrast) parity.
    Zero inline styles (strict CSP). */
@@ -1036,7 +1036,7 @@
   .cx-voice [role="status"] { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 
-/* Ask Studio conversation and composer share a reading width. */
+/* Ask Sensy conversation and composer share a reading width. */
 .cx {
   --cx-reading-width: 840px;
   --cx-gutter: 32px;

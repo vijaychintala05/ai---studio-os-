@@ -257,7 +257,7 @@ function aiExperiencePanel(){
         ${flow.can_retry?`<button type="button" class="btn btn-secondary" data-action="ask-auto-run" data-job="${esc(flow.job)}">${flow.runs[0]?.outcome==='failed'?'Retry':'Check now'}</button>`:''}
         </div></div></section>`;
     }).join('')}`:'';
-  const briefing=brief?`<h3>Scheduled Ask Studio briefing</h3>
+  const briefing=brief?`<h3>Scheduled Ask Sensy briefing</h3>
     <p>${!brief.server_enabled?'Disabled on the server':brief.paused?'Paused':'Scheduled'} · ${String(Number(brief.hour)).padStart(2,'0')}:00 studio time · ${esc(brief.reviewer||'No active reviewer')}</p>
     <p>In-app only. Change the reviewer, time or pause in All settings under Chat.</p>
     ${brief.can_retry?'<button type="button" class="btn btn-secondary btn-sm" data-action="retry-ask-studio-brief">Prepare today’s briefing</button>':''}
@@ -776,7 +776,7 @@ $('logoutBtn').addEventListener('click',signOut);
 window.addEventListener('popstate',()=>{
  if(!state.user&&$('loginLayer').classList.contains('hidden'))showLogin();
 });
-function render(){try{updateIdentity();const views={overview,assistant,tickets,newtypes:newTypesView,universal:universalView,ledger:ledgerView,projects,tasks,budget:budgets,site,documents,settings,approvals,team,agents,account,safety:safetyView};if(state.mustSetup2fa)state.view='account';$('mainContent').innerHTML=(views[state.view]||overview)();$('breadcrumb').textContent=({overview:'Overview',assistant:'Ask StudioOS',tickets:'Change requests',newtypes:'Waiting for a place',universal:'Custom record types',ledger:'Accounting and setup',projects:'Projects',tasks:'Tasks',budget:'Budgets and costs',site:'Site reports',documents:'Documents',activity:'Activity log',settings:'AI settings',approvals:'Approvals',team:'Team and roles',agents:'Automatic checks',account:'My account',safety:'Data safety'})[state.view];document.querySelectorAll('.nav-link').forEach(b=>b.classList.toggle('active',b.dataset.view===state.view));if(state.view==='assistant'){const m=$('chatMessages');if(m)m.scrollTop=m.scrollHeight;}}catch(err){console.error('StudioOS render error',err);const mc=$('mainContent');if(mc)mc.innerHTML=`<section class="panel v-pad"><strong>This screen ran into a problem.</strong><p class="muted">${esc(err?.message||'Unexpected error')}</p><button type="button" class="btn btn-primary" data-view="home">Go to Home</button></section>`;}}
+function render(){try{updateIdentity();const views={overview,assistant,tickets,newtypes:newTypesView,universal:universalView,ledger:ledgerView,projects,tasks,budget:budgets,site,documents,settings,approvals,team,agents,account,safety:safetyView};if(state.mustSetup2fa)state.view='account';$('mainContent').innerHTML=(views[state.view]||overview)();$('breadcrumb').textContent=({overview:'Overview',assistant:'Ask Sensy',tickets:'Change requests',newtypes:'Waiting for a place',universal:'Custom record types',ledger:'Accounting and setup',projects:'Projects',tasks:'Tasks',budget:'Budgets and costs',site:'Site reports',documents:'Documents',activity:'Activity log',settings:'AI settings',approvals:'Approvals',team:'Team and roles',agents:'Automatic checks',account:'My account',safety:'Data safety'})[state.view];document.querySelectorAll('.nav-link').forEach(b=>b.classList.toggle('active',b.dataset.view===state.view));if(state.view==='assistant'){const m=$('chatMessages');if(m)m.scrollTop=m.scrollHeight;}}catch(err){console.error('StudioOS render error',err);const mc=$('mainContent');if(mc)mc.innerHTML=`<section class="panel v-pad"><strong>This screen ran into a problem.</strong><p class="muted">${esc(err?.message||'Unexpected error')}</p><button type="button" class="btn btn-primary" data-view="home">Go to Home</button></section>`;}}
 // M3: a screen whose first load failed says so and offers Try again, instead of "Loading…" for ever. Leaving the screen forgets it.
 const loadFailed=new Set();let loadFailedWhy='';
 function loadFailure(name,err){loadFailed.add(name);loadFailedWhy=err.message;render();}   // no pop-up as well: the page says it
@@ -1489,7 +1489,7 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
  }
  if(a==='retry-ask-studio-brief'){await withBusyButton(b,'Preparing…',async()=>{try{
   const res=await api('/api/rhythm/run/ask_studio_brief',{method:'POST'});
-  const messages={ok:'The briefing is ready in Ask Studio.',already_prepared:'Today’s briefing is already available.',paused:'The briefing is paused.',reviewer_unavailable:'Only the active reviewer can prepare this briefing.',failed:'The briefing could not be prepared. Try again.'};
+  const messages={ok:'The briefing is ready in Ask Sensy.',already_prepared:'Today’s briefing is already available.',paused:'The briefing is paused.',reviewer_unavailable:'Only the active reviewer can prepare this briefing.',failed:'The briefing could not be prepared. Try again.'};
   state.aiExperience=await api('/api/settings/ai-experience');render();
   notify(messages[res.outcome]||'Briefing status unavailable.',!['ok','already_prepared'].includes(res.outcome));
  }catch(err){notify(err.message,true);}});return;}

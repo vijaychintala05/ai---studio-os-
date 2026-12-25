@@ -228,7 +228,7 @@ function assistant() {
     <div class="cx-bar"${state.historyOpen ? ' inert' : ''}>
       <button class="cx-icon-btn" data-action="cx-menu" aria-label="Menu" title="Menu">${cxIcon('menu', 18, '☰')}</button>
       <button class="cx-icon-btn" data-action="cx-history" aria-label="Past conversations" title="Past conversations">${cxIcon('history', 16, '')}<span>Chats</span></button>
-      <div class="cx-bar-title" aria-label="Ask Studio" title="Ask Studio">Ask Studio${state.settings?.environment === 'test' ? ' <span class="cx-test">TEST COPY</span>' : ''}</div>
+      <div class="cx-bar-title" aria-label="Ask Sensy" title="Ask Sensy">Ask Sensy${state.settings?.environment === 'test' ? ' <span class="cx-test">TEST COPY</span>' : ''}</div>
       <button class="cx-icon-btn" data-action="new-conversation" aria-label="New conversation" title="New conversation" ${state.thinking || state.voiceStatus ? 'disabled' : ''}>${cxIcon('newChat', 16, '✎')}<span>New</span></button>
     </div>
     ${scopeBar}
@@ -326,7 +326,7 @@ function cxMessage(m, i, lastCardIndex) {
     ? `<div class="cx-chips cx-follow-ups" aria-label="Next steps">${m.next.map((step, index) =>
       `<button type="button" class="cx-chip" data-action="cx-next" data-i="${i}" data-j="${index}">${esc(step.label)}</button>`).join('')}</div>` : '';
   return `<div class="cx-msg ai${m.error ? ' error' : ''}${m.fresh ? ' cx-msg-new' : ''}"><div class="cx-avatar" aria-hidden="true">${CX_MARK}</div><div class="cx-body">
-    <div class="cx-ai-label">StudioOS AI</div>
+    <div class="cx-ai-label">Sensy</div>
     <div class="cx-text" data-i="${i}" data-chat-reply="${i}"></div>
     <div class="cx-after" data-i="${i}">${asks}${card}${hold}${cxFigures(m.figures)}${cxBlocks(m.blocks)}${m.blocksHidden ? '<p class="cx-block-note">The tables and charts that were here are hidden because your access has changed.</p>' : ''}${cxLinks(m.links)}${(m.drafts || []).map(d => `<button class="btn btn-secondary btn-sm" data-action="cx-open-drafts" data-id="${esc(d.session_id)}">Review ${Number(d.drafted)} drafted ${esc(d.title)}</button>`).join(' ')}</div>${meta}${reason}${suggestions}${next}</div></div>`;
 }
@@ -1061,7 +1061,7 @@ function cxComposer() {
     && window.AudioContext && window.OfflineAudioContext;
   const openCard = cxOpenDraft();
   const placeholder = openCard && !openCard.items.some(item => item.revision)
-    ? "Say what to change" : 'Message Ask Studio';
+    ? "Say what to change" : 'Message Ask Sensy';
   const attached = state.attachments.length
     ? `<div class="cx-attached">${state.attachments.map((f, i) => {
         const preview = f.previewUrl ? `<img class="cx-att-thumb" src="${esc(f.previewUrl)}" alt="">` : `<span class="cx-att-badge">${esc((f.name.split('.').pop() || 'FILE').toUpperCase().slice(0, 4))}</span>`;

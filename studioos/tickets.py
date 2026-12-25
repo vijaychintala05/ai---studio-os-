@@ -405,7 +405,7 @@ GSTIN_PATTERN = r'[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]'
 def add_proposal(db:Session,session,intent:str,data:dict,source_message_id:int,provider='demo', *, hub_before=None):
     if intent == work_hub_tickets.TYPE:
         if hub_before is None or work_hub_tickets.snapshot(db, session.user_id, data) != hub_before:
-            raise ValueError('Open Ask Studio and prepare a fresh Work Hub proposal.')
+            raise ValueError('Open Ask Sensy and prepare a fresh Work Hub proposal.')
     if intent in RETIRED_TRACKER_KINDS:
         raise ValueError(BOOKS_ENTRY_MESSAGE)
     if intent not in ITEM_TYPES:raise ValueError('Unsupported ticket item type')

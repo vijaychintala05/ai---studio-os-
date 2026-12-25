@@ -112,7 +112,7 @@ SETTINGS: tuple[Setting, ...] = (
 
     # ---- Chat
     *(_s(key, 'chat', label,
-         'Optional wording and format preferences for Ask Studio. Do not include private information.',
+         'Optional wording and format preferences for Ask Sensy. Do not include private information.',
          kind='guidance', edit=PANEL, default='',
          note='Studio preferences apply first. Your team preferences take priority on wording and format.')
       for key, label in CHAT_GUIDANCE),
@@ -133,7 +133,7 @@ SETTINGS: tuple[Setting, ...] = (
     _s('chat_auto_company_id', 'chat', 'Books briefing company ID',
        'Choose one explicit accounting entity. Use 0 to disable the Books briefing.',
        kind='int', edit=PANEL, default=0, low=0, high=2147483647),
-    _s('chat_brief_paused', 'chat', 'Pause scheduled Ask Studio briefing',
+    _s('chat_brief_paused', 'chat', 'Pause scheduled Ask Sensy briefing',
        'Keep the in-app owner briefing paused. It does not send messages or run AI.',
        kind='bool', edit=PANEL, default=True),
     _s('chat_brief_owner_id', 'chat', 'Scheduled briefing reviewer ID',

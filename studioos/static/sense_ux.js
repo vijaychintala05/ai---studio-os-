@@ -98,7 +98,7 @@ function openSenseDrawer(title, subtitle, bodyHtml, footHtml = '', kind = null) 
   });
 }
 
-/* The right-hand panel shows one record or Sense AI, never both. Asking from a record sets the record aside, whole (what was typed in
+/* The right-hand panel shows one record or Ask Sensy, never both. Asking from a record sets the record aside, whole (what was typed in
    it included), and "Back to …" puts it back. */
 const SENSE_RECORDS = ['mywork', 'task-detail'];
 function senseDrawerHeadButtons() {
@@ -551,7 +551,7 @@ document.addEventListener('submit', async e => {
   }
 });
 
-// ------------------------------------------------------------------ Right-Side 5-Orb Ask StudioOS AI Drawer
+// ------------------------------------------------------------------ Right-side Ask Sensy drawer
 
 function senseAiDrawerBodyHtml() {
   return typeof assistant === 'function' ? assistant() : '';
@@ -593,7 +593,7 @@ function senseOpenAskDrawer() {
   const held = SENSE_DRAWER.held || senseHoldRecord();
   if (!held && SENSE_DRAWER.open && SENSE_DRAWER.kind !== 'ask' && !senseLeaveDrawer()) return;
   SENSE_DRAWER.held = held;
-  openSenseDrawer('Ask StudioOS', 'Drafts require approval before anything is saved.', senseAiDrawerBodyHtml(), foot, 'ask');
+  openSenseDrawer('Ask Sensy', 'Drafts require approval before anything is saved.', senseAiDrawerBodyHtml(), foot, 'ask');
   if (typeof state.scope?.name === 'string' && state.scope.name) {
     $('senseDrawerSub').textContent = state.scope.name + ' · Drafts require approval.';
   }

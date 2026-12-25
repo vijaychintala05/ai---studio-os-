@@ -134,7 +134,7 @@ def test_automation_is_off_by_default_and_concurrent_workers_deliver_one_card(ad
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# Workflow parity: the same fictional site expense through the regular screen route and through Ask Studio.
+# Workflow parity: the same fictional site expense through the regular screen route and through Ask Sensy.
 # ---------------------------------------------------------------------------------------------------------------------
 
 def _posted(expense_id):

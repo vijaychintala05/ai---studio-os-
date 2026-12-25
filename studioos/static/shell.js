@@ -1,6 +1,6 @@
 'use strict';
 /* StudioOS phone shell: five tabs at the bottom of the screen on a phone, and a round menu button above them.
-   Owner: Home, Money, Sense AI, Projects, More. Everyone else keeps Inbox second; Accounts has Books in place of Projects.
+   Owner: Home, Money, Ask Sensy, Projects, More. Everyone else keeps Inbox second; Accounts has Books in place of Projects.
    Each tab opens a screen that already exists. Tapping the tab you are on goes back to that tab's top screen. The round button opens
    the screens of the area you are in, upward from the button; a phone has no row of tabs along the top. The computer menu is
    unchanged and both are hidden above phone width (shell.css). Loaded after app.js and the screen modules. No inline styles. */
@@ -11,7 +11,7 @@ const SHELL_MONEY = ['books', 'sales', 'receipts', 'reports', 'taxtools', 'party
 function shellTabs(role, menu) {
   const home = {key: 'home', label: 'Home', icon: 'home', top: SHELL_HOME[role] || 'overview', views: ['home', 'today', 'overview', 'insights', 'mytime', 'myclaims', 'mywork']};
   const inbox = {key: 'inbox', label: 'Inbox', icon: 'inbox', top: 'tickets', views: ['tickets', 'approvals', 'inbox', 'newtypes', 'timesheets']};
-  const ai = {key: 'capture', label: 'Sense AI', icon: 'capture', top: 'assistant', views: ['assistant']};
+  const ai = {key: 'capture', label: 'Ask Sensy', icon: 'capture', top: 'assistant', views: ['assistant']};
   const money = {key: 'books', label: role === 'accounts' ? 'Books' : 'Money', icon: 'books', top: 'books', views: SHELL_MONEY};
   const projects = {key: 'projects', label: 'Projects', icon: 'projects', top: 'projects', views: ['projects', 'project', 'planbudget', 'tasks', 'work', 'site', 'sitework', 'documents', 'recycle', 'savedviews', 'projectstatus', 'workmgmt']};
   const more = {key: 'me', label: 'More', icon: 'more', top: 'me', views: ['me', 'account', 'settings', 'automations', 'team', 'agents', 'aireader', 'restructure', 'selfcheck', 'safety', 'universal']};

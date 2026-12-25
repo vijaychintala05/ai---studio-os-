@@ -258,7 +258,7 @@ function homeActionRail() {
   return `<aside class="studio-tools" aria-label="Home actions">
     ${menu('quick', 'Quick actions', 'plus', quick)}
     ${menu('jump', 'Jump to', 'arrowRight', jump + (projects ? `<div class="studio-project-links">${projects}</div>` : ''))}
-    <button type="button" class="btn btn-secondary" data-home="ask" aria-label="Ask StudioOS">${icon('capture', 18)} <span>Ask StudioOS</span></button>
+    <button type="button" class="btn btn-secondary" data-home="ask" aria-label="Ask Sensy">${icon('capture', 18)} <span>Ask Sensy</span></button>
   </aside>`;
 }
 

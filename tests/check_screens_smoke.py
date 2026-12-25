@@ -75,8 +75,8 @@ def test_home_hub_opens_project_and_covers_home_tabs(admin, browser, width):
         expect(page.get_by_role('button', name='Resume Fictional Courtyard')).to_be_visible()
         for figure in ('Active projects', 'Open tasks', 'Approvals waiting', 'Budget alerts'):
             expect(page.locator('.hub-home-snapshot .hub-metric').filter(has_text=figure)).to_have_count(1)
-        page.get_by_role('button', name='Ask StudioOS', exact=True).click()
-        drawer = page.get_by_role('dialog', name='Ask StudioOS')
+        page.get_by_role('button', name='Ask Sensy', exact=True).click()
+        drawer = page.get_by_role('dialog', name='Ask Sensy')
         expect(drawer.get_by_role('textbox', name='Message')).to_be_visible()
         drawer.get_by_role('button', name='Close panel').click()
         expect(drawer).to_be_hidden()
@@ -156,7 +156,7 @@ def test_home_shortcuts_are_reachable_across_screen_sizes(admin, browser, width)
             # Tiles are compact rows on a phone (the strip grows with the number of figures, not with a fixed height).
             assert page.locator('.hub-home-snapshot .hub-metric').evaluate_all('tiles => tiles.every(t => t.offsetHeight <= 80)')
             assert page.locator('.studio-focus').evaluate('el => el.getBoundingClientRect().bottom <= 720')
-            expect(rail.get_by_role('button', name='Ask StudioOS')).to_be_in_viewport()
+            expect(rail.get_by_role('button', name='Ask Sensy')).to_be_in_viewport()
         trigger.click()
         expect(quick.get_by_role('button', name='New task')).to_be_in_viewport()
         page.keyboard.press('Escape')
@@ -357,7 +357,7 @@ def test_ask_drawer_on_home_shows_sent_message_and_reply(admin, browser, width):
         screen.open_view('home')
         page = screen.page
         page.get_by_role('button', name='Ask', exact=True).click()
-        drawer = page.get_by_role('dialog', name='Ask StudioOS')
+        drawer = page.get_by_role('dialog', name='Ask Sensy')
         question = 'List my projects.'
         message = drawer.get_by_role('textbox', name='Message')
         message.fill(question)
@@ -4048,7 +4048,7 @@ def test_menus_on_a_phone(admin, browser):
         screen = Screen(context, admin)
         page = screen.page
         screen.open_view('projects')
-        expect(page.locator('#tabBar .tab-label')).to_have_text(['Home', 'Money', 'Sense AI', 'Projects', 'More'])
+        expect(page.locator('#tabBar .tab-label')).to_have_text(['Home', 'Money', 'Ask Sensy', 'Projects', 'More'])
         expect(page.locator('#sectionTabs')).to_be_hidden()
         page.get_by_role('button', name='Screens here').click()
         pop = page.locator('#subMenu')

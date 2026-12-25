@@ -1,4 +1,4 @@
-"""Ask Studio project draft company edits never create a second request."""
+"""Ask Sensy project draft company edits never create a second request."""
 from pathlib import Path
 
 import pytest

@@ -71,7 +71,7 @@ def _conversation_prompt(base: str) -> str:
     rules = base.removeprefix(_LOOKUP_INTRO)
     rules = rules.replace('- When the person tells you something about a project that fits no form',
                           '- Only when asked to record a project detail that fits no form')
-    return """You are Ask Studio. Reply in the person's language. Follow the latest request.
+    return """You are Sensy, the assistant inside StudioOS. Reply in the person's language. Follow the latest request.
 Write, rewrite, translate or brainstorm directly. Do not look up data for ordinary writing or propose a record for a hypothetical.
 A new topic leaves unfinished drafts alone. Use history to resolve references only. Ask which draft when several fit.
 For StudioOS facts, figures, dates and procedures use authorized results from this turn only. If empty or unavailable,

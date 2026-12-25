@@ -1,6 +1,7 @@
-# Ask Studio: make it feel like ChatGPT or Claude, with your studio's data
+# Ask Sensy: make it feel like ChatGPT or Claude, with your studio's data
 
-Status: **plan only. No app code has changed.** Checked on 25 Dec 2026 against version 0.36.0.
+Status: **being built** on one branch, step by step. See section 9 for progress. Checked on 25 Dec 2026 against version 0.36.0.
+The chat is called **Ask Sensy**. The AI itself is called **Sensy**.
 This builds on `CHAT_V2_PLAN.md`. The safe parts underneath (saved turns, approval tickets, access checks, spending limits) stay.
 `AGENTS.md` rules still apply: the AI proposes, a person approves.
 
@@ -117,7 +118,7 @@ You:   Which tasks are overdue and who has them?
 ```
 Laptop                                      Phone
 ┌──────┬────────────────────────────┐       ┌──────────────────┐
-│ Menu │ ☰ Chats    Ask Studio   ✎ │       │ ☰  Ask Studio  ✎ │
+│ Menu │ ☰ Chats    Ask Sensy    ✎ │       │ ☰  Ask Sensy   ✎ │
 │      │                            │       │                  │
 │      │     conversation, one      │       │   conversation   │
 │      │     column, max 760 px     │       │                  │
@@ -133,7 +134,7 @@ Laptop                                      Phone
 
 ## 6. The plan
 
-Each step is its own pull request with tests. Steps 1 to 3 make the biggest difference.
+All steps are built on one branch, each as its own commit with tests. Steps 1 to 3 make the biggest difference.
 
 ### Step 1. Correct answers
 - **Failing tests first**, from the table in section 2, added to `tests/chat_eval`.
@@ -179,7 +180,7 @@ Each step is its own pull request with tests. Steps 1 to 3 make the biggest diff
 
 ### Step 6. Files and chat history
 - Ask about a photo or PDF in the conversation, with the current private storage and safety scan.
-- Automatic short titles, rename, pin, and search inside messages. Rename and pin need new database fields, so **this part waits for your yes**.
+- Automatic short titles, rename, pin, and search inside messages. Rename and pin use new database fields (approved on 25 Dec 2026).
 
 ### Step 7. Tidy up
 - Send all questions down one path and retire the old phrase matchers, but only where tests show the new path is as good.
@@ -195,9 +196,21 @@ A fixed set of 40 invented studio questions (owner, manager, architect, site eng
 - No false claim of a draft, and no data the person may not see. **Both must be zero.**
 - Time to first word, time to finish, and cost per question.
 
-## 8. Decisions needed from you
+## 8. Decisions
 
-1. **Which AI service should the chat use?** This matters most. A free Groq account cannot run a chat like this. I recommend a paid key with a stronger model, chosen by running the same 40 questions on two or three models. Your daily limit still caps the cost.
-2. **One name.** I suggest **Ask Studio**.
-3. **Rename and pin chats:** may I add the database fields?
-4. **Order:** I suggest steps 1 to 3 first, then the new screen.
+| Question | Answer |
+| --- | --- |
+| One name | **Ask Sensy**. The AI is **Sensy**. |
+| New database fields for rename and pin | Yes |
+| How much to build | Everything, steps 1 to 7, including the chat screen |
+| Which AI service the live app uses | **Still open.** A free Groq account cannot run a chat like this. I recommend a paid key with a stronger model, chosen by running the same questions on two or three models. Your daily limit still caps the cost. |
+
+## 9. Plan re-checked against the code
+
+Checking each step against the code before building changed these points:
+
+1. **Memory also has an age limit.** After 24 hours, or when a person's access changes, only their own words are kept, with names and amounts hidden. That is a deliberate privacy rule, so it stays.
+2. **There is a second size limit.** A request may be at most 30,000 bytes (a setting). Longer memory must fit inside it, so memory gets whatever room the instructions and tools leave, newest messages first.
+3. **Streaming is safe for saving.** The person's message is saved before the AI is called, and nothing else is being written while text arrives. Text shown live is only a preview: the saved reply always replaces it, after the draft and access checks.
+4. **Stop cannot keep a half answer in the history.** History is permanent, and a stopped reply is refused by design. The half answer stays on screen, marked as stopped and not saved.
+5. **Photos and PDFs differ.** Text can be read from a PDF on the server. A photo needs either text reading on the server or an AI service that accepts pictures, and names inside a photo cannot be hidden from the AI service. So photos follow the existing "Read bill photos in chat" setting.
