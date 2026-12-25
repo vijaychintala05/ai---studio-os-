@@ -354,7 +354,7 @@ function bkBillsDueHtml() {
     bkDueGroupHtml('Overdue', overdue) + bkDueGroupHtml('Due this week', week) + bkDueGroupHtml('Due later', later) +
     `<div class="fc money-form-divider"><div class="fc-chips">` +
     fieldChip({id: 'bkDuePayFrom', label: 'Pay from', icon: 'payment', prefix: true, control: `<select id="bkDuePayFrom" name="paid_through_id" class="form-input" required>${accOpts}</select>`}) +
-    fieldChip({id: 'bkDuePayDate', label: 'Payment date', icon: 'calendar', kind: 'date', control: `<input id="bkDuePayDate" type="date" name="payment_date" class="form-input" required value="${esc(d.today || '')}" max="${esc(d.today || '')}">`}) +
+    fieldChip({id: 'bkDuePayDate', label: 'Payment date', icon: 'calendar', kind: 'date', control: `<input type="date" name="payment_date" id="bkDuePayDate" class="form-input" required value="${esc(d.today || '')}" max="${esc(d.today || '')}">`}) +
     fieldChip({id: 'bkDuePayRef', label: 'Reference (UTR or cheque no.)', icon: 'scope', kind: 'text', control: '<input id="bkDuePayRef" name="payment_reference" class="form-input" maxlength="120" required placeholder="UTR / cheque ref">'}) +
     `</div></div>` +
     `<div class="money-form-actions"><button type="submit" class="btn btn-primary"${eligible ? '' : ' disabled'}>Pay selected</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
