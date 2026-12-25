@@ -121,11 +121,12 @@ def test_each_kanban_column_stands_on_its_stage_colour(admin, browser, theme):  
     page.wait_for_timeout(400)
     seen = page.evaluate("""() => {
       const probe = document.body.appendChild(document.createElement('i'));
-      const lum = c => { const v = c.match(/[\\d.]+/g).slice(0, 3).map(n => (n /= 255) <= .03928 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4); return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
+      const cv = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
+      const lum = c => { cv.fillStyle = c; cv.fillRect(0, 0, 1, 1); const v = [...cv.getImageData(0, 0, 1, 1).data].slice(0, 3).map(n => (n /= 255) <= .03928 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4); return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
       const out = [...document.querySelectorAll('[data-kanban-col]')].map(col => {
         const bg = getComputedStyle(col).backgroundColor, ink = getComputedStyle(col.querySelector('.tp-kanban-name')).color;
         const token = getComputedStyle(document.documentElement).getPropertyValue(`--stage-${col.dataset.kanbanCol}-bg`).trim();
-        probe.style.backgroundColor = token;
+        probe.style.backgroundColor = `color-mix(in srgb, ${token} 38%, var(--card))`;
         const [a, b] = [lum(bg), lum(ink)].sort((x, y) => y - x);
         return {bg, want: getComputedStyle(probe).backgroundColor, contrast: (a + .05) / (b + .05)};
       });

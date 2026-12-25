@@ -504,14 +504,14 @@
 }
 
 /* While a card is held: places it can go are outlined, and the one under it takes its stage colour. */
-/* Each column stands on its own stage colour, the same one the status tags use. */
-.tp-kanban .tp-kanban-col.tp-tone-open { background: var(--stage-open-bg); color: var(--stage-open); }
-.tp-kanban .tp-kanban-col.tp-tone-in_progress { background: var(--stage-in_progress-bg); color: var(--stage-in_progress); }
-.tp-kanban .tp-kanban-col.tp-tone-in_review { background: var(--stage-in_review-bg); color: var(--stage-in_review); }
-.tp-kanban .tp-kanban-col.tp-tone-blocked { background: var(--stage-blocked-bg); color: var(--stage-blocked); }
-.tp-kanban .tp-kanban-col.tp-tone-done { background: var(--stage-done-bg); color: var(--stage-done); }
+/* Each column stands on a light wash of its stage colour, so the cards and their tags stay the strongest thing on the board. */
+.tp-kanban .tp-kanban-col.tp-tone-open { background: color-mix(in srgb, var(--stage-open-bg) 38%, var(--card)); color: var(--ink); }
+.tp-kanban .tp-kanban-col.tp-tone-in_progress { background: color-mix(in srgb, var(--stage-in_progress-bg) 38%, var(--card)); color: var(--ink); }
+.tp-kanban .tp-kanban-col.tp-tone-in_review { background: color-mix(in srgb, var(--stage-in_review-bg) 38%, var(--card)); color: var(--ink); }
+.tp-kanban .tp-kanban-col.tp-tone-blocked { background: color-mix(in srgb, var(--stage-blocked-bg) 38%, var(--card)); color: var(--ink); }
+.tp-kanban .tp-kanban-col.tp-tone-done { background: color-mix(in srgb, var(--stage-done-bg) 38%, var(--card)); color: var(--ink); }
 .tp-kanban .tp-kanban-col[class*="tp-tone-"] :is(.tp-kanban-name, .tp-kanban-empty) { color: inherit; }
-.tp-kanban .tp-kanban-col[class*="tp-tone-"] .tp-kanban-empty { border-color: var(--tone); }
+.tp-kanban .tp-kanban-col[class*="tp-tone-"] .tp-kanban-empty { border-color: var(--line); color: var(--muted); }
 .tp-kanban .tp-kanban-col .tp-task-card { color: var(--ink); }
 
 .tp-kanban-live .tp-kanban-col[data-tp-drop] { border-color: var(--line); }
