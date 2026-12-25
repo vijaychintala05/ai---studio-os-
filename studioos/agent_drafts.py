@@ -103,13 +103,12 @@ def tools_for(user) -> list[dict]:
                     props[name] = {'type': _json_type(field['type'])}
                     if field.get('items'):
                         props[name]['items'] = field['items']
-                    if name == 'subtasks':
+                    if name in ('subtasks', 'checklist'):
                         props[name]['items'] = {'type': 'string'}
                     untyped.discard(name)
         required = sorted(set.intersection(*required_sets)) if required_sets else []
         if len(operations) > 1:
-            props = {'operation': {'type': 'string', 'enum': list(operations),
-                                   'description': 'Which action to propose.'}, **props}
+            props = {'operation': {'type': 'string', 'enum': list(operations)}, **props}
             required = ['operation'] + required
         out.append({
             'name': tool_name(key),
@@ -135,7 +134,7 @@ def open_form_tool(user, forms: dict) -> dict:
     return {
         'name': OPEN_FORM,
         'description': ('Open the form for a change you will propose, together with any lookups you need. Its '
-                        f'{PREFIX}<form> tool is available on your next turn. Opening a form saves nothing. '
+                        f'{PREFIX}<form> tool is available on your next turn. '
                         f'Forms: {listing}.'),
         'parameters': {'type': 'object', 'required': ['forms'], 'properties': {
             'forms': {'type': 'array', 'minItems': 1, 'maxItems': MAX_OPEN_AT_ONCE,

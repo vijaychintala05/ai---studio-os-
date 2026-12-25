@@ -90,7 +90,7 @@ async def lifespan(_app):
         turn_worker.stop()
         stop_scheduler()
 
-APP_VERSION="0.36.0"
+APP_VERSION="0.37.0"
 app = FastAPI(title="StudioOS - Provider-neutral Architecture Operations", version=APP_VERSION, lifespan=lifespan)
 STATIC = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
