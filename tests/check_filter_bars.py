@@ -24,6 +24,9 @@ def test_the_task_bar_is_slim_and_its_menu_stays_on_the_screen(admin, browser, w
     project_with_tasks(admin, 2, 'Fictional Oak House')
     screen, page = _open(browser, admin, 'tasks', width, height, theme)
     bar = page.get_by_role('region', name='Task filters and views')
+    expect(bar).to_be_visible()                                          # the list is drawn once its tasks have loaded
+    expect(bar.locator('[data-tp-scope="all"]')).to_have_attribute('aria-selected', 'true')
+    page.wait_for_load_state('networkidle')
     limit = 60 if width >= 1024 else 120 if width >= 390 else 175        # it was 225 px tall on a desktop
     assert bar.bounding_box()['height'] <= limit
     toggle = bar.get_by_role('button', name='Filter', exact=False).first
