@@ -470,7 +470,7 @@ function salesView(view) {
     '<button type="button" class="btn btn-primary" data-sales-action="company-setup">Set up company</button>');
   const companyPicker = `<div class="money-inline-filter">${salesSelect('sales_company', 'Company', salesOptions(book.options.companies, book.companyId))}</div>`;
   const content = view === 'sales' ? salesRegister(book) :
-    `<div class="money-action-bar">${salesButton('receipt', '+ Record client payment', null, true)}
+    `<div class="money-action-bar">${book.form?.type === 'receipt' ? '' : salesButton('receipt', '+ Record client payment', null, true)}
       ${salesButton('advance', '+ Record client retainer')}</div>${salesStatement(book)}`;
   return titleHtml + `<div class="sales-screen" data-sales-screen>${companyPicker}${book.form ? salesForm(book) : ''}${content}</div>`;
 }
@@ -717,9 +717,9 @@ function salesForm(book) {
     // Opened from a bank deposit on the bank feed: its amount, date, reference and bank are filled in.
     const pre = book.form.prefill || {};
     fields = client() + `<div data-sales-invoice-picker>${book.clientId ? (unpaidRows.length ? invoicePicker(unpaidRows, chosen?.id ?? null) : '<p>No unpaid invoices for this client.</p>') : '<p class="muted">Choose a client to see unpaid invoices.</p>'}</div>` +
-      salesAmount('amount', 'Received from client (₹)', chosen ? (Number(chosen.owed_paise) / 100).toFixed(2) : (pre.amount || '')) + salesAmount('tds', 'TDS deducted by client (₹)', '', false) +
+      salesAmount('amount', 'Received from client (₹)', chosen ? (Number(chosen.owed_paise) / 100).toFixed(2) : (pre.amount || '')) + salesAmount('tds', 'TDS deducted by client (₹, optional)', '', false) +
       deposit(pre.depositAccountId ?? company.accounts?.deposit ?? null) + salesInput('date', 'Payment date', pre.date || today, 'date', ` required max="${esc(today || '')}"`) +
-      salesInput('reference', 'Payment reference', pre.reference || '', 'text', ' required maxlength="120"');
+      salesInput('reference', 'Payment reference (UTR or cheque no.)', pre.reference || '', 'text', ' required maxlength="120"');
   } else if (type === 'advance') {
     fields = client() + project() + deposit() + salesAmount('amount', 'Amount received (₹)') +
       salesInput('date', 'Payment date', today, 'date', ` required max="${esc(today || '')}"`) + salesInput('reference', 'Payment reference', '', 'text', ' required maxlength="120"');
@@ -791,13 +791,16 @@ function salesForm(book) {
       salesInput('reason', 'Reason', saved.reason || '', 'text', ' required minlength="3" maxlength="300"');
   }
   const receiptDisabled = type === 'receipt' && !(statement?.invoices || []).some(row => row.owed_paise > 0);
+  // A payment form opened from an invoice says what is owed before anything is typed.
+  const paying = type === 'receipt' && (statement?.invoices || []).find(row => row.id === book.form.invoiceId && row.owed_paise > 0);
+  const summary = paying ? esc(salesPaymentSummary(paying, book.form.prefill?.amount ? null : 0)) : '';
   return salesPanel(SALES_FORM_TITLES[type], `<form data-sales-form="${type}" data-key="${esc(key)}">
     <p class="muted" aria-live="polite" data-sales-project-company hidden></p>
-    <div class="form-grid">${fields}</div>${items}<div class="money-total-bar" aria-live="polite" data-sales-total></div>
+    <div class="form-grid">${fields}</div>${items}<div class="money-total-bar" aria-live="polite" data-sales-total>${summary}</div>
     <div class="notice fail" role="alert" data-sales-error hidden></div>
     <div class="money-form-actions"><button type="submit" class="btn btn-primary"${receiptDisabled ? ' disabled' : ''}>Send for approval</button>
     ${salesButton('close', 'Cancel')}</div></form>`,
-    `<button type="button" class="btn btn-secondary btn-sm" data-sales-action="close">Close</button>`, 'money-inline-panel');
+    `<button type="button" class="btn btn-secondary btn-sm" data-sales-action="close">Close</button>`, type === 'receipt' ? 'money-inline-panel money-pay-panel' : 'money-inline-panel');
 }
 
 // A quantity may have up to three decimals (2.5 sqft). It is worked in thousandths, as the server does, so the
@@ -879,6 +882,12 @@ function salesAvailable(invoice, advance, amount, tds = 0) {
   return invoice.owed_paise - amount - tds;
 }
 
+// What is owed now and, once the amounts are known, what will be left.
+function salesPaymentSummary(invoice, remaining) {
+  const due = `Due now ${salesMoney(invoice.owed_paise)}`;
+  return remaining === null ? due : `${due} · Remaining after this payment ${salesMoney(remaining)}`;
+}
+
 function salesPreview(form, book) {
   const output = form.querySelector('[data-sales-total]');
   const type = form.dataset.salesForm;
@@ -914,7 +923,8 @@ function salesPreview(form, book) {
       const invoice = book.statement?.invoices.find(row => row.id === Number(data.get('invoice_id')));
       const advance = type === 'apply' ? book.statement.advances.find(row => row.id === book.form.id) : null;
       const remaining = salesAvailable(invoice, advance, salesReadAmount(data, 'amount', true), salesReadAmount(data, 'tds', true));
-      output.textContent = `Remaining after this payment ${salesMoney(remaining)}`;
+      output.textContent = type === 'receipt' ? salesPaymentSummary(invoice, remaining)
+        : `Remaining after this payment ${salesMoney(remaining)}`;
     } else if (type === 'advance' || type === 'credit') {
       output.textContent = 'Total ' + salesMoney(salesReadAmount(data, 'amount', true) + salesReadAmount(data, 'tax', true));
     }

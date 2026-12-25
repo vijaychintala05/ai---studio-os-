@@ -141,6 +141,9 @@
 .money-inline-panel{
   border-color:var(--edge);box-shadow:0 6px 24px -14px rgba(27,28,30,0.16)
 }
+/* Recording a payment is a short job: keep the form narrow, and show no empty bar before there is something to say. */
+.money-pay-panel{max-width:760px}
+.money-total-bar:empty{display:none}
 /* In the side panel the panel's own title, subtitle and close button already show, so the form's copy is hidden. */
 #senseDrawerBody > .money-inline-panel > .panel-head{display:none}
 .money-line-card,

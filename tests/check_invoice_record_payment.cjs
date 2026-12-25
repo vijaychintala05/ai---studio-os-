@@ -58,3 +58,11 @@ test('the payment form preselects the invoice and fills in what is still owed', 
   assert.doesNotMatch(html, /<option value="1" selected>/);
   assert.match(html, /name="amount"[^>]*value="12345\.67"/);
 });
+
+test('a payment form opened from an invoice says what is due and what will remain', () => {
+  const book = {companyId: 1, clientId: 7, form: {type: 'receipt', id: null, invoiceId: 1, key: 'k'},
+    options: {today: '2026-03-01', clients: [{id: 7, name: 'Fictional Studio'}], projects: [],
+      companies: [{id: 1, deposit_accounts: []}]},
+    statement: {invoices: [{id: 1, invoice_number: 'INV-1', owed_paise: 10000}]}};
+  assert.match(context.salesForm(book), /data-sales-total>Due now [^<]*100[^<]*Remaining after this payment [^<]*0/);
+});
