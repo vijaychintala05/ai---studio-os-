@@ -114,7 +114,7 @@ function dpPaintActions(root, ctx) {
     share.email_url ? `<a class="btn btn-secondary btn-sm" href="${esc(share.email_url)}">Email ${esc(share.party_name)}</a>` : '',
     share.message ? '<button type="button" class="btn btn-secondary btn-sm" data-dp-copy>Copy message</button>' : '',
   ].filter(Boolean).join(' ');
-  const options = (h.accounts || []).map(a => `<option value="${Number(a.id)}">${esc(a.name)}</option>`).join('');
+  const options = (h.accounts || []).map(a => `<option value="${Number(a.id)}" data-kind="${esc(a.kind || '')}">${esc(a.name)}</option>`).join('');
   const left = isBill && h.available_payment_paise != null ? Number(h.available_payment_paise) : Number(h.owed_paise);
   const waitingNote = isBill && Number(h.pending_payment_paise) > 0
     ? `<p class="muted">${esc(dpRs(h.pending_payment_paise))} is already waiting for approval, so ${esc(dpRs(left))} is left to pay.</p>` : '';
@@ -149,7 +149,19 @@ function dpPaintActions(root, ctx) {
   root.querySelector('[data-dp-actions]').innerHTML = (typeof approvalFiles === 'function' && h.attachments?.length ? `<div class="dp-files"><strong>Files on this bill</strong>${approvalFiles(h)}</div>` : '') +
     (links ? `<div class="dp-share"><strong>${isBill ? 'Tell the supplier' : 'Send to the client'}</strong><div class="row-actions">${links}</div>` +
       `<p class="muted">Opens your own WhatsApp or email with the message filled in. Nothing is sent until you press send there; attach the PDF yourself.</p></div>` : '') + pay + writeOff + reverseBtn;
+  const payForm = root.querySelector('[data-dp-pay]');
+  if (payForm?.elements) dpReferenceRule(payForm);
 }
+
+// Money a client pays in cash has no UTR or cheque number. Bills paid still name one.
+function dpReferenceRule(form) {
+  const chosen = form.elements.account.selectedOptions[0];
+  form.elements.reference.required = !(form.closest('#dpSheet')?.dpCtx?.kind === 'invoice' && chosen?.dataset.kind === 'cash');
+}
+document.addEventListener('change', event => {
+  const form = event.target.closest?.('[data-dp-pay]');
+  if (form) dpReferenceRule(form);
+});
 
 async function dpSubmitWriteOff(form) {
   const root = form.closest('#dpSheet');
