@@ -16,6 +16,7 @@ os.environ['STUDIOOS_ADMIN_PASSWORD']='bench-test-password-only-12345'
 os.environ['STUDIOOS_ADMIN_USERNAME']='admin'
 os.environ['STUDIOOS_PROVIDER']=MODE
 os.environ['STUDIOOS_REFERENCE_DATE']='2026-11-13'
+os.environ['STUDIOOS_SCHEDULER']='off'   # like tests/conftest.py: the fixed clock below would otherwise run the background timer every second, and it can lock SQLite mid-question
 if MODE!='demo':
     os.environ['STUDIOOS_LIVE_TEST_ONLY']='true'
     os.environ.pop('STUDIOOS_NAS_ROOT',None)
