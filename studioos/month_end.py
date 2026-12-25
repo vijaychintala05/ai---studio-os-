@@ -10,7 +10,7 @@ from datetime import date
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .bookkeeping_share import _rs
+from .money_format import inr as _rs
 from .db import (
     AccountingEntity, ApprovalTicket, ApprovalTicketItem, ClosedAccountingPeriod, FinanceBankReconciliation, FinanceBankStatementLine,
     FinanceBankUnreconcile, FinanceDirectBill, FinanceRecurringEntry, FinanceReversal, RegisteredBank, SalesInvoice,
@@ -101,7 +101,7 @@ def month_checklist(db: Session, entity_id: int, year_month: str, today: str) ->
                                                               ~recurring_entry_stopped())).all()
     due_templates = sum(1 for t in templates if due_period(db, t) <= end)   # a period already drafted is not due again
     items.append({'key': 'recurring_due', 'label': 'Recurring entries due this month', 'status': 'attention' if due_templates else 'ok',
-                  'detail': f'{due_templates} template(s) due; each makes a draft for approval.' if due_templates else 'None due.', 'view': 'books'})
+                  'detail': f"{due_templates} repeating {'entry is' if due_templates == 1 else 'entries are'} due; each makes a draft for approval." if due_templates else 'None due.', 'view': 'books'})
 
     # Projects and Cash (BOOKS_PROJECTS_GAPS): spending with no project, and loose cash left on a project.
     from .db import Project
@@ -110,7 +110,7 @@ def month_checklist(db: Session, entity_id: int, year_month: str, today: str) ->
     untagged = spending_without_project(db, entity_id, date_to=end)
     items.append({'key': 'spending_without_project', 'label': 'Bank and cash spending with no project',
                   'status': 'attention' if untagged['count'] else 'ok',
-                  'detail': (f"{untagged['count']} payment line(s), {_rs(untagged['total_paise'])}. Office costs can stay without a "
+                  'detail': (f"{untagged['count']} payment line{'' if untagged['count'] == 1 else 's'}, {_rs(untagged['total_paise'])}. Office costs can stay without a "
                              'project; check the rest.') if untagged['count'] else 'Every bank and cash expense names a project.',
                   'view': 'ledger'})
     loose = []

@@ -91,7 +91,7 @@ def test_activity_log_can_leave_out_sign_ins_and_be_searched(admin):
     assert admin.get('/api/activity?q=zzfictionalzz').json() == []
     assert admin.get('/api/activity?day_to=2001-01-01').json() == [] and admin.get('/api/activity?day_from=2001-01-01').json()
     assert admin.get('/api/activity?day_from=nonsense').status_code == 422
-    assert 'admin' in admin.get('/api/activity/people').json()
+    assert 'admin' in [p['actor'] for p in admin.get('/api/activity/people').json()]
 
 
 def test_bank_words_are_kept_beside_the_reference():

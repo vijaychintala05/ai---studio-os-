@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field, StrictInt, field_validator
 from sqlalchemy import case, select, func, or_, text, delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
-from .activity_words import _plain_audit, _said_of_items, sender_names
+from .activity_words import _plain_audit, _said_of_items, everybody, sender_names
 from .roles import PERSONAL_TASK_ROLES
 from .db import (SessionLocal, init_db, Project, Task, Cost, Payment, SiteReport,
                  Document, Audit, ChatBlockSnapshot, ChatFeedback, ChatFigureSnapshot, ChatRevision, ChatSession, Config, SchemaSuggestion, add_audit,
@@ -1701,8 +1701,8 @@ def _studio_day_start(day):
 def audit_rows(db,query=None,limit=ACTIVITY_PAGE):
     query=query if query is not None else _activity_query()
     rows=db.scalars(query.limit(limit)).all();said=_said_of_items(db,rows)
-    names=sender_names(db,rows)
-    return [{'id':x.id,'action':x.action,'entity_type':x.entity_type,'entity_id':x.entity_id,'description':x.description,'plain':_plain_audit(x,said),'actor':x.actor,'who':names.get(x.actor) or x.actor,'created_at':x.created_at.isoformat()} for x in rows]
+    names,inside=sender_names(db,rows),everybody(db)
+    return [{'id':x.id,'action':x.action,'entity_type':x.entity_type,'entity_id':x.entity_id,'description':x.description,'plain':_plain_audit(x,said,inside),'actor':x.actor,'who':names.get(x.actor) or x.actor,'created_at':x.created_at.isoformat()} for x in rows]
 
 @app.get('/api/activity')
 def activity(kind:Literal['all','changes','money','sign_in']='all',actor:str|None=Query(None,max_length=100),q:str|None=Query(None,max_length=80),
@@ -1712,8 +1712,9 @@ def activity(kind:Literal['all','changes','money','sign_in']='all',actor:str|Non
 
 @app.get('/api/activity/people')
 def activity_people(user:User=Depends(permit(*FINANCE_READ)),db:Session=Depends(get_db)):
-    """The names that appear in the log, for its Person filter."""
-    return sorted(x for x in db.scalars(select(Audit.actor).distinct()) if x)
+    """Who appears in the log, for its Person filter: the sign-in name the log keeps, and the person's own name to show."""
+    names=everybody(db)
+    return sorted(({'actor':x,'name':names.get(x,x)} for x in db.scalars(select(Audit.actor).distinct()) if x),key=lambda p:p['name'].casefold())
 
 @app.get('/api/changes')
 def changes(user: User = Depends(current_user), db: Session = Depends(get_db)):

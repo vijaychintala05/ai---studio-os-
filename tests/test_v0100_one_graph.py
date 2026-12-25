@@ -234,8 +234,10 @@ def test_daily_rule_notifies_the_owner_once(admin):
         assert db.scalar(select(func.count()).select_from(UniversalWorkflowNotice).where(UniversalWorkflowNotice.for_user_id == uid)) == 2
 
 
-def test_report_counts_only_what_the_reader_may_see(admin):
+def test_report_counts_only_what_the_reader_may_see(admin, monkeypatch):
     install(admin, 'work')
+    # Records kept here before time, leave and attendance got one place each: they stay readable, and no new ones are taken.
+    monkeypatch.setattr('studioos.send_checks.OWN_PLACE', {})
     pa = project(admin)
     pb = approved_form(admin,'post','/api/projects', {'name': 'Fictional Project B', 'budget': '500000'}).json()['id']
     uid = add_user(admin, 'arch.one', 'architect')

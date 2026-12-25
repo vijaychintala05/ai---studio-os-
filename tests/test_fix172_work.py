@@ -225,3 +225,17 @@ def test_old_time_and_long_past_dates_are_questions(admin):
     with SessionLocal() as db:
         assert questions(db, 'time_log', {'work_date': old, 'minutes': 60})
         assert not questions(db, 'time_log', {'work_date': local_today().isoformat(), 'minutes': 60})
+
+
+def test_the_activity_log_reads_in_plain_words():
+    from types import SimpleNamespace as Row
+    from studioos.activity_words import _plain_audit
+    names = {'fxstaff03': 'Fictional Asha', 'fxstaff12': 'Fictional Ravi'}
+    said = lambda text, action='x': _plain_audit(Row(action=action, description=text), None, names)
+    assert said('Change request #225, item #228: Fictional Asha: Loss of pay from 2026-11-01 to 2026-11-30 (25 days)') == (
+        'Fictional Asha: Loss of pay from 1 Nov 2026 to 30 Nov 2026 (25 days)')
+    assert said('Posted client receipt UTRT3 (journal #24)') == 'Posted client receipt UTRT3'
+    assert said("Members of Fictional Site 09: added ['fxstaff03'], removed []") == 'Members of Fictional Site 09: added Fictional Asha, removed nobody'
+    assert said('Deactivated fxstaff12: Left the firm') == 'Deactivated Fictional Ravi: Left the firm'
+    assert said('Set project budget to ₹118,400.00 from invoice INV/26-27/002') == 'Set project budget to ₹1,18,400 from invoice INV/26-27/002'
+    assert said('Ticket #188 applied metadata_record', 'universal_metadata_record') == 'Saved: Record'

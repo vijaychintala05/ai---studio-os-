@@ -166,7 +166,7 @@ function wfTabView() {
   if (!rows.length) {
     return roleBanner + `<section class="panel section-gap"><div class="panel-body">
       <div class="empty"><div class="empty-big">⇄</div><h3>No workflows published yet</h3>
-      <p class="muted">Start from a ready-made studio template (Site Issue Approval, Drawing Sign-off, or Simple 3-Step) — no JSON needed.</p>
+      <p class="muted">Start from a ready-made studio template (Site Issue Approval, Drawing Sign-off, or Simple 3-Step).</p>
       <div class="row-actions wh-center-actions">
         <button type="button" class="btn btn-primary btn-sm" data-wf="starter" data-starter="site_issue">Use Site Issue Approval</button>
         <button type="button" class="btn btn-secondary btn-sm" data-wf="starter" data-starter="drawing_signoff">Use Drawing Sign-off</button>

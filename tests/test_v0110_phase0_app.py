@@ -18,8 +18,10 @@ def _record(admin, type_key, values, project_id=None):
     return save(admin, propose(admin, 'metadata_record', {'type_key': type_key, 'project_id': project_id, 'values': values}))['id']
 
 
-def test_employee_reads_own_attendance_leave_and_shared_review_only(admin):
+def test_employee_reads_own_attendance_leave_and_shared_review_only(admin, monkeypatch):
     install(admin, 'people')
+    # Records kept here before time, leave and attendance got one place each: they stay readable, and no new ones are taken.
+    monkeypatch.setattr('studioos.send_checks.OWN_PLACE', {})
     asha, ravi = add_user(admin, 'asha.rao', 'site_engineer'), add_user(admin, 'ravi.kumar', 'architect')
     a1 = _record(admin, 'attendance_entry', {'employee': asha, 'attendance_date': '2026-11-13', 'attendance_status': 'Present'})
     a2 = _record(admin, 'attendance_entry', {'employee': ravi, 'attendance_date': '2026-11-13', 'attendance_status': 'Present'})

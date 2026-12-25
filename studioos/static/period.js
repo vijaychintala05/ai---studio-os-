@@ -58,7 +58,7 @@ function pcReadiness(company) {
       pendingTickets === 0 ? 'All requests are decided.' : 'Review waiting requests in Inbox before closing the month.'],
     ['Payments not matched to the bank', unmatched === null ? 'Loading…' : (unmatched === 0 ? pill('Ready', 'good') : pill(`${unmatched} unmatched`, 'warn')),
       unmatched === 0 ? 'All bank payments are matched.' : 'Match them in Money → Bank feed before you close Bank.'],
-    [`Month locks (${ym})`, missingAreas.length === 0 ? pill('All areas locked', 'good') : pill(`${missingAreas.length} open`, 'warn'),
+    [`Month locks (${dayText(ym + '-01').replace(/^1 /, '')})`, missingAreas.length === 0 ? pill('All areas locked', 'good') : pill(`${missingAreas.length} open`, 'warn'),
       missingAreas.length === 0 ? 'Sales, Purchases and Bank are locked.' : `Still open: ${missingAreas.join(', ')}.`],
   ];
   return gkPanel('Period-close readiness', 'Check blockers before locking a month.', company + `<div class="g-form">${monthPick}</div>` + gkTable(['Check', 'Status', 'What to do'], rows, ''));

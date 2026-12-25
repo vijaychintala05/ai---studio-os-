@@ -12,7 +12,7 @@ def sender_names(db, rows) -> dict[str, str]:
         select(User.username, User.display_name).where(User.username.in_({x.actor for x in rows} or {''}))) if name}
 
 
-def _plain_audit(x,said=None):
+def _plain_audit(x,said=None,names=None):
     """'Ticket #14, item #14: update_task' read as 'Saved: Task update' (and the owner's self-approval note in plain words)
     for Home's recent activity; the log itself is unchanged."""
     from .chat_ux import ITEM_TITLES
@@ -37,11 +37,50 @@ def _plain_audit(x,said=None):
         name=ITEM_TITLES.get(m.group(3)) or m.group(3).removeprefix('finance_').replace('_',' ').capitalize()
         what=(said or {}).get(int(m.group(2)))
         return f"Saved: {name}{f', {what}' if what else ''}"
-    # Anything else the log wrote for itself: without the code words and the data in brackets.
-    text=x.description or ''
-    plain=re.sub(r'\s*[\[{][^\[\]{}]*[\]}]','',text)
-    plain=re.sub(r'\b[a-z]+(?:_[a-z]+)+\b',lambda w:ITEM_TITLES.get(w.group(0)) or w.group(0).replace('_',' '),plain).strip()
-    return plain if plain and plain!=text else None
+    if x.action in PLAIN_ACTIONS:
+        return PLAIN_ACTIONS[x.action]
+    text = x.description or ''
+    plain = _cleaned(text, names or {})
+    return plain if plain and plain != text else None
+
+
+PLAIN_ACTIONS = {
+    'universal_metadata_record': 'Saved: Record', 'universal_metadata_relation': 'Saved: Link between record types',
+    'universal_metadata_type': 'Saved: Record type', 'universal_metadata_workflow': 'Saved: Workflow',
+    'reject_ticket_item': 'Rejected a request', 'return_ticket_item': 'Returned a request for correction',
+    'approve_ticket_item': 'Approved a request', 'edit_ticket_item': 'Corrected a request before approving it',
+    'intake_received': 'File received', 'project_chat': 'Wrote in a project chat', 'site_photo': 'Added a site photo',
+}
+
+
+def _cleaned(text: str, names: dict) -> str:
+    """A line the log wrote for itself, without request and journal numbers, code words or data in brackets, and with
+    people, dates and amounts as the screens show them."""
+    from .chat_ux import ITEM_TITLES
+    from .money_format import inr
+    from .validators import day_or_none
+
+    def day(m):
+        found = day_or_none(m.group(0))
+        return f'{found.day} {found:%b %Y}' if found else m.group(0)
+
+    def people(m):
+        said = [names.get(n, n) for n in re.findall(r"'([^']+)'", m.group(2))]
+        return f"{m.group(1)} {', '.join(said) or 'nobody'}"
+
+    out = re.sub(r'\b(added|removed) \[([^\]]*)\]', people, text)
+    out = re.sub(r'^(Ticket|Change request) #\d+(, item #\d+)?:?\s*', '', out)
+    out = re.sub(r'\s*\((?:sha256|journal) [^)]*\)', '', out)
+    out = re.sub(r'\s*[\[{][^\[\]{}]*[\]}]', '', out)
+    out = re.sub(r'\s+through ticket #\d+', '', out)
+    out = re.sub(r'\b\d{4}-\d{2}-\d{2}\b', day, out)
+    out = re.sub(r'₹([\d,]+)\.(\d{2})\b', lambda m: inr(int(m.group(1).replace(',', '')) * 100 + int(m.group(2))), out)
+    out = re.sub(r'\b[a-z]+(?:_[a-z]+)+\b', lambda w: ITEM_TITLES.get(w.group(0)) or w.group(0).replace('_', ' '), out)
+    for username, name in names.items():
+        out = re.sub(rf'(?<![\w@.]){re.escape(username)}(?![\w@.-]*\w)', lambda m, name=name: name, out)
+    out = out.strip()
+    return out[:1].upper() + out[1:]
+
 
 def _said_of_items(db,rows):
     """The name of what each saved request item was about (a task's title, an invoice number), read in one go."""
@@ -57,6 +96,11 @@ def _said_of_items(db,rows):
 TASK_WORDS = {'title': 'Name', 'assignee': 'Given to', 'due_date': 'Due', 'status': 'Status', 'progress': 'Progress',
               'priority': 'Priority', 'project': 'Project'}
 TASK_ACTIONS = {'create_task': 'Made this task', 'task_comment': 'Wrote a comment', 'delete_task': 'Removed this task'}
+
+
+def everybody(db) -> dict[str, str]:
+    """Sign-in name to own name, where the two differ, for names written inside a log line."""
+    return {u: n for u, n in db.execute(select(User.username, User.display_name)) if n and n != u}
 
 
 def _task_value(key, value) -> str:

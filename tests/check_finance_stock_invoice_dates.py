@@ -59,7 +59,7 @@ def test_stock_invoice_dates_are_required_and_touch_submits_matching_terms(admin
 
         form = page.locator('form[data-gk-submit="invbill"]')
         expect(form).to_be_visible()
-        expect(form.locator('xpath=preceding-sibling::p[1]')).to_contain_text('All three fields are required')
+        expect(form.locator('xpath=preceding-sibling::p[1]')).to_contain_text('Fill in every box')
         for name in ('bill_date', 'due_date', 'terms'):
             expect(form.locator(f'[name="{name}"]')).to_have_js_property('required', True)
         form.get_by_label('Supplier invoice number').fill('FICT-INV-1400')
@@ -115,10 +115,9 @@ def test_stock_invoice_dates_are_required_and_touch_submits_matching_terms(admin
         assert accepted[0]['data']['bill_date'] == '2026-12-10'
         assert accepted[0]['data']['due_date'] == '2026-12-25'
         assert accepted[0]['data']['payment_terms_days'] == 15
-        drawer = page.get_by_role('dialog', name='Drafted')
-        expect(drawer).to_be_visible()
-        drawer.get_by_role('button', name='Done').tap()
-        expect(drawer).to_be_hidden()
+        # One message says where it went, with a way to open it, in place of the old box.
+        expect(page.get_by_role('status').filter(has_text='Sent for approval').first).to_be_visible()
+        expect(page.get_by_role('button', name='See it')).to_be_visible()
 
         form = page.locator('form[data-gk-submit="invbill"]')
         form.get_by_label('Supplier invoice number').fill('FICT-INV-SAMEDAY')
@@ -273,10 +272,9 @@ def test_invoice_drafts_are_scoped_and_late_results_do_not_leak(admin, browser, 
             expect(page.locator(f'form[data-gk-submit="invbill"] [name="{name}"]')).to_be_enabled()
         expect(form.get_by_label('Supplier invoice number')).to_have_value('')
         expect(page.get_by_role('alert')).to_have_count(0)
-        drawer = page.get_by_role('dialog', name='Drafted')
-        expect(drawer).to_be_visible()
-        drawer.get_by_role('button', name='Done').tap()
-        expect(drawer).to_be_hidden()
+        # One message says where it went, with a way to open it, in place of the old box.
+        expect(page.get_by_role('status').filter(has_text='Sent for approval').first).to_be_visible()
+        expect(page.get_by_role('button', name='See it')).to_be_visible()
 
         choose('select[name="order"]', '5')
         form = page.locator('form[data-gk-submit="invbill"]')

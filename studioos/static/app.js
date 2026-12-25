@@ -181,7 +181,8 @@ function activitySummary(event) {
   }
   if (event.entity_type === 'task') {
     const task = state.tasks?.find(t => Number(t.id) === Number(event.entity_id));
-    return (event.plain || 'Task changed') + ' · ' + (task?.title || 'Task ' + ref);
+    const said = event.plain || 'Task changed';
+    return !task || said.includes(task.title) ? said : said + ' · ' + task.title;
   }
   return event.plain || plainChangeCopy(event.description);
 }

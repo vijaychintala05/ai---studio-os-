@@ -106,7 +106,7 @@ function asHistoryHtml() {
     </details>`;
   };
   return gkPanel('Changes', 'Newest first. Restoring guidance writes a new entry.',
-    gkStackTable(['When', 'Who', 'What'], rows.map(r => [esc(r.when ? new Date(r.when).toLocaleString() : ''), esc(r.who), summary(r)]), 'No setting has been changed yet.'));
+    gkStackTable(['When', 'Who', 'What'], rows.map(r => [esc(r.when ? time(r.when) : ''), esc(r.who), summary(r)]), 'No setting has been changed yet.'));
 }
 
 function asView() {
