@@ -211,7 +211,12 @@ def list_milestones(project_id: int | None = None, user: User = Depends(current_
         q = q.where(ProjectMilestone.project_id.not_in(gone))
     pnames = {p.id: p.name for p in db.scalars(select(Project))}
     rows = list(db.scalars(q.order_by(ProjectMilestone.target_date, ProjectMilestone.id)))
-    return {'milestones': _with_stages(db, [_milestone_dict(m, pnames) for m in rows])}
+    from .work_models import ProjectStage
+    stages = select(ProjectStage).where(ProjectStage.deleted_at.is_(None)).order_by(ProjectStage.position, ProjectStage.id)
+    if project_id is not None or allowed is not None:
+        stages = stages.where(ProjectStage.project_id.in_({project_id} if project_id is not None else allowed or {-1}))
+    return {'milestones': _with_stages(db, [_milestone_dict(m, pnames) for m in rows]),
+            'stages': [{'id': s.id, 'name': s.name, 'project_id': s.project_id} for s in db.scalars(stages)]}
 
 
 def build_milestone(db, user, v):

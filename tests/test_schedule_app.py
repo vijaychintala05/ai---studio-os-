@@ -322,6 +322,7 @@ def test_a_microsoft_project_file_is_read(admin):
 @pytest.mark.parametrize('name,content,words', [
     ('plan.mpp', b'x', 'Save As'), ('plan.pdf', b'x', 'Choose an Excel'), ('plan.xlsx', b'not a zip', 'save it again'),
     ('plan.csv', 'just,some\n1,2\n', 'column names'), ('plan.csv', 'Task name,Due date\n', 'no tasks'),
+    ('plan.xml', '<!DOCTYPE x [<!ENTITY a "b">]><Project/>'.encode('utf-16'), 'not one Microsoft Project saves'),
     ('plan.xml', '<!DOCTYPE x [<!ENTITY a "b">]><Project/>', 'not one Microsoft Project saves'), ('plan.xml', '<Project', 'could not be read'),
 ])
 def test_a_file_that_cannot_be_read_says_what_to_do(admin, name, content, words):
@@ -413,3 +414,13 @@ def test_v114_upgraded_schema_matches_a_fresh_one(tmp_path):
     finally:
         fresh.dispose()
         old.dispose()
+
+
+def test_a_date_that_already_did_not_fit_does_not_stop_a_later_due_date(admin):
+    pid, ids = three(admin)
+    with SessionLocal() as db:
+        db.get(Task, ids[0]).due_date = '2030-06-10'            # joinery starts on the 7th, so it no longer fits
+        db.commit()
+    r = preview(admin, pid, {ids[1]: ('2030-06-07', '2030-06-13')})
+    assert r.status_code == 200 and [m['id'] for m in r.json()['moves']] == ids[1:]
+    assert preview(admin, pid, {ids[1]: ('2030-06-05', '2030-06-13')}).status_code == 400

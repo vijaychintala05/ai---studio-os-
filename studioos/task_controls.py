@@ -439,12 +439,13 @@ def add_next_occurrence(db: Session, task: Task) -> Task | None:
     Called only while an approved ticket is being saved. Returns None when the task does not repeat again."""
     from .reminder_core import moved
     from .time_models import TaskEstimate
+    from .validators import day_or_none
     from .work_models import ProjectClassification, TaskStructure
     dates = next_occurrence_dates(task, get_controls(db).get('working_days'))
     if not dates:
         return None
     start, due = dates
-    before = date.fromisoformat(task.due_date) if re.fullmatch(r'\d{4}-\d{2}-\d{2}', str(task.due_date or '')) else _firm_today()
+    before = day_or_none(task.due_date) or _firm_today()
     copy = Task(
         project_id=task.project_id,
         title=task.title,
@@ -468,7 +469,7 @@ def add_next_occurrence(db: Session, task: Task) -> Task | None:
         client_reviewer=task.client_reviewer,
         tags=list(task.tags or []),
         recurrence=dict(task.recurrence),
-        reminders=moved(task.reminders, (date.fromisoformat(due) - before).days),
+        reminders=moved(task.reminders, (day_or_none(due) - before).days),
         type_fields=dict(task.type_fields or {}),
         branch=task.branch or '',
         revision_no=1,

@@ -13,6 +13,7 @@ from __future__ import annotations
 import datetime as dt
 from bisect import bisect_right
 
+from .validators import day_or_none
 from .work_rules_core import (CLOSED_TASK_STATUSES, LINK_TYPES, MAX_LAG_DAYS, NOT_STARTED_STATUSES,
                               SUCCESSFUL_TASK_STATUSES)
 
@@ -23,10 +24,7 @@ MAX_ROUNDS = 60
 
 
 def day(value):
-    try:
-        return dt.date.fromisoformat(str(value or '')[:10])
-    except ValueError:
-        return None
+    return day_or_none(value if isinstance(value, dt.date) else str(value or '')[:10])
 
 
 def words(value):
@@ -270,7 +268,7 @@ def reschedule(tasks, links, changes, cal, *, today, parents=None, keep_gaps=Fal
     else:
         raise ValueError('These tasks keep pushing each other. Check the links between the parent tasks and their subtasks.')
 
-    moves = []
+    moves, changed = [], False       # a chosen task is listed even when it stays: it is what the others follow
     for tid in order:
         if tid not in moved or where[tid] is None:
             continue
@@ -280,11 +278,15 @@ def reschedule(tasks, links, changes, cal, *, today, parents=None, keep_gaps=Fal
         else:
             start = where[tid][0].isoformat() if t.get('start') else ''
             due = where[tid][1].isoformat() if t.get('due') else ''
-        if (start, due) == ((t.get('start') or ''), (t.get('due') or '')):
+        same = (start, due) == ((t.get('start') or ''), (t.get('due') or ''))
+        if same and tid not in changes:
             continue
+        changed = changed or not same
         moves.append({'id': tid, 'title': t['title'], 'from_start': t.get('start') or '', 'from_due': t.get('due') or '',
                       'start': start, 'due': due, 'chosen': tid in changes,
                       'days': cal.gap(was[tid][1], where[tid][1]) if was[tid] else 0})
+    if not changed:
+        moves = []
     after = with_moves(tasks, moves)
     return {'moves': moves, 'left': sorted(left.values(), key=lambda x: x['id']),
             'warnings': _warnings(after, links, cal, moved, parents),

@@ -607,6 +607,13 @@
   "GET /api/work-mgmt/leave",
   "POST /api/work-mgmt/leave",
   "PATCH /api/work-mgmt/leave/{leave_id}",
+  "GET /api/work/projects/{project_id}/schedule",
+  "POST /api/work/projects/{project_id}/reschedule/preview",
+  "GET /api/work/projects/{project_id}/performance",
+  "GET /api/work/workload",
+  "POST /api/work/projects/{project_id}/import/preview",
+  "GET /api/work/projects/{project_id}/schedule.csv",
+  "GET /portal-api/schedule",
   "GET /api/auth/passkey/status",
   "POST /api/auth/passkey/login/options",
   "POST /api/auth/passkey/login/verify",
@@ -658,6 +665,7 @@
   "GET /portal-api/money/invoices/{invoice_id}/pdf",
   "GET /portal-api/money/receipts/{receipt_id}/pdf",
   "GET /portal-api/passkey/status",
+  "GET /portal-api/schedule",
   "GET /portal-api/ui/",
   "GET /portal-api/ui/{name}",
   "GET /sw.js",
@@ -682,7 +690,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 613,
+ "route_count": 620,
  "routes": [
   {
    "dependencies": [],
@@ -7862,6 +7870,71 @@
   {
    "dependencies": [
     "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager')]"
+   ],
+   "handler": "import_preview",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/work/projects/{project_id}/import/preview",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager')]"
+   ],
+   "handler": "project_performance",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/work/projects/{project_id}/performance",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect')]"
+   ],
+   "handler": "reschedule_preview",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/work/projects/{project_id}/reschedule/preview",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer', 'viewer')]"
+   ],
+   "handler": "project_schedule",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/work/projects/{project_id}/schedule",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer', 'viewer')]"
+   ],
+   "handler": "export_schedule",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/work/projects/{project_id}/schedule.csv",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
     "get_db"
    ],
    "handler": "structure",
@@ -7958,6 +8031,19 @@
     "GET"
    ],
    "path": "/api/work/workflows/{key}/available",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager')]"
+   ],
+   "handler": "workload",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/work/workload",
    "status_code": null
   },
   {
@@ -8221,6 +8307,17 @@
     "GET"
    ],
    "path": "/portal-api/passkey/status",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "portal_context"
+   ],
+   "handler": "portal_schedule",
+   "methods": [
+    "GET"
+   ],
+   "path": "/portal-api/schedule",
    "status_code": null
   },
   {

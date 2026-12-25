@@ -168,7 +168,7 @@ def _read_after(rows, numbers):
 
 
 def _read_project_xml(data):
-    if b'<!DOCTYPE' in data[:4096].upper() or b'<!ENTITY' in data.upper():
+    if b'\x00' in data or b'<!DOCTYPE' in data.upper() or b'<!ENTITY' in data.upper():
         raise ValueError('This XML file is not one Microsoft Project saves.')
     try:
         root = ET.fromstring(data)
@@ -250,7 +250,7 @@ def read_file(db, project_id, filename, data):
     for r in rows:
         days, notes = r.pop('days'), r['notes']
         if days and days > 0 and r['start'] and not r['due']:
-            r['due'] = cal.add(cal.on_or_after(dt.date.fromisoformat(r['start'])), min(3650, max(1, round(days))) - 1).isoformat()
+            r['due'] = cal.add(cal.on_or_after(day_or_none(r['start'])), min(3650, max(1, round(days))) - 1).isoformat()
         if r['start'] and r['due'] and r['start'] > r['due']:
             notes.append('The due date is before the start date, so the start date is left empty.')
             r['start'] = ''

@@ -49,7 +49,9 @@ def preview(db, project_id, changes, keep_gaps=False):
     if len(result['moves']) > MAX_MOVES:
         raise ValueError(f'This would move more than {MAX_MOVES} tasks. Move them in smaller groups.')
     after = core.with_moves(tasks, result['moves'])
-    clash = [b for b in core.broken_links(after, links, cal) if b['task_id'] in changes]
+    already = {(b['before_id'], b['task_id']): b['days'] for b in core.broken_links(tasks, links, cal)}
+    clash = [b for b in core.broken_links(after, links, cal)      # a date that did not fit before may stay, but not get worse
+             if b['task_id'] in changes and b['days'] > already.get((b['before_id'], b['task_id']), 0)]
     if clash:
         raise ValueError(clash[0]['text'] + ' Choose a later date, or change the link first.')
     project = db.get(Project, project_id)
@@ -99,6 +101,8 @@ def apply_reschedule(db, d, item):
                                         .execution_options(populate_existing=True))}
     for m in moves:
         t = rows[m['id']]
+        if not _changes(m):
+            continue
         t.start_date, t.due_date = m['start'] or None, m['due']
         t.revision_no, t.updated_at = (t.revision_no or 1) + 1, now()
         place = db.get(TaskStructure, t.id)
@@ -111,12 +115,16 @@ def apply_reschedule(db, d, item):
     return 'project', d['project_id']
 
 
+def _changes(m):
+    return (m.get('from_start') or '', m.get('from_due') or '') != (m.get('start') or '', m.get('due') or '')
+
+
 def moves_text(moves):
     """The moves as one readable line each, for the person approving."""
     def dates(start, due):
         return f'{core.words(start)} to {core.words(due)}' if start and due and start != due else core.words(due or start)
     return ' · '.join(f"{m.get('title')}: {dates(m.get('from_start'), m.get('from_due'))} → {dates(m.get('start'), m.get('due'))}"
-                      for m in moves if isinstance(m, dict))
+                      for m in moves if isinstance(m, dict) and _changes(m))
 
 
 LINK_WORDS = {'finish_to_start': 'The second starts when the first finishes', 'start_to_start': 'The second starts when the first starts',
@@ -159,6 +167,16 @@ def update_warnings(db, data):
 
 # ------------------------------------------------------------------ the Schedule page
 
+def _person_names(db):
+    """How to show a task's owner: the person's name, whichever way it was typed."""
+    from .access import person_keys
+    from .db import User
+    names = {}
+    for u in db.scalars(select(User).order_by(User.active, User.id)):
+        names.update(dict.fromkeys(person_keys(u), u.display_name or u.username))
+    return lambda typed: names.get((typed or '').strip().lower(), typed or '')
+
+
 def baselines(db, project_id):
     return db.scalars(select(ProjectBaseline).where(ProjectBaseline.project_id == project_id).order_by(ProjectBaseline.id.desc())).all()
 
@@ -186,16 +204,20 @@ def schedule(db, project_id, baseline_id=None):
     broken = core.broken_links(tasks, links, cal)
     stages = db.scalars(select(ProjectStage).where(ProjectStage.project_id == project_id, ProjectStage.deleted_at.is_(None))
                         .order_by(ProjectStage.position, ProjectStage.id)).all()
-    planned = core.finish(tasks)
+    planned, name = core.finish(tasks), _person_names(db)
     frozen_ends = [d for d in (core.day(v.get('due_date')) for k, v in old.items() if not k.startswith('_') and isinstance(v, dict)) if d]
     out = []
     for t in tasks:
         row, place, was = rows[t['id']], places.get(t['id']), old.get(str(t['id']))
         closed = core.is_closed(t)
+        due = core.day(t['due'])
+        late = not closed and due is not None and due < today
+        if late:
+            spare[t['id']] = None                    # a late task has no days left to spare
         out.append({
-            **t, 'closed': closed, 'assignee': row.assignee or '', 'room': row.room or '', 'trade': row.trade or '',
+            **t, 'closed': closed, 'assignee': name(row.assignee), 'room': row.room or '', 'trade': row.trade or '',
             'minutes': row.estimated_minutes or 0, 'stage_id': place.stage_id if place else None, 'parent_id': parents.get(t['id']),
-            'client_visible': bool(place and place.client_visible), 'late': not closed and bool(t['due']) and core.day(t['due']) is not None and core.day(t['due']) < today,
+            'client_visible': bool(place and place.client_visible), 'late': late,
             'spare': spare.get(t['id']), 'critical': spare.get(t['id']) == 0,
             'expected': ends[t['id']].isoformat() if t['id'] in ends else '',
             'baseline': {'start': was.get('start_date') or '', 'due': was.get('due_date') or ''} if was else None, 'slip': core.slips(was, t)})
@@ -281,13 +303,13 @@ def performance(db, project_id, baseline_id=None):
         {'start': (old.get(str(t['id'])) or {}).get('start_date') or t['start'], 'due': (old.get(str(t['id'])) or {}).get('due_date') or t['due'],
          'minutes': rows[t['id']].estimated_minutes or 0, 'done': 100 if core.is_closed(t) else t['progress']} for t in counted],
         calendar(db), studio_today())
-    lines = []
+    lines, name = [], _person_names(db)
     for t in tasks:
         plan, spent, waiting = rows[t['id']].estimated_minutes or 0, logged['approved'].get(t['id'], 0), logged['submitted'].get(t['id'], 0)
         if plan or spent or waiting:
             place = places.get(t['id'])
             lines.append({'id': t['id'], 'title': t['title'], 'stage': names.get(place.stage_id if place else None, ''),
-                          'assignee': rows[t['id']].assignee or '', 'progress': 100 if core.is_closed(t) else t['progress'],
+                          'assignee': name(rows[t['id']].assignee), 'progress': 100 if core.is_closed(t) else t['progress'],
                           'planned_minutes': plan, 'actual_minutes': spent, 'waiting_minutes': waiting,
                           'over_minutes': max(0, spent - plan) if plan else 0})
     lines.sort(key=lambda r: (-r['over_minutes'], -r['actual_minutes'], r['id']))

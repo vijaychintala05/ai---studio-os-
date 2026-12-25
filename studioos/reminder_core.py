@@ -8,6 +8,8 @@ from __future__ import annotations
 import datetime as dt
 import re
 
+from .validators import day_or_none
+
 DEFAULT_TIME = dt.time(9, 0)
 _TIME = r'(?:[\s,T]+(?:at\s+)?(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<half>am|pm)?)?'
 _FIXED = re.compile(r'(?P<day>\d{4}-\d{2}-\d{2})' + _TIME, re.IGNORECASE)
@@ -38,10 +40,8 @@ def parse(when):
     if clock is None:
         return None
     if fixed:
-        try:
-            return {'day': dt.date.fromisoformat(fixed['day']), 'days_before': None, 'time': clock}
-        except ValueError:
-            return None
+        day = day_or_none(fixed['day'])
+        return {'day': day, 'days_before': None, 'time': clock} if day else None
     days = int(before['count']) * (7 if before['unit'].lower() == 'week' else 1) if before else 0
     return {'day': None, 'days_before': days, 'time': clock}
 
@@ -53,10 +53,10 @@ def fire_at(when, due_date):
         return None
     day = rule['day']
     if day is None:
-        try:
-            day = dt.date.fromisoformat(str(due_date or '')[:10]) - dt.timedelta(days=rule['days_before'])
-        except (ValueError, OverflowError):
+        due = day_or_none(str(due_date or '')[:10])
+        if due is None:
             return None
+        day = due - dt.timedelta(days=rule['days_before'])
     return dt.datetime.combine(day, rule['time'])
 
 

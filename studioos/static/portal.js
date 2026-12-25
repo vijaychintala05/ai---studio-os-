@@ -113,13 +113,13 @@
       $('project-name').textContent = me.project;
       document.title = me.project + ' · Client portal';
       show('loading', false); show('login', false); show('main', true);
-      loadFiles(); loadMoney(); loadChat(true); startPolling();
+      loadFiles(); loadMoney(); loadSchedule(); loadChat(true); startPolling();
     }).catch(function (e) {
       if (e.status === 401) toLogin(''); else { show('loading', false); toLogin(e.message); }
     });
   }
   function selectTab(name) {
-    ['files', 'agreed', 'chat', 'money'].forEach(function (n) {
+    ['files', 'agreed', 'schedule', 'chat', 'money'].forEach(function (n) {
       $('tab-' + n).setAttribute('aria-selected', String(n === name));
       show('panel-' + n, n === name);
     });
@@ -130,6 +130,40 @@
   $('tab-agreed').addEventListener('click', function () { selectTab('agreed'); });
   $('tab-chat').addEventListener('click', function () { selectTab('chat'); });
   $('tab-money').addEventListener('click', function () { selectTab('money'); loadMoney(); });
+
+  $('tab-schedule').addEventListener('click', function () { selectTab('schedule'); loadSchedule(); });
+
+  /* ---------- the schedule: only what the studio marked for the client, and only when it is switched on ---------- */
+  function dates(x) {
+    if (x.start && x.due && x.start !== x.due) return day(x.start) + ' to ' + day(x.due);
+    return x.due || x.start ? day(x.due || x.start) : 'Date to be decided';
+  }
+  function stateTag(s) {
+    return s === 'done' ? el('span', 'tag ok', 'Done') : el('span', s === 'under_way' ? 'tag warn' : 'tag', s === 'under_way' ? 'Under way' : 'Planned');
+  }
+  function loadSchedule() {
+    api('/schedule').then(function (r) {
+      show('tab-schedule', r.shown);
+      if (!r.shown) { if ($('tab-schedule').getAttribute('aria-selected') === 'true') selectTab('files'); return; }
+      show('schedule-empty', r.stages.length === 0);
+      var list = $('schedule'); list.textContent = '';
+      r.stages.forEach(function (s) {
+        var li = el('li', 'item'), row = el('div', 'row');
+        li.appendChild(el('h2', '', s.name));
+        row.appendChild(stateTag(s.state));
+        if (s.start || s.due) row.appendChild(el('span', 'muted', dates(s)));
+        li.appendChild(row);
+        s.items.forEach(function (t) {
+          var line = el('div', 'row');
+          line.appendChild(stateTag(t.state));
+          line.appendChild(el('strong', '', t.title));
+          line.appendChild(el('span', 'muted', dates(t)));
+          li.appendChild(line);
+        });
+        list.appendChild(li);
+      });
+    }).catch(function (e) { fail(e, 'main-msg'); });
+  }
 
   /* ---------- invoices and receipts: read only, and only when the studio shows them ---------- */
   function moneyItem(title, detail, tag, href, label) {

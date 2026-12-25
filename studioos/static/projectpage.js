@@ -297,6 +297,7 @@ function ppView() {
   if (d.sections.includes('files') || portalPanel) tabs.push({key: 'files', label: 'Files & Portal'});
   if (state.pp.chat) tabs.push({key: 'chat', label: 'Team chat'});
 
+  if (d.data.tasks && !d.as_role && typeof scPanel === 'function') tabs.splice(2, 0, {key: 'schedule', label: 'Schedule'});
   if (typeof projectWorkspace === 'function') {
     if (d.data.tasks) {
       if (d.data.tasks.conditions && !d.as_role) tabs.push({key:'rules',label:'Project rules'});
@@ -317,6 +318,8 @@ function ppView() {
     bodyPanel = projectRulePanel(d);
   } else if (activeTab === 'tasks') {
     bodyPanel = `<section class="panel" id="pp-tasks"><div class="panel-head"><div class="panel-title">Tasks</div></div><div class="panel-body">${ppSection('tasks', d.data.tasks)}</div></section>`;
+  } else if (activeTab === 'schedule') {
+    bodyPanel = scPanel(d);
   } else if (activeTab === 'site') {
     bodyPanel = (d.sections.includes('snags') ? `<section class="panel" id="pp-snags"><div class="panel-head"><div class="panel-title">Snags</div></div><div class="panel-body">${ppSection('snags', d.data.snags)}</div></section>` : '') +
       (d.sections.includes('site') ? `<section class="panel" id="pp-site"><div class="panel-head"><div class="panel-title">Site reports</div></div><div class="panel-body">${ppSection('site', d.data.site)}</div></section>` : '');
