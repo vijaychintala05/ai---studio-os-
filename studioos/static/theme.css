@@ -155,3 +155,5 @@ html{scrollbar-gutter:stable}
 /* The question box: its buttons sit on the box itself, with no band behind them, and facts read as a short list. */
 #actionDialog .modal-actions { position: static; background: none; border-top: 0; padding-block: 0; }
 .dialog-facts { margin: 0; padding-inline-start: 1.1rem; display: grid; gap: var(--space-2); }
+/* What stands under the change itself (Approve, take back, history) keeps clear of the panel's edge. */
+#ticketReview>.panel-body{padding:var(--space-4) var(--space-4) var(--space-5)}

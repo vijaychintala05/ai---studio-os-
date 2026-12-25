@@ -215,6 +215,7 @@ function entryControlLabel(form, control) {
 document.addEventListener('input', e => {
   const form = e.target.form, bar = form?.querySelector('#entryMissing');
   if (!bar || !e.target.checkValidity?.() || !e.target.hasAttribute('aria-invalid')) return;
+  if (typeof fuClearError === 'function') fuClearError(e.target);      // the words beside the box go too
   e.target.removeAttribute('aria-invalid');
   e.target.closest('.field')?.classList.remove('field-invalid');
   const left = [...new Set([...form.querySelectorAll('[aria-invalid]')].map(control => entryControlLabel(form, control)).filter(Boolean))];

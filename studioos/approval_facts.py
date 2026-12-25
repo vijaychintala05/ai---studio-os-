@@ -216,6 +216,11 @@ def value_words(db: Session, key: str, value, shown: dict) -> str | None:
         return CHOICES[key][value]
     if isinstance(value, bool):
         return 'Yes' if value else 'No'
+    if key == 'status' and isinstance(value, str):
+        from .activity_words import _task_value
+        return _task_value('status', value)
+    if key == 'checklist' and isinstance(value, list):
+        return '; '.join(f"{x.get('text')}{' (done)' if x.get('done') else ''}" for x in value if isinstance(x, dict) and x.get('text')) or None
     if key.endswith('_paise') and type(value) is int or key == 'rate_paise_per_hour':
         return inr(value)
     if key.endswith('_bps') and type(value) is int:
@@ -439,8 +444,10 @@ def _changes(db: Session, item, shown):
     kind = {'update_task': 'Task', 'update_project': 'Project', 'update_client': 'Client', 'update_vendor': 'Supplier'}[item.item_type]
     out = [(kind, str(name))] if name else []
     if item.item_type == 'update_task' and after.get('project'):
-        out.append(('Project', str(after['project'])))
+        out.append(('Project', value_words(db, 'project', after['project'], shown) or str(after['project'])))
     for key, value in after.items():
+        if key == 'project' and item.item_type == 'update_task' and not before.get('project'):
+            continue        # which project the task is in, said above; it is not a change
         if key in HIDDEN or key == 'id' or before.get(key) == value or (value in (None, '', [], {}) and before.get(key) in (None, '', [], {})):
             continue
         if key == 'custom' and isinstance(value, dict):
