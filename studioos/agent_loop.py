@@ -39,30 +39,53 @@ class AgentError(RuntimeError):
 
 
 def run(adapter, *, model, system, question, tools, execute, post, key, max_tokens=1200, max_rounds=MAX_ROUNDS,
-        reserve=None):
+        reserve=None, earlier=(), question_back=None, fits=None, spare=()):
     """Return the model's final text. ``execute(name, args) -> str`` must never raise. ``post(url, headers, body)``
     sends one request and returns the decoded JSON reply (injected so tests and the metered caller can wrap it).
 
     ``tools`` is read again for every request, so ``execute`` may add to it during the turn (a form the agent opens).
 
-    With a reserve predicate, the last-but-one round is kept for the proposal."""
+    With a reserve predicate, the last-but-one round is kept for the proposal.
+
+    ``earlier`` holds the conversation so far as (role, text) turns. ``question_back(text)`` returns a note when a reply
+    asks the person something it could have looked up; the model is then told to look first, once.
+
+    ``fits(body)`` says whether a request is within the size limit. One that is not is sent without the tools named in
+    ``spare`` (least needed first, never one already used), so a large lookup result does not end the turn."""
     url = adapter.url.format(model=model)
     headers = adapter.headers(key)
-    messages = adapter.start(question)
+    messages = adapter.start(question, earlier) if earlier else adapter.start(question)
     round_number = 0
     sent_under = None       # the instructions and tools of the previous request
+    looked = sent_back = False
+    used, left_out = set(), set()
     while round_number < max_rounds:
         last_round = round_number == max_rounds - 1
         reserved_round = reserve is not None and max_rounds >= 3 and round_number == max_rounds - 2
 
         rules = system + (LAST_ROUND_NOTE if last_round else RESERVED_NOTE if reserved_round else '')
-        now = (rules, json.dumps(tools, sort_keys=True))
+        def kept():
+            return [t for t in tools if t['name'] not in left_out]
+
+        def request():
+            return adapter.request(model, rules, messages, kept(), max_tokens, allow_calls=not last_round)
+
+        if fits:
+            for name in spare:
+                if fits(request()):
+                    break
+                if name not in used:
+                    left_out.add(name)
+            if hasattr(adapter, 'make_room') and not fits(request()):
+                shorter = adapter.make_room(messages)
+                if shorter != messages:     # a changed history no longer matches Claude's earlier thinking notes
+                    messages = adapter.rules_changed(shorter)
+        now = (rules, json.dumps(kept(), sort_keys=True))
         if sent_under not in (None, now) and hasattr(adapter, 'rules_changed'):
             messages = adapter.rules_changed(messages)
         sent_under = now
         try:
-            turn = adapter.parse(post(url, headers, adapter.request(model, rules, messages, tools, max_tokens,
-                                                                    allow_calls=not last_round)))
+            turn = adapter.parse(post(url, headers, request()))
         except ReplyError as error:
             raise AgentError(str(error)) from None
         except RuntimeError as error:
@@ -75,7 +98,15 @@ def run(adapter, *, model, system, question, tools, execute, post, key, max_toke
         if not turn.calls:
             if not turn.text.strip():
                 raise AgentError('The AI did not return an answer.')
+            note = question_back(turn.text) if question_back and not (looked or sent_back or last_round) else None
+            if note:
+                sent_back = True
+                round_number += 1
+                messages = [*messages, turn.raw, *adapter.start(note)]
+                continue
             return turn.text.strip()
+        looked = True
+        used.update(call.name for call in turn.calls)
         if last_round:
             break
         round_number += 1

@@ -114,12 +114,13 @@ def test_unknown_detail_is_refused_without_a_proposal(drafts_on):
 def test_the_drafting_prompt_tells_the_agent_to_look_numbers_up_in_the_data_tables():
     from studioos import agent_chat
     from studioos import data_workspace as dw
-    prompt = agent_chat.SYSTEM_DRAFTS
+    prompt = agent_chat.system_prompt(drafts=True)
     for table in ('projects', 'parties', 'companies', 'accounts', 'expense_categories'):
         assert table in prompt and table in dw.BY_NAME, table      # every table the prompt names exists
     assert 'ask the person' in prompt.casefold()
     assert 'Never say something was saved' in prompt
-    assert 'You only answer questions here' not in prompt          # the read-only line is replaced, not kept
+    assert 'Never suggest you changed' not in prompt
+    assert 'Never suggest you changed' in agent_chat.system_prompt(drafts=False)     # the read-only line is for questions
 
 
 def test_the_brief_button_question_is_a_plain_question_the_agent_may_answer():
@@ -130,3 +131,21 @@ def test_the_brief_button_question_is_a_plain_question_the_agent_may_answer():
     question = re.search(r"const CX_BRIEF_QUESTION = '([^']+)';", source).group(1)
     assert read_only_question(question), 'the brief button must send a question that changes nothing'
     assert 'cx-brief-ask' in source and 'sendChat(CX_BRIEF_QUESTION)' in source
+
+
+def test_list_fields_are_described_as_lists_with_what_each_line_holds(monkeypatch):
+    monkeypatch.setenv('STUDIOOS_AGENT_DRAFTS', 'true')
+    monkeypatch.setenv('STUDIOOS_CHAT_CARDS', 'true')
+    """Seen live: invoice lines were described as text, the model sent text, and the draft was refused."""
+    from types import SimpleNamespace
+
+    from studioos.agent_drafts import tools_for
+
+    tools = {t['name']: t for t in tools_for(SimpleNamespace(role='admin', id=1))}
+    fields = tools['propose_draft_sales_invoice']['parameters']['properties']
+    line = fields['lines']['items']
+    assert fields['lines']['type'] == 'array' and line['type'] == 'object'
+    assert {'income_account_id', 'description', 'quantity', 'rate_paise'} <= set(line['properties'])
+    assert line['properties']['rate_paise']['type'] == 'integer'
+    assert {'income_account_id', 'description', 'quantity', 'rate_paise'} <= set(line['required'])
+    assert fields['expense_ids']['type'] == 'array'

@@ -5,7 +5,7 @@
    business data by itself: drafts become records only through "Approve and save"
    (a full ticket approval and atomic commit on the server). */
 
-Object.assign(state, {view: 'assistant', thinking: false, thinkingText: '', editing: null, attachments: [], historyOpen: false, sessions: [], sessionsLoading: false, historyQuery: '', historyFilter: 'all', draggingFiles: false, cxPendingFileReminder: false});
+Object.assign(state, {view: 'assistant', thinking: false, thinkingText: '', editing: null, attachments: [], historyOpen: false, sessions: [], sessionsLoading: false, historyQuery: '', historyFilter: 'all', draggingFiles: false, cxPendingFileReminder: false, mentions: [], cxFollow: true});
 
 const CX_SAMPLES = [
   {label: 'Log an expense', hint: 'Amount, supplier and project', icon: 'payment', form: 'expense', roles: ['admin', 'manager', 'accounts']},
@@ -40,9 +40,11 @@ function cxFormatReply(text) {
   };
   const inline = (parent, value) => {
     let offset = 0;
-    for (const match of value.matchAll(/`([^`]+)`|\*\*([^*]+)\*\*/g)) {
-      parent.append(value.slice(offset, match.index));
-      make(match[1] ? 'code' : 'strong', parent, match[1] ? 'cx-code' : '').textContent = match[1] || match[2];
+    for (const match of value.matchAll(/`([^`]+)`|\*\*([^*]+)\*\*|(^|[^\w*])\*([^\s*](?:[^*]*[^\s*])?)\*(?![\w*])/g)) {
+      const before = match[3] || '';
+      parent.append(value.slice(offset, match.index) + before);
+      if (match[1]) make('code', parent, 'cx-code').textContent = match[1];
+      else make(match[2] ? 'strong' : 'em', parent).textContent = match[2] || match[4];
       offset = match.index + match[0].length;
     }
     parent.append(value.slice(offset));
@@ -59,21 +61,40 @@ function cxFormatReply(text) {
     }
   };
 
-  let list = null;
+  // Open lists, outermost first: {indent, tag, node, item}. A deeper indent opens a list inside the last item.
+  let lists = [];
+  const listLine = /^(\s*)(?:([-•*])|(\d+)[.)])\s+(\S.*)$/;
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim();
-    const bullet = /^[-•]\s+(.+)$/.exec(line);
-    const ordered = /^(\d+)[.)]\s+(.+)$/.exec(line);
-    if (bullet || ordered) {
-      const tag = bullet ? 'ul' : 'ol';
-      if (list?.localName !== tag) {
-        list = make(tag, content);
-        if (ordered) list.start = Number(ordered[1]);
-      }
-      inline(make('li', list), bullet ? bullet[1] : ordered[2]);
+    const raw = lines[i], line = raw.trim();
+    if (/^```/.test(line)) {
+      const code = [];
+      while (++i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i]);
+      make('code', make('pre', content, 'cx-pre')).textContent = code.join('\n');
+      lists = [];
       continue;
     }
-    list = null;
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(line)) { make('hr', content); lists = []; continue; }
+    const item = listLine.exec(raw);
+    if (item) {
+      const indent = item[1].replace(/\t/g, '    ').length, tag = item[2] ? 'ul' : 'ol';
+      while (lists.length && (lists.at(-1).indent > indent || (lists.at(-1).indent === indent && lists.at(-1).tag !== tag))) lists.pop();
+      let open = lists.at(-1);
+      if (!open || open.indent < indent) {
+        open = {indent, tag, node: make(tag, open ? open.item : content)};
+        if (item[3]) open.node.start = Number(item[3]);
+        lists.push(open);
+      }
+      open.item = make('li', open.node);
+      inline(open.item, item[4].trim());
+      continue;
+    }
+    if (!line) {                       // a blank line between two items does not end their list
+      const next = lines.slice(i + 1).find(x => x.trim());
+      if (!next || !listLine.test(next)) lists = [];
+      continue;
+    }
+    if (lists.length && /^\s{2,}/.test(raw) && !tableRow.test(line)) { inline(make('p', lists.at(-1).item), line); continue; }
+    lists = [];
     if (tableRow.test(line) && separator.test(lines[i + 1]?.trim() || '')) {
       const wrap = make('div', content, 'cx-table-wrap');
       const table = make('table', wrap, 'cx-table');
@@ -83,15 +104,32 @@ function cxFormatReply(text) {
       while (tableRow.test(lines[i + 1]?.trim() || '')) addRow(body, 'td', cells(lines[++i].trim()));
       continue;
     }
-    const heading = /^#{1,3}\s+(.+)$/.exec(line);
+    const heading = /^#{1,6}\s+(.+)$/.exec(line), quote = /^>\s?(.*)$/.exec(line);
     if (heading) inline(make('div', content, 'cx-h'), heading[1]);
-    else if (line) inline(make('p', content), line);
+    else if (quote) inline(make('blockquote', content), quote[1]);
+    else inline(make('p', content), line);
   }
   return content;
 }
+// A reply that is still arriving can end in the middle of a table, a bold word or a code block. This is the part that can be shown.
+function cxHalfWritten(text) {
+  const lines = String(text ?? '').split('\n');
+  if (lines.filter(line => /^\s*```/.test(line)).length % 2) return lines.join('\n') + '\n```';
+  let first = lines.length;
+  while (first > 0 && /^\s*\|/.test(lines[first - 1])) first--;
+  if (first < lines.length) {
+    if (!/\|\s*$/.test(lines.at(-1))) lines.pop();                                   // a row still being written
+    if (!/^\s*\|[\s:|-]+\|\s*$/.test(lines[first + 1] || '')) lines.length = first;    // the heading row alone is not a table yet
+    return lines.join('\n');
+  }
+  let last = lines.pop().replace(/\*+$/, '').replace(/^\s*(?:#{1,6}|[-•*>]|\d+[.)])\s*$/, '');
+  if ((last.match(/\*\*/g) || []).length % 2) last += '**';
+  if ((last.match(/`/g) || []).length % 2) last += '`';
+  return [...lines, last].join('\n');
+}
 function cxFilterSessions(sessions, query, filter) {
   const q = String(query || '').trim().toLowerCase();
-  return (sessions || []).filter(s => {
+  return (Array.isArray(sessions) ? sessions : []).filter(s => {
     if (filter === 'open' && !['draft', 'in_review'].includes(s.ticket_status)) return false;
     if (filter === 'saved' && s.ticket_status !== 'committed') return false;
     if (q && !String(s.title || '').toLowerCase().includes(q)) return false;
@@ -143,7 +181,7 @@ function cxStoreComposer() {
     const text = String(state.draftText || '');
     const hasFile = !!state.cxPendingFileReminder || state.attachments.length > 0;
     if (!text && !hasFile) sessionStorage.removeItem(key);
-    else sessionStorage.setItem(key, JSON.stringify({text, attachmentPending: hasFile}));
+    else sessionStorage.setItem(key, JSON.stringify({text, attachmentPending: hasFile, ...(state.mentions?.length ? {mentions: state.mentions} : {})}));
   } catch (_) {}
 }
 function cxRestoreComposer() {
@@ -154,12 +192,24 @@ function cxRestoreComposer() {
     if (!saved || typeof saved !== 'object') return;
     state.draftText = typeof saved.text === 'string' ? saved.text : '';
     state.cxPendingFileReminder = saved.attachmentPending === true;
+    state.mentions = Array.isArray(saved.mentions) ? saved.mentions.filter(m => m && typeof m.label === 'string' && Number.isSafeInteger(m.id)) : [];
   } catch (_) {}
 }
 function cxForgetComposer() {
   const key = cxComposerKey();
   if (key) try { sessionStorage.removeItem(key); } catch (_) {}
   state.cxPendingFileReminder = false;
+}
+// The first answer gives a new conversation its number. What was typed meanwhile moves with it.
+function cxUseSession(id) {
+  if (id && id !== state.sessionId) {
+    const waiting = state.cxPendingFileReminder;
+    cxForgetComposer();
+    state.cxPendingFileReminder = waiting;
+    state.sessionId = id;
+    cxStoreComposer();
+  }
+  try { sessionStorage.setItem('studioos-chat-id', state.sessionId); } catch (e) {}
 }
 
 /* Pure rule for whether to show the morning brief card in chat (tested with node). */
@@ -213,6 +263,10 @@ function cxBrief() {
 }
 
 /* ------------------------------------------------------------------ view */
+function cxChatTitle() {
+  const known = state.messages.length && (state.sessions || []).find(s => s.id === state.sessionId);
+  return known ? known.title : 'Ask Sensy';
+}
 function assistant() {
   const msgs = state.messages;
   const lastCardIndex = {};
@@ -221,30 +275,37 @@ function assistant() {
   const body = msgs.length
     ? morningCard + msgs.map((m, i) => (m.afterSaving && !msgs[i - 1]?.afterSaving ? '<div class="cx-divider"><span>After saving</span></div>' : '') + cxMessage(m, i, lastCardIndex)).join('') + (state.thinking ? cxThinking() : '')
     : (morningCard ? morningCard + cxWelcome(true) : cxWelcome(false));
-  const scopeBar = state.scope?.project_id
-    ? `<div class="cx-scope-bar"${state.historyOpen ? ' inert' : ''}><span>Project context: <strong>${esc(state.scope.name)}</strong></span><button type="button" class="cx-link" data-action="cx-clear-scope">Clear</button></div>`
-    : '';
-  return `<div class="cx${state.draggingFiles ? ' cx-drop-active' : ''}" id="cx">
-    <div class="cx-bar"${state.historyOpen ? ' inert' : ''}>
-      <button class="cx-icon-btn" data-action="cx-menu" aria-label="Menu" title="Menu">${cxIcon('menu', 18, '☰')}</button>
-      <button class="cx-icon-btn" data-action="cx-history" aria-label="Past conversations" title="Past conversations">${cxIcon('history', 16, '')}<span>Chats</span></button>
-      <div class="cx-bar-title" aria-label="Ask Studio" title="Ask Studio">Ask Studio${state.settings?.environment === 'test' ? ' <span class="cx-test">TEST COPY</span>' : ''}</div>
-      <button class="cx-icon-btn" data-action="new-conversation" aria-label="New conversation" title="New conversation" ${state.thinking ? 'disabled' : ''}>${cxIcon('newChat', 16, '✎')}<span>New</span></button>
+  const covered = state.historyOpen ? ' inert' : '';
+  const listOpen = cxRailOpen();
+  return `<div class="cx${state.draggingFiles ? ' cx-drop-active' : ''}${msgs.length ? '' : ' cx-empty'}" id="cx">
+    <div class="cx-bar"${covered}>
+      <button type="button" class="cx-icon-btn cx-menu-btn" data-action="cx-menu" aria-label="Menu" title="Menu">${cxIcon('menu', 18, '☰')}</button>
+      <button type="button" class="cx-icon-btn cx-rail-btn" data-action="cx-rail" aria-expanded="${listOpen}" aria-label="${listOpen ? 'Hide your chats' : 'Show your chats'}" title="${listOpen ? 'Hide your chats' : 'Show your chats'}">${cxIcon('sidebar', 18, '☰')}</button>
+      <button type="button" class="cx-icon-btn cx-history-btn" data-action="cx-history" aria-label="Past conversations" title="Past conversations">${cxIcon('history', 18, '')}</button>
+      <div class="cx-bar-title" title="${esc(cxChatTitle())}"><span>${esc(cxChatTitle())}</span>${state.settings?.environment === 'test' ? ' <span class="cx-test">TEST COPY</span>' : ''}</div>
+      ${cxAlertsButton()}
+      <button type="button" class="cx-icon-btn cx-new-btn" data-action="new-conversation" aria-label="New conversation" title="New conversation" ${state.thinking ? 'disabled' : ''}>${cxIcon('newChat', 18, '✎')}<span>New</span></button>
     </div>
-    ${scopeBar}
     ${cxAlerts()}
-    <div class="cx-scroll" id="chatMessages" role="log" aria-label="Conversation" aria-live="polite"${state.historyOpen ? ' inert' : ''}>${body}</div>
+    <div class="cx-scroll" id="chatMessages" role="log" aria-label="Conversation" aria-live="polite"${covered}>${body}</div>
     <div class="cx-drop-overlay" aria-hidden="true"><span>Drop photos or PDFs to attach</span></div>
     ${cxComposer()}
     ${state.historyOpen ? cxHistory() : ''}
   </div>`;
 }
 
+// The updates button sits in the top bar; what it opens hangs below it.
+function cxAlertsButton() {
+  if (!state.chatAlerts) return '';
+  const {alerts} = state.chatAlerts;
+  const label = alerts.length > 1 ? `${alerts.length} updates` : alerts.length === 1 ? alerts[0].title : 'Alert settings';
+  return `<button type="button" class="cx-icon-btn cx-alerts-btn${alerts.length ? ' has-news' : ''}" data-action="cx-alerts" aria-expanded="${!!state.alertsOpen}" aria-label="${esc(label)}" title="${esc(label)}">${cxIcon('bell', 18, '')}${alerts.length ? `<span>${esc(label)}</span>` : ''}</button>`;
+}
+
 function cxAlerts() {
   if (!state.chatAlerts) return '';
+  if (!state.alertsOpen) return '';
   const {alerts, preferences} = state.chatAlerts;
-  const label = alerts.length > 1 ? `${alerts.length} updates`
-    : alerts.length === 1 ? alerts[0].title : 'Alert settings';
   const buttons = alert => alert.read_only ? '' : `<button type="button" class="cx-link" data-action="cx-alert-preference" data-key="${esc(alert.key)}" data-choice="snooze">Snooze for a day</button>`;
   const cards = alerts.map(alert => `<section class="cx-alert">
     <h3>${esc(alert.title)}</h3><p>${esc(alert.text)}</p>
@@ -257,24 +318,43 @@ function cxAlerts() {
         aria-label="${on ? 'Turn off' : 'Turn on'} ${esc(pref.label)}"
         data-key="${esc(pref.key)}" data-choice="${on ? 'off' : 'on'}">${on ? 'Turn off' : 'Turn on'}</button></div>`;
   }).join('');
-  return `<aside class="cx-alerts"${state.historyOpen ? ' inert' : ''}>
-    <button type="button" class="cx-link" data-action="cx-alerts" aria-expanded="${!!state.alertsOpen}">${esc(label)}</button>
-    ${state.alertsOpen ? `<div class="cx-alert-list">${cards}${settings}</div>` : ''}
-  </aside>`;
+  return `<aside class="cx-alerts" aria-label="Updates"${state.historyOpen ? ' inert' : ''}><div class="cx-alert-list">${cards}${settings}</div></aside>`;
+}
+
+/* What to ask first, from what is on the person's plate now. Counts come from the task list this page already holds, so
+   they are the same numbers the Tasks screen shows. */
+function cxStarters() {
+  const out = [];
+  const project = state.scope?.project_id ? state.scope.name : '';
+  const today = localTodayIso(), closed = closedTaskStatuses();
+  const open = (state.tasks || []).filter(t => !closed.includes(t.status) && (!project || Number(t.project_id) === Number(state.scope.project_id)));
+  const late = open.filter(t => t.due_date && t.due_date < today);
+  const on = project ? ` on ${project}` : '';
+  if (project) out.push({label: `How is ${project} doing?`, icon: 'projects'});
+  if (late.length) out.push({label: `What is overdue${on}?`, hint: `${late.length} ${late.length === 1 ? 'task is' : 'tasks are'} past the due date`, icon: 'overdue'});
+  else out.push({label: 'What needs my attention today?', icon: 'overdue'});
+  out.push({label: `What is due in the next 7 days${on}?`, icon: 'calendar'});
+  if (roleIn('MONEY_READ_ROLES')) out.push({label: project ? `Show the budget for ${project}` : 'Which invoices are overdue?', icon: 'payment'});
+  else out.push({label: 'Show my projects', icon: 'projects'});
+  if (!project && isApprover()) out.push({label: 'What is waiting for my approval?', icon: 'inbox'});
+  return out.slice(0, 4);
 }
 
 function cxWelcome(hideGreeting = false) {
   const isViewer = state.user?.role === 'viewer';
   const projectName = state.scope?.project_id ? state.scope.name : '';
-  return `<div class="cx-welcome${hideGreeting ? ' cx-welcome-compact' : ''}">${hideGreeting ? '' : `<div class="cx-mark">${CX_MARK}</div><span class="cx-ai-pill">${isViewer ? 'Read-only access' : 'Drafts require approval'}</span>
-    <h2>${projectName ? esc(projectName) : 'What are we working on?'}</h2>
-    <p>${isViewer ? 'Ask about the projects and tasks you can see.' : 'Ask about your work or prepare a draft for approval.'}</p>`}
+  const first = String(state.user?.display_name || '').trim().split(/\s+/)[0];
+  return `<div class="cx-welcome${hideGreeting ? ' cx-welcome-compact' : ''}">${hideGreeting ? '' : `<div class="cx-mark">${CX_MARK}</div>
+    <h2>${projectName ? esc(projectName) : esc(greeting()) + (first ? ', ' + esc(first) : '')}</h2>
+    <p>${isViewer ? 'Ask about the projects and tasks you can see.' : 'Ask about your work, or say what to record.'} <span class="cx-ai-pill">${isViewer ? 'Read-only access' : 'Nothing is saved until you approve it.'}</span></p>`}
     ${cxReminders()}
-    <div class="cx-chips cx-three" aria-label="Quick actions">${cxSamplesForRole().map(s => `<button type="button" class="cx-chip cx-sample-card" data-action="cx-sample" data-i="${CX_SAMPLES.indexOf(s)}"><span class="cx-chip-icon" aria-hidden="true">${cxIcon(s.icon, 20, '')}</span><span class="cx-chip-copy"><span class="cx-chip-title">${esc(s.label)}</span>${s.hint ? `<span class="cx-chip-hint">${esc(s.hint)}</span>` : ''}</span></button>`).join('')}</div></div>`;
+    <div class="cx-starters" aria-label="Questions to start with">${cxStarters().map(s => `<button type="button" class="cx-starter" data-action="cx-starter" data-text="${esc(s.label)}"><span class="cx-starter-icon" aria-hidden="true">${cxIcon(s.icon, 18, '')}</span><span class="cx-chip-copy"><span class="cx-chip-title">${esc(s.label)}</span>${s.hint ? `<span class="cx-chip-hint">${esc(s.hint)}</span>` : ''}</span></button>`).join('')}</div>
+    <div class="cx-chips cx-quick" aria-label="Quick entries">${cxSamplesForRole().filter(s => s.form).map(s => `<button type="button" class="cx-chip cx-sample-card" data-action="cx-sample" data-i="${CX_SAMPLES.indexOf(s)}" title="${esc(s.hint)}">${cxIcon(s.icon, 16, '')}<span>${esc(s.label)}</span></button>`).join('')}</div></div>`;
 }
+// The reply as it arrives. #cxLive is filled by cxDrawLive; the finished, checked answer then takes its place.
 function cxThinking() {
   const label = state.thinkingText || 'Thinking…';
-  return `<div class="cx-msg ai thinking"><div class="cx-avatar" aria-hidden="true">${CX_MARK}</div><div class="cx-body"><div class="cx-thinking-row" id="cxThinkingStatus" role="status" aria-label="${esc(label)}"><div class="cx-dots"><span></span><span></span><span></span></div><span class="cx-thinking-label">${esc(label)}</span></div></div></div>`;
+  return `<div class="cx-msg ai thinking"><div class="cx-body"><div class="cx-ai-label">Sensy</div><div class="cx-text cx-live" id="cxLive" aria-live="off" hidden></div><div class="cx-thinking-row" id="cxThinkingStatus" role="status" aria-label="${esc(label)}">${CX_MARK}<span class="cx-thinking-label">${esc(label)}</span></div></div></div>`;
 }
 
 function cxReminders() {
@@ -291,7 +371,7 @@ function cxMessage(m, i, lastCardIndex) {
     const failed = m.failed
       ? `<div class="cx-failed" role="alert"><span>Not sent: ${esc(m.errorText || 'Connection error')}</span><button type="button" class="cx-link" data-action="cx-retry" data-i="${i}">Retry</button><button type="button" class="cx-link" data-action="cx-dismiss-failed" data-i="${i}">Remove</button></div>`
       : '';
-    const stopped = m.stopped ? '<div class="cx-meta cx-meta-me" role="status">Reply stopped</div>' : '';
+    const stopped = m.stopped ? '<div class="cx-meta cx-meta-me cx-stopped" role="status">Reply stopped</div>' : '';
     return `<div class="cx-msg me${m.failed ? ' failed' : ''}"><div class="cx-me-wrap"><div class="cx-bubble"><div data-chat-reply="${i}"></div>${(m.files || []).map(f => `<div class="cx-file">${cxIcon('attach', 14, '')}<span>${esc(f)}</span></div>`).join('')}</div>${stamp ? `<div class="cx-meta cx-meta-me">${stamp}</div>` : ''}${failed}${stopped}</div></div>`;
   }
   const live = m.card && lastCardIndex[m.card.id] === i;
@@ -325,10 +405,24 @@ function cxMessage(m, i, lastCardIndex) {
   const next = !state.thinking && i === state.messages.length - 1 && m.next?.length
     ? `<div class="cx-chips cx-follow-ups" aria-label="Next steps">${m.next.map((step, index) =>
       `<button type="button" class="cx-chip" data-action="cx-next" data-i="${i}" data-j="${index}">${esc(step.label)}</button>`).join('')}</div>` : '';
-  return `<div class="cx-msg ai${m.error ? ' error' : ''}${m.fresh ? ' cx-msg-new' : ''}"><div class="cx-avatar" aria-hidden="true">${CX_MARK}</div><div class="cx-body">
-    <div class="cx-ai-label">StudioOS AI</div>
+  return `<div class="cx-msg ai${m.error ? ' error' : ''}${m.fresh ? ' cx-msg-new' : ''}${m.partial ? ' partial' : ''}"><div class="cx-body">
+    <div class="cx-ai-label">Sensy</div>
     <div class="cx-text" data-i="${i}" data-chat-reply="${i}"></div>
-    <div class="cx-after" data-i="${i}">${asks}${card}${hold}${cxFigures(m.figures)}${cxBlocks(m.blocks)}${m.blocksHidden ? '<p class="cx-block-note">The tables and charts that were here are hidden because your access has changed.</p>' : ''}${cxLinks(m.links)}${(m.drafts || []).map(d => `<button class="btn btn-secondary btn-sm" data-action="cx-open-drafts" data-id="${esc(d.session_id)}">Review ${Number(d.drafted)} drafted ${esc(d.title)}</button>`).join(' ')}</div>${meta}${reason}${suggestions}${next}</div></div>`;
+    ${m.partial ? '<p class="cx-fine">You stopped this reply. It was not checked and is not kept in the chat.</p>' : ''}
+    <div class="cx-after" data-i="${i}">${asks}${card}${hold}${cxFigures(m.figures)}${cxBlocks(m.blocks)}${m.blocksHidden ? '<p class="cx-block-note">The tables and charts that were here are hidden because your access has changed.</p>' : ''}${cxLinks((m.links || []).filter(l => l.kind !== 'source'))}${cxSources(m)}${(m.drafts || []).map(d => `<button class="btn btn-secondary btn-sm" data-action="cx-open-drafts" data-id="${esc(d.session_id)}">Review ${Number(d.drafted)} drafted ${esc(d.title)}</button>`).join(' ')}</div>${meta}${reason}${suggestions}${next}</div></div>`;
+}
+
+// Where an answer came from: records that can be opened, then the lists that were read.
+function cxSources(m) {
+  if (m.sourcesHidden) return '';
+  const links = (m.links || []).filter(l => l.kind === 'source');
+  const linked = new Set(links.map(l => l.label));
+  const read = [...new Set((m.sources || []).filter(s => typeof s === 'string' && s && !linked.has(s)))];
+  const chips = links.map(l => cxLinks([l])).filter(Boolean).concat(read.map(label => `<span class="cx-source">${esc(label)}</span>`));
+  if (!chips.length) return '';
+  const row = `<div class="cx-sources">${chips.join('')}</div>`;
+  return chips.length > 4 ? `<details class="cx-sources-more"><summary>${chips.length} sources</summary>${row}</details>`
+    : `<div class="cx-sources-line"><span class="cx-fine">From</span>${row}</div>`;
 }
 
 function cxRenderCard(card) {
@@ -1076,7 +1170,8 @@ function cxCard(card, asks, review = null) {
   if (saved) actions = `<div class="cx-actions">${isAdmin() ? `<button class="btn btn-secondary btn-sm" data-action="cx-undo" data-id="${Number(card.id)}">Undo</button>` : ''}<button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
   else if (rejected) actions = `<div class="cx-actions"><button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
   else if (reversed) actions = '';
-  else if (card.items.some(item => item.revision)) {
+  // A draft made by Sensy is approved on the Change requests screen, unless the owner has switched on approving from chat.
+  else if (card.items.some(item => item.revision) && !(card.chat_approve && card.can_approve === true)) {
     actions = `<div class="cx-actions"><button class="btn ${needs.must.length ? 'btn-secondary' : 'btn-primary'}" data-action="open-ticket" data-id="${Number(card.id)}">Open change request</button></div>`;
   }
   else if (card.can_approve === true) {
@@ -1137,7 +1232,7 @@ function cxComposer() {
   const speech = window.SpeechRecognition || window.webkitSpeechRecognition;
   const openCard = cxOpenDraft();
   const placeholder = openCard && !openCard.items.some(item => item.revision)
-    ? "Say what to change" : 'Message Ask Studio';
+    ? 'Say what to change' : 'Ask Sensy';
   const attached = state.attachments.length
     ? `<div class="cx-attached">${state.attachments.map((f, i) => {
         const preview = f.previewUrl ? `<img class="cx-att-thumb" src="${esc(f.previewUrl)}" alt="">` : `<span class="cx-att-badge">${esc((f.name.split('.').pop() || 'FILE').toUpperCase().slice(0, 4))}</span>`;
@@ -1146,20 +1241,39 @@ function cxComposer() {
     : '';
   const fileReminder = state.cxPendingFileReminder && !state.attachments.length
     ? '<div class="cx-scope-bar" role="status"><span>A selected file was not saved. Reattach it before sending, or remove this reminder to continue without it.</span><button type="button" class="cx-link" data-action="cx-dismiss-file-reminder">Remove reminder</button></div>' : '';
+  const viewer = state.user?.role === 'viewer';
+  const drafts = cxThreadContext().drafts.length;
+  const task = typeof tpState !== 'undefined' && tpState.activeTaskId ? (state.tasks || []).find(t => Number(t.id) === Number(tpState.activeTaskId)) : null;
+  const chips = [
+    state.scope?.project_id ? `<span class="cx-ctx"><span class="cx-ctx-name" title="Answers are about this project">${cxIcon('projects', 14, '')}${esc(state.scope.name)}</span><button type="button" data-action="cx-clear-scope" aria-label="Stop using ${esc(state.scope.name)}">${cxIcon('close', 12, '✕')}</button></span>` : '',
+    task ? `<span class="cx-ctx"><span class="cx-ctx-name" title="The task that is open">${cxIcon('task', 14, '')}${esc(task.title)}</span></span>` : '',
+    ...(state.mentions || []).map((m, i) => `<span class="cx-ctx"><span class="cx-ctx-name">@${esc(m.label)}</span><button type="button" data-action="cx-unmention" data-i="${i}" aria-label="Remove ${esc(m.label)}">${cxIcon('close', 12, '✕')}</button></span>`),
+  ].join('');
   return `<div class="cx-composer"${state.historyOpen ? ' inert' : ''}>
     <button type="button" class="cx-jump" id="cxJump" data-action="cx-jump-bottom" aria-label="Jump to latest" hidden>${cxIcon('arrowDown', 15, '↓')}<span>Latest</span></button>
-    ${attached}
+    ${drafts ? `<div class="cx-composer-actions"><button type="button" class="cx-link" data-action="cx-choose-draft">Review drafts (${drafts})</button></div>` : ''}
     ${fileReminder}
     ${state.chatRevision ? '<div class="cx-scope-bar"><strong>Editing your last message</strong><button type="button" class="cx-link" data-action="cx-cancel-message-edit">Cancel</button></div>' : ''}
     <form class="cx-form" id="chatForm">
-      ${state.user?.role === 'viewer' || state.chatRevision ? '' : `<label class="cx-tool" title="Attach a photo or file" aria-label="Attach a photo or file">${cxIcon('attach', 22, '＋')}<input type="file" id="chatFiles" multiple accept="image/*,.pdf,.txt,.csv" class="cx-file-input"></label>`}
-      <textarea class="cx-input" id="chatInput" rows="1" placeholder="${esc(placeholder)}" aria-label="Message" ${state.thinking ? 'disabled' : ''}>${esc(state.draftText || '')}</textarea>
-      ${speech ? `<button class="cx-tool${state.listening ? ' on' : ''}" type="button" data-action="cx-mic" aria-label="Speak">${cxIcon('mic', 22, '🎤')}</button>` : ''}
-      ${state.chatController
-        ? `<button class="btn btn-secondary btn-sm cx-stop" type="button" data-action="cx-stop">${cxIcon('stop', 14, '')}<span>Stop</span></button>`
-        : `<button class="cx-send" type="submit" id="chatSend" aria-label="Send" ${cxCanSend() ? '' : 'disabled'}>${cxIcon('send', 20, '↑')}</button>`}
+      <div class="cx-pop" id="cxPop" hidden></div>
+      ${attached}
+      <textarea class="cx-input" id="chatInput" rows="1" placeholder="${esc(placeholder)}" aria-label="Message" aria-describedby="cxComposerHint" autocomplete="off">${esc(state.draftText || '')}</textarea>
+      <div class="cx-form-row">
+        <button class="cx-tool cx-plus" type="button" data-action="cx-plus" aria-label="Add a file, a record or an action" title="Add a file, a record or an action" aria-haspopup="menu" aria-expanded="false">${cxIcon('plus', 20, '＋')}</button>
+        <div class="cx-menu" id="cxPlusMenu" role="menu" aria-label="Add to your message" hidden>
+          ${viewer || state.chatRevision ? '' : `<button type="button" role="menuitem" data-action="cx-attach">${cxIcon('attach', 18, '')}<span>Attach a photo or file</span></button>`}
+          <button type="button" role="menuitem" data-action="cx-mention">${cxIcon('task', 18, '')}<span>Mention a record <kbd>@</kbd></span></button>
+          <button type="button" role="menuitem" class="cx-explore" data-action="cx-explore">${cxIcon('search', 18, '')}<span>Find an action or screen <kbd>/</kbd></span></button>
+        </div>
+        ${viewer || state.chatRevision ? '' : '<input type="file" id="chatFiles" multiple accept="image/*,.pdf,.txt,.csv" hidden>'}
+        <div class="cx-ctx-row">${chips}</div>
+        ${speech ? `<button class="cx-tool${state.listening ? ' on' : ''}" type="button" data-action="cx-mic" aria-label="Speak" title="Speak">${cxIcon('mic', 20, '🎤')}</button>` : ''}
+        ${state.chatController
+          ? `<button class="cx-send cx-stop" type="button" data-action="cx-stop" aria-label="Stop" title="Stop">${cxIcon('stop', 18, '■')}</button>`
+          : `<button class="cx-send" type="submit" id="chatSend" aria-label="Send" title="Send" ${cxCanSend() ? '' : 'disabled'}>${cxIcon('send', 20, '↑')}</button>`}
+      </div>
     </form>
-    <div class="cx-composer-hint" aria-hidden="true"><span>Enter to send · Shift+Enter for new line</span><span>Attach bills or photos to draft entries</span></div>
+    <p class="cx-composer-hint" id="cxComposerHint">Sensy can make mistakes, so check important figures. <span>Type @ for a record, / for an action.</span></p>
   </div>`;
 }
 
@@ -1169,24 +1283,84 @@ function cxHistoryStatusPill(status) {
   const [label, cls] = map[status] || [status, ''];
   return `<span class="cx-hpill${cls ? ' ' + cls : ''}">${esc(label)}</span>`;
 }
+function cxHistoryRow(s) {
+  const open = state.historyMenu === s.id;
+  return `<div class="cx-hitem${s.id === state.sessionId ? ' current' : ''}"><button type="button" class="cx-hrow${s.id === state.sessionId ? ' current' : ''}" data-action="cx-open-session" data-id="${esc(s.id)}"${s.id === state.sessionId ? ' aria-current="true"' : ''}>
+      <span class="cx-htitle">${s.pinned ? cxIcon('pin', 12, '') : ''}${esc(s.title)}</span>${s.found ? `<span class="cx-hfound">${esc(s.found)}</span>` : ''}<span class="cx-hmeta"><span>${esc(time(s.updated_at))}</span>${cxHistoryStatusPill(s.ticket_status)}</span></button>
+    <button type="button" class="cx-hmore" data-action="cx-hmenu" data-id="${esc(s.id)}" aria-expanded="${open}" aria-label="Rename or pin ${esc(s.title)}" title="Rename or pin">${cxIcon('more', 16, '…')}</button>
+    ${open ? `<div class="cx-hactions"><button type="button" class="cx-link" data-action="cx-rename" data-id="${esc(s.id)}">Rename</button><button type="button" class="cx-link" data-action="cx-pin" data-id="${esc(s.id)}">${s.pinned ? 'Unpin' : 'Pin to top'}</button></div>` : ''}</div>`;
+}
 function cxHistoryListHtml() {
-  if (state.sessionsLoading) return '<p class="muted cx-hempty">Loading conversations…</p>';
-  const filtered = cxFilterSessions(state.sessions, state.historyQuery, state.historyFilter);
-  if (!filtered.length) return `<p class="muted cx-hempty">${state.sessions.length ? 'No matching conversations.' : 'No conversations yet.'}</p>`;
-  return cxGroupSessions(filtered).map(g => `<div class="cx-hgroup">${esc(g.label)}</div>` + g.items.map(s => `<button class="cx-hrow${s.id === state.sessionId ? ' current' : ''}" data-action="cx-open-session" data-id="${esc(s.id)}">
-      <span class="cx-htitle">${esc(s.title)}</span><span class="cx-hmeta"><span>${esc(time(s.updated_at))}</span>${cxHistoryStatusPill(s.ticket_status)}</span></button>`).join('')).join('');
+  if (state.sessionsLoading && !state.sessions.length) return '<p class="muted cx-hempty">Loading conversations…</p>';
+  if (state.sessionsFailed && !state.sessions.length) return '<p class="muted cx-hempty">Could not load conversations.</p>';
+  const searching = String(state.historyQuery || '').trim();
+  const hits = searching.length > 1 && state.sessionHits?.q === searching ? state.sessionHits.rows : null;
+  const filtered = cxFilterSessions(hits || state.sessions, hits ? '' : searching, state.historyFilter);
+  if (!filtered.length) return `<p class="muted cx-hempty">${searching.length > 1 && !hits ? 'Searching…' : state.sessions.length ? 'No matching conversations.' : 'No conversations yet.'}</p>`;
+  const groups = cxGroupSessions(filtered.filter(s => !s.pinned));
+  const pinned = filtered.filter(s => s.pinned);
+  if (pinned.length) groups.unshift({label: 'Pinned', items: pinned});
+  return groups.map(g => `<div class="cx-hgroup">${esc(g.label)}</div>` + g.items.map(cxHistoryRow).join('')).join('');
 }
 function cxHistory() {
   const filters = [['all', 'All'], ['open', 'Open drafts'], ['saved', 'Saved']];
   return `<div class="cx-drawer-backdrop" data-action="cx-history-close"></div><aside class="cx-drawer" role="dialog" aria-modal="true" aria-label="Past conversations"><div class="cx-drawer-head"><strong>Conversations</strong><button class="cx-icon-btn" data-action="cx-history-close" aria-label="Close" title="Close">${cxIcon('close', 18, '✕')}</button></div>
-    <button class="btn btn-primary cx-newchat" data-action="new-conversation" ${state.thinking ? 'disabled' : ''}>${cxIcon('newChat', 16, '✎')}<span>New conversation</span></button>
-    ${state.sessionId ? (state.memoryForgotten
-      ? '<p class="cx-fine cx-memory-off">Memory is off for this chat.</p>'
-      : '<button type="button" class="btn btn-secondary cx-newchat" data-action="cx-forget-memory">Forget this chat</button>') : ''}
-    <input class="form-input cx-hsearch" id="cxHistorySearch" type="search" placeholder="Search conversations…" aria-label="Search conversations" value="${esc(state.historyQuery || '')}">
+    <button type="button" class="cx-newchat" data-action="new-conversation" ${state.thinking ? 'disabled' : ''}>${cxIcon('newChat', 16, '✎')}<span>New conversation</span></button>
+    <input class="form-input cx-hsearch" id="cxHistorySearch" type="search" placeholder="Search your chats" aria-label="Search your chats" value="${esc(state.historyQuery || '')}">
     <div class="cx-hfilters" role="group" aria-label="Filter conversations">${filters.map(([k, l]) => `<button type="button" class="cx-hfilter${state.historyFilter === k ? ' active' : ''}" data-action="cx-hfilter" data-filter="${k}" aria-pressed="${state.historyFilter === k ? 'true' : 'false'}">${l}</button>`).join('')}</div>
-    <div class="cx-hlist" id="cxHistoryList">${cxHistoryListHtml()}</div></aside>`;
+    <div class="cx-hlist" id="cxHistoryList">${cxHistoryListHtml()}</div>
+    ${state.sessionId ? `<div class="cx-hfoot">${state.memoryForgotten
+      ? '<p class="cx-fine cx-memory-off">Memory is off for this chat.</p>'
+      : '<button type="button" class="cx-link" data-action="cx-forget-memory" title="Sensy stops using this chat as memory. The messages stay here.">Forget this chat</button>'}</div>` : ''}</aside>`;
 }
+function cxDrawHistoryList() {
+  document.querySelectorAll('#cxHistoryList').forEach(list => { list.innerHTML = cxHistoryListHtml(); });
+}
+// Words are looked for inside the messages too, on the server, a moment after typing stops.
+let cxSearchTimer = 0;
+function cxSearchHistory() {
+  clearTimeout(cxSearchTimer);
+  const q = String(state.historyQuery || '').trim(), session = state.session;
+  cxDrawHistoryList();
+  if (q.length < 2) return;
+  cxSearchTimer = setTimeout(async () => {
+    let rows;
+    try { rows = await api('/api/chat/sessions?q=' + encodeURIComponent(q)); }
+    catch (error) { rows = cxFilterSessions(state.sessions, q, 'all'); }        // titles only, when the search cannot be reached
+    if (session !== state.session || q !== String(state.historyQuery || '').trim()) return;
+    state.sessionHits = {q, rows};
+    cxDrawHistoryList();
+  }, 250);
+}
+async function cxChangeSession(id, change) {
+  const saved = await api('/api/chat/sessions/' + encodeURIComponent(id), {method: 'PATCH', body: JSON.stringify(change)});
+  await cxLoadSessions();
+  return saved;
+}
+async function cxLoadSessions() {
+  const session = state.session;
+  state.sessionsLoading = true;
+  try {
+    const rows = await api('/api/chat/sessions');
+    if (session !== state.session) return;
+    state.sessions = rows;
+    state.sessionsFailed = false;
+    state.sessionsKey = cxSessionsKey();
+    state.sessionHits = null;
+    if (String(state.historyQuery || '').trim().length > 1) cxSearchHistory();
+  } catch (error) { if (session === state.session) state.sessionsFailed = true; }
+  finally {
+    if (session === state.session) {
+      state.sessionsLoading = false;
+      cxDrawHistoryList();
+      const title = document.querySelector('#cx .cx-bar-title > span');
+      if (title && !title.classList.contains('cx-test')) { title.textContent = cxChatTitle(); title.parentElement.title = cxChatTitle(); }
+    }
+  }
+}
+// The list is read again only when this conversation has gained a message or another one was opened.
+function cxSessionsKey() { return JSON.stringify([state.session, state.user?.username, state.sessionId, state.messages.length]); }
+function cxRailOpen() { try { return localStorage.getItem('studioos-chat-rail') !== 'closed'; } catch (e) { return true; } }
 
 /* ------------------------------------------------------------------ behaviour */
 function cxUpdateJump() {
@@ -1198,7 +1372,7 @@ function cxUpdateJump() {
 function cxIsActive() {
   return state.view === 'assistant' || (typeof SENSE_DRAWER !== 'undefined' && SENSE_DRAWER.open && SENSE_DRAWER.kind === 'ask');
 }
-// The rail and context use the same session, links and cards as the conversation.
+// Sources and open drafts of the conversation on screen.
 function cxThreadContext() {
   const sources = new Map();
   const labels = new Set();
@@ -1262,19 +1436,6 @@ function cxChooseDraft() {
     };
     panel.append(button);
   }
-}
-
-function cxContextHtml() {
-  const {sources, labels, drafts} = cxThreadContext();
-  const project = state.scope?.project_id ? state.scope.name : 'All accessible projects';
-  return `<h3>Context</h3><strong>${esc(project)}</strong>
-    <h4>Sources</h4>${cxLinks(sources)}${labels.map(label => `<p>${esc(label)}</p>`).join('')}
-    ${sources.length || labels.length ? '' : '<p>No cited records yet.</p>'}
-    <h4>Drafts in this thread</h4>${drafts.map(({item, ticket}) => `
-      <button class="cx-context-item" data-action="open-ticket" data-id="${Number(ticket)}">
-        <strong>${esc(item.title || 'Draft')} · v${Number(item.revision.version)}</strong>
-        <span>${esc(item.line || '')}</span><span>Open change request ↗</span>
-      </button>`).join('') || '<p>No open drafts on these cards.</p>'}`;
 }
 
 function cxDialog(title, parent = $('cx')) {
@@ -1354,43 +1515,12 @@ async function cxExplore() {
   }
 }
 
-let cxHistoryRequest = 0;
-async function cxMountWorkspace() {
+// On a wide screen the person's chats stay beside the conversation. It can be hidden, and stays that way.
+function cxMountWorkspace() {
   const root = $('cx');
-  const session = state.session;
-  if (!root || root.closest('.sense-drawer-ask') || state.historyOpen) return;
-  if (!root.isConnected || session !== state.session || root.classList.contains('cx-workspace')) return;
+  if (!root || root.closest('.sense-drawer-ask') || state.historyOpen || root.classList.contains('cx-workspace')) return;
   root.classList.add('cx-workspace');
-  const bar = root.querySelector('.cx-bar');
-  const context = document.createElement('aside');
-  context.className = 'cx-context';
-  context.setAttribute('aria-label', 'Conversation context');
-  context.innerHTML = cxContextHtml();
-  root.append(context);
-  const contextButton = document.createElement('button');
-  contextButton.className = 'cx-icon-btn cx-context-toggle';
-  contextButton.textContent = 'Context';
-  contextButton.onclick = () => {
-    const panel = cxDialog('Conversation context').querySelector('section');
-    panel.innerHTML = cxContextHtml();
-  };
-  bar.append(contextButton);
-  const explore = document.createElement('button');
-  explore.className = 'cx-icon-btn cx-explore';
-  explore.textContent = 'Find actions';
-  explore.onclick = cxExplore;
-  const actions = document.createElement('div');
-  actions.className = 'cx-composer-actions';
-  actions.append(explore);
-  const count = cxThreadContext().drafts.length;
-  if (count) {
-    const drafts = document.createElement('button');
-    drafts.className = 'cx-icon-btn';
-    drafts.textContent = 'Review drafts (' + count + ')';
-    drafts.onclick = cxChooseDraft;
-    actions.append(drafts);
-  }
-  root.querySelector('.cx-composer').prepend(actions);
+  if (!cxRailOpen()) { root.classList.add('cx-rail-closed'); return; }
   const template = document.createElement('template');
   template.innerHTML = cxHistory();
   const rail = template.content.querySelector('.cx-drawer');
@@ -1398,21 +1528,10 @@ async function cxMountWorkspace() {
   rail.removeAttribute('role');
   rail.removeAttribute('aria-modal');
   rail.querySelector('.cx-drawer-head').remove();
-  const profile = document.createElement('strong');
-  profile.textContent = state.user?.display_name || state.user?.username || '';
-  rail.append(profile);
-  const list = rail.querySelector('.cx-hlist');
-  list.textContent = 'Loading conversations…';
   root.prepend(rail);
-  const request = ++cxHistoryRequest;
-  try {
-    const rows = await api('/api/chat/sessions');
-    if (!root.isConnected || request !== cxHistoryRequest || session !== state.session) return;
-    state.sessions = rows;
-    list.innerHTML = cxHistoryListHtml();
-  } catch {
-    list.textContent = 'Could not load conversations.';
-  }
+  if (state.railScroll) rail.querySelector('.cx-hlist').scrollTop = state.railScroll;
+  rail.querySelector('.cx-hlist').addEventListener('scroll', event => { state.railScroll = event.target.scrollTop; }, {passive: true});
+  if (state.sessionsKey !== cxSessionsKey() && !state.sessionsLoading && !state.thinking) cxLoadSessions();
 }
 
 function afterChatRender() {
@@ -1445,7 +1564,7 @@ function afterChatRender() {
     scroll.addEventListener('scroll', cxUpdateJump, {passive: true});
     const last = state.messages.length - 1;
     if (last >= 0 && state.messages[last].role === 'assistant' && !state.thinking && !state.keepScroll) showReply(last);
-    else if (!state.keepScroll) scroll.scrollTo({top: scroll.scrollHeight, behavior: 'instant'});
+    else if (!state.keepScroll) scroll.scrollTo({top: last < 0 ? 0 : scroll.scrollHeight, behavior: 'instant'});      // an empty chat starts at its greeting
     cxUpdateJump();
   }
   state.keepScroll = false;
@@ -1456,10 +1575,29 @@ function showReply(i) {
   // Show a new reply from its start if it is taller than the visible chat, like Claude or ChatGPT.
   const scroll = $('chatMessages'); const msg = document.querySelector(`.cx-text[data-i="${i}"]`)?.closest('.cx-msg');
   if (!scroll || !msg) return;
-  if (msg.offsetHeight > scroll.clientHeight * 0.8) scroll.scrollTo({top: msg.offsetTop - scroll.offsetTop - 8, behavior: 'instant'});
-  else scroll.scrollTo({top: scroll.scrollHeight, behavior: 'instant'});
+  cxScrollToReply(scroll, msg);
 }
-function sizeInput() { const t = $('chatInput'); if (!t) return; t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 160) + 'px'; }
+// The end of the reply, but never past its first line: a long reply is read from its start.
+function cxScrollToReply(scroll, msg) {
+  const start = msg.offsetTop - scroll.offsetTop - 8, end = scroll.scrollHeight - scroll.clientHeight;
+  scroll.scrollTo({top: Math.max(0, Math.min(start, end)), behavior: 'instant'});
+}
+let cxLiveTop = null;
+function cxDrawLive(rec) {
+  const box = $('cxLive');
+  if (!box) return;
+  const text = rec?.live?.text || '';
+  box.hidden = !text;
+  box.replaceChildren(cxFormatReply(cxHalfWritten(text)));
+  const scroll = $('chatMessages');
+  if (!scroll) return;
+  // Someone who scrolls while the reply is being written is reading: the page stops moving under them.
+  const atEnd = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 6;
+  if (cxLiveTop !== null && !atEnd && Math.abs(scroll.scrollTop - cxLiveTop) > 40) state.cxFollow = false;
+  if (state.cxFollow) { cxScrollToReply(scroll, box.closest('.cx-msg')); cxLiveTop = scroll.scrollTop; }
+  cxUpdateJump();
+}
+function sizeInput() { const t = $('chatInput'); if (!t) return; t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 200) + 'px'; }
 
 function cxIsRasterImage(file) {
   return /^image\/(jpeg|png|webp)$/.test(file?.type || '');
@@ -1594,6 +1732,13 @@ function cxTurnStatusText(text) {
   if (status) status.setAttribute('aria-label', text);
 }
 
+// Draw the arriving words once per frame, however many events came in.
+let cxLiveFrame = 0;
+function cxLiveText() {
+  if (cxLiveFrame || typeof requestAnimationFrame !== 'function') return;
+  cxLiveFrame = requestAnimationFrame(() => { cxLiveFrame = 0; cxDrawLive(state.chatTurn); });
+}
+
 // Handle one event from the server. Returns true once the turn is over.
 function cxTurnEvent(rec, ev) {
   if (!Number.isSafeInteger(ev.seq) || ev.seq <= rec.last_seq) return false;
@@ -1608,13 +1753,22 @@ function cxTurnEvent(rec, ev) {
   if (ev.kind === 'status') {
     if (rec.stopping) cxTurnStatusText('Stopping…');
     else if (p.state === 'queued') cxTurnStatusText('Waiting…');
-    else if (p.state === 'running') cxTurnStatusText('Working…');
+    else if (p.state === 'running') cxTurnStatusText(p.step ? String(p.step) : 'Working…');
+  } else if (ev.kind === 'text_delta') {
+    // Words of the reply as they are written. A new round replaces the last one; an emptied event is one already over.
+    if (typeof p.text === 'string' && p.text && !rec.access) {
+      rec.live = {round: p.round, text: (rec.live?.round === p.round ? rec.live.text : '') + p.text};
+      if (!rec.stopping) cxTurnStatusText('Writing…');
+      cxLiveText();
+    }
   } else if (ev.kind === 'text_final') {
     if (!rec.access) rec.reply = p.reply ?? '';
   } else if (ev.kind === 'error') {
     rec.error = String(p.message || 'This did not finish. Try again.');
   } else if (ev.kind === 'access_changed') {
     delete rec.reply;
+    delete rec.live;
+    cxLiveText();
     rec.access = String(p.message || 'Your access changed, so part of this answer is hidden.');
   } else if (ev.kind === 'done') {
     rec.status = p.status || 'done';
@@ -1774,6 +1928,7 @@ async function cxTurnChat(body, controller, session, requestId = '') {
     if (err?.name === 'AbortError') controller.abort();     // a turn cancelled elsewhere counts as stopped
     // A send that never got an answer may be retried by hand with the SAME request id: the server then returns the same turn.
     if (err && !rec.status && !cxDefinite(err)) { err.requestId = rec.request_id; err.requestBody = rec.body; }
+    if (rec.live?.text && controller.signal.aborted) controller.shown = rec.live.text;      // stays on screen, marked as stopped
     throw err;
   } finally {
     state.chatTurn = null;
@@ -1832,10 +1987,8 @@ async function cxResumeTurn() {
   if (state.sessionId && rec.session_id && rec.session_id !== state.sessionId) return;
   const session = state.session;
   const controller = new AbortController();
-  if (rec.session_id && !state.sessionId) {
-    state.sessionId = rec.session_id;
-    try { sessionStorage.setItem('studioos-chat-id', state.sessionId); } catch (e) {}
-  }
+  if (rec.session_id && !state.sessionId) cxUseSession(rec.session_id);
+  state.cxFollow = true; cxLiveTop = null;
   const text = String(rec.body.message || '');
   const outgoing = state.messages.filter(m => m.role === 'user').at(-1)?.reply === text ? null : {role: 'user', reply: text, createdAt: new Date().toISOString()};
   if (outgoing) state.messages.push(outgoing);
@@ -1850,7 +2003,7 @@ async function cxResumeTurn() {
     const r = cxTurnResult(rec);
     cxTurnClear();
     if (session !== state.session) return;
-    if (r.session_id) state.sessionId = r.session_id;
+    if (r.session_id) cxUseSession(r.session_id);
     if (!(r.message_id && state.messages.some(m => m.id === r.message_id))) pushReply(r);
   } catch (err) {
     cxTurnClear();
@@ -1859,13 +2012,20 @@ async function cxResumeTurn() {
       const mark = outgoing || state.messages.filter(m => m.role === 'user').at(-1);
       if (mark) { mark.failed = true; mark.errorText = err.message || 'Could not send'; mark.retryPayload = cxRetryPayload(text, [], rec.body, (!rec.status && !cxDefinite(err)) ? rec.request_id : ''); }
       notify(err.message, true);
-    } else if (outgoing) outgoing.stopped = true;
+    } else if (session === state.session) cxStopped(outgoing || state.messages.filter(m => m.role === 'user').at(-1), rec.live?.text);
   } finally {
     if (session === state.session) {
       state.chatController = null; state.chatTurn = null; state.thinking = false; state.thinkingText = '';
+      if (!state.cxFollow) state.keepScroll = true;
       render();
     }
   }
+}
+
+// Stop keeps the words that had arrived on the screen, plainly marked. They are not part of the saved conversation.
+function cxStopped(message, shown) {
+  if (message) message.stopped = true;
+  if (shown) state.messages.push({role: 'assistant', reply: cxHalfWritten(shown), partial: true});
 }
 
 // What Retry needs. The very same request id is only reused together with the very same stored body (including the
@@ -1969,12 +2129,19 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
     notify('You’re offline. Nothing was sent. Reconnect and send again. Closing this tab may lose unsent text or files.', true);
     return;
   }
-  const outgoing = {role: 'user', reply: v || 'Attached files', files: files.map(f => f.name), createdAt: new Date().toISOString()};
+  // Records picked with @ belong to this message; a retry or a new version of it keeps the ones it was sent with.
+  const revised = revision ? state.messages.find((m, i) => m.role === 'user' && state.messages[i + 1]?.id === revision.replyId) : null;
+  const earlier = replaceIndex >= 0 ? state.messages[replaceIndex]?.mentions : revision?.mode === 'regenerate' ? revised?.mentions : null;
+  const mentions = (earlier || (retryFiles ? [] : state.mentions) || []).slice();
+  const outgoing = {role: 'user', reply: v || 'Attached files', files: files.map(f => f.name), mentions, createdAt: new Date().toISOString()};
   const session = state.session;
-  const controller = files.length ? null : new AbortController();
+  const receiptTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+  const withWords = Boolean(files.length && v && files.length <= 5 && files.every(f => receiptTypes.includes(f.type)));
+  const controller = files.length && !withWords ? null : new AbortController();
   if (replaceIndex >= 0 && state.messages[replaceIndex]) state.messages.splice(replaceIndex, 1, outgoing);
   else state.messages.push(outgoing);
-  if (!retryFiles) { cxForgetComposer(); state.draftText = ''; cxClearAttachments(); }
+  if (!retryFiles && !(revision?.mode === 'regenerate')) { cxForgetComposer(); state.draftText = ''; state.mentions = []; cxClearAttachments(); }
+  state.cxFollow = true; cxLiveTop = null;
   state.thinking = true;
   state.chatController = controller;
   state.feedbackFor = null;
@@ -1983,22 +2150,31 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
   render();
   try {
     let r;
-    const receiptTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+    const activeTaskId = (typeof tpState !== 'undefined' && tpState.activeTaskId) ? tpState.activeTaskId : null;
+    const reuse = !!(requestId && storedBody);
+    const chatBody = reuse ? storedBody : {
+      message: v, session_id: state.sessionId,
+      ...(state.scope?.project_id ? {project_id: state.scope.project_id} : {}),
+      ...(activeTaskId ? {active_task_id: activeTaskId} : {}),
+      ...(mentions.length ? {mentions: mentions.map(m => ({kind: m.kind, id: m.id}))} : {}),
+      ...(revision ? {revision: revision.mode, revise_reply_id: revision.replyId} : {}),
+    };
     if (!v && files.length === 1 && ['image/jpeg', 'image/png', 'application/pdf'].includes(files[0].type)) {
       if (!state.scope?.project_id) throw new Error('Choose the project before sending this photo or PDF.');
       r = await cxSendProjectAttachment(files[0]);
-    } else if (files.length && v && files.length <= 5 && files.every(f => receiptTypes.includes(f.type))) {
-      // words plus photos or PDFs: the photos are the receipt of the expense or payment drafted from the words
-      const ids = [];
-      for (const f of files) {
-        const saved = await cxUploadExpenseReceipt(f);
-        ids.push(saved.id);
+    } else if (withWords) {
+      // Words plus photos or PDFs. A question is answered from what is written in them; anything else makes a draft that
+      // holds them as its receipt. Both go the same way as a typed message, so the reply can be watched, stopped and resumed.
+      if (!reuse) {
+        chatBody.attachment_ids = [];
+        for (const f of files) {
+          chatBody.attachment_ids.push((await cxUploadExpenseReceipt(f)).id);
+          if (controller.signal.aborted) throw new DOMException('', 'AbortError');
+        }
       }
-      state.thinkingText = 'Drafting your entry…'; render();
-      const activeTaskId = (typeof tpState !== 'undefined' && tpState.activeTaskId) ? tpState.activeTaskId : null;
-      r = await api('/api/chat', {method: 'POST', body: JSON.stringify({message: v, session_id: state.sessionId, attachment_ids: ids, ...(state.scope && state.scope.project_id ? {project_id: state.scope.project_id} : {}), ...(activeTaskId ? {active_task_id: activeTaskId} : {})})});
-      const attached = new Set((r.preview?.items || []).flatMap(item => item.after?.receipt_ids || []));
-      if (ids.some(id => !attached.has(id))) {
+      r = await cxSendTextTurn(chatBody, controller, session, reuse ? requestId : '');
+      const linked = new Set((r.preview?.items || []).flatMap(item => item.after?.receipt_ids || []));
+      if (!r.read_files && (chatBody.attachment_ids || []).some(id => !linked.has(id))) {
         r.reply += '\n\nThe file uploaded, but it was not linked to this change.';
       }
     } else if (files.length) {
@@ -2007,18 +2183,10 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
       r = await api('/api/new-types/intake', {method: 'POST', body: JSON.stringify({text: v || 'Attached files', session_id: state.sessionId, attachments})});
       r = {...r, reply: `I've kept ${files.length === 1 ? 'that file' : 'those files'} unchanged for review. To draft an expense from a receipt photo right away, include a short note (for example, "Paid ₹1,200 to Ravi").`};
     } else {
-      const activeTaskId = (typeof tpState !== 'undefined' && tpState.activeTaskId) ? tpState.activeTaskId : null;
-      const reuse = !!(requestId && storedBody);
-      const chatBody = reuse ? storedBody : {
-        message: v, session_id: state.sessionId,
-        ...(state.scope?.project_id ? {project_id: state.scope.project_id} : {}),
-        ...(activeTaskId ? {active_task_id: activeTaskId} : {}),
-        ...(revision ? {revision: revision.mode, revise_reply_id: revision.replyId} : {}),
-      };
       r = await cxSendTextTurn(chatBody, controller, session, reuse ? requestId : '');
     }
     if (session !== state.session) return;
-    state.sessionId = r.session_id; try { sessionStorage.setItem('studioos-chat-id', state.sessionId); } catch (e) {}
+    cxUseSession(r.session_id);
     outgoing.id = r.user_message_id;
     if (r.replaced_messages?.length) {
       state.messages = state.messages.filter(message => !r.replaced_messages.includes(message.id));
@@ -2027,7 +2195,7 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
   } catch (err) {
     if (session === state.session) {
       if (controller?.signal.aborted) {
-        outgoing.stopped = true;
+        cxStopped(outgoing, controller.shown);
       } else {
         outgoing.failed = true;
         outgoing.errorText = err.message || 'Could not send';
@@ -2041,6 +2209,7 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
       state.chatController = null;
       state.thinking = false;
       state.thinkingText = '';
+      if (!state.cxFollow) state.keepScroll = true;
       render();
       if (state.messages.at(-1)?.card) refresh();
     }
@@ -2092,6 +2261,7 @@ async function openSession(id) {
     const selectedFileNeedsCue = state.attachments.length > 0 || state.cxPendingFileReminder;
     cxStoreComposer();
     state.draftText = '';
+    state.mentions = [];
     state.cxPendingFileReminder = false;
     cxClearAttachments();
     state.sessionId = id;
@@ -2154,11 +2324,42 @@ document.addEventListener('click', async e => {
   const b = e.target.closest('[data-action^="cx-"],[data-action="new-conversation"]');
   if (!b) return;
   const a = b.dataset.action;
-  if (a === 'new-conversation') { e.stopImmediatePropagation(); if (state.thinking) return; cxForgetComposer(); cxOpeningSession++; state.sessionId = ''; state.messages = []; state.draftText = ''; cxClearAttachments(); state.historyOpen = false; state.memoryForgotten = false; try { sessionStorage.removeItem('studioos-chat-id'); } catch (x) {} if (!cxIsActive()) state.view = 'assistant'; render(); return; }
+  if (a === 'new-conversation') { e.stopImmediatePropagation(); if (state.thinking) return; cxForgetComposer(); cxOpeningSession++; state.sessionId = ''; state.messages = []; state.draftText = ''; state.mentions = []; state.chatRevision = null; cxClearAttachments(); state.historyOpen = false; state.memoryForgotten = false; try { sessionStorage.removeItem('studioos-chat-id'); } catch (x) {} if (!cxIsActive()) state.view = 'assistant'; render(); if (!cxSmallScreen()) $('chatInput')?.focus(); return; }
   e.stopImmediatePropagation();
-  if (state.thinking && ['cx-history','cx-open-session'].includes(a)) return;
+  if (state.thinking && ['cx-history','cx-open-session'].includes(a)) { notify('Wait for the reply to finish, or stop it first.'); return; }
   try {
     if (a === 'cx-stop') { cxStop(); return; }
+    if (a === 'cx-starter') { sendChat(b.dataset.text); return; }
+    if (a === 'cx-rail') {
+      try { localStorage.setItem('studioos-chat-rail', cxRailOpen() ? 'closed' : 'open'); } catch (x) {}
+      state.keepScroll = true;
+      render();
+      document.querySelector('[data-action="cx-rail"]')?.focus();
+      return;
+    }
+    if (a === 'cx-plus') { cxPopClose(); cxPlusMenu($('cxPlusMenu').hidden); return; }
+    if (a === 'cx-attach') { cxPlusMenu(false); $('chatFiles')?.click(); return; }
+    if (a === 'cx-explore') { cxPlusMenu(false); cxExplore(); return; }
+    if (a === 'cx-choose-draft') { cxChooseDraft(); return; }
+    if (a === 'cx-mention') { cxPlusMenu(false); cxTypeInto('@'); return; }
+    if (a === 'cx-pick') { cxPopPick(Number(b.dataset.i)); return; }
+    if (a === 'cx-unmention') { cxDropMention(Number(b.dataset.i)); return; }
+    if (a === 'cx-table-more') {
+      const block = b.closest('.cx-block'), open = b.getAttribute('aria-expanded') !== 'true';
+      block.querySelectorAll('tr[data-more]').forEach(row => { row.hidden = !open; });
+      b.setAttribute('aria-expanded', String(open));
+      b.textContent = open ? 'Show fewer' : b.dataset.label;
+      return;
+    }
+    if (a === 'cx-hmenu') { state.historyMenu = state.historyMenu === b.dataset.id ? '' : b.dataset.id; cxDrawHistoryList(); document.querySelector(`[data-action="cx-hmenu"][data-id="${CSS.escape(b.dataset.id)}"]`)?.focus(); return; }
+    if (a === 'cx-pin') {
+      const row = (state.sessionHits?.rows || []).concat(state.sessions).find(s => s.id === b.dataset.id);
+      state.historyMenu = '';
+      await cxChangeSession(b.dataset.id, {pinned: !row?.pinned});
+      notify(row?.pinned ? 'Chat unpinned.' : 'Chat pinned to the top.');
+      return;
+    }
+    if (a === 'cx-rename') { cxRenameChat(b.dataset.id); return; }
     if (a === 'cx-dismiss-file-reminder') { state.cxPendingFileReminder = false; cxStoreComposer(); render(); return; }
     if (a === 'cx-alerts') {
       state.alertsOpen = !state.alertsOpen;
@@ -2198,8 +2399,9 @@ document.addEventListener('click', async e => {
       if (a === 'cx-regenerate') {
         await sendChat(previous.reply, null, -1, {mode: 'regenerate', replyId: reply.id});
       } else {
-        state.chatRevision = {mode: 'edit', replyId: reply.id, draft: state.draftText};
+        state.chatRevision = {mode: 'edit', replyId: reply.id, draft: state.draftText, mentions: state.mentions};
         state.draftText = previous.reply;
+        state.mentions = (previous.mentions || []).slice();
         state.keepScroll = true;
         render();
         $('chatInput')?.focus();
@@ -2208,6 +2410,7 @@ document.addEventListener('click', async e => {
     }
     if (a === 'cx-cancel-message-edit') {
       state.draftText = state.chatRevision?.draft || '';
+      state.mentions = state.chatRevision?.mentions || [];
       state.chatRevision = null;
       state.keepScroll = true;
       render();
@@ -2231,7 +2434,7 @@ document.addEventListener('click', async e => {
     }
     if (a === 'cx-feedback-close') { state.feedbackFor = null; state.keepScroll = true; render(); return; }
     if (a === 'cx-sample') { const s = CX_SAMPLES[Number(b.dataset.i)]; if (s.send) sendChat(s.send); else if (s.form) await cxOpenQuickForm(s.form); else { state.draftText = s.fill; render(); const t = $('chatInput'); t?.focus(); t?.setSelectionRange(t.value.length, t.value.length); } return; }
-    if (a === 'cx-history') { state.historyOpen = true; state.sessionsLoading = true; render(); try { state.sessions = await api('/api/chat/sessions'); } finally { state.sessionsLoading = false; if (state.historyOpen) render(); } return; }
+    if (a === 'cx-history') { state.historyOpen = true; render(); await cxLoadSessions(); return; }
     if (a === 'cx-history-close') { state.historyOpen = false; render(); document.querySelector('[data-action="cx-history"]')?.focus(); return; }
     if (a === 'cx-forget-memory') {
       const chatId = state.sessionId;
@@ -2240,7 +2443,12 @@ document.addEventListener('click', async e => {
       if (state.sessionId === chatId) { state.memoryForgotten = true; render(); }
       return;
     }
-    if (a === 'cx-hfilter') { state.historyFilter = b.dataset.filter || 'all'; render(); return; }
+    if (a === 'cx-hfilter') {
+      state.historyFilter = b.dataset.filter || 'all';
+      document.querySelectorAll('.cx-hfilter').forEach(f => { const on = f.dataset.filter === state.historyFilter; f.classList.toggle('active', on); f.setAttribute('aria-pressed', String(on)); });
+      cxDrawHistoryList();
+      return;
+    }
     if (a === 'cx-open-session') { await openSession(b.dataset.id); return; }
     if (a === 'cx-clear-scope') { ovSetScope(null); render(); return; }
     if (a === 'cx-jump-bottom') { const sc = $('chatMessages'); if (sc) sc.scrollTop = sc.scrollHeight; cxUpdateJump(); return; }
@@ -2392,6 +2600,7 @@ document.addEventListener('submit', async e => {
   if (form.id === 'chatForm') {
     e.preventDefault(); e.stopImmediatePropagation();
     const inp = form.querySelector('#chatInput') || $('chatInput');
+    if (inp && cxSmallScreen() && !state.thinking) inp.blur();      // the phone's keyboard makes room for the reply
     sendChat(inp ? inp.value : '', null, -1, state.chatRevision);
   }
 }, true);
@@ -2399,14 +2608,15 @@ document.addEventListener('submit', async e => {
 document.addEventListener('input', e => {
   if (e.target.id === 'chatInput') {
     state.draftText = e.target.value;
+    cxCheckMentions();
     cxStoreComposer();
     sizeInput();
+    cxPopFor(e.target);
     const sendBtn = e.target.closest('form')?.querySelector('#chatSend') || $('chatSend');
     if (sendBtn) sendBtn.disabled = !cxCanSend();
   } else if (e.target.id === 'cxHistorySearch') {
     state.historyQuery = e.target.value;
-    const list = $('cxHistoryList');
-    if (list) list.innerHTML = cxHistoryListHtml();
+    cxSearchHistory();
   }
 });
 document.addEventListener('change', e => {
@@ -2453,9 +2663,13 @@ const _render = render;
 render = function () {
   document.body.classList.toggle('chat-mode', state.view === 'assistant');
   const place = $('chatMessages')?.scrollTop;                   // a redraw builds the list again, starting from the top
+  const typing = document.activeElement?.id === 'chatInput' && state.view === 'assistant' ? document.activeElement : null;
+  const caret = typing && [typing.selectionStart, typing.selectionEnd];
   _render();
-  if (state.keepScroll && place) $('chatMessages')?.scrollTo({top: place, behavior: 'instant'});
-  afterChatRender();
+  if (typing && !typing.isConnected && $('chatInput')) { $('chatInput').focus({preventScroll: true}); $('chatInput').setSelectionRange(...caret); }
+  const kept = state.keepScroll && place;
+  afterChatRender();                                           // fills in the messages, so only now is there somewhere to scroll to
+  if (kept) { $('chatMessages')?.scrollTo({top: place, behavior: 'instant'}); cxUpdateJump(); }
 };
 const _refresh = refresh;
 refresh = async function () {
@@ -2503,16 +2717,218 @@ document.addEventListener('click', e => {
 
 document.addEventListener('keydown', event => {
   const drawer = document.querySelector('.cx-drawer');
-  if (!drawer || state.ov) return;
+  if (!drawer || state.ov || document.querySelector('dialog[open]')) return;
   if (event.key === 'Escape') {
     event.preventDefault();
     drawer.querySelector('[data-action="cx-history-close"]')?.click();
   } else if (event.key === 'Tab') {
-    const buttons = [...drawer.querySelectorAll('button:not(:disabled)')];
+    const buttons = [...drawer.querySelectorAll('button:not(:disabled), input')];
     const first = buttons[0], last = buttons.at(-1);
     if ((event.shiftKey && document.activeElement === first) || (!event.shiftKey && document.activeElement === last)) {
       event.preventDefault();
       (event.shiftKey ? last : first)?.focus();
     }
   }
+});
+
+/* ------------------------------------------------------------------ @ for a record, / for an action */
+function cxSmallScreen() { return window.matchMedia('(max-width: 700px)').matches; }
+function cxPlusMenu(open) {
+  const menu = $('cxPlusMenu'), button = document.querySelector('[data-action="cx-plus"]');
+  if (!menu || !button) return;
+  menu.hidden = !open;
+  button.setAttribute('aria-expanded', String(open));
+  if (open) menu.querySelector('button')?.focus();
+}
+// Put a character in the message box as if it had been typed there.
+function cxTypeInto(text) {
+  const box = $('chatInput');
+  if (!box) return;
+  const at = box.selectionStart ?? box.value.length, before = box.value.slice(0, at);
+  const add = (before && !/\s$/.test(before) ? ' ' : '') + text;
+  box.value = before + add + box.value.slice(at);
+  box.focus();
+  box.setSelectionRange(at + add.length, at + add.length);
+  box.dispatchEvent(new Event('input', {bubbles: true}));
+}
+
+// One small list above the message box: records after @, actions and screens after / at the start of a message.
+const cxPop = {kind: '', start: 0, items: [], index: 0, asked: 0, timer: 0};
+const CX_MENTION_KINDS = {project: 'Project', task: 'Task', snag: 'Site issue', site_report: 'Site report', document: 'File', party: 'Contact'};
+function cxPopWord(box) {
+  const before = box.value.slice(0, box.selectionStart ?? box.value.length);
+  const command = /^\/([^\n/]{0,40})$/.exec(before);
+  if (command) return {kind: '/', q: command[1].trim(), start: 0};
+  const record = /(?:^|\s)@([^\n@]{0,40})$/.exec(before);
+  if (!record || record[1].trim().split(/\s+/).length > 5) return null;
+  const start = before.length - record[1].length - 1;
+  if (state.mentions.some(m => before.slice(start).startsWith('@' + m.label))) return null;       // already picked: this is the rest of the sentence
+  return {kind: '@', q: record[1].trim(), start};
+}
+function cxPopFor(box) {
+  const word = cxPopWord(box);
+  clearTimeout(cxPop.timer);
+  const asked = ++cxPop.asked;
+  if (!word) { cxPopClose(); return; }
+  Object.assign(cxPop, {kind: word.kind, start: word.start});
+  if (word.kind === '/') { cxCommands(word.q, asked); return; }
+  if (word.q.length < 2) {
+    const wanted = word.q.toLowerCase();
+    cxPopShow((state.projects || []).filter(p => p.name.toLowerCase().includes(wanted)).slice(0, 6)
+      .map(p => ({kind: 'project', id: p.id, title: p.name, detail: 'Project'})), 'Type a name to find a project, task, file or contact.');
+    return;
+  }
+  cxPop.timer = setTimeout(async () => {
+    let groups;
+    try { groups = (await api('/api/search?q=' + encodeURIComponent(word.q))).groups; }
+    catch (error) { groups = {}; }
+    if (asked !== cxPop.asked) return;
+    const found = Object.values(groups).flatMap(rows => rows.filter(r => CX_MENTION_KINDS[r.type]).slice(0, 4))
+      .map(r => ({kind: r.type, id: r.id, title: r.title, detail: [CX_MENTION_KINDS[r.type], r.type === 'project' ? '' : r.detail].filter(Boolean).join(' · ')}));
+    cxPopShow(found.slice(0, 12), found.length ? '' : 'Nothing found with that name.');
+  }, 180);
+}
+async function cxCommands(q, asked) {
+  if (!state.cxCatalog || state.cxCatalog.user !== state.user?.username) {
+    const user = state.user?.username;
+    cxPopShow([], 'Loading…');
+    try { state.cxCatalog = {user, ...await api('/api/ai/config?discover=true')}; }
+    catch (error) { if (asked === cxPop.asked) cxPopShow([], 'Could not load actions. Try again.'); return; }
+    if (asked !== cxPop.asked) return;
+  }
+  const {actions = [], screens = [], legacy = []} = state.cxCatalog;
+  const rows = cxSamplesForRole().filter(s => s.form).map(s => ({title: s.label, detail: s.hint, form: s.form}))
+    .concat([...actions, ...legacy].filter(x => !x.view).map(x => ({title: x.label, detail: x.about || 'Ask Sensy', prompt: x.prompt || x.label})),
+      screens.concat(actions.filter(x => x.view)).map(x => ({title: x.label, detail: 'Open screen', view: x.view})));
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean), seen = new Set();
+  const hits = rows.filter(r => {
+    const key = r.title.toLowerCase();
+    if (seen.has(key) || !words.every(w => (key + ' ' + r.detail.toLowerCase()).includes(w))) return false;
+    seen.add(key);
+    return true;
+  });
+  hits.sort((x, y) => Number(!x.title.toLowerCase().startsWith(q.toLowerCase())) - Number(!y.title.toLowerCase().startsWith(q.toLowerCase())));
+  cxPopShow(hits.slice(0, 40), hits.length ? '' : 'No matching action or screen.');
+}
+function cxPopShow(items, note = '') {
+  const pop = $('cxPop'), box = $('chatInput');
+  if (!pop || !box) return;
+  Object.assign(cxPop, {items, index: 0});
+  pop.innerHTML = (items.length ? `<div class="cx-pop-list" id="cxPopList" role="listbox" aria-label="${cxPop.kind === '@' ? 'Records' : 'Actions and screens'}">${items.map((r, i) =>
+    `<div class="cx-pop-item${i ? '' : ' on'}" id="cxPop${i}" role="option" aria-selected="${!i}" data-action="cx-pick" data-i="${i}"><strong>${esc(r.title)}</strong><span>${esc(r.detail)}</span></div>`).join('')}</div>` : '')
+    + (note ? `<p class="cx-pop-note" role="status">${esc(note)}</p>` : '');
+  pop.hidden = false;
+  if (items.length) { box.setAttribute('aria-controls', 'cxPopList'); box.setAttribute('aria-activedescendant', 'cxPop0'); }
+  else { box.removeAttribute('aria-controls'); box.removeAttribute('aria-activedescendant'); }
+}
+function cxPopClose() {
+  cxPop.asked++;
+  clearTimeout(cxPop.timer);
+  cxPop.items = [];
+  const pop = $('cxPop'), box = $('chatInput');
+  if (pop) { pop.hidden = true; pop.innerHTML = ''; }
+  box?.removeAttribute('aria-controls');
+  box?.removeAttribute('aria-activedescendant');
+}
+function cxPopMove(step) {
+  cxPop.index = (cxPop.index + step + cxPop.items.length) % cxPop.items.length;
+  document.querySelectorAll('#cxPopList .cx-pop-item').forEach((row, i) => {
+    row.classList.toggle('on', i === cxPop.index);
+    row.setAttribute('aria-selected', String(i === cxPop.index));
+    if (i === cxPop.index) row.scrollIntoView({block: 'nearest'});
+  });
+  $('chatInput')?.setAttribute('aria-activedescendant', 'cxPop' + cxPop.index);
+}
+function cxPopPick(index) {
+  const row = cxPop.items[index], box = $('chatInput');
+  if (!row || !box) return;
+  const end = box.selectionStart ?? box.value.length, rest = box.value.slice(end);
+  const put = text => { box.value = text + rest; box.setSelectionRange(text.length, text.length); };
+  if (cxPop.kind === '@') {
+    if (state.mentions.length >= 5) { notify('Five records are the most one message can mention.', true); return; }
+    const label = row.title.length > 48 ? row.title.slice(0, 47).trimEnd() + '…' : row.title;
+    if (!state.mentions.some(m => m.kind === row.kind && m.id === row.id)) state.mentions.push({kind: row.kind, id: row.id, label});
+    put(box.value.slice(0, cxPop.start) + '@' + label + ' ');
+  } else put(row.prompt || '');
+  state.draftText = box.value;
+  cxPopClose();
+  cxStoreComposer();
+  if (row.view) { switchView(row.view); return; }
+  if (row.form) { cxOpenQuickForm(row.form).catch(error => notify(error.message, true)); return; }
+  state.keepScroll = true;
+  const caret = box.selectionStart;
+  render();
+  $('chatInput')?.focus();
+  $('chatInput')?.setSelectionRange(caret, caret);
+}
+// A picked record stays only while its name is still in the message.
+function cxCheckMentions() {
+  const kept = state.mentions.filter(m => state.draftText.includes('@' + m.label));
+  if (kept.length === state.mentions.length) return;
+  state.mentions = kept;
+  document.querySelectorAll('.cx-ctx [data-action="cx-unmention"]').forEach((b, i) => { if (!kept[i] || !b.parentElement.textContent.includes(kept[i].label)) b.parentElement.remove(); });
+  document.querySelectorAll('.cx-ctx [data-action="cx-unmention"]').forEach((b, i) => { b.dataset.i = String(i); });
+}
+function cxDropMention(index) {
+  const gone = state.mentions[index];
+  if (!gone) return;
+  state.mentions.splice(index, 1);
+  state.draftText = String(state.draftText || '').replace('@' + gone.label, gone.label);
+  cxStoreComposer();
+  state.keepScroll = true;
+  render();
+  $('chatInput')?.focus();
+}
+
+function cxRenameChat(id) {
+  const row = (state.sessionHits?.rows || []).concat(state.sessions).find(s => s.id === id);
+  if (!row) return;
+  const dialog = cxDialog('Rename chat', document.body);
+  dialog.classList.add('cx-form-panel');
+  const form = document.createElement('form');
+  form.innerHTML = `<label class="field" for="cxChatName">Name<input class="form-input" id="cxChatName" maxlength="80" value="${esc(row.title)}"></label>
+    <p class="cx-fine">Leave it empty to use the automatic name.</p><p role="alert"></p><button type="submit" class="btn btn-primary">Save name</button>`;
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    event.stopPropagation();
+    const save = form.querySelector('button');
+    save.disabled = true;
+    try {
+      state.historyMenu = '';
+      await cxChangeSession(id, {title: form.querySelector('input').value});
+      dialog.close();
+    } catch (error) { form.querySelector('[role="alert"]').textContent = error.message; save.disabled = false; }
+  });
+  dialog.querySelector('section').append(form);
+  form.querySelector('input').select();
+}
+
+// The list is answered before Enter sends the message (app.js), so these run first.
+document.addEventListener('keydown', event => {
+  if (event.target.id === 'chatInput' && !event.isComposing && !$('cxPop')?.hidden) {
+    const key = event.key;
+    if (key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); cxPopClose(); return; }
+    if (cxPop.items.length && (key === 'ArrowDown' || key === 'ArrowUp')) { event.preventDefault(); cxPopMove(key === 'ArrowDown' ? 1 : -1); return; }
+    if (cxPop.items.length && ((key === 'Enter' && !event.shiftKey) || key === 'Tab')) { event.preventDefault(); event.stopImmediatePropagation(); cxPopPick(cxPop.index); return; }
+  }
+  const menu = $('cxPlusMenu');
+  if (menu && !menu.hidden && menu.contains(event.target)) {
+    const rows = [...menu.querySelectorAll('button')], at = rows.indexOf(event.target);
+    if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); cxPlusMenu(false); document.querySelector('[data-action="cx-plus"]')?.focus(); }
+    else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); rows[(at + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length].focus(); }
+    return;
+  }
+  // Ctrl+J or Cmd+J opens Sensy beside any screen, and closes it again.
+  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'j' && state.user && !state.mustSetup2fa
+      && !document.querySelector('dialog[open]') && typeof senseOpenAskDrawer === 'function') {
+    event.preventDefault();
+    if (state.view !== 'assistant' && SENSE_DRAWER.open && SENSE_DRAWER.kind === 'ask') { closeSenseDrawer(); return; }
+    senseOpenAskDrawer();
+    $('chatInput')?.focus();
+  }
+}, true);
+document.addEventListener('pointerdown', event => {
+  if (event.target.closest?.('.cx-pop-item')) { event.preventDefault(); return; }       // the message box keeps the cursor
+  if (!event.target.closest?.('#cxPop, #chatInput') && $('cxPop') && !$('cxPop').hidden) cxPopClose();
+  if (!event.target.closest?.('#cxPlusMenu, [data-action="cx-plus"]') && $('cxPlusMenu') && !$('cxPlusMenu').hidden) cxPlusMenu(false);
 });

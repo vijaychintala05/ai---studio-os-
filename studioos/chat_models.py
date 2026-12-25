@@ -7,6 +7,12 @@ from typing import Literal
 from pydantic import BaseModel, Field, StrictInt
 
 
+class Mention(BaseModel):
+    """A record the person picked with @ in the message box."""
+    kind: Literal['project', 'task', 'snag', 'site_report', 'document', 'party']
+    id: StrictInt = Field(gt=0)
+
+
 class ChatIn(BaseModel):
     message: str = Field(min_length=1,max_length=5000)
     session_id: str | None = Field(default="",max_length=70)
@@ -16,3 +22,4 @@ class ChatIn(BaseModel):
     revision: Literal['edit', 'regenerate'] | None = None
     revise_reply_id: int | None = Field(default=None, gt=0)
     card_protocol: Literal['studioos', 'a2ui-v0.9.1'] = 'studioos'
+    mentions: list[Mention] = Field(default_factory=list, max_length=5)

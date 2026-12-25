@@ -402,10 +402,13 @@ def snapshot_for_edit(db,kind,data):
 GSTIN_PATTERN = r'[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]'
 
 
+CHAT_USED = 'A change from this chat is already saved. Start a new chat for the next one.'
+
+
 def add_proposal(db:Session,session,intent:str,data:dict,source_message_id:int,provider='demo', *, hub_before=None):
     if intent == work_hub_tickets.TYPE:
         if hub_before is None or work_hub_tickets.snapshot(db, session.user_id, data) != hub_before:
-            raise ValueError('Open Ask Studio and prepare a fresh Work Hub proposal.')
+            raise ValueError('Open Ask Sensy and prepare a fresh Work Hub proposal.')
     if intent in RETIRED_TRACKER_KINDS:
         raise ValueError(BOOKS_ENTRY_MESSAGE)
     if intent not in ITEM_TYPES:raise ValueError('Unsupported ticket item type')
@@ -451,7 +454,7 @@ def add_proposal(db:Session,session,intent:str,data:dict,source_message_id:int,p
             data = {**data, 'project_ids_to_assign': [project.id for project in projects]}
     ticket=get_ticket(db,session.id,session.user_id)
     if ticket and ticket.status in ('committed','reversed'):
-        raise ValueError('Conversation already finalized; start a new conversation')
+        raise ValueError(CHAT_USED)
     if not ticket:
         ticket=ApprovalTicket(session_id=session.id,submitter_id=session.user_id,status='draft')
         db.add(ticket);db.flush()

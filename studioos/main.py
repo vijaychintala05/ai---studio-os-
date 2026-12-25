@@ -39,7 +39,7 @@ from sqlalchemy.exc import OperationalError
 from .providers import parse_money, detect_money, project_match, vendor_match, extract, ENV_KEY_NAMES
 from .agent_runtime import list_agents, run_review, financial_review, AGENT_NAMES
 from .hooks import status as hook_status
-from .context_manager import ACTION_SCOPE_MARK, maybe_compact, context_for_model, pin_scope, redact_words
+from .context_manager import ACTION_SCOPE_MARK, CHAT_WINDOW, LINKS_MARK, maybe_compact, context_for_model, pin_scope, redact_words
 from .ticket_intelligence import SIMILAR_CLIENT, similarity, source_evidence, review_flags
 from .tickets import FINANCE_TYPES, ITEM_TYPES, ALLOWED_FIELDS, RETIRED_TRACKER_KINDS, add_proposal, apply_item, public_ticket, policy, can_review, validate_item, log_decision, item_changes, item_title, record_content_fingerprint, approved_content_digest, review_fingerprint, can_direct_save_operational, has_blocking_flags
 from . import record_types as rtypes
@@ -464,6 +464,8 @@ from .auth_routes import router as auth_router, client_ip   # client_ip stays im
 app.include_router(auth_router)
 from .chat_controls import router as chat_controls_router, next_questions, revision_target, superseded_ids
 app.include_router(chat_controls_router)
+from .chat_list import router as chat_list_router
+app.include_router(chat_list_router)
 from .chat_alerts import router as chat_alerts_router
 app.include_router(chat_alerts_router)
 from .ai_experience_admin import router as ai_experience_router, model_for
@@ -1979,7 +1981,6 @@ def handle_query(intent,data,db,user=None):
     return ('I did not recognise that request in offline mode. Try asking to create a project, client, supplier, or task, '
             'show pending tasks or budgets, or use the Money and Projects screens directly.')
 
-LINKS_MARK='\nCHAT-LINKS: '
 
 def _access_scope(db, user) -> str:
     """The person's current access, as one fingerprint (the same one chat history uses for saved lookups)."""
@@ -2313,6 +2314,29 @@ _OLD_FLOW_WORDS = frozenset({'cancel', 'discard', 'stop', 'confirm', 'yes', 'app
 PEOPLE_DRAFT_KINDS = frozenset({'people_leave_request', 'people_attendance_fix', 'leave_cancel'})
 
 
+def _nothing_changed(reason) -> str:
+    said = str(reason).rstrip()
+    return f"{said}{'' if said.endswith(('.', '?', '!')) else '.'} No record changed."
+
+
+_ASKS_FOR_ANOTHER = re.compile(r'\b(?:another|a second|one more|twice)\b', re.I)
+
+
+def _same_change_waiting(db, user, item, message_id):
+    """The number of this person's change request that already holds exactly this change, still waiting, or None."""
+    def core(data):
+        return {k: v for k, v in (data or {}).items() if k not in ('request_key', 'idempotency_key') and v not in (None, '')}
+
+    wanted = core(item.after_data)
+    others = db.scalars(select(ApprovalTicketItem).join(ApprovalTicket, ApprovalTicket.id == ApprovalTicketItem.ticket_id)
+                        .where(ApprovalTicket.submitter_id == user.id, ApprovalTicketItem.id != item.id,
+                               ApprovalTicketItem.item_type == item.item_type, ApprovalTicketItem.status == 'pending',
+                               or_(ApprovalTicketItem.source_message_id.is_(None),
+                                   ApprovalTicketItem.source_message_id != message_id))
+                        .order_by(ApprovalTicketItem.id))
+    return next((other.ticket_id for other in others if core(other.after_data) == wanted), None)
+
+
 def _agent_draft_item(db, user, session, original_id, proposal, provider):
     """Make the one pending ticket for an agent proposal, with the same access checks as any other proposal."""
     kind, data = proposal['kind'], proposal['payload']
@@ -2382,7 +2406,21 @@ def _books_without_ai(db, user, session, msg, source_id):
     return _action_reply(db, session, action)
 
 
-def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=None):
+def _lookup_without_ai(db, user, msg):
+    """A plain list request ("show open tasks", "waiting approvals") answered from the records while the AI cannot be reached.
+    Only exact wordings the app knows count, so nothing is guessed. The lookup itself checks what this person may see."""
+    from . import chat_query
+    lookup = chat_query.simple_request(msg) if chat_query.enabled() else None
+    if lookup is None:
+        return None
+    try:
+        said = chat_query.answer(*chat_query.query(db, user, lookup))
+    except ValueError:
+        return None
+    return {**said, 'reply': 'Sensy could not be reached, so this list comes straight from your records.\n' + said['reply']}
+
+
+def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=None, mentioned=(), files=''):
     """Answer with the agent (STUDIOOS_AGENT_CHAT=true). None when no key is set or the agent gave no usable answer, so the caller falls back.
 
     Returns (text, blocks, item, extra). ``item`` is the pending proposal shown with the Approve card, if the agent made one;
@@ -2392,21 +2430,34 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
     from . import agent_chat, agent_pilot, ai_turns
     from . import agent_loop
     from .agent_loop import AgentError
-    from .providers import _metered_live_request, _post_json, _provider_usage, friendly_ai_error, resolve_credentials
+    from .providers import (_claude_system, _metered_live_request, _post_json, _post_stream, _provider_usage,
+                            friendly_ai_error, resolve_credentials)
+    from .turn_worker import TurnStopped
     key, model, _ = resolve_credentials(provider)
     if not key:
         return None
+    live = db.info.get('live_reply') if db else None      # set by the turn worker when the person's screen follows this turn
 
     def post(url, headers, body):
+        if provider == 'claude':              # the part that never changes is reused between requests (cheaper, faster)
+            body = {**body, 'system': _claude_system(model, body['system'], agent_chat.CHANGES_BELOW)}
+
+        if live:
+            live.begin()                      # refuses when the person pressed Stop, before any money is reserved
+
         def call():
-            response = _post_json(url, headers, body)
+            if live:
+                response = _post_stream(provider, url, headers, body, live.text)
+                live.end()
+            else:
+                response = _post_json(url, headers, body)
             return response, _provider_usage(provider, response)
 
         return _metered_live_request(provider, model, body, call)
 
     history = None
     if memory_scope is not None:
-        history = context_for_model(db, session, user.id, memory_scope,
+        history = context_for_model(db, session, user.id, memory_scope, window=CHAT_WINDOW,
                                     exclude=(original_id, *db.info.get('chat_revision', ())))
     sink = {}
     try:
@@ -2415,7 +2466,9 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
                                          # bare numbers), so the two tries inside one turn (here and at the fallback call) share
                                          # draft keys. Without V2 the id is new each time, as before.
                                          sink=sink, source_id=f'm{original_id}', message_id=original_id,
-                                         history=history)
+                                         history=history, live=live, mentioned=mentioned, files=files)
+    except TurnStopped:
+        raise
     except AgentError:
         if not _ordinary_chat_can_answer(msg):
             return ('I could not complete this request. Try a smaller step or open the relevant screen.', [], None, {})
@@ -2423,7 +2476,11 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
     except Exception as error:      # the cost cap, a provider error: say so plainly, change nothing
         if _TRIAL_BALANCE.search(msg):
             return None             # M30: the Books report answers this one without the AI
-        return (f'{friendly_ai_error(error)} No record changed.', [], None, {})
+        said = _lookup_without_ai(db, user, msg)
+        if said is not None:
+            return (said.pop('reply'), [], None, said)
+        return (f'Sensy could not answer. {friendly_ai_error(error)} No record changed, and your screens and forms work as usual.',
+                [], None, {})
     extra = {}
     if sink.get('sources'):
         db.info['reply_sources'] = set(sink['sources'])     # picked up (and cleared) by finish_chat for this reply
@@ -2438,18 +2495,39 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
         return None                     # it ran out of lookups with nothing to show: the ordinary chat answers instead
     if not proposals:
         return agent_pilot.without_false_claim(text, False, agent_chat.drafts_enabled()), blocks, None, extra
+    ticket = db.scalar(select(ApprovalTicket).where(ApprovalTicket.session_id == session.id))
+    if ticket and ticket.status in ('committed', 'reversed'):      # one change request per chat
+        from .tickets import CHAT_USED
+        return f'{CHAT_USED} Nothing was saved.', blocks, None, extra
     try:
+        items, waiting = [], []
         with db.begin_nested():          # all or nothing: one failing step leaves no half-made ticket
-            items = [_agent_draft_item(db, user, session, original_id, proposal, provider) for proposal in proposals]
+            for proposal in proposals:
+                with db.begin_nested() as step:
+                    item = _agent_draft_item(db, user, session, original_id, proposal, provider)
+                    same = None if _ASKS_FOR_ANOTHER.search(msg) else _same_change_waiting(db, user, item, original_id)
+                    if same is None:
+                        items.append(item)
+                    else:
+                        waiting.append(same)
+                        step.rollback()
             drafts = _register_agent_drafts(db, user, items)
+        already = ''
+        if waiting:
+            numbers = ', '.join(f'#{n}' for n in dict.fromkeys(waiting))
+            already = (f'That is already waiting for approval as change request {numbers}, so I did not make a second '
+                       'draft. If you really need another one, ask me to add another.')
+        if not items:
+            return already, blocks, None, extra
         extra['drafts'] = drafts
-        return text + agent_pilot.draft_line(drafts), blocks, items[-1], extra
+        said = (agent_pilot.as_a_draft(text) + agent_pilot.draft_line(drafts)).strip()
+        return f'{said}\n\n{already}'.strip(), blocks, items[-1], extra
     except HTTPException as error:
-        return (f'{error.detail} No record changed.', blocks, None, extra)
+        return (_nothing_changed(error.detail), blocks, None, extra)
     except ValueError as error:
         if [proposal['kind'] for proposal in proposals] == ['finance_expense']:
             return None                 # a detail is missing: the ordinary chat drafts it with a form to fill in, not a dead end
-        return (f'{error} No record changed.', blocks, None, extra)
+        return (_nothing_changed(error), blocks, None, extra)
 
 
 def _register_agent_drafts(db, user, items):
@@ -2687,7 +2765,7 @@ def _complete_chat_turn(v, user, db):
         from .projectchat import team_chat_offer   # only an offer: the person decides whether anything is posted
         offer=team_chat_offer(db,user,v.message)
         if offer:reply['team_chat_offer']=offer
-    suggestions = next_questions(user, reply)
+    suggestions = next_questions(user, reply, v.message, db)
     if suggestions:
         reply['suggestions'] = suggestions
     if v.card_protocol == 'a2ui-v0.9.1' and reply.get('record_cards'):
@@ -2797,6 +2875,11 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
     session=db.get(ChatSession,sid)
     new_session = session is None
     if session and session.user_id!=user.id:raise HTTPException(403,'This conversation belongs to another user')
+    from . import chat_context
+    try:
+        mentioned = chat_context.resolve(db, user, v.mentions)
+    except chat_context.NotFound as error:
+        raise HTTPException(404, str(error)) from None
     regenerated = None
     if v.revision or v.revise_reply_id:
         if not session or not v.revision or not v.revise_reply_id or v.attachment_ids:
@@ -2845,7 +2928,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
         # scope to a project they can access; the text saved with the conversation stays exactly what they typed.
         scoped=db.get(Project,v.project_id)
         if not scoped or scoped.deleted_at or not can_access_project(db,user,v.project_id):raise HTTPException(404,'Project not found')
-        if (not _PORTFOLIO_WIDE.search(msg) and not task_panel.SAYS_PERSONAL_TASK.search(msg)
+        if (not mentioned and not _PORTFOLIO_WIDE.search(msg) and not task_panel.SAYS_PERSONAL_TASK.search(msg)
                 and not any(p['name'].casefold() in msg.casefold() for p in project_data(db, allowed, include_money=False))):
             msg=f'{msg} for {scoped.name}'
     original=ChatMessage(session_id=sid,user_id=user.id,speaker='user',content=v.message,memory_words=memory_words)
@@ -2871,10 +2954,14 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
         cost = cost_answer(db, user, msg)
         if cost:
             return _preview_reply(db, session, cost)
-    from . import agent_chat, ai_turns
+    from . import agent_chat, ai_turns, chat_prompt_scope
     interactive = agent_chat.agent_first(provider)
     agent_asked = False
-    if (agent_chat.drafts_enabled() and agent_chat.enabled(provider, msg) and not v.attachment_ids
+    # A question about an attached file is answered from its text. Anything else sent with a file makes a draft below.
+    file_ids = v.attachment_ids if chat_context.asks_about_file(msg) else []
+    if not v.attachment_ids and interactive and chat_prompt_scope.follows_a_file(msg):
+        file_ids = chat_context.recent_file_ids(db, user, sid)
+    if (agent_chat.drafts_enabled() and (agent_chat.enabled(provider, msg) or file_ids) and (file_ids or not v.attachment_ids)
             and msg.casefold() not in _OLD_FLOW_WORDS
             and not chat_converse.bare_create_intent(original.content)   # "new supplier": the draft below asks, without an AI call
             and not _answers_a_draft_question(session, msg)
@@ -2882,10 +2969,15 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
         # STUDIOOS_AGENT_DRAFTS=true: the agent is asked first. The older matchers below stay as the fallback when no
         # model key is set, for attachments, and while an older question is waiting for its answer.
         agent_asked = True
-        agent_reply = _agent_reply(db, user, msg, provider, session, original.id, memory_scope)
+        try:
+            files = chat_context.files_note(*chat_context.file_text(db, user, file_ids)) if file_ids else ''
+        except ValueError:          # an earlier file that is gone since; the question is still answered
+            files = ''
+        agent_reply = _agent_reply(db, user, msg, provider, session, original.id, memory_scope, mentioned, files)
         if agent_reply is not None:
             agent_text, agent_blocks, agent_item, agent_extra = agent_reply
-            return _preview_reply(db, session, agent_text, blocks=agent_blocks, item=agent_item, **agent_extra)
+            reply = _preview_reply(db, session, agent_text, blocks=agent_blocks, item=agent_item, **agent_extra)
+            return {**reply, 'read_files': True} if v.attachment_ids else reply      # the files were for reading, not for a draft
     from .chat_actions import is_action_message
     if (isinstance(pending_read, dict) and pending_read.get('intent') in {
             'chat_books_company', 'chat_ledger_company', 'chat_ledger_party', 'chat_ledger_project',
@@ -3816,7 +3908,9 @@ def ticket_view(db, user, ticket, *, items=None, include_conversation=False):
     else:
         state = 'waiting'
         reason = next(iter(approval_blocks or save_blocks), 'Review the other items before saving.')
-    result.update(can_approve=can_approve, can_commit=can_commit, state=state, reason=reason)
+    from .ai_drafts_store import chat_approve_enabled
+    result.update(can_approve=can_approve, can_commit=can_commit, state=state, reason=reason,
+                  chat_approve=chat_approve_enabled())      # the chat card shows Approve on a draft only with this on
     return result
 
 def _needs_confirmation(item):
@@ -3867,6 +3961,7 @@ def chat_card(db,user,ticket):
                          'marker':((item.get('field_evidence') or {}).get(k) or {}).get('marker') or ('missing' if after.get(k) in (None,'') else 'guessed'),
                          'source':((item.get('field_evidence') or {}).get(k) or {}).get('source_words')}
                         for k in chat_ux.ordered_fields(after)
+                        if not _internal_field(item['item_type'], k, after)
                         # a project budget is optional: left blank it means "not decided yet", so the card does not ask for it
                         if not (item['item_type'] == 'create_project' and k == 'amount_paise' and after.get(k) in (None, ''))]
         if item['item_type'] in ('finance_po', 'finance_direct_bill_payment', 'finance_payment'):
@@ -3895,6 +3990,19 @@ def chat_card(db,user,ticket):
             item['fields']=rtypes.card_fields(db,rt,item)
         item['needs_confirmation']=_needs_confirmation(item)
     return card
+
+def _internal_field(item_type, key, after):
+    """Codes and switches StudioOS keeps for itself: a person reviewing the draft has nothing to check in them."""
+    if key in ('request_key', 'idempotency_key'):
+        return True
+    if item_type == 'sales_invoice':       # an optional box left blank is not something to check or fill in
+        return after.get(key) in (None, '', [])
+    if item_type == 'sales_receipt' and key == 'tds_paise':
+        return not after.get(key)
+    if item_type != 'finance_expense':
+        return False
+    return (key in ('site_expense', 'no_vendor') or (key == 'personal_payment' and after.get(key) is False))
+
 
 def _naturalize(db,user,reply):
     """Card, tap-to-answer questions and natural wording for a reply. Writes nothing."""
@@ -3948,8 +4056,11 @@ def enrich_chat_reply(db,user,reply):
     return reply
 
 @app.get('/api/chat/sessions')
-def chat_sessions(user:User=Depends(current_user),db:Session=Depends(get_db)):
-    """Your conversations, newest first, for the history list."""
+def chat_sessions(q:str=Query('',max_length=80),user:User=Depends(current_user),db:Session=Depends(get_db)):
+    """Your conversations for the history list: pinned first, then newest. With q, those whose title or messages hold those words."""
+    from .chat_list import auto_title, found_in_messages
+    wanted=' '.join(q.split())
+    found=found_in_messages(db,user,wanted) if len(wanted)>1 else {}
     msg=ChatMessage
     counts=(select(msg.session_id.label('session_id'),func.count().label('messages'),
                    func.coalesce(func.min(case((msg.speaker=='user',msg.id))),func.min(msg.id)).label('first_id'),
@@ -3970,13 +4081,19 @@ def chat_sessions(user:User=Depends(current_user),db:Session=Depends(get_db)):
         & ~ticket_items.where(ApprovalTicketItem.status != 'rejected').exists(),
         'rejected',
     ), else_=ApprovalTicket.status)
-    rows=db.execute(select(counts.c.session_id,counts.c.messages,first.content,last.created_at,ApprovalTicket.id,review_status)
-                    .select_from(counts).join(first,first.id==counts.c.first_id).join(last,last.id==counts.c.last_id)
+    stmt=(select(counts.c.session_id,counts.c.messages,first.content,last.created_at,ApprovalTicket.id,review_status,
+                 ChatSession.title,ChatSession.pinned_at)
+                    .select_from(counts).join(ChatSession,ChatSession.id==counts.c.session_id).join(first,first.id==counts.c.first_id).join(last,last.id==counts.c.last_id)
                     .outerjoin(ApprovalTicket,ApprovalTicket.session_id==counts.c.session_id)
-                    .order_by(last.created_at.desc(),last.id.desc()).limit(60))
-    return [{'id':sid,'title':((title or '').strip().splitlines() or ['Conversation'])[0][:80],
-             'updated_at':updated.isoformat(),'messages':count,'ticket_id':tid,'ticket_status':status}
-            for sid,count,title,updated,tid,status in rows]
+                    .order_by(ChatSession.pinned_at.is_(None),last.created_at.desc(),last.id.desc()))
+    if len(wanted)>1:
+        from .search_routes import _like
+        stmt=stmt.where(or_(ChatSession.title.ilike(_like(wanted),escape='\\'),counts.c.session_id.in_(list(found) or [''])))
+    rows=db.execute(stmt.limit(60))
+    return [{'id':sid,'title':named or auto_title(said),'renamed':bool(named),'pinned':pinned is not None,
+             'updated_at':updated.isoformat(),'messages':count,'ticket_id':tid,'ticket_status':status,
+             **({'found':found[sid]} if sid in found else {})}
+            for sid,count,said,updated,tid,status,named,pinned in rows]
 
 class AnswerIn(BaseModel):
     session_id: str = Field(min_length=1,max_length=70)

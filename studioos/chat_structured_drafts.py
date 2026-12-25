@@ -204,13 +204,25 @@ def _ask_for(errors) -> str:
     return ' '.join(asks) + ' Nothing was saved.'
 
 
+def _typed(field: str, value):
+    """Older forms declare no field types, so a model may send a number or a yes/no as text. Ids, paise and basis
+    points become numbers and "true"/"false" become yes/no; anything else is left for the form's own checks."""
+    if not isinstance(value, str):
+        return value
+    if value in ('true', 'false'):
+        return value == 'true'
+    if field.endswith(('_id', '_paise', '_bps')) and value.isascii() and value.isdigit():
+        return int(value)
+    return value
+
+
 def prepare(key, fields, source_id, *, agent=False):
     """Build a validated proposal payload without writes or provider calls."""
     choices = _operations_for(key)
     if not agent:
         choices = {op: entry for op, entry in choices.items() if op not in AGENT_ONLY.get(key, ())}
     if not choices:
-        raise ValueError('This form is available in Ask Studio.')
+        raise ValueError('This form is available in Ask Sensy.')
     supplied = dict(fields)
     operation = supplied.pop('operation', next(iter(choices)))
     if not isinstance(operation, str) or operation not in choices:
@@ -232,7 +244,7 @@ def prepare(key, fields, source_id, *, agent=False):
     else:
         if set(supplied) - _allowed(kind):
             raise ValueError('Some details do not belong to this action. Check the details and try again.')
-        payload = supplied
+        payload = {field: _typed(field, value) for field, value in supplied.items()}
     if kind == LEAVE_REQUEST_TYPE:
         payload = {field: value for field, value in payload.items() if value is not None}
     if kind == MEMBERSHIP:

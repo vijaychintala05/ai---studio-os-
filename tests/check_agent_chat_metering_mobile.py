@@ -102,18 +102,19 @@ def test_ask_studio_workspace(admin, browser, monkeypatch, width):
         root = page.locator('#cx.cx-workspace')
         expect(root).to_be_visible()
         expect(root.locator('.cx-rail')).to_be_visible(visible=width > 700)
-        expect(root.locator('.cx-context')).to_be_visible(visible=width > 980)
+        expect(root.locator('.cx-context')).to_have_count(0)      # sources now sit under each answer, not in a side panel
         assert root.evaluate('(el) => el.scrollWidth <= el.clientWidth + 1')
         composer = root.locator('#chatInput')
         composer.fill('Fictional project')
         if width <= 700:
             composer.press('Enter')
             expect(composer).to_have_value('Fictional project\n')
-        if width <= 980:
-            root.locator('.cx-context-toggle').click()
-            expect(root.get_by_role('dialog')).to_be_visible()
-            page.keyboard.press('Escape')
-            expect(root.get_by_role('dialog')).to_have_count(0)
+        if width > 700:
+            root.get_by_role('button', name='Hide your chats').click()      # stays hidden on the next visit too
+            expect(root.locator('.cx-rail')).to_have_count(0)
+            root.get_by_role('button', name='Show your chats').click()
+            expect(root.locator('.cx-rail')).to_be_visible()
+        root.get_by_role('button', name='Add a file, a record or an action').click()
         root.locator('.cx-explore').click()
         dialog = root.get_by_role('dialog')
         dialog.get_by_role('searchbox').fill('AI settings')
@@ -188,7 +189,7 @@ def test_phone_reload_keeps_text_and_requires_receipt_reattachment(admin, browse
         expect(page.locator('#chatInput')).to_have_value(text)
         expect(page.get_by_text('A selected file was not saved.', exact=False)).to_have_count(0)
         assert not post_calls
-        page.get_by_role('button', name='Past conversations').click()      # on a phone, new chat is inside this list
+        page.get_by_role('button', name='Past conversations').click()      # new chat is in this list as well as in the top bar
         page.locator('.cx-drawer [data-action="new-conversation"]').click()
         expect(page.locator('#chatInput')).to_have_value('')
         assert page.evaluate("Object.keys(sessionStorage).some(key => key.startsWith('studioos-chat-composer:'))") is False
@@ -318,11 +319,12 @@ def test_expense_receipt_retry_reuses_one_stage_until_approval(admin, browser, m
             assert db.scalar(select(func.count()).select_from(FinanceExpense)) == 0
             assert db.scalar(select(func.count()).select_from(RecordAttachment)) == 0
 
-        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/chat'
-                                  and response.request.method == 'POST') as drafted:
+        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/ai/turns'
+                                  and response.request.method == 'POST') as drafted:      # words with a file are a chat turn now
             page.get_by_role('button', name='Retry', exact=True).last.click()
         assert drafted.value.ok, drafted.value.text
-        reply = drafted.value.json()
+        card = admin.get('/api/chat/history/' + drafted.value.json()['session_id']).json()['card']
+        reply = {'ticket_id': card['id'], 'preview': card}
         assert len(upload_requests) == 2
         assert upload_requests[0] == upload_requests[1]
         with SessionLocal() as db:

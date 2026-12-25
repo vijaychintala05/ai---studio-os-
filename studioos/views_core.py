@@ -17,9 +17,11 @@ from decimal import Decimal
 try:
     from . import graph_core as G
     from .ai_gateway import GatewayRefused, mark_outcome
+    from .work_rules_core import CLOSED_TASK_STATUSES
 except ImportError:                          # stand-alone (stdlib tests)
     import graph_core as G                   # type: ignore
     from ai_gateway import GatewayRefused, mark_outcome  # type: ignore
+    from work_rules_core import CLOSED_TASK_STATUSES  # type: ignore
 
 DISPLAY_KINDS = ('table', 'bar', 'line', 'tiles', 'board', 'calendar', 'timeline', 'print')
 MAX_TILES = 12
@@ -182,6 +184,10 @@ def _group_path(words: str, fields: dict, base: str):
     raise Unsure(f'I could not find "{words.strip()}" in this kind of record')
 
 
+def _still_open() -> list[dict]:
+    return [{'path': 'status', 'op': 'ne', 'value': status} for status in CLOSED_TASK_STATUSES]
+
+
 def offline_question(question: str, catalog: dict, today: dt.date, aliases: dict | None = None, people=()) -> dict:
     """The simple patterns: count / total / average / list of a type, grouped by up to two
     fields, filtered by options named in the question, staff named in it, and a period.
@@ -208,6 +214,8 @@ def offline_question(question: str, catalog: dict, today: dt.date, aliases: dict
         due = [n for n in date_fields if 'due' in n] or date_fields[:1]
         if due:
             filters.append({'path': due[0], 'op': 'before_today'})
+            if base == 'system.task':        # a finished task is never late
+                filters += _still_open()
     # a staff member named
     for p in people:
         name = p.get('name') or ''
@@ -377,7 +385,11 @@ def describe(defn: dict, catalog: dict) -> str:
         cols = [G.compile_path(catalog, base, c)['label'] for c in defn.get('columns') or []]
         parts.append(f'Lists {title.lower()} records with ' + ', '.join(x.lower() for x in cols))
     conds = []
-    for f in defn.get('filters') or []:
+    filters = defn.get('filters') or []
+    if base == 'system.task' and all(f in filters for f in _still_open()):     # one plain phrase for the three filters
+        filters = [f for f in filters if f not in _still_open()]
+        conds.append('the task is not finished')
+    for f in filters:
         c = G.compile_path(catalog, base, f['path'])
         op = NUM_OP_WORDS.get(f['op'], OP_WORDS.get(f['op'], f['op'])) if c['kind'] == 'number' else OP_WORDS.get(f['op'], f['op'])
         val = f.get('value')

@@ -1,4 +1,4 @@
-"""Opt-in Ask Studio jobs. Store opaque, unique markers, never the source or rendered card."""
+"""Opt-in Ask Sensy jobs. Store opaque, unique markers, never the source or rendered card."""
 import hashlib
 import os
 
@@ -18,7 +18,7 @@ SCOPES = {
 }
 JOBS = {'ask_auto_' + key: key for key in SCOPES}
 EVENTS = {'leave', 'blockers', 'intake'}
-MARKER = 'Open Ask Studio to review current information.'
+MARKER = 'Open Ask Sensy to review current information.'
 
 
 def server_enabled():

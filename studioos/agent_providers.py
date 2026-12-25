@@ -42,6 +42,18 @@ def _args(value) -> dict:
 
 
 CACHE_MARK = {'type': 'ephemeral'}
+LEFT_OUT = '{"note": "left out to make room; look it up again if needed"}'
+
+
+def _merged(turns) -> list[tuple[str, str]]:
+    """The conversation as strictly alternating turns that begin with the person: what every provider accepts."""
+    out: list[tuple[str, str]] = []
+    for role, text in turns:
+        if out and out[-1][0] == role:
+            out[-1] = (role, out[-1][1] + '\n\n' + text)
+        elif out or role == 'user':
+            out.append((role, text))
+    return out
 
 
 class Anthropic:
@@ -54,9 +66,7 @@ class Anthropic:
     def request(self, model, system, messages, tools, max_tokens, allow_calls=True):
         from .providers import claude_cache_on, claude_speed
         body = {'model': model, 'max_tokens': max_tokens, 'system': system, 'messages': messages, **claude_speed(model)}
-        cached = claude_cache_on(model)
-        if cached:      # the rules and the form list are the same in every round, so Claude need not read them again
-            body['system'] = [{'type': 'text', 'text': system, 'cache_control': dict(CACHE_MARK)}]
+        cached = claude_cache_on(model)     # the form list is marked here; main._agent_reply marks the fixed rules
         if tools:
             body['tools'] = [{'name': t['name'], 'description': t['description'],
                               'input_schema': t['parameters']} for t in tools]
@@ -68,8 +78,8 @@ class Anthropic:
                 body['tool_choice'] = {'type': 'none'}
         return body
 
-    def start(self, text):
-        return [{'role': 'user', 'content': text}]
+    def start(self, text, earlier=()):
+        return [{'role': role, 'content': words} for role, words in _merged([*earlier, ('user', text)])]
 
     def parse(self, reply) -> Turn:
         blocks = reply.get('content')
@@ -87,6 +97,14 @@ class Anthropic:
         out.append({'role': 'user', 'content': [
             {'type': 'tool_result', 'tool_use_id': call.id, 'content': result} for call, result in results]})
         return out
+
+    def make_room(self, messages):
+        """Older lookup results replaced by a short note; the newest stays whole."""
+        answered = [i for i, m in enumerate(messages)
+                    if m['role'] == 'user' and isinstance(m['content'], list)]
+        return [{**m, 'content': [{**b, 'content': LEFT_OUT} if b.get('type') == 'tool_result' else b
+                                  for b in m['content']]} if i in answered[:-1] else m
+                for i, m in enumerate(messages)]
 
     def rules_changed(self, messages):
         """Leave out Claude's private thinking notes from earlier rounds. Each note is tied to the exact instructions and tool
@@ -115,8 +133,8 @@ class OpenAI:
                 body['parallel_tool_calls'] = True
         return body
 
-    def start(self, text):
-        return [{'role': 'user', 'content': text}]
+    def start(self, text, earlier=()):
+        return [{'role': role, 'content': words} for role, words in _merged([*earlier, ('user', text)])]
 
     def parse(self, reply) -> Turn:
         try:
@@ -150,8 +168,9 @@ class Gemini:
                 body['toolConfig'] = {'functionCallingConfig': {'mode': 'NONE'}}
         return body
 
-    def start(self, text):
-        return [{'role': 'user', 'parts': [{'text': text}]}]
+    def start(self, text, earlier=()):
+        return [{'role': 'user' if role == 'user' else 'model', 'parts': [{'text': words}]}
+                for role, words in _merged([*earlier, ('user', text)])]
 
     def parse(self, reply) -> Turn:
         try:

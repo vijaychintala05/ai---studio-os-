@@ -508,6 +508,21 @@ _CLAIM = re.compile(
     r"|\bready\s+(?:for\s+you\s+)?to\s+(?:check\s+and\s+)?approve\b"
     r"|\bready\s+for\s+(?:your\s+)?approval\b"
     r"|\b(?:draft|proposal)\b[^.!?\n]{0,30}\bis\s+ready\b", re.I)
+# What the person asked to have written (a letter, a message) is the answer itself. "I can draft tasks" says what the chat does.
+_NOT_A_CHANGE = re.compile(r"\b(?:message|e-?mail|letter|reply|paragraph|wording|agenda|minutes|outline|translation|announcement|"
+                           r"can|could|would|will|once|when|whenever|if)\b", re.I)
+_OWN_WORK = re.compile(r"\b(?:I|your|draft|proposal|it|this|that|these|they|them|everything|expense)\b|^\W*(?:ready|sent)\b", re.I)
+
+
+def _claims_a_draft(text: str) -> bool:
+    for sentence in re.split(r'(?<=[.!?])\s+|\n+', text):
+        if _CLAIMS_SAVED.search(sentence) and not _NOT_A_CHANGE.search(sentence):
+            return True
+        if _CLAIM.search(sentence) and not _NOT_A_CHANGE.search(sentence) and _OWN_WORK.search(sentence):
+            return True
+    return False
+
+
 NO_DRAFT_NOTE = 'No draft was made from this reply, so nothing was saved.'
 _OLD_NOTE = 'No draft was actually made, so nothing is waiting for approval and nothing was saved.'
 
@@ -516,9 +531,36 @@ def without_false_claim(text: str, drafts_made: bool, drafts_on: bool = True) ->
     """If the reply says the assistant made or sent a draft but no draft id exists in this reply, say plainly that none
     was made. The wording of the model is never trusted; only the server's draft ids are. Only when drafts are switched
     on (otherwise no reply could be a draft claim)."""
-    if not drafts_on or drafts_made or not text or NO_DRAFT_NOTE in text or _OLD_NOTE in text or not _CLAIM.search(text):
+    if not drafts_on or drafts_made or not text or NO_DRAFT_NOTE in text or _OLD_NOTE in text or not _claims_a_draft(text):
         return text
     return text.rstrip() + '\n\n' + NO_DRAFT_NOTE
+
+
+_THING = (r"(?:(?:the|your|a|an|this|that|new)\s+){0,2}(?:task|expense|bill|invoice|payment|receipt|project|client|supplier|contact|note|"
+          r"comment|site\s+(?:report|update)|quotation|snag|issue|entry|record|leave(?:\s+request)?|change|due\s+date|status)")
+_SAVED = r"(?:added|created|recorded|saved|logged|entered)"
+_CHANGED = r"(?:updated|changed|moved|removed|deleted|closed|completed|assigned|reassigned|set|marked)"
+_DONE = (rf"(?P<lead>^\W*(?:done\W+)?(?:{_THING}\s+(?:(?:is|was|has\s+been|have\s+been)\s+)?(?:now\s+)?(?:successfully\s+)?"
+         r"|I(?:\s*['’]ve|\s+have)?\s+(?:now\s+|just\s+|successfully\s+)?))")
+_SAID_SAVED = re.compile(_DONE + rf"(?P<verb>{_SAVED})\b", re.I)
+_SAID_CHANGED = re.compile(_DONE + rf"(?P<verb>{_CHANGED})\b", re.I)
+
+
+# With no draft at all: "Task added:" or "I've recorded the expense". "The project was created in May" is a fact, not a claim.
+_CLAIMS_SAVED = re.compile(rf"^\W*(?:done\W+)?(?:{_THING}\s+(?:successfully\s+)?{_SAVED}\s*(?:[:.!]|$)"
+                           rf"|I(?:\s*['’]ve|\s+have)\s+(?:now\s+|just\s+|successfully\s+)?{_SAVED}\s+(?:the|a|an|your|this|that|it)\b)", re.I)
+
+
+def as_a_draft(text: str) -> str:
+    """The model's words beside a real draft. "Task added" is not true until a person approves, so it becomes "Task drafted";
+    a sentence saying an existing record was already changed is left out (the card shows the change)."""
+    kept = []
+    for line in str(text or '').split('\n'):
+        said = [_SAID_SAVED.sub(lambda m: m['lead'] + 'drafted', part) for part in re.split(r'(?<=[.!?])\s+', line)
+                if not _SAID_CHANGED.search(part)]
+        if said or not line.strip():
+            kept.append(' '.join(said))
+    return '\n'.join(kept).strip()
 
 
 def short_code(draft_id: str) -> str:

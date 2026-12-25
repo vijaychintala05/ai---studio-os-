@@ -24,9 +24,10 @@ def _open(*forms, call_id='o1'):
 
 
 def test_an_admin_first_request_lists_forms_without_their_fields(admin, world, model, drafts):  # noqa: F811
+    # A request that may change something: a plain question is offered reading tools only (test_sensy_answers.py).
     replies, bodies = model
-    replies.append(_text('There are two open tasks.'))
-    r = write(admin, 'post', '/api/chat', {'message': 'How many open tasks does Fictional Lake House have?'})
+    replies.append(_text('Which task should I change?'))
+    r = write(admin, 'post', '/api/chat', {'message': 'Fictional Lake House client wants a teak railing.'})
     assert r.status_code == 200, r.text
     names = [t['name'] for t in bodies[0]['tools']]
     assert agent_drafts.OPEN_FORM in names
