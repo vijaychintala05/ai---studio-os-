@@ -345,6 +345,10 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             tools.append(agent_workflows.PERFORMANCE_TOOL)
         system = system_prompt(drafts=drafts_enabled())
         system += _guidance_for_turn(db, user, masker)
+        first = ((user.display_name if user else '') or '').split()
+        if first:   # the name from My profile; letters only, so a name cannot carry instructions
+            name = ''.join(c for c in first[0] if c.isalpha())[:30]
+            system += f'\nThe person you are talking with is called {name}. Use the name now and then, not in every reply.' if name else ''
         forms = {}
         max_rounds = agent_loop.MAX_ROUNDS
         reserve = None

@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 load_dotenv()
 from datetime import datetime, timezone
 from pathlib import Path
-from sqlalchemy import create_engine, String, Integer, BigInteger, ForeignKey, Text, Boolean, DateTime, JSON, event, CheckConstraint, UniqueConstraint, Index
+from sqlalchemy import LargeBinary, create_engine, String, Integer, BigInteger, ForeignKey, Text, Boolean, DateTime, JSON, event, CheckConstraint, UniqueConstraint, Index
 from sqlalchemy import text
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy import func
@@ -1575,6 +1575,42 @@ class NotificationEmail(Base):
     handled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     sent: Mapped[bool] = mapped_column(Boolean, default=False)
     outcome: Mapped[str] = mapped_column(String(40), default='')
+
+class GoogleConnection(Base):
+    """One person's connected Google account (google_connect.py): used to sign in and to fill their Google Calendar.
+    Google's long-lived key is stored encrypted; `synced` remembers which calendar events were sent."""
+    __tablename__ = 'google_connections'
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    google_sub: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    google_email: Mapped[str] = mapped_column(String(200), default='')
+    refresh_token_enc: Mapped[str] = mapped_column(Text, default='')
+    calendar_id: Mapped[str] = mapped_column(String(200), default='')
+    synced: Mapped[dict] = mapped_column(JSON, default=dict)
+    problem: Mapped[str] = mapped_column(String(200), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+class UserProfile(Base):
+    """What a person writes about themselves on "My profile" (profile_invite_routes.py)."""
+    __tablename__ = 'user_profiles'
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    address: Mapped[str] = mapped_column(String(500), default='')
+    date_of_birth: Mapped[str] = mapped_column(String(10), default='')
+    about: Mapped[str] = mapped_column(String(500), default='')
+    photo: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    photo_type: Mapped[str] = mapped_column(String(20), default='')
+
+class Invitation(Base):
+    """An owner's email invitation. Only a fingerprint of the link is kept; used_at also marks a cancelled one."""
+    __tablename__ = 'invitations'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    email: Mapped[str] = mapped_column(String(200), index=True)
+    name: Mapped[str] = mapped_column(String(150))
+    role: Mapped[str] = mapped_column(String(30))
+    created_by: Mapped[str] = mapped_column(String(100), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 class CalendarFeed(Base):
     """One person's private calendar link. Only a fingerprint (SHA-256) of the secret part of the link is kept,

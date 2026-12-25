@@ -221,6 +221,21 @@
   "POST /api/notifications/calendar/link",
   "DELETE /api/notifications/calendar",
   "GET /cal/{token}.ics",
+  "GET /api/auth/google/status",
+  "GET /api/auth/google/start",
+  "GET /api/auth/google/connection",
+  "POST /api/auth/google/connect",
+  "DELETE /api/auth/google/connection",
+  "GET /api/auth/google/callback",
+  "GET /api/me/profile",
+  "PUT /api/me/profile",
+  "PUT /api/me/profile/photo",
+  "GET /api/people-photos",
+  "GET /api/invitations",
+  "POST /api/invitations",
+  "DELETE /api/invitations/{invitation_id}",
+  "POST /api/auth/invite/info",
+  "POST /api/auth/invite/accept",
   "GET /api/budgets/project/{project_id}",
   "GET /api/budgets/project/{project_id}/money",
   "POST /api/budgets/propose",
@@ -647,6 +662,9 @@
  "reviewed_open_routes": [
   "DELETE GET PATCH PUT /mcp",
   "GET /",
+  "GET /api/auth/google/callback",
+  "GET /api/auth/google/start",
+  "GET /api/auth/google/status",
   "GET /api/auth/passkey/status",
   "GET /api/auth/setup",
   "GET /api/intake/whatsapp",
@@ -673,6 +691,8 @@
   "POST /api/auth/enrol/options",
   "POST /api/auth/enrol/verify",
   "POST /api/auth/forgot-password",
+  "POST /api/auth/invite/accept",
+  "POST /api/auth/invite/info",
   "POST /api/auth/login",
   "POST /api/auth/passkey/login/options",
   "POST /api/auth/passkey/login/verify",
@@ -690,7 +710,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 620,
+ "route_count": 635,
  "routes": [
   {
    "dependencies": [],
@@ -1286,6 +1306,90 @@
     "POST"
    ],
    "path": "/api/auth/forgot-password",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "callback",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/auth/google/callback",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user"
+   ],
+   "handler": "start_connect",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/google/connect",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "remove_connection",
+   "methods": [
+    "DELETE"
+   ],
+   "path": "/api/auth/google/connection",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "connection",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/auth/google/connection",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "start_sign_in",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/auth/google/start",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "public_status",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/auth/google/status",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "get_db"
+   ],
+   "handler": "accept",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/invite/accept",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "get_db"
+   ],
+   "handler": "invite_info",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/invite/info",
    "status_code": null
   },
   {
@@ -4227,6 +4331,81 @@
   {
    "dependencies": [
     "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "invitations",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/invitations",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "invite",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/invitations",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "cancel",
+   "methods": [
+    "DELETE"
+   ],
+   "path": "/api/invitations/{invitation_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "my_profile",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/me/profile",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "save_profile",
+   "methods": [
+    "PUT"
+   ],
+   "path": "/api/me/profile",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "save_photo",
+   "methods": [
+    "PUT"
+   ],
+   "path": "/api/me/profile/photo",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
     "get_db"
    ],
    "handler": "my_approval_rights",
@@ -4756,6 +4935,18 @@
     "GET"
    ],
    "path": "/api/people",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "people_photos",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/people-photos",
    "status_code": null
   },
   {

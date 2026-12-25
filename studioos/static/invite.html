@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Join StudioOS</title>
+<link rel="stylesheet" href="/static/enrol.css">
+</head>
+<body>
+<main>
+  <h1>Join StudioOS</h1>
+  <p id="inviteIntro">Checking your invitation…</p>
+  <form id="inviteForm" hidden>
+    <label for="inviteUsername">Choose a username</label><input id="inviteUsername" autocomplete="username" required minlength="3">
+    <label for="invitePassword">Choose a password (12 characters or more)</label><input id="invitePassword" type="password" autocomplete="new-password" required minlength="12">
+    <button type="submit">Make my account</button>
+  </form>
+  <p id="inviteError" role="alert"></p>
+</main>
+<script src="/static/invite.js"></script>
+</body>
+</html>
