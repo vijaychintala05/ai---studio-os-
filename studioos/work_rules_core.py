@@ -12,7 +12,11 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from .validators import day_or_none
+
+try:
+    from .validators import day_or_none
+except ImportError:                          # stand-alone (stdlib tests)
+    from validators import day_or_none       # type: ignore
 
 LINK_KINDS = ('hard', 'soft', 'related', 'duplicate')
 PRECEDENCE_KINDS = ('hard', 'soft')            # these have a direction, so a loop through them is refused

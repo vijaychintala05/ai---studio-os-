@@ -87,7 +87,7 @@ const NAV_SETTINGS_GROUPS = ['People', 'Work', 'AI', 'Records', 'Documents', 'Sy
 const NAV_BELONGS = {party: 'money', expenses: 'money', bills: 'money', paid: 'money', contacts: 'money', project: 'projects', person: 'people'};
 // Screens reached from the top bar or the account block, not from a section.
 const NAV_EXTRA = [
-  {view: 'assistant', label: 'Ask StudioOS', words: 'chat ai question assistant'},
+  {view: 'assistant', label: 'Ask Sensy', words: 'chat ai question assistant sensy studio'},
   {view: 'account', label: 'My account', words: 'password two-factor profile sign out'},
   {view: 'me', label: 'Me and all screens', words: 'menu everything list screens account theme sign out'},
 ];

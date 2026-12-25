@@ -6,6 +6,8 @@ from . import chat_sources
 REGISTER = 'project_work_register'
 BULK_REASSIGN = 'propose_bulk_task_reassignment'
 MAX_ROWS = 8
+MAX_ALL_ROWS = 20           # a register read across every project
+MAX_ALL_PROJECTS = 25
 # Only screen fields needed for a summary. Do not send URLs, evidence, or BOQ rates to the model.
 REGISTERS = {
     'milestones': ('Milestones', 'list_milestones', (
@@ -24,10 +26,10 @@ REGISTERS = {
 
 REGISTER_TOOL = {
     'name': REGISTER,
-    'description': 'Read the Work hub register for one project. Covers milestones, drawing revisions, RFIs, and BOQ progress. No writes or rates.',
+    'description': 'Read the Work hub register for one project, or for every project when none is named. Covers milestones, drawing revisions, RFIs, and BOQ progress. No writes or rates.',
     'parameters': {'type': 'object', 'required': ['register'], 'properties': {
         'register': {'type': 'string', 'enum': list(REGISTERS)},
-        'project': {'type': 'string', 'description': 'Project name or number selected by the person. Ask if unclear.'},
+        'project': {'type': 'string', 'description': 'Project name or number, only when the person named one.'},
     }},
 }
 
@@ -64,12 +66,15 @@ def read_register(db, user, args, sink):
     requested = args.get('project', '')
     if not isinstance(requested, str) or len(requested) > 200:
         return {'error': 'Enter one project name or number.'}
-    if not requested.strip():
-        return ask(sink, 'Which project should I look up?')
     allowed = visible_project_ids(db, user)
     stmt = select(Project.id, Project.name).where(Project.deleted_at.is_(None)).order_by(Project.name, Project.id)
     if allowed is not None:
         stmt = stmt.where(Project.id.in_(allowed))
+    if not requested.strip():
+        projects = db.execute(stmt).all()
+        if len(projects) > MAX_ALL_PROJECTS:
+            return ask(sink, 'Which project should I look up?')
+        return _register_everywhere(db, user, projects, register, sink)
     project, matches = _pick(db.execute(stmt).all(), requested)
     if project is None:
         if matches:
@@ -93,6 +98,31 @@ def read_register(db, user, args, sink):
             'rows': [[row[key] for label, key in fields] for row in all_rows[:MAX_ROWS]],
             'truncated': len(all_rows) > MAX_ROWS,
             'note': 'Only the listed fields are verified. Record IDs follow row order. For rates or evidence, open the Work hub.'}
+
+
+def _register_everywhere(db, user, projects, register, sink):
+    """The same screen reader for each project the person may see, so a question need not name one first."""
+    from fastapi import HTTPException
+    from . import work_mgmt_routes as work
+    title, reader, fields = REGISTERS[register]
+    found = []
+    for ident, name in projects:
+        try:
+            found += [(ident, name, row) for row in getattr(work, reader)(ident, user, db)[register]]
+        except HTTPException:
+            continue
+    shown = found[:MAX_ALL_ROWS]
+    for ident in {ident for ident, _, _ in shown}:
+        chat_sources.note(sink, 'project', ident)
+    chat_sources.note(sink, 'project', 0, 'scope')
+    link = {'kind': 'screen', 'view': 'workmgmt', 'label': 'Open Work hub'}
+    if link not in sink.setdefault('report_links', []):
+        sink['report_links'].append(link)
+    return {'title': title + ' · all projects', 'record_ids': [row['id'] for _, _, row in shown],
+            'columns': ['Project', *(label for label, _ in fields)],
+            'rows': [[name, *(row[key] for _, key in fields)] for _, name, row in shown],
+            'truncated': len(found) > MAX_ALL_ROWS,
+            'note': f'{len(found)} found in {len(projects)} projects. Only the listed fields are verified.'}
 
 
 def draft_bulk(db, user, args, source_id, sink, *, individual=False):

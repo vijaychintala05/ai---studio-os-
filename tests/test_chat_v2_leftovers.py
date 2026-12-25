@@ -297,9 +297,11 @@ def test_a_person_deactivated_mid_stream_gets_a_plain_error_event(v2):
     assert text.rstrip().endswith('}')                        # ended with that event, nothing raised
 
 
-def test_the_stream_polls_every_second():
+def test_the_stream_looks_often_but_rechecks_access_every_second():
+    """It looked once a second, which showed a streamed answer in jerks. The frequent look is one row; the person and
+    their access are still read again every second."""
     from studioos import ai_turn_routes
-    assert ai_turn_routes.SSE_POLL_SECONDS == 1.0
+    assert ai_turn_routes.SSE_POLL_SECONDS == 0.2 and ai_turn_routes.SSE_RECHECK_SECONDS == 1.0
 
 
 # ---- L6: Stop against a claim --------------------------------------------------------------------------------------------

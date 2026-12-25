@@ -1,6 +1,6 @@
 'use strict';
 /* StudioOS Inbox › My work: personal execution workspace built over existing ERP records.
-   Read-only view; every action opens the source record, starts the existing timer, or opens Ask StudioOS.
+   Read-only view; every action opens the source record, starts the existing timer, or opens Ask Sensy.
    Zero inline styles (strict CSP). Loaded after home.js and before nav.js. */
 
 Object.assign(state, {
@@ -329,7 +329,7 @@ function mwNeedsAttention(list) {
 function mwAskPanel() {
   const chips = MW_ASK_PROMPTS.map(q => `<button type="button" class="mw-ask-chip" data-mw-ask="${esc(q)}">${esc(q)}</button>`).join('');
   return `<section class="panel">
-    <div class="panel-head"><div class="panel-title">Ask AI about your work</div><div class="panel-sub">Opens Ask StudioOS with your question ready.</div></div>
+    <div class="panel-head"><div class="panel-title">Ask Sensy about your work</div><div class="panel-sub">Opens the chat with your question ready.</div></div>
     <div class="panel-body"><div class="mw-ask-chips">${chips}</div></div>
   </section>`;
 }

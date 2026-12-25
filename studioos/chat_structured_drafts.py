@@ -210,7 +210,7 @@ def prepare(key, fields, source_id, *, agent=False):
     if not agent:
         choices = {op: entry for op, entry in choices.items() if op not in AGENT_ONLY.get(key, ())}
     if not choices:
-        raise ValueError('This form is available in Ask Studio.')
+        raise ValueError('This form is available in Ask Sensy.')
     supplied = dict(fields)
     operation = supplied.pop('operation', next(iter(choices)))
     if not isinstance(operation, str) or operation not in choices:

@@ -1,5 +1,5 @@
 """The menus (owner's design): a second panel beside an icon menu on a computer; on a phone a round button that lists the screens of
-the area you are in, instead of tabs along the top; Money on the owner's bar; one record or Sense AI in the right-hand panel; searches
+the area you are in, instead of tabs along the top; Money on the owner's bar; one record or Ask Sensy in the right-hand panel; searches
 and the scroll place kept; and a plain message for a link to a screen your role does not have. Fictional."""
 from pathlib import Path
 

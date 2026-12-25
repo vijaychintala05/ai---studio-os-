@@ -1,6 +1,6 @@
 """A gated, in-app owner briefing using the existing scheduler and unique delivery key.
 
-Only a marker is stored. Current facts are rebuilt when the current reviewer opens Ask Studio.
+Only a marker is stored. Current facts are rebuilt when the current reviewer opens Ask Sensy.
 This job has no provider, messaging, or business-write path.
 """
 from datetime import date
@@ -14,7 +14,7 @@ from .roles import ADMIN_ONLY
 
 JOB = 'ask_studio_brief'
 DELIVERY_KEY = 'ask_studio_brief_v1'
-MARKER_TEXT = 'Open Ask Studio for today’s current owner briefing.'
+MARKER_TEXT = 'Open Ask Sensy for today’s current owner briefing.'
 
 
 def _server_enabled():

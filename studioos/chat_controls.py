@@ -1,4 +1,5 @@
 """Feedback and next questions for a person's own chat."""
+import re
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -54,15 +55,40 @@ def save_feedback(value: FeedbackIn, user: User = Depends(current_user), db=Depe
     return {'rating': value.rating, 'reason': reason}
 
 
-def next_questions(user, reply):
-    if not reply.get('message_id') or any(reply.get(key) for key in ('preview', 'ask', 'holding_item', 'build_request')):
+MAX_SUGGESTIONS = 3
+
+
+def _one_project(db, user, message_id):
+    """The one project a reply was about, or ''. Read from its recorded sources, which are checked against access."""
+    from .chat_sources import visible_sources
+    names = {source['label'].partition(': ')[2] for source in visible_sources(db, user, message_id)
+             if source['kind'] == 'project' and source['id'] > 0}
+    return names.pop() if len(names) == 1 else ''
+
+
+def next_questions(user, reply, message='', db=None):
+    """Up to three things to ask next, about what was just discussed. Fixed wording, no AI call, and only questions this
+    person's role can have answered."""
+    if not reply.get('message_id') or any(reply.get(key) for key in ('preview', 'ask', 'holding_item', 'build_request', 'questions')):
         return []
     if not reply.get('reply') or reply['reply'].startswith('AI provider error:'):
         return []
-    questions = ['Show my open tasks', 'Show my projects']
-    if user.role in ('admin', 'manager'):
+    from .roles import APPROVER_ROLES, BOOKS_ROLES
+    from .chat_prompt_scope import about_money
+    project = _one_project(db, user, reply['message_id']) if db is not None else ''
+    asked = (message or '').casefold()
+    questions = []
+    if project:
+        questions += [f'What is overdue on {project}?', f'What is due in the next 7 days on {project}?', f'Why is {project} delayed?']
+    if about_money(message) and user.role in BOOKS_ROLES:
+        questions = ['Which invoices are overdue?', 'Which bills are due this week?', *questions]
+    elif re.search(r'\b(?:overdue|late|delayed|behind)\b', asked):
+        questions = ['What is due in the next 7 days?', 'Who has the most overdue tasks?', *questions[1:]]
+    questions += ['Show my open tasks', 'Show my projects']
+    if user.role in APPROVER_ROLES:
         questions.append('Show pending approvals')
-    return questions
+    said = asked.strip(' ?.!')
+    return [q for q in dict.fromkeys(questions) if q.casefold().strip(' ?.!') != said][:MAX_SUGGESTIONS]
 
 
 def superseded_ids(db, session_id):
