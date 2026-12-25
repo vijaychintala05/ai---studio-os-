@@ -115,6 +115,32 @@ function askDate(message, {value = '', action = 'Continue'} = {}) {
   });
 }
 
+// A few boxes asked together. Resolves to {name: value}, or null if cancelled. A mistake is said in place and nothing typed is lost.
+function askFields(title, fieldsHtml, action = 'Continue', check = () => '') {
+  return new Promise(resolve => {
+    const box = document.createElement('dialog');
+    let result = null;
+    box.className = 'modal ask-fields';
+    box.setAttribute('aria-labelledby', 'askFieldsTitle');
+    box.innerHTML = `<form method="dialog"><div class="modal-head"><h3 id="askFieldsTitle">${esc(title)}</h3></div><div class="form-grid">${fieldsHtml}</div>
+      <p class="form-problem" role="alert" hidden></p><div class="modal-actions"><button type="button" class="btn btn-secondary" data-ask-cancel>Cancel</button><button type="submit" class="btn btn-primary">${esc(action)}</button></div></form>`;
+    box.querySelector('[data-ask-cancel]').addEventListener('click', () => box.close());
+    box.querySelector('form').addEventListener('submit', event => {
+      event.preventDefault();
+      const values = Object.fromEntries(new FormData(event.target)), problem = check(values), note = box.querySelector('.form-problem');
+      note.textContent = problem;
+      note.hidden = !problem;
+      if (problem) return;
+      result = values;
+      box.close();
+    });
+    box.addEventListener('close', () => { box.remove(); resolve(result); });
+    document.body.append(box);
+    box.showModal();
+    box.querySelector('input,textarea,select')?.focus();
+  });
+}
+
 async function askConfirm(message, action = 'Continue') {
   return (await requestDialog(message, {action})) === true;
 }
@@ -146,7 +172,7 @@ function plainRequestError(status, detail) {
 const ROLE_MENU = {
   site_engineer: ['home', 'assistant', 'projects', 'inbox', 'mywork', 'tickets', 'work', 'today', 'mytime', 'myclaims', 'tasks', 'site', 'sitework', 'documents', 'people', 'attendance', 'leave', 'workcalendar', 'person', 'account'],
   architect: ['home', 'assistant', 'projects', 'inbox', 'mywork', 'tickets', 'work', 'today', 'mytime', 'myclaims', 'tasks', 'site', 'sitework', 'documents', 'savedviews', 'people', 'attendance', 'leave', 'workcalendar', 'person', 'account'],
-  accounts: ['home', 'assistant', 'projects', 'inbox', 'mywork', 'tickets', 'chart', 'ledger', 'books', 'expenses', 'bills', 'paid', 'contacts', 'bankfeed', 'monthend', 'myclaims', 'findetail', 'taxrules', 'periodclose', 'moneyfiles', 'sales', 'receipts', 'reports', 'taxtools', 'budget', 'activity', 'people', 'attendance', 'leave', 'workcalendar', 'person', 'account'],
+  accounts: ['home', 'assistant', 'projects', 'inbox', 'mywork', 'tickets', 'chart', 'ledger', 'books', 'expenses', 'orders', 'bills', 'paid', 'contacts', 'bankfeed', 'monthend', 'myclaims', 'findetail', 'taxrules', 'periodclose', 'moneyfiles', 'sales', 'receipts', 'reports', 'taxtools', 'budget', 'activity', 'people', 'attendance', 'leave', 'workcalendar', 'person', 'account'],
   viewer: ['home', 'assistant', 'projects', 'tasks', 'documents', 'account'],
 };
 

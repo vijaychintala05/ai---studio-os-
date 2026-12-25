@@ -167,10 +167,24 @@ function uGeneralLedgerHtml(r){
  <tfoot><tr class="acb-total"><td></td><th scope="row">Closing balance</th><td class="num">${uPaise(r.debit_paise)}</td><td class="num">${uPaise(r.credit_paise)}</td><td class="num">${uDrCr(r.closing_signed_debit_paise)}</td></tr></tfoot></table></div>
  <p class="muted">Dr means the account holds money or value; Cr means it is owed or earned. This is the book balance, not a check against your bank statement.</p></div>`;
 }
+/* The screen fills itself: record types, saved views, formulas and notices load when it opens. Refresh reads them again. */
+let uCatalog={session:null,busy:false,failed:false};
+function uCatalogLoad(force=false){
+ if(uCatalog.busy||(!force&&uCatalog.session===state.session))return;
+ uCatalog={session:state.session,busy:true,failed:false};
+ const keep=state.session, take=(path,set)=>api(path).then(set);
+ Promise.allSettled([take('/api/universal/types',r=>{uTypes=r;}),take('/api/universal/relationship-types',r=>{uRelations=r;}),take('/api/universal/saved-views',r=>{uViews=r;}),
+  take('/api/universal/workflow-notices',r=>{uNotifications=r.notices;}),take('/api/universal/calculations',r=>{uCalculations=r;}),take('/api/universal/documents',r=>{uDocuments=r;})]).then(done=>{
+  if(keep!==state.session)return;
+  uCatalog={session:keep,busy:false,failed:done[0].status==='rejected'};
+  if(state.view==='universal')render();
+ });
+}
 function universalView(){
+ uCatalogLoad();
  const tabs=uTypes.map(x=>`<button class="btn btn-secondary btn-sm" data-u="type" data-key="${esc(x.key)}">${esc(x.title)}</button>`).join(' ');
  const sel=uSelected;
- let body=sel?`<section class="panel"><div class="panel-head"><div><h2>${esc(sel.title)}</h2><p class="muted">Approved metadata version ${Number(sel.definition_version)} · One reusable form for every new business type</p>${isAdmin()?'<button class="btn btn-secondary btn-sm" data-u="extend-type">Ask to add optional fields</button>':''}</div></div><div class="panel-body"><form id="uRecordForm" class="universal-form"><label>Related project<select class="form-input" name="u-project"><option value="">Not project-related (authorized staff only)</option>${(state.projects||[]).map(p=>`<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>${uGroupFields(sel.ui_form.fields,f=>{
+ let body=sel?`<section class="panel"><div class="panel-head"><div><h2>${esc(sel.title)}</h2><p class="muted">Version ${Number(sel.definition_version)}</p>${isAdmin()?'<button class="btn btn-secondary btn-sm" data-u="extend-type">Ask to add optional fields</button>':''}</div></div><div class="panel-body"><form id="uRecordForm" class="universal-form"><label>Related project<select class="form-input" name="u-project"><option value="">Not project-related (authorized staff only)</option>${(state.projects||[]).map(p=>`<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>${uGroupFields(sel.ui_form.fields,f=>{
  const key=esc(f.key);const label=esc(f.label);const required=f.required?' required':'';
  if(f.primitive==='boolean')return `<label class="universal-field"><span>${label}</span><select class="form-input" name="u-${key}"><option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option></select></label>`;
  if(f.primitive==='enum')return `<label class="universal-field"><span>${label}</span><select class="form-input" name="u-${key}"${required}><option value="">Select…</option>${f.options.map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('')}</select></label>`;
@@ -180,20 +194,20 @@ function universalView(){
  return `<label class="universal-field"><span>${label} ${f.required?'*':''}</span><input class="form-input" type="${typ}" name="u-${key}" ${typ==='number'?'step="1"':''} placeholder="${hint}" ${required}></label>`;
  })}<button class="btn btn-primary" type="submit">Send for approval</button></form></div></section>
  <section class="panel"><div class="panel-head"><div><h3>Records</h3><p class="muted">Saved only after a change request is approved</p></div></div><div class="panel-body"><div class="universal-filter"><label>Field<select class="form-input" id="uFilterField"><option value="">All records</option>${sel.ui_form.fields.filter(f=>['text','date','integer','decimal','enum'].includes(f.primitive)).map(f=>`<option value="${esc(f.key)}">${esc(f.label)}</option>`).join('')}</select></label><label>Operator<select id="uFilterOp" class="form-input"><option value="eq">Equals</option><option value="lte">On/before or ≤</option><option value="gte">On/after or ≥</option><option value="contains">Contains</option></select></label><label>Value<input id="uFilterValue" class="form-input" placeholder="Filter value"></label><button class="btn btn-secondary" data-u="filter">Apply filter</button></div><div class="universal-records">${uRecords.length?uRecords.map(r=>`<article class="newtype-card"><strong>#${r.id}</strong> · ${esc(r.type_key)} <button class="btn btn-secondary btn-sm" data-u="edit-record" data-id="${Number(r.id)}">Edit</button> <button class="btn btn-secondary btn-sm" data-u="delete-record" data-id="${Number(r.id)}">Soft delete</button> ${uRelations.some(q=>q.source_type===sel.key)?`<button class="btn btn-secondary btn-sm" data-u="link-record" data-id="${Number(r.id)}">Link related record</button>`:''} <small>Project ${r.project_id??'not specified'}</small><div class="universal-record-values">${Object.entries(r.values||{}).map(([k,v])=>`<div><strong>${esc(k)}:</strong> ${uText(v)}</div>`).join('')}</div></article>`).join(''):'<p class="muted">No records loaded. Use the filter or refresh button.</p>'}</div><button class="btn btn-secondary" data-u="load-records">Refresh records</button> <button class="btn btn-secondary" data-u="dashboard">Count dashboard</button> ${isAdmin()?'<button class="btn btn-secondary" data-u="new-view">Propose saved view</button> <button class="btn btn-secondary" data-u="new-workflow">Propose notification rule</button>':''}</div></section>`:'';
- return head('Custom record types','Build new business vocabulary as approved metadata. No per-type code changes or migrations.')+
- `<div class="universal-toolbar"><button class="btn btn-secondary" data-u="load-types">Refresh type catalog</button> ${isAdmin()?'<button class="btn btn-primary" data-u="new-type">Propose a new type</button>':''}</div><div class="universal-tabs">${tabs||'<p>No custom types loaded yet. Refresh the catalog.</p>'}</div><p class="muted" id="uNotice" role="status">${esc(uNotice)}</p>${typeof uBuilderHtml==='function'?uBuilderHtml():''}${body}
- <section class="panel"><div class="panel-body"><h3>Approved saved views</h3><button class="btn btn-secondary" data-u="load-views">Load views</button>
+ return head('Custom record types','Your own kinds of record, with the boxes you choose. The owner approves every new kind.')+
+ `<div class="universal-toolbar"><button class="btn btn-secondary" data-u="load-types">Refresh</button> ${isAdmin()?'<button class="btn btn-primary" data-u="new-type">New kind of record</button>':''}</div><div class="universal-tabs">${tabs||`<p>${uCatalog.busy?'Loading your kinds of record…':uCatalog.failed?'The kinds of record could not be loaded. Press Refresh.':'No kinds of record yet. Add the first one.'}</p>`}</div><p class="muted" id="uNotice" role="status">${esc(uNotice)}</p>${typeof uBuilderHtml==='function'?uBuilderHtml():''}${body}
+ <section class="panel"><div class="panel-body"><h3>Saved views</h3>${uViews.length?'':`<p class="muted">${uCatalog.busy?'Loading…':'No saved views yet. Open a kind of record, filter it, and save the view.'}</p>`}
  ${uViews.map(v=>`<article class="newtype-card"><strong>${esc(v.title)}</strong> · ${esc(v.type_key)} <button class="btn btn-secondary btn-sm" data-u="run-view" data-key="${esc(v.key)}">Run</button> <a class="btn btn-secondary btn-sm" href="/api/universal/saved-views/${encodeURIComponent(v.key)}/export.csv">Export CSV</a></article>`).join('')}
- <h3>Approved calculations & document templates</h3><p class="muted">Exact decimal results and source-linked document drafts. Issuing needs its own Admin change request; it never posts accounting entries.</p>
- <button class="btn btn-secondary" data-u="load-documents">Load documents and formulas</button>
+ <h3>Formulas and document templates</h3><p class="muted">Work out a figure, or print a document, from your records. Issuing a document needs the owner’s approval. It never touches the books.</p>
+ ${uCalculations.length||uDocuments.length||uCatalog.busy?'':'<p class="muted">None yet.</p>'}
  ${isAdmin()?'<button class="btn btn-secondary" data-u="new-calculation">Propose formula</button> <button class="btn btn-secondary" data-u="new-document">Describe new document type</button>':''}
  <div class="universal-filter"><label>Project for document preview<select id="uDocProject" class="form-input"><option value="">Select project</option>${(state.projects||[]).map(p=>`<option value="${Number(p.id)}" ${Number(p.id)===uDocProjectId?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label></div>
  ${uCalculations.map(c=>`<article class="newtype-card"><strong>${esc(c.title)}</strong> · ${esc(c.type_key)} · ${esc(c.key)} · change request #${Number(c.approval_ticket_id)}</article>`).join('')}
  ${uDocuments.map(d=>`<article class="newtype-card"><strong>${esc(d.title)}</strong> · ${esc(d.kind.replaceAll('_',' '))} · ${esc(d.type_key)} · Definition v${Number(d.version||1)} <button class="btn btn-secondary btn-sm" data-u="preview-document" data-key="${esc(d.key)}">Preview draft</button> <button class="btn btn-secondary btn-sm" data-u="view-document-html" data-key="${esc(d.key)}">Print view</button> <button class="btn btn-secondary btn-sm" data-u="download-document" data-key="${esc(d.key)}">Draft PDF</button> <button class="btn btn-secondary btn-sm" data-u="history-document" data-key="${esc(d.key)}">Revision history</button> ${isAdmin()?`<button class="btn btn-secondary btn-sm" data-u="revise-document" data-key="${esc(d.key)}">Revise template</button>`:''}</article>`).join('')}
  ${uDocPreview?`<article class="newtype-card universal-doc-preview"><p class="muted"><strong>UNAPPROVED DRAFT</strong> · ${esc(uDocPreview.title)} · Project #${Number(uDocPreview.project_id)}</p><div class="universal-doc-table"><table><thead><tr>${uDocPreview.columns.map(c=>`<th>${esc(c.replaceAll('_',' '))}</th>`).join('')}</tr></thead><tbody>${uDocPreview.rows.map(r=>`<tr>${r.cells.map(v=>`<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>${uDocPreview.total!==null?`<p class="universal-doc-total">Calculated total: ${esc(uDocPreview.total)}</p>`:''}<p class="muted">Review all ${uDocPreview.source_records?.length||0} source records, relationships, figures and terms. This preview is not a posted financial document.</p>${uDocPreview.aggregates?.map(a=>`<div><strong>${esc(a.label)}</strong>: ${esc(a.value)}</div>`).join('')||''}${uDocPreview.sections?.map(a=>`<div class="universal-doc-section"><strong>${esc(a.title)}</strong><p>${esc(a.text)}</p></div>`).join('')||''}${isAdmin()?`<button class="btn btn-primary btn-sm" data-u="issue-document" data-key="${esc(uDocPreview.template_key)}">Propose issuing this reviewed snapshot</button>`:''}</article>`:''}
  ${uDocHistory.length?`<article class="newtype-card"><strong>Document issue / withdrawal history (append-only)</strong>${uDocHistory.map(h=>`<div class="universal-doc-history"><strong>Revision ${Number(h.revision)}</strong> · ${esc(h.state)} · Ticket #${Number(h.ticket_id)} · ${esc(h.template_key)} <a href="/api/universal/documents/issued/${Number(h.id)}.pdf" target="_blank" rel="noopener">Historical PDF</a> ${isAdmin()&&h===uDocHistory[0]&&h.state==='issued'?`<button class="btn btn-secondary btn-sm" data-u="withdraw-document" data-key="${esc(h.template_key)}" data-revision="${Number(h.revision)}">Propose withdrawal</button>`:''}<small>SHA256 ${esc(h.snapshot_hash)}</small></div>`).join('')}</article>`:''}
- <h3>Approved workflow notifications</h3><button class="btn btn-secondary" data-u="load-notices">Load notices</button>
- ${uNotifications.map(n=>`<article class="newtype-card"><strong>${esc(n.workflow_key)}</strong> · Record #${Number(n.record_id)} · ${esc(n.message)}</article>`).join('')}</div></section>`;
+ <h3>Notices from your rules</h3>${uNotifications.length?'':'<p class="muted">No notices.</p>'}
+ ${uNotifications.map(n=>`<article class="newtype-card"><strong>${esc(n.message)}</strong></article>`).join('')}</div></section>`;
 }
 let uFinanceReady=Promise.resolve();
 /* The trial balance of the company on show. It opens the page, and comes back whenever a report or form on the right is closed. */
@@ -221,6 +235,8 @@ function uBooksMark(action){
 }
 function uBooksHomeHtml(){
  if(uFinance===null)return `<div data-books-home>${uiLoading(5,'Loading companies…')}</div>`;
+ const waiting=!uFinance.length&&companySetupWaiting();
+ if(waiting)return `<div data-books-home class="acb-start">${companySetupWaitingHtml(waiting)}</div>`;
  if(!uFinance.length)return `<div data-books-home class="acb-start"><h3>Set up your company first</h3><p>Add the company and its bank account. Bills, payments and reports open up once the setup is approved.</p>${isAdmin()?'<button type="button" class="btn btn-primary" data-u="setup-finance">Set up company and bank</button>':'<p class="muted">Ask the owner to do this.</p>'}</div>`;
  if(uBooks.error)return `<div data-books-home><p role="alert">The books could not be opened: ${esc(uBooks.error)}</p><p>Choose Trial balance to try again.</p></div>`;
  return `<div data-books-home>${uBooks.report?uTrialBalanceHtml(uBooks.report):uiLoading(5,'Opening the books…')}</div>`;
@@ -349,65 +365,76 @@ document.addEventListener('submit',async e=>{
 });
 /* M31: a purchase order can name the BOQ items it buys, so the BOQ's ordered quantity and balance move with it.
    With lines the amount is their total; without any the form works as before. The server applies the same BOQ rules. */
-function purchaseOrderBoq(form) {
- const box = form.querySelector('[data-po-boq]'), list = box.querySelector('[data-po-lines]'), note = box.querySelector('[data-po-boq-note]');
+/* The lines of an order: an item from the project's BOQ, from the firm's item list, or typed. A BOQ item is linked, so its
+   balance moves with the order. The amount is the lines added up; with no line, a total can be typed. */
+function purchaseOrderLines(form, firmItems) {
+ const list = form.querySelector('[data-po-lines]'), note = form.querySelector('[data-po-boq-note]'), choices = form.querySelector('#poItemChoices');
  const amount = form.elements.amount;
- let items = [], request = null;
+ const key = text => String(text || '').trim().toLowerCase();
+ const boqName = item => `${item.item_code} · ${item.description}`;
+ let boq = [], request = null;
  const rows = () => [...list.children];
- const chosen = row => items.find(item => item.id === Number(row.querySelector('[data-po-item]').value));
- const balance = item => `${item.ordered_qty} ordered of ${item.planned_qty} ${item.unit} planned, ${Math.max(0, item.planned_qty - item.ordered_qty)} left`;
+ const read = row => ({item: row.querySelector('[data-po-item]').value.trim(), qty: row.querySelector('[data-po-qty]').value.trim(), rate: row.querySelector('[data-po-rate]').value.trim()});
+ const filled = row => { const r = read(row); return Boolean(r.item || r.rate); };
+ const linked = row => boq.find(item => key(boqName(item)) === key(read(row).item));
  function update() {
   let total = 0;
-  rows().forEach(row => {
-   const item = chosen(row), qty = Number(row.querySelector('[data-po-qty]').value);
-   const rate = rupeesToPaise(row.querySelector('[data-po-rate]').value);
-   row.querySelector('[data-po-balance]').textContent = !item ? '' : balance(item) +
-     (qty > Math.max(0, item.planned_qty - item.ordered_qty) ? '. This order is more than what is left.' : '');
-   if (Number.isInteger(qty) && qty > 0 && rate > 0) total += qty * rate;
+  rows().forEach((row, index) => {
+   const r = read(row), qty = Number(r.qty), rate = rupeesToPaise(r.rate), item = linked(row);
+   const line = Number.isInteger(qty) && qty > 0 && rate > 0 ? qty * rate : 0;
+   const left = item ? Math.max(0, item.planned_qty - item.ordered_qty) : 0;
+   row.querySelector('[data-po-balance]').textContent = [line ? 'Line total ' + inr(line / 100) : '',
+    item ? `${item.ordered_qty} ordered of ${item.planned_qty} ${item.unit} planned, ${left} left` + (qty > left ? '. This order is more than what is left.' : '') : ''].filter(Boolean).join(' · ');
+   row.querySelector('[data-po-remove]').hidden = rows().length < 2;
+   row.querySelector('[data-po-name]').textContent = 'Item ' + (index + 1);
+   total += line;
   });
-  if (rows().length) { amount.readOnly = true; amount.value = total ? (total / 100).toFixed(2) : ''; }
+  if (rows().some(filled)) { amount.readOnly = true; amount.value = total ? (total / 100).toFixed(2) : ''; }
   else if (amount.readOnly) { amount.readOnly = false; amount.value = ''; }
  }
- function add() {
+ function add(focus) {
   const row = document.createElement('div');
-  row.className = 'form-grid';
-  row.innerHTML = '<label class="field"><span>BOQ item</span><select class="form-input" data-po-item required><option value="">Choose…</option>' +
-    items.map(item => `<option value="${Number(item.id)}">${esc(item.item_code + ' · ' + item.description)}</option>`).join('') + '</select></label>' +
-    '<label class="field"><span>Quantity</span><input class="form-input" data-po-qty type="number" min="1" step="1" inputmode="numeric" required></label>' +
-    '<label class="field"><span>Rate each (₹)</span><input class="form-input" data-po-rate inputmode="decimal" required></label>' +
-    '<p class="muted" data-po-balance role="status"></p><div class="row-actions"><button class="btn btn-secondary btn-sm" type="button" data-po-remove>Remove item</button></div>';
+  row.className = 'form-grid po-line';
+  row.innerHTML = '<label class="field po-line-item"><span data-po-name>Item</span><input class="form-input" data-po-item list="poItemChoices" maxlength="120" autocomplete="off" placeholder="Type it, or pick from the list"></label>' +
+    '<label class="field"><span>Quantity</span><input class="form-input" data-po-qty type="number" min="1" step="1" inputmode="numeric" value="1"></label>' +
+    '<label class="field"><span>Rate each (₹)</span><input class="form-input" data-po-rate inputmode="decimal"></label>' +
+    '<div class="row-actions"><button class="btn btn-secondary btn-sm" type="button" data-po-remove>Remove</button></div><p class="muted span-all" data-po-balance role="status"></p>';
   list.appendChild(row);
   row.querySelector('[data-po-item]').addEventListener('change', () => {
-   const rate = row.querySelector('[data-po-rate]');
-   if (chosen(row)?.rate_paise && !rate.value) rate.value = (chosen(row).rate_paise / 100).toFixed(2);
+   const rate = row.querySelector('[data-po-rate]'), item = linked(row);
+   if (item?.rate_paise && !rate.value) rate.value = (item.rate_paise / 100).toFixed(2);
    update();
   });
   row.addEventListener('input', update);
   row.querySelector('[data-po-remove]').addEventListener('click', () => { row.remove(); update(); });
   update();
+  if (focus) row.querySelector('[data-po-item]').focus();
  }
- box.querySelector('[data-po-add]').addEventListener('click', add);
+ function offer() {
+  choices.innerHTML = boq.map(item => `<option value="${esc(boqName(item))}">From the BOQ</option>`).join('') +
+    (firmItems || []).map(item => `<option value="${esc(item.name)}">Item list</option>`).join('');
+ }
+ form.querySelector('[data-po-add]').addEventListener('click', () => add(true));
+ offer(); add(false);
  return {
   async load(projectId) {
    const mine = request = {};
-   items = []; list.replaceChildren(); update(); box.hidden = true;
+   boq = []; offer(); update(); note.textContent = '';
    if (!projectId) return;
-   let found, failed = false;
-   try { found = (await api('/api/work-mgmt/boq?project_id=' + Number(projectId))).boq; }
+   let found = [], failed = false;
+   try { found = (await api('/api/work-mgmt/boq?project_id=' + Number(projectId))).boq || []; }
    catch (_) { failed = true; }
    if (request !== mine || !form.isConnected) return;   // another project was chosen meanwhile
-   items = found || [];
-   box.hidden = !failed && !items.length;
-   box.querySelector('[data-po-add]').hidden = failed;
+   boq = found; offer(); update();
    note.textContent = failed ? 'The BOQ could not be loaded. Choose the project again to link BOQ items.'
-     : 'Name the BOQ items this order buys, so the BOQ balance moves with it. Quantities are whole numbers.';
+     : boq.length ? 'Pick an item from this project’s BOQ and its balance moves with the order.' : '';
   },
   lines() {
-   const key = text => String(text || '').trim().toLowerCase(), seen = rows().map(row => key(chosen(row)?.description));
-   return rows().map(row => {
-    const item = chosen(row), qty = Number(row.querySelector('[data-po-qty]').value);
-    const rate = rupeesToPaise(row.querySelector('[data-po-rate]').value);
-    if (!item || !Number.isInteger(qty) || qty <= 0 || !rate || rate <= 0) throw new Error('For each BOQ item, choose it and enter a whole quantity and a rate.');
+   const wanted = rows().filter(filled), seen = wanted.map(row => key(linked(row)?.description));
+   return wanted.map(row => {
+    const r = read(row), item = linked(row), qty = Number(r.qty), rate = rupeesToPaise(r.rate);
+    if (!r.item || !Number.isInteger(qty) || qty <= 0 || !rate || rate <= 0) throw new Error('For each item, enter its name, a whole quantity and a rate.');
+    if (!item) return {item: r.item, qty, unit_rate_paise: rate};
     // Two BOQ items can read the same; the code then keeps their lines apart.
     const name = seen.filter(d => d === key(item.description)).length > 1 ? `${item.item_code} ${item.description}` : item.description;
     return {item: name.slice(0, 120), qty, unit_rate_paise: rate, boq_item_id: item.id};
@@ -415,65 +442,69 @@ function purchaseOrderBoq(form) {
   },
  };
 }
-// From another screen: wait until the page has drawn its companies, because that redraw would wipe a form opened before it.
-async function openPurchaseOrder() {
- switchView('ledger');
- await uFinanceReady;
- if (state.view !== 'ledger') return;
- await showPurchaseOrderForm();
- const form = document.getElementById('uPurchaseOrderForm');
- form?.scrollIntoView({block: 'nearest'});
- form?.querySelector('select')?.focus();
+async function openPurchaseOrder(chosen = {}) {
+ openSenseDrawer('New purchase order', 'What you are buying, from whom, and where it should go.', '<div class="loading">Loading the order form…</div>', '', 'order');
+ try {
+  const options = await api('/api/books/bill-options');
+  if (!SENSE_DRAWER.open || SENSE_DRAWER.kind !== 'order') return;
+  purchaseOrderForm(document.getElementById('senseDrawerBody'), options, chosen);
+ } catch (error) { notify(error.message, true); if (SENSE_DRAWER.kind === 'order') closeSenseDrawer(); }
 }
-async function showPurchaseOrderForm() {
- const output = document.getElementById('uLedgerOutput');
- const options = await api('/api/books/bill-options');
- if (!output?.isConnected) return;
+function purchaseOrderForm(output, options, chosen = {}) {
  const choices = options.projects.filter(project => project.company_id);
- if (!choices.length) {
-  output.textContent = 'Create a project with a company before entering a purchase order.';
+ if (!choices.length || !options.vendors.length) {
+  output.innerHTML = '<p class="muted">' + (!options.companies.length ? companyFirst() : !choices.length ? 'Give a project a company first. An order belongs to the project’s company.'
+    : 'Add a supplier first. An order is always to a supplier.') + '</p>' + (options.companies.length && choices.length ? '<button type="button" class="btn btn-secondary" data-sense-new="vendor">Add a supplier</button>' : '');
   return;
  }
- const picker = (name, label, rows) => '<label class="field"><span>'+label+'</span><select class="form-input" name="'+name+
-   '" required><option value="">Choose…</option>'+rows.map(row=>'<option value="'+Number(row.id)+'">'+esc(row.name)+'</option>').join('')+'</select></label>';
+ const picker = (name, label, rows, value) => '<label class="field"><span>'+label+'</span><select class="form-input" name="'+name+
+   '" required><option value="">Choose…</option>'+rows.map(row=>'<option value="'+Number(row.id)+'"'+(Number(row.id)===Number(value)?' selected':'')+'>'+esc(row.name)+'</option>').join('')+'</select></label>';
  output.innerHTML = '<form id="uPurchaseOrderForm" class="form-grid"><fieldset class="form-section"><legend>Project and supplier</legend><div class="form-section-body">'+
-   picker('project_id','Project',choices)+'<label class="field"><span>Company · From the project</span><input class="form-input" name="company" readonly></label>'+
-   picker('supplier_id','Supplier',options.vendors)+'</div></fieldset><fieldset class="form-section"><legend>Order details</legend><div class="form-section-body"><label class="field"><span>Purchase order number</span><input class="form-input" name="po_number" required maxlength="120"></label>'+
-   '<label class="field"><span>Amount (₹)</span><input class="form-input" name="amount" inputmode="decimal" required></label></div></fieldset>'+
-   '<div data-po-boq hidden><fieldset class="form-section"><legend>BOQ items (optional)</legend><div class="form-section-body"><p class="muted span-all" data-po-boq-note></p><div class="form-grid span-all" data-po-lines></div>'+
-   '<div class="row-actions span-all"><button class="btn btn-secondary btn-sm" type="button" data-po-add>Add a BOQ item</button></div></div></fieldset></div>'+
+   picker('project_id','Project',choices,chosen.project_id || state.scope?.project_id)+'<label class="field"><span>Company · From the project</span><input class="form-input" name="company" readonly></label>'+
+   picker('supplier_id','Supplier',options.vendors,chosen.supplier_id)+'</div></fieldset><fieldset class="form-section"><legend>Order details</legend><div class="form-section-body"><label class="field"><span>Order number</span><input class="form-input" name="po_number" required maxlength="120" value="'+esc(options.next_order_number||'')+'"></label>'+
+   '<label class="field"><span>Order date</span><input class="form-input" type="date" name="order_date" required max="9999-12-31" value="'+esc(options.today||'')+'"></label>'+
+   '<label class="field"><span>Deliver by (optional)</span><input class="form-input" type="date" name="delivery_date" max="9999-12-31"></label>'+
+   '<label class="field span-all"><span>Deliver to (optional)</span><input class="form-input" name="delivery_place" maxlength="250" placeholder="Site address, or the studio"></label></div></fieldset>'+
+   '<fieldset class="form-section"><legend>Items</legend><div class="form-section-body"><datalist id="poItemChoices"></datalist><p class="muted span-all" data-po-boq-note role="status"></p><div class="form-grid span-all" data-po-lines></div>'+
+   '<div class="row-actions span-all"><button class="btn btn-secondary btn-sm" type="button" data-po-add>+ Add an item</button></div>'+
+   '<label class="field"><span>Order total (₹)</span><input class="form-input" name="amount" inputmode="decimal" required></label>'+
+   '<label class="field span-all"><span>Note to the supplier (optional)</span><textarea class="form-input" name="note" rows="2" maxlength="500"></textarea></label></div></fieldset>'+
    '<div class="row-actions form-actions"><button class="btn btn-primary" type="submit">Send for approval</button></div></form>';
  const form = output.querySelector('#uPurchaseOrderForm');
  const project = () => choices.find(row => row.id === Number(form.elements.project_id.value));
- const boq = purchaseOrderBoq(form);
- form.elements.project_id.addEventListener('change', () => {
+ const items = purchaseOrderLines(form, options.items);
+ const forProject = () => {
   form.elements.company.value = options.companies.find(row => row.id === project()?.company_id)?.name || '';
-  boq.load(project()?.id);
- });
+  return items.load(project()?.id);
+ };
+ form.elements.project_id.addEventListener('change', forProject);
+ if (project()) forProject();
  form.addEventListener('submit', async event => {
   event.preventDefault();
   const button = form.querySelector('button[type="submit"]');
   if (button.disabled) return;
-  const selected = project();
+  const selected = project(), said = name => form.elements[name].value.trim();
   let lines, amount;
-  try { lines = boq.lines(); amount = rupeesToPaise(form.elements.amount.value); }
+  try { lines = items.lines(); amount = rupeesToPaise(form.elements.amount.value); }
   catch (error) { notify(error.message,true); return; }
-  if (!selected || !amount || amount <= 0) { notify('Choose a project and enter the amount in rupees.',true); return; }
+  if (!selected || !amount || amount <= 0) { notify('Choose a project, and add an item or enter the order total.',true); return; }
+  if (said('delivery_date') && said('delivery_date') < said('order_date')) { notify('Deliver by cannot be before the order date.',true); return; }
   button.disabled = true;
   try {
-   await api('/api/finance-ledger/proposals', {method:'POST', body:JSON.stringify({
+   const extra = Object.fromEntries(['order_date','delivery_date','delivery_place','note'].filter(said).map(name => [name, said(name)]));
+   const sent = await api('/api/finance-ledger/proposals', {method:'POST', body:JSON.stringify({
     kind:'finance_po', evidence:'Purchase order entered for the selected project',
     data:{project_id:selected.id, entity_id:selected.company_id, supplier_id:Number(form.elements.supplier_id.value),
-          po_number:form.elements.po_number.value.trim(), amount_paise:amount, ...(lines.length ? {lines} : {})},
+          po_number:said('po_number'), amount_paise:amount, ...(lines.length ? {lines} : {}), ...extra},
    })});
    delete form.dataset.edited;   // sent: closing the panel must not ask about it
-   if (form.isConnected) output.textContent = 'Purchase order sent for approval.';
-   notify('Purchase order sent for approval.');
+   if (SENSE_DRAWER.kind === 'order') closeSenseDrawer();
    await refresh();
+   await senseOfferImmediateReview(sent.ticket_id, 'Purchase order ' + said('po_number') + ' sent for approval');
   } catch (error) { notify(error.message,true); }
   finally { button.disabled = false; }
  });
- form.elements.project_id.focus();
+ form.querySelector(project() ? '[name="supplier_id"]' : '[name="project_id"]').focus();
 }
 function showPettyCashSetup(entity){
  const output=document.getElementById('uLedgerOutput');
@@ -703,10 +734,8 @@ document.addEventListener('click',async e=>{
    uNotice=`Unapproved draft with ${uDocPreview.rows.length} approved business records; review before issuing`;
    render();return;
   }
-  if(action==='load-views'){uViews=await api('/api/universal/saved-views');render();return;}
-  if(action==='load-notices'){const x=await api('/api/universal/workflow-notices');uNotifications=x.notices;render();return;}
   if(action==='run-view'){const x=await api('/api/universal/saved-views/'+encodeURIComponent(b.dataset.key)+'/records');uNotice=`Saved view ${x.title}: ${x.total} visible records`;uRecords=x.records;render();return;}
-  if(action==='load-types'){uTypes=await api('/api/universal/types');uRelations=await api('/api/universal/relationship-types');uNotice=`${uTypes.length} active or retired definitions`;render();return;}
+  if(action==='load-types'){uCatalogLoad(true);render();return;}
   if(action==='type'){uBuilder=null;uSelected=await api('/api/universal/types/'+encodeURIComponent(b.dataset.key));uRecords=[];await uLoadRecords();return;}
   if(action==='load-records'){await uLoadRecords();return;}
   if(action==='filter'){
@@ -820,7 +849,7 @@ document.addEventListener('click',async e=>{
    output.scrollIntoView({behavior:'smooth',block:'nearest'});return;
   }
   if(action==='finance-po'){
-   await showPurchaseOrderForm();
+   await openPurchaseOrder();
    return;
   }
   if(action==='setup-finance'){
@@ -834,7 +863,7 @@ document.addEventListener('click',async e=>{
     <label class="field"><span>GST state</span><select class="form-input" name="state_code" required><option value="">Choose the company's state</option>${Object.entries(typeof SALES_STATES!=='undefined'?SALES_STATES:{}).map(([c,n])=>`<option value="${esc(c)}">${esc(n)} (${esc(c)})</option>`).join('')}</select></label>
     </div></fieldset><fieldset class="form-section"><legend>Bank account</legend><div class="form-section-body">
     <label class="field"><span>Bank account name</span><input class="form-input" name="bank_name" required maxlength="120" placeholder="e.g. HDFC Current"></label>
-    <label class="field"><span>Bank account last 4 digits</span><input class="form-input" name="bank_masked" required maxlength="40" value="****1234" placeholder="****1234"></label>
+    <label class="field"><span>Bank account last 4 digits</span><input class="form-input" name="bank_masked" required inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" title="The last 4 digits of the account number"></label>
     <label class="field"><span>Bank account code</span><input class="form-input" name="bank_code" required maxlength="20" value="1000"></label>
     </div></fieldset><fieldset class="form-section"><legend>Account codes</legend><div class="form-section-body">
     <label class="field"><span>Accounts Payable (AP) code</span><input class="form-input" name="ap_code" required maxlength="20" value="2100"></label>
@@ -900,15 +929,14 @@ document.addEventListener('submit',async e=>{
   const form=e.target,btn=form.querySelector('button[type="submit"]');
   if(btn?.disabled)return;
   const v=Object.fromEntries(new FormData(form).entries());
-  const data={entity_name:String(v.entity_name||'').trim(),expense_code:String(v.expense_code||'5000').trim(),ap_code:String(v.ap_code||'2100').trim(),bank_code:String(v.bank_code||'1000').trim(),bank_name:String(v.bank_name||'').trim(),bank_masked:String(v.bank_masked||'').trim()};
+  const data={entity_name:String(v.entity_name||'').trim(),expense_code:String(v.expense_code||'5000').trim(),ap_code:String(v.ap_code||'2100').trim(),bank_code:String(v.bank_code||'1000').trim(),bank_name:String(v.bank_name||'').trim(),bank_masked:'****'+String(v.bank_masked||'').trim()};
   if(v.state_code)data.state_code=String(v.state_code);
   if(btn)btn.disabled=true;
   try{
-   const r=await api('/api/universal/proposals',{method:'POST',body:JSON.stringify({kind:'finance_setup',data,evidence:'Owner requests an approved deterministic INR finance setup'})});
-   uNotice=`Company setup change request #${r.ticket_id} sent for approval.`;
-   const output=document.getElementById('uLedgerOutput');
-   if(output)output.innerHTML=`<p class="notice">${esc(uNotice)}</p>`;
-   notify(uNotice);refresh();
+   const r=await api('/api/universal/proposals',{method:'POST',body:JSON.stringify({kind:'finance_setup',data,evidence:'Company and bank setup form'})});
+   uNotice='Company setup sent for approval. Everything opens once it is approved.';
+   notify(uNotice);await refresh();
+   if(state.view==='ledger')uBooksHome();
   }catch(err){notify(err.message,true);}
   finally{if(btn)btn.disabled=false;}
   return;

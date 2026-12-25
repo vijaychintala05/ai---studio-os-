@@ -252,6 +252,7 @@
   "GET /api/books/bills-due",
   "GET /api/books/contacts",
   "GET /api/books/bills-list",
+  "GET /api/books/orders-list",
   "GET /api/books/payments-made",
   "POST /api/books/pay-selected",
   "GET /api/books/journal-options",
@@ -367,6 +368,7 @@
   "GET /api/sales/quotes",
   "POST /api/sales/quotes",
   "POST /api/sales/quotes/{quote_id}/accept",
+  "POST /api/sales/quotes/{quote_id}/decline",
   "GET /api/sales/invoices",
   "POST /api/sales/invoices",
   "GET /api/sales/invoices/{invoice_id}/pdf",
@@ -555,6 +557,7 @@
   "GET /api/tickets/{ticket_id}",
   "POST /api/tickets/items/{item_id}/approve",
   "POST /api/tickets/items/{item_id}/reject",
+  "POST /api/tickets/{ticket_id}/withdraw",
   "POST /api/tickets/items/{item_id}/return",
   "POST /api/tickets/items/{item_id}/resubmit",
   "PATCH /api/tickets/items/{item_id}",
@@ -712,7 +715,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 637,
+ "route_count": 640,
  "routes": [
   {
    "dependencies": [],
@@ -2490,6 +2493,19 @@
     "POST"
    ],
    "path": "/api/books/opening-balances/csv",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
+   ],
+   "handler": "purchase_orders_list",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/orders-list",
    "status_code": null
   },
   {
@@ -6017,6 +6033,19 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "decline_quote_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/sales/quotes/{quote_id}/decline",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "email_sales_quote",
    "methods": [
     "POST"
@@ -7045,6 +7074,18 @@
     "POST"
    ],
    "path": "/api/tickets/{ticket_id}/reverse",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "withdraw_ticket",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/tickets/{ticket_id}/withdraw",
    "status_code": null
   },
   {

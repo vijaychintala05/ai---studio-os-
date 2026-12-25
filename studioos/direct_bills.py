@@ -721,3 +721,9 @@ def apply(db: Session, item, actor: str) -> dict:
               f'Posted supplier bill {bill.invoice_number} for {supplier.name} (₹{bill.amount_paise / 100:,.2f})', actor=actor)
     db.flush()
     return {'type': 'direct_bill', 'id': bill.id, 'item_id': item.id}
+
+
+def bill_line_projects(data: dict) -> set[int]:
+    """Every project a bill draft names, on the bill itself or on its lines."""
+    rows = [data, *[x for x in data.get('lines') or [] if isinstance(x, dict)]]
+    return {x['project_id'] for x in rows if isinstance(x.get('project_id'), int)}

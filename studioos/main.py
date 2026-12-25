@@ -1459,6 +1459,10 @@ def transition_task(task_id: int, v: TaskTransitionIn, user: User = Depends(perm
             drafted = _manual_draft(db, user, 'update_task', data)
     except ValueError as e:
         raise HTTPException(400, str(e))
+    if target == 'blocked' and (v.note or '').strip() and not drafted.get('repeat'):
+        from . import task_controls
+        task_controls.add_comment(db, t, user, 'Blocked: ' + v.note.strip()[:300])     # what is stopping it, where everybody on the task reads it
+        db.commit()
     ticket_id = drafted.get('ticket_id')
     item_id = drafted.get('item_id')
     item = db.get(ApprovalTicketItem, item_id) if item_id else None
@@ -1561,6 +1565,20 @@ def _site_expense_retry(db, result, submitted_values, supplied_date):
 from .money_routes import costs_router, ReversalIn
 app.include_router(costs_router)
 
+def site_report_extras(db,ids):
+    """Who wrote each report, and its photos. The writer is on the report's own details, or on the request it came from."""
+    from .sitework_models import SitePhoto, SiteReportDetail
+    ids=ids or [-1]
+    names={u.id:u.display_name or u.username for u in db.scalars(select(User))}
+    writers={r:names.get(u,'') for r,u in db.execute(select(TicketRecordLink.entity_id,ApprovalTicket.submitter_id).join(
+        ApprovalTicket,ApprovalTicket.id==TicketRecordLink.ticket_id).where(TicketRecordLink.entity_type=='site_report',TicketRecordLink.entity_id.in_(ids)))}
+    writers.update({r:names.get(u,'') for r,u in db.execute(select(SiteReportDetail.report_id,SiteReportDetail.created_by).where(SiteReportDetail.report_id.in_(ids)))})
+    photos={}
+    for p in db.scalars(select(SitePhoto).where(SitePhoto.owner_kind=='report',SitePhoto.owner_id.in_(ids)).order_by(SitePhoto.id)):
+        photos.setdefault(p.owner_id,[]).append(f'/api/site/photos/{p.id}/file')
+    return writers,photos
+
+
 @app.get('/api/site-reports')
 def get_site_reports(include:int|None=None,user:User=Depends(current_user),db:Session=Depends(get_db)):
     names={p.id:p.name for p in db.scalars(select(Project).where(Project.deleted_at.is_(None))).all()}
@@ -1572,7 +1590,9 @@ def get_site_reports(include:int|None=None,user:User=Depends(current_user),db:Se
         # Search "Quick look" can open an older report than the 50 shown; the same access filter applies to it.
         older=db.scalar(stmt.where(SiteReport.id==include))
         if older is not None: rows.append(older)
-    return [{"id":x.id,"project":names.get(x.project_id,''),"project_id":x.project_id,"report_date":x.report_date or '',"note":x.note,"created_at":x.created_at.isoformat()} for x in rows]
+    writers,photos=site_report_extras(db,[x.id for x in rows])
+    return [{"id":x.id,"project":names.get(x.project_id,''),"project_id":x.project_id,"report_date":x.report_date or '',"note":x.note,"created_at":x.created_at.isoformat(),
+             "by":writers.get(x.id,''),"photos":photos.get(x.id,[])} for x in rows]
 
 @app.post('/api/site-reports')
 def post_site_report(v:SiteIn,user:User=Depends(permit('admin','manager','site_engineer')),db:Session=Depends(get_db)):
@@ -4650,8 +4670,9 @@ def work_queue(user:User=Depends(current_user),db:Session=Depends(get_db)):
     parked_done=('approved_design_only','revoked_design_only','kept','rejected')
     parked=select(func.count()).select_from(NewTypeInbox).where(NewTypeInbox.state.not_in(parked_done))
     if user.role not in ('admin','manager'):parked=parked.where(NewTypeInbox.user_id==user.id)
+    from .tickets import waiting_for
     return {'waiting_tickets':int(db.scalar(visible.where(_waiting_ticket_filter())) or 0),
-            'to_review':count(has('pending')),
+            'to_review':count(has('pending')) if user.role not in ('manager',) else len(waiting_for(db,user)),
             'approved_to_save':count(has('approved'),~has('pending'),~has('returned')),
             'returned_for_correction':count(has('returned')),
             'parked':int(db.scalar(parked) or 0)}
@@ -4912,10 +4933,30 @@ def approve_ticket_item(item_id:int,v:TicketDecisionIn,user:User=Depends(current
 @app.post('/api/tickets/items/{item_id}/reject')
 def reject_ticket_item(item_id:int,v:TicketDecisionIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
     ticket,item=_item_for_review(db,item_id,user)
-    item.status='rejected';item.decided_by=user.id;item.review_note=v.note
+    item.status='rejected';item.decided_by=user.id;item.decided_at=now();item.review_note=v.note
     ticket.status='in_review'
     add_audit(db,'reject_ticket_item','ticket_item',item.id,f'Ticket #{ticket.id}: rejected proposed item',actor=user.username)
     log_decision(db,ticket,user,f'rejected the {item_title(db,item)}'+(f': {v.note.strip()}' if v.note.strip() else ''))
+    db.commit();return ticket_view(db,user,ticket)
+
+@app.post('/api/tickets/{ticket_id}/withdraw')
+def withdraw_ticket(ticket_id:int,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    """The person who sent a request takes it back while nobody has approved it. It stays in the history as taken back."""
+    from .tickets import WITHDRAWN_NOTE
+    _lock_ticket_changes(db)
+    ticket=db.get(ApprovalTicket,ticket_id,with_for_update=True,populate_existing=True)
+    if not ticket or (ticket.submitter_id!=user.id and user.role!='admin'):raise HTTPException(404,'Request not found')
+    if ticket.submitter_id!=user.id:raise HTTPException(403,'Only the person who sent this request can take it back. You can reject it.')
+    if ticket.status in ('committed','reversed'):raise HTTPException(409,'This request is already saved, so it cannot be taken back.')
+    items=db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id==ticket.id)).all()
+    if any(i.status=='approved' for i in items):raise HTTPException(409,'Part of this request is already approved. Ask the approver to reject the rest.')
+    open_items=[i for i in items if i.status in ('pending','returned')]
+    if not open_items:raise HTTPException(409,'This request is already decided.')
+    for item in open_items:
+        item.status='rejected';item.decided_by=user.id;item.review_note=WITHDRAWN_NOTE
+    ticket.status='in_review'
+    add_audit(db,'withdraw_ticket','ticket',ticket.id,f'Request #{ticket.id} taken back by the person who sent it',actor=user.username)
+    log_decision(db,ticket,user,'took this request back')
     db.commit();return ticket_view(db,user,ticket)
 
 @app.post('/api/tickets/items/{item_id}/return')
@@ -4925,7 +4966,7 @@ def return_ticket_item(item_id:int,v:TicketDecisionIn,user:User=Depends(current_
     if item.status!='pending':raise HTTPException(409,'Only an item waiting for approval can be returned')
     if len(v.note.strip())<3:raise HTTPException(400,'Say what needs correcting, so the person knows what to fix')
     if ticket.submitter_id==user.id and user.role!='admin':raise HTTPException(403,'Ask someone else to review your own entry')
-    item.status='returned';item.decided_by=user.id;item.review_note=v.note.strip()
+    item.status='returned';item.decided_by=user.id;item.decided_at=now();item.review_note=v.note.strip()
     ticket.status='in_review'
     add_audit(db,'return_ticket_item','ticket_item',item.id,f'Ticket #{ticket.id}: item returned for correction',actor=user.username)
     log_decision(db,ticket,user,f'returned the {item_title(db,item)} for correction: {v.note.strip()}')

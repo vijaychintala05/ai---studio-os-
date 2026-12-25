@@ -57,8 +57,6 @@ def run():
         page.locator('[data-u="load-types"]').click()
         page.locator('[data-u="type"]').first.click()
         page.wait_for_timeout(200)
-        page.locator('[data-u="load-views"]').click()
-        page.locator('[data-u="load-notices"]').click()
         view_ok=page.locator('[data-u="run-view"]').count()==1
         notice_ok=page.get_by_text('Review warranty before expiry').count()==1
         page.locator('[data-u="run-view"]').first.click()

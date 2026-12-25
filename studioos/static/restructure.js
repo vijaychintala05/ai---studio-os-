@@ -11,7 +11,8 @@ const RS_OPS = {rename_field: 'Rename a field', retype_field: 'Change a field\'s
   rename_type: 'Rename a kind of record', merge_types: 'Merge two kinds of record', split_type: 'Split a kind of record', undo: 'Undo'};
 
 async function rsLoad() {
-  const [h, c] = await Promise.all([rsApi('/api/restructure/changes'), rsApi('/api/graph/catalog')]);
+  const [h, c, t] = await Promise.all([rsApi('/api/restructure/changes'), rsApi('/api/graph/catalog'), rsApi('/api/universal/types')]);
+  state.rs.types = t.filter(x => x.status === 'active');
   state.rs.history = h.changes;
   state.rs.packs = (c.packs || []).filter(p => p.installed_version && p.installed_version < p.version);
 }
@@ -34,6 +35,44 @@ function rsHumanChange(ch) {
   });
   return items.length ? `<dl class="change-values">${items.join('')}</dl>` : '';
 }
+
+/* Pick what to change from lists. Splitting and merging are rare, so those are still said in words. */
+const RS_PICK = {rename_field: 'Rename a box', retype_field: 'Change what a box holds', remove_field: 'Hide a box', rename_type: 'Rename the record type'};
+const RS_KINDS = [['text', 'Short text'], ['long_text', 'Long text'], ['integer', 'Whole number'], ['decimal', 'Number with decimals'], ['money', 'Amount in rupees'],
+  ['date', 'Date'], ['datetime', 'Date and time'], ['boolean', 'Yes or no']];
+function rsPickForm() {
+  const p = state.rs.pick ||= {op: 'rename_field'}, types = state.rs.types || [];
+  if (!types.length) return '<p class="muted">There are no record types to change yet.</p>';
+  const type = types.find(t => t.key === p.type) || types[0], fields = type.fields || [];
+  const select = (name, label, rows, value) => `<label class="g-field"><span>${esc(label)}</span><select class="form-input" name="${name}">${rows.map(([k, l]) => `<option value="${esc(k)}"${k === value ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+  return `<form id="rsPick" class="g-form">` + select('type', 'Record type', types.map(t => [t.key, t.title]), type.key) + select('op', 'What to do', Object.entries(RS_PICK), p.op) +
+    (p.op === 'rename_type' ? '' : select('field', 'Which box', fields.map(f => [f.name, f.meaning || f.name.replaceAll('_', ' ')]), p.field)) +
+    (p.op === 'rename_field' || p.op === 'rename_type' ? `<label class="g-field"><span>New name</span><input class="form-input" name="name" required minlength="2" maxlength="60" value="${esc(p.name || '')}"></label>` : '') +
+    (p.op === 'retype_field' ? select('kind', 'It will hold', RS_KINDS, p.kind) : '') +
+    '<div class="g-field"><button type="submit" class="btn btn-primary">See what changes</button></div></form>';
+}
+function rsPicked(p) {
+  const change = {op: p.op, type_key: p.type};
+  if (p.op === 'rename_type') change.new_title = p.name.trim();
+  else change.field = p.field;
+  if (p.op === 'rename_field') change.new_name = p.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  if (p.op === 'retype_field') change.new_type = p.kind;
+  return change;
+}
+document.addEventListener('change', e => {
+  if (e.target.form?.id !== 'rsPick') return;
+  state.rs.pick = Object.fromEntries(new FormData(e.target.form));
+  if (['type', 'op'].includes(e.target.name)) { const name = e.target.name; render(); document.querySelector(`#rsPick [name="${name}"]`)?.focus(); }
+});
+document.addEventListener('submit', async e => {
+  if (e.target.id !== 'rsPick') return;
+  e.preventDefault();
+  const p = state.rs.pick = Object.fromEntries(new FormData(e.target)), type = state.rs.types.find(t => t.key === p.type);
+  state.rs.text = `${RS_PICK[p.op]} in ${type?.title || p.type}`;
+  try { state.rs.draft = await rsApi('/api/restructure/preview', {change: rsPicked(p)}); } catch (err) { state.rs.draft = null; notify(err.message, true); }
+  render();
+  document.querySelector('.rs-draft')?.scrollIntoView({block: 'nearest'});
+});
 
 function rsDraftPanel() {
   const d = state.rs.draft;
@@ -62,9 +101,9 @@ function rsView() {
   const h = state.rs.history;
   const packs = state.rs.packs || [];
   return head('Edit a record type', 'Rename, retype, hide, merge or split fields and kinds of record, with every report, rule and layout updated in the same change request.') +
-    `<section class="panel v-pad"><form id="rsForm" class="v-ask"><input class="form-input" name="text" id="rsText" maxlength="300" value="${esc(state.rs.text)}"
+    `<section class="panel v-pad">${rsPickForm()}<details class="section-gap"><summary>Say it in words instead</summary><form id="rsForm" class="v-ask"><input class="form-input" name="text" id="rsText" maxlength="300" value="${esc(state.rs.text)}"
       placeholder="e.g. rename field severity to priority in work issue" aria-label="The change in words"><button class="btn btn-primary" type="submit">Preview</button></form>
-      <p class="muted">Also: “remove resolution from work issue”, “make hours in timesheet entry a whole number”, “rename type work issue to Snag”.</p></section>` +
+      <p class="muted">Also: “remove resolution from work issue”, “make hours in timesheet entry a whole number”, “rename type work issue to Snag”.</p></details></section>` +
     rsDraftPanel() +
     (packs.length ? `<section class="panel"><div class="panel-head"><div class="panel-title">Business pack upgrades</div></div><div class="v-pad">${packs.map(p =>
       `<div class="rs-pack"><span>${esc(p.title)}: version ${Number(p.installed_version)} → ${Number(p.version)}</span> <button class="btn btn-secondary btn-sm" data-rs="upgrade" data-key="${esc(p.key)}">Review upgrade</button></div>`).join('')}

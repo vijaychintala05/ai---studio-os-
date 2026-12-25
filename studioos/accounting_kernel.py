@@ -441,12 +441,12 @@ def _bank_reference_used(db:Session,bank_id:int,reference:str,idem:str|None):
 
 def _inventory_policy(db:Session,entity_id:int):
     policy=db.scalar(select(FinanceInventoryPolicy).where(FinanceInventoryPolicy.entity_id==entity_id))
-    if not policy:raise ValueError('Admin-approved inventory/GRNI policy is required')
+    if not policy:raise ValueError('Stock tracking is switched off for this company. The owner can switch it on in Stock and purchases, Stock on orders.')
     inv=db.get(GLAccount,default_account(db,entity_id,'inventory') or policy.inventory_account_id)
     grni=db.get(GLAccount,default_account(db,entity_id,'grni') or policy.grni_account_id)
     for account,kind in ((inv,'inventory'),(grni,'grni')):
         if not account or account.entity_id!=entity_id or account.kind!=kind or not account_is_postable(db, account):
-            raise ValueError('Inactive or invalid approved inventory/GRNI account')
+            raise ValueError('The stock accounts for this company are closed or of the wrong kind. Choose them again in Chart of accounts, Default accounts.')
     return policy,inv,grni
 
 
@@ -726,7 +726,7 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
     if typ == 'finance_attach_document':
         from .finance_attachments import validate as att_validate
         return att_validate(db, typ, d, actor)
-    if typ in ('sales_quote', 'sales_accept_quote'):
+    if typ in ('sales_quote', 'sales_accept_quote', 'sales_decline_quote'):
         from .sales_quotes import validate as sq_validate
         return sq_validate(db, typ, d, actor)
     if typ in ('sales_invoice', 'sales_reverse_invoice'):
@@ -810,7 +810,9 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
         return
     if typ=='finance_po':
         base={'entity_id','supplier_id','project_id','po_number','amount_paise'}
-        if not base<=set(d) or set(d)-base-{'lines','receipt_ids'}:raise ValueError('PO needs explicit approved company, supplier, project, number and value')
+        from .purchase_orders import ORDER_DETAIL_FIELDS, check_details
+        if not base<=set(d) or set(d)-base-{'lines','receipt_ids',*ORDER_DETAIL_FIELDS}:raise ValueError('A purchase order needs a company, supplier, project, order number and amount')
+        check_details(d)
         ent=db.get(AccountingEntity,d['entity_id']) if type(d.get('entity_id')) is int else None
         supplier=db.get(Party,d.get('supplier_id')) if type(d.get('supplier_id')) is int else None
         project=db.get(Project,d.get('project_id')) if type(d.get('project_id')) is int else None
@@ -833,7 +835,7 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
                     if not boq or boq.project_id!=project.id:
                         raise ValueError('The BOQ item must be chosen from this project\'s BOQ')
         if db.scalar(select(FinancePurchaseOrder.id).where(FinancePurchaseOrder.entity_id==ent.id,
-                    FinancePurchaseOrder.po_number==d['po_number'])):raise ValueError('Duplicate PO')
+                    FinancePurchaseOrder.po_number==d['po_number'])):raise ValueError(f"Order number {d['po_number']} is already used. Give this order another number.")
         return
     if typ=='finance_bill':
         required = {'po_id','invoice_number','amount_paise'}
@@ -1147,7 +1149,7 @@ def preview(db:Session,typ:str,d:dict,actor=None):
     if typ == 'finance_attach_document':
         from .finance_attachments import preview as att_preview
         return att_preview(db, typ, d, actor)
-    if typ in ('sales_quote', 'sales_accept_quote'):
+    if typ in ('sales_quote', 'sales_accept_quote', 'sales_decline_quote'):
         from .sales_quotes import preview as sq_preview
         return sq_preview(db, typ, d, actor)
     if typ in ('sales_invoice', 'sales_reverse_invoice'):
@@ -1305,7 +1307,7 @@ def apply_item(db:Session,item,actor):
     if typ == 'finance_attach_document':
         from .finance_attachments import apply as att_apply
         return att_apply(db, item, actor)
-    if typ in ('sales_quote', 'sales_accept_quote'):
+    if typ in ('sales_quote', 'sales_accept_quote', 'sales_decline_quote'):
         from .sales_quotes import apply as sq_apply
         return sq_apply(db, item, actor)
     if typ in ('sales_invoice', 'sales_reverse_invoice'):

@@ -296,6 +296,12 @@ class AcceptQuoteIn(BaseModel):
     request_key: str | None = Field(default=None, max_length=120)
 
 
+class DeclineQuoteIn(BaseModel):
+    declined_date: str = Field(min_length=10, max_length=10)
+    reason: str = Field(min_length=3, max_length=300)
+    request_key: str | None = Field(default=None, max_length=120)
+
+
 @router.get('/quotes')
 def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     """M3-0: List all versioned quotes with acceptance status."""
@@ -317,6 +323,8 @@ def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINAN
             lines_map.setdefault(line.quote_id, []).append(line)
     from .sales_invoices import quote_billing
     billing = quote_billing(db, quote_ids)
+    from .sales_quotes import declined
+    lost = declined(db, quote_ids)
     out = []
     for q in quotes:
         lines = lines_map.get(q.id, [])
@@ -329,6 +337,7 @@ def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINAN
             'quote_date': q.quote_date, 'valid_until': q.valid_until,
             'subtotal_paise': q.subtotal_paise, 'tax_paise': q.tax_paise, 'total_paise': q.total_paise,
             'accepted': acc is not None, 'accepted_date': acc.accepted_date if acc else None,
+            'declined': q.id in lost, 'declined_date': lost.get(q.id, {}).get('declined_date'), 'decline_reason': lost.get(q.id, {}).get('reason'),
             'invoice_id': linked_inv['id'] if linked_inv else None,
             'invoice_number': linked_inv['invoice_number'] if linked_inv else None,
             'invoices': taken['invoices'], 'billed_paise': taken['billed_paise'],
@@ -363,6 +372,18 @@ def accept_quote_draft(quote_id: int, v: AcceptQuoteIn, user: User = Depends(per
     try:
         return _manual_draft(db, user, 'sales_accept_quote', payload,
                              evidence='Client quote acceptance drafted in Sales', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@router.post('/quotes/{quote_id}/decline')
+def decline_quote_draft(quote_id: int, v: DeclineQuoteIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Draft marking a quote declined by the client. It leaves the open quotes; a revision opens it again."""
+    from .main import _manual_draft
+    payload = {'quote_id': quote_id, 'declined_date': v.declined_date, 'reason': v.reason}
+    try:
+        return _manual_draft(db, user, 'sales_decline_quote', payload,
+                             evidence='Client declined the quote', request_key=v.request_key)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
 
@@ -454,7 +475,14 @@ def list_invoices(entity_id: int | None = None, user: User = Depends(permit(*FIN
             *db.scalars(select(Party).where(Party.id.in_({inv.client_id for inv, _ in rows} or {-1})))]
     from .retention import held, terms
     retention, today = terms(db, 'sales_invoice', [inv for inv, _ in rows]), _today().isoformat()
+    from .books_extras import live_write_off
+    from .db import SalesInvoiceWriteOff
+    from sqlalchemy import func
+    written_off = {i: int(total or 0) for i, total in db.execute(select(
+        SalesInvoiceWriteOff.invoice_id, func.sum(SalesInvoiceWriteOff.amount_paise)).where(live_write_off())
+        .group_by(SalesInvoiceWriteOff.invoice_id))}
     return {'invoices': [{**_invoice_dict(db, inv, rev_ids, lines.get(inv.id, [])), 'owed_paise': max(0, int(owed or 0)),
+                          'written_off_paise': written_off.get(inv.id, 0),
                           **({'retention_paise': retention[inv.id][0], 'retention_due_date': retention[inv.id][1],
                               'retention_held_paise': held(max(0, int(owed or 0)), retention[inv.id], today)}
                              if inv.id in retention else {})}

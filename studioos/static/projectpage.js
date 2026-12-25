@@ -17,7 +17,7 @@ const ppRs = paiseText;
 const ppContactRole = role => ({vendor:'Supplier', consultant:'Consultant', contractor:'Contractor', 'co-client':'Co-client', client:'Client'})[role] || role;
 
 function ppSelect(id) {
-  Object.assign(state.pp, {id, data: null, accounting: null, chat: null, load: null});
+  Object.assign(state.pp, {id, data: null, accounting: null, chat: null, load: null, asRole: null});
 }
 
 async function ppLoad(id, opening = false) {
@@ -28,11 +28,11 @@ async function ppLoad(id, opening = false) {
   const current = () => state.pp.load === load && state.pp.id === id &&
     state.view === 'project' && state.session === session;
   try {
-    const data = await api(`/api/projects/${Number(id)}/page`);
+    const data = await api(`/api/projects/${Number(id)}/page${state.pp.asRole ? '?as_role=' + encodeURIComponent(state.pp.asRole) : ''}`);
     if (!current()) return false;
     state.pp.data = data;
     state.pp.accounting = null;
-    const role = state.user?.role;
+    const role = state.pp.asRole || state.user?.role;
     if (roleIn('MONEY_READ_ROLES', role)) {
       let accounting = null;
       try { accounting = await api(`/api/books/projects/${Number(id)}/accounting`); } catch (e) { /* optional */ }
@@ -180,7 +180,7 @@ function ppSection(key, d) {
     const known = new Set(d.members.map(x => x.name));
     const o = d.open_tasks_by_person.filter(x => !known.has(x.name)).map(x => person(x.name, 'Has tasks, not on the project team', `<span class="muted">${tasksText(Number(x.open))}</span>`)).join('');
     const team = m || o ? `<h3>Team</h3><ul class="pp-people">${m}${o}</ul>` : '';
-    return (team || '<p class="muted">Nobody is assigned yet.</p>') + ppContacts(d);
+    return (team || '<p class="muted">Nobody is on this project yet.</p>') + (isAdmin() ? `<div class="row-actions section-gap"><button type="button" class="btn btn-secondary" data-action="project-members" data-id="${Number(state.pp.id)}">Add or remove people</button></div>` : '<p class="muted">The owner adds people to a project.</p>') + ppContacts(d);
   }
   return '';
 }
@@ -306,6 +306,7 @@ function ppView() {
     }
     if (d.data.people) tabs.push({key: 'team', label: 'Project team'});
   }
+  const lookingAs = d.as_role ? `<div class="notice warn" role="status"><span>You are looking at this project as <strong>${esc(tpRoleLabel(d.as_role))}</strong>. Nothing here is changed.</span> <button type="button" class="btn btn-secondary btn-sm" data-pp="stop-as-role">Stop</button></div>` : '';
   const activeTab = tabs.some(t => t.key === state.pp.tab) ? state.pp.tab : 'overview';
   const counts = {tasks: d.data?.tasks?.open, site: d.data?.snags?.open};
   const tabBar = `<div class="sense-tabs" role="tablist" aria-label="Project workspace">` +
@@ -348,7 +349,7 @@ function ppView() {
     `<span class="pp-trail-end">${!d.as_role && typeof automationShortcut === 'function' ? automationShortcut('runs') : ''}${canEditDetails ? '<button type="button" class="pp-back" data-pp="edit-details">Edit project details</button>' : ''}</span></div>` +
     `<div class="pp-title-row"><div class="pp-title"><h1>${esc(p.name)}</h1>${d.data?.tasks && !(d.data.tasks.open + d.data.tasks.done) ? '' : pill(hl, tone)}</div><div class="pp-actions">${actions}</div></div>` +
     `${ppProgramme(p, d.stages, d.today)}${facts}</header>`;
-  const page = inner => `<div class="pp-page" data-tab-open="${activeTab}">${inner}</div>`;
+  const page = inner => `${lookingAs}<div class="pp-page" data-tab-open="${activeTab}">${inner}</div>`;
   if (typeof projectWorkspace !== 'function') return page(top + tabBar + bodyPanel);
   if (activeTab === 'overview') bodyPanel = projectWidgets(d) + bodyPanel;
   if (activeTab === 'team') bodyPanel = '<section class="panel panel-body">' + ppSection('people', d.data.people) + '</section>';
@@ -429,6 +430,7 @@ document.addEventListener('click', e => {
       menu.querySelector('summary').focus();
     } else document.querySelector('.ops-nav [aria-selected=true]')?.focus();
     return; }
+  if (b.dataset.pp === 'stop-as-role') { state.pp.asRole = null; await ppLoad(state.pp.id); return; }
   if (b.dataset.pp === 'add-task') { openTaskPanel({projectId: state.pp.id}); return; }
   if (b.dataset.pp === 'all-files') { state.docPick = String(state.pp.id); switchView('documents'); return; }
   if (b.dataset.pp === 'add-report') { modal('site', {projectId: state.pp.id}); return; }

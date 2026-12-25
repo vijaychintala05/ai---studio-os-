@@ -143,15 +143,19 @@ function head(title,subtitle,buttonLabel='',action=''){if(action==='project'&&!r
  const shortcut = mode && typeof automationShortcut === 'function' ? automationShortcut(mode) : '';
  const primary = buttonLabel ? `<button class="btn btn-primary" data-action="${esc(action)}">+ &nbsp;${esc(buttonLabel)}</button>` : '';
  return `<div class="headline"><div><h1>${esc(title)}</h1><div class="subhead">${esc(subtitle)}</div></div>${shortcut ? `<div class="ops-actions">${shortcut}${primary}</div>` : primary}</div>`;}
-function statusWords(status){return ({pending:'Waiting for approval',draft:'Draft',approved:'Approved',rejected:'Rejected',replaced:'Replaced by a newer submission',returned:'Returned for correction',committed:'Saved',reversed:'Undone',in_review:'In review',approved_design_only:'Design approved',done:'Done',open:'Open'})[status]||String(status||'').replaceAll('_',' ');}   // plain words for a status
+function statusWords(status){return ({pending:'Waiting for approval',draft:'Draft',approved:'Approved',rejected:'Rejected',replaced:'Replaced by a newer submission',withdrawn:'Taken back',returned:'Returned for correction',committed:'Saved',reversed:'Undone',in_review:'In review',approved_design_only:'Design approved',done:'Done',open:'Open'})[status]||String(status||'').replaceAll('_',' ');}   // plain words for a status
 // F7: a submission closed because a newer one took its place (the server's SUPERSEDED_REVIEW_NOTE) is not a refusal.
 function isReplacedItem(item){return item?.status==='rejected'&&item.note==='Replaced by a newer submission for review.';}
 // F21: a request that has not been decided is waiting for approval, whatever its stored draft state is called.
 function ticketStatusWords(status){return statusWords(status==='draft'||status==='in_review'?'pending':status);}
 // F21: one colour meaning everywhere. Green is saved or approved, amber is waiting, red is refused, grey is closed without a result.
-function ticketTone(status){return ({committed:'good',approved:'good',rejected:'critical',reversed:'gray',replaced:'gray'})[status]||'warn';}
+function ticketTone(status){return ({committed:'good',approved:'good',rejected:'critical',reversed:'gray',replaced:'gray',withdrawn:'gray'})[status]||'warn';}
 function pill(label,variant=''){return `<span class="tag ${variant}">${esc(label)}</span>`;}
 function empty(icon,title,caption,action){const btn=action&&action.label&&action.view?`<div class="empty-action"><button type="button" class="btn btn-secondary btn-sm" data-view="${esc(action.view)}">${esc(action.label)}</button></div>`:'';return `<div class="empty"><div class="empty-big">${icon}</div><strong>${esc(title)}</strong><br>${esc(caption)}${btn}</div>`;}
+// A company setup somebody already sent: say so everywhere, so the owner does not send a second one that can never be approved.
+function companySetupWaiting(){return (state.tickets||[]).find(t=>!['committed','reversed','rejected','withdrawn','replaced'].includes(t.review_status||t.status)&&(t.items||[]).some(i=>i.item_type==='finance_setup'&&['pending','approved'].includes(i.status)));}
+function companySetupWaitingHtml(t){return `<h3>Your company setup is waiting for approval</h3><p>${esc(requestTitle(t))}. ${esc(requestBy(t))}. Money opens as soon as it is approved.</p><button type="button" class="btn btn-primary" data-action="open-ticket" data-open-inbox data-id="${Number(t.id)}">Open the request</button>`;}
+function companyFirst(label='Open Accounting & setup'){const t=companySetupWaiting();return t?`<div class="empty">${companySetupWaitingHtml(t)}</div>`:empty('₹','Set up your company first','Add the company and its bank account once. Then this screen fills in.',{label,view:'ledger'});}
 function financial(){const s=state.summary||{costs:{actual:0,commitments:0,known_costs:0},total_budget:0};return `<div class="financial-strip"><div class="financial-tile"><div class="label">Approved project budgets</div><div class="num">${inr(s.total_budget)}</div><small>Across all projects</small></div><div class="financial-tile"><div class="label">Incurred costs</div><div class="num">${inr(s.costs.actual)}</div><small>Expenses and supplier bill costs</small></div><div class="financial-tile"><div class="label">Purchase commitments</div><div class="num">${inr(s.costs.commitments)}</div><small>Orders not in expenses</small></div><div class="financial-tile"><div class="label">Expenses and orders</div><div class="num">${inr(s.costs.known_costs)}</div><small>Expenses + commitments</small></div></div>`;}
 function projectRows(limit=0) {
  const rows = limit ? state.budgets.slice(0,limit) : state.budgets;
@@ -224,9 +228,16 @@ function budgets() {
   (report?.truncated||report?.orders_truncated?'<p class="panel-body muted">This list shows only part of the project history. The totals include all posted entries.</p>':'')+'</section>'+
   (roleIn('APPROVER_ROLES')&&options?'<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Propose project budget</div><div class="panel-sub">Set or revise a project’s approved budget. Nothing changes until approved.</div></div></div><div class="panel-body"><form id="budgetProposeForm"><div class="g-form"><label class="g-field"><span>Project</span><select name="project_id" class="form-input" required>'+options+'</select></label><label class="g-field"><span>Approved budget (₹)</span><input name="amount_rupees" class="form-input" inputmode="decimal" required placeholder="e.g. 2500000"></label></div><div class="money-form-actions"><button class="btn btn-primary" type="submit">Propose budget change</button></div></form></div></section>':'');
 }
-function site(){const scope=state.scope?.project_id;const list=state.site.filter(report=>!scope||Number(report.project_id)===Number(scope));const pick=scope?'':state.sitePick||'';const names=[...new Set(list.map(s=>s.project).filter(Boolean))].sort();const day=s=>String(s.report_date||s.created_at||'');const rows=list.filter(s=>!pick||s.project===pick).sort((a,b)=>day(b).localeCompare(day(a))||b.id-a.id);const filter=names.length>1?`<div class="pl-tools"><select class="form-input pl-filter" id="sitePick" aria-label="Show reports for"><option value="">All projects</option>${names.map(n=>`<option value="${esc(n)}"${n===pick?' selected':''}>${esc(n)}</option>`).join('')}</select><span class="muted pl-count">${rows.length} report${rows.length===1?'':'s'}</span></div>`:'';return head('Site reports','What happened on site, newest first.','New site report','site')+(roleIn('SITE_EXPENSE_ROLES')?`<div class="mb-14"><button class="btn btn-secondary btn-sm" data-action="siteexpense">+ Site expense (up to ₹5,000)</button></div>`:'')+filter+`<section class="panel"><div class="panel-body">${rows.length?rows.map(s=>`<div class="activity-row" tabindex="-1" data-record-type="site_report" data-record-id="${Number(s.id)}"><div class="activity-symbol">▧</div><div><div class="activity-text"><strong>${esc(s.project)}</strong>${siteNoteHtml(s.note)}</div><div class="activity-time">${s.report_date?esc(plDate(s.report_date)):time(s.created_at)}</div></div></div>`).join(''):empty('▧','No site reports','Site engineers can start reporting project activities here.')}</div></section><div class="section-gap">${myPettyCashPanel()}</div>`;}
+function site(){const scope=state.scope?.project_id;const list=state.site.filter(report=>!scope||Number(report.project_id)===Number(scope));const pick=scope?'':state.sitePick||'';const names=[...new Set(list.map(s=>s.project).filter(Boolean))].sort();const day=s=>String(s.report_date||s.created_at||'');const rows=list.filter(s=>!pick||s.project===pick).sort((a,b)=>day(b).localeCompare(day(a))||b.id-a.id);const filter=names.length>1?`<div class="pl-tools"><select class="form-input pl-filter" id="sitePick" aria-label="Show reports for"><option value="">All projects</option>${names.map(n=>`<option value="${esc(n)}"${n===pick?' selected':''}>${esc(n)}</option>`).join('')}</select><span class="muted pl-count">${rows.length} report${rows.length===1?'':'s'}</span></div>`:'';return head('Site reports','What happened on site, newest first.','New site report','site')+(roleIn('SITE_EXPENSE_ROLES')?`<div class="mb-14"><button class="btn btn-secondary btn-sm" data-action="siteexpense">+ Site expense (up to ₹5,000)</button></div>`:'')+filter+`<section class="panel"><div class="panel-body">${rows.length?rows.map(s=>`<div class="activity-row" tabindex="-1" data-record-type="site_report" data-record-id="${Number(s.id)}"><div class="activity-symbol">▧</div><div><div class="activity-text"><button type="button" class="link-btn" data-site-report="${Number(s.id)}"><strong>${esc(s.project)}</strong></button>${siteNoteHtml(s.note)}</div><div class="activity-time">${s.report_date?esc(plDate(s.report_date)):time(s.created_at)}${s.by?' · by '+esc(s.by):''}${s.photos?.length?` · ${s.photos.length} photo${s.photos.length===1?'':'s'}`:''}</div></div></div>`).join(''):empty('▧','No site reports','Site engineers can start reporting project activities here.')}</div></section><div class="section-gap">${myPettyCashPanel()}</div>`;}
 document.addEventListener('change',e=>{if(e.target.id==='sitePick'){state.sitePick=e.target.value;render();}});
 function docCategorySelect(d){const list=state.docCategories.categories;return `<select class="form-input" data-doc-category="${Number(d.id)}" aria-label="Category for ${esc(d.name)}"><option value="">Uncategorized</option>${list.map(c=>`<option value="${esc(c)}"${c===d.category?' selected':''}>${esc(c)}</option>`).join('')}</select>`;}
+// One report, opened: every line, who wrote it, and its photos.
+function openSiteReport(id){const s=(state.site||[]).find(x=>x.id===Number(id));if(!s)return;const box=document.createElement('dialog');box.className='modal site-report-dialog';box.setAttribute('aria-labelledby','siteReportTitle');
+ box.innerHTML=`<div class="modal-head"><h3 id="siteReportTitle">${esc(s.project)}</h3><button type="button" class="icon-btn" data-report-shut aria-label="Close" title="Close">✕</button></div><p class="muted">${esc([s.report_date?plDate(s.report_date):time(s.created_at),s.by&&'written by '+s.by].filter(Boolean).join(', '))}</p>${siteNoteHtml(s.note)}
+ ${s.photos?.length?`<div class="site-report-photos">${s.photos.map((url,i)=>`<a href="${esc(url)}" target="_blank" rel="noopener"><img src="${esc(url)}" alt="Photo ${i+1} of this report" loading="lazy"></a>`).join('')}</div>`:'<p class="muted">No photos with this report.</p>'}
+ <div class="modal-actions"><button type="button" class="btn btn-secondary" data-action="open-project" data-id="${Number(s.project_id)}">Open the project</button><button type="button" class="btn btn-primary" data-report-shut>Close</button></div>`;
+ box.addEventListener('close',()=>box.remove());box.addEventListener('click',e=>{if(e.target.closest('[data-report-shut],[data-action]'))box.close();});document.body.append(box);box.showModal();}
+document.addEventListener('click',e=>{const row=e.target.closest('[data-record-type="site_report"]');if(row&&state.view==='site'&&!e.target.closest('a'))openSiteReport(row.dataset.recordId);});
 function documents(){const viewer=state.user?.role==='viewer';const pick=Number(state.docPick)||0;const named=(state.projects||[]).filter(p=>state.docs.some(d=>d.project_id===p.id));const shown=state.docs.filter(d=>!pick||d.project_id===pick);return head(viewer?'Project documents':'Documents',viewer?'Files indexed for your projects.':'Files found in the project folder on your NAS. StudioOS lists them and never changes them.','Scan NAS folder','index-nas')+(named.length>1?`<div class="pl-tools"><select class="form-input pl-filter" id="docPick" aria-label="Show files for"><option value="">All projects</option>${named.map(p=>`<option value="${Number(p.id)}"${p.id===pick?' selected':''}>${esc(p.name)}</option>`).join('')}</select><span class="muted pl-count">${shown.length} file${shown.length===1?'':'s'}</span></div>`:'')+`<div class="panel"><div class="panel-head"><div><div class="panel-title">Document index</div><div class="panel-sub">Click any document to open or download it. The original files stay in the project folder.</div></div>${viewer?'':pill(state.settings?.nas_configured?'Project folder connected':'Project folder not connected',state.settings?.nas_configured?'good':'warn')}</div>${shown.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Document</th><th>Category</th><th>Format</th><th>Relative path</th><th>Size</th><th>File</th></tr></thead><tbody>${shown.map(d=>`<tr tabindex="-1" data-record-type="document" data-record-id="${Number(d.id)}"><td><a class="cx-link" href="/api/documents/${Number(d.id)}/file" target="_blank" rel="noopener"><strong>${esc(d.name)}</strong></a></td><td>${isApprover()&&state.docCategories?.categories?docCategorySelect(d):pill(d.category||'Uncategorized',d.category?'ok':'gray')}</td><td>${pill(d.doc_type||'file','gray')}</td><td><span class="code">${esc(d.relative_path)}</span></td><td>${(d.size_bytes/1024).toFixed(0)} KB</td><td><a class="btn btn-secondary btn-sm" href="/api/documents/${Number(d.id)}/file" target="_blank" rel="noopener">Open</a></td></tr>`).join('')}</tbody></table></div>`:empty('▥','No documents yet',viewer?'Project files will appear here once shared.':'Ask the person who manages StudioOS to connect the project folder.')}</div>`;}
 document.addEventListener('change',e=>{if(e.target.id==='docPick'){state.docPick=e.target.value;render();}});
 function aiExperiencePanel(){
@@ -313,9 +324,10 @@ function evidenceGrid(i){
  const keys=[...new Set([...Object.keys(data),...Object.keys(source)])].filter(k=>k!=='idempotency_key'&&k!=='request_key');   // internal request keys are not for people
  return `<div class="preview-fields">${keys.map(k=>{
   const value=data[k], e=source[k]||{marker: value==null||value===''?'missing':'guessed'};
-  const status=e.marker||'guessed', sourceText=e.source_words?`<small>Source: “${esc(e.source_words)}”</small>`:'<small>No exact source phrase located</small>';
+  const typed=!Object.values(source).some(x=>x?.source_words);   // a form: the person typed every value, so there is nothing to trace
+  const status=e.marker||'guessed', sourceText=typed?'':e.source_words?`<small>From your message: “${esc(e.source_words)}”</small>`:'<small>Not found in your message, so check it</small>';
   const named=i.display_values?.[k]??friendlyValue(k,value,i.item_type);const v=named!==null?named:value===null||value===undefined||value===''?'— missing —':(k.endsWith('_paise')&&Number.isInteger(value))?inr(value/100):typeof value==='object'?plainStructuredValue(value):String(value);
-  return `<div class="preview-field"><div class="field-key">${esc(changeFieldLabel(k))} <span class="source-chip ${esc(status)}">${esc(status)}</span></div><div class="field-value">${esc(v)}</div>${sourceText}<button class="field-edit" data-action="edit-ticket-field" data-id="${Number(i.id)}" data-field="${esc(k)}">Edit field</button></div>`;
+  return `<div class="preview-field"><div class="field-key">${esc(changeFieldLabel(k))}${typed?'':` <span class="source-chip ${esc(status)}">${esc(({guessed:'Check this',missing:'Missing',interpreted:'Worked out',sourced:'From your message'})[status]||statusWords(status))}</span>`}</div><div class="field-value">${esc(v)}</div>${sourceText}<button class="field-edit" data-action="edit-ticket-field" data-id="${Number(i.id)}" data-field="${esc(k)}">Edit field</button></div>`;
  }).join('')}</div>`;
 }
 function previewCard(preview){if(!preview?.items?.length)return '';
@@ -429,6 +441,17 @@ function newTypesView(){let rows=state.newTypes||[];return head('Waiting for a p
  ${rows.length?rows.map(h=>`<div class="approval-card ticket-list-row"><div><strong>Holding #${Number(h.id)}</strong> ${pill(statusWords(h.state),h.state==='approved_design_only'?'good':'warn')}<p>${esc((h.raw_payload?.text||'').slice(0,150))}</p><small>${esc(h.match_review?.decision||'')} · ${(h.attachments||[]).length} attachments</small></div><button class="btn btn-primary" data-action="open-new-type" data-id="${Number(h.id)}">Review</button></div>`).join(''):empty('▧','Inbox is empty','Describe a new type of information in chat to park it here.')}</section>
  ${state.newTypeDetail?newTypeDetail(state.newTypeDetail):''}`;}
 
+// What a request is about, in one line (the server's headline), and who asked for it.
+function requestTitle(t){return t.headline||changeRequestSummary(t.summary);}
+function requestBy(t){return t.submitter_id===state.user?.id?'You sent this':t.requested_by?'Asked by '+t.requested_by:'';}
+async function requestTakeBack(id){
+ if(!await askConfirm('Take this request back? Nobody will be asked to approve it. You can send a new one any time.','Take it back'))return false;
+ try{
+  const t=await api('/api/tickets/'+Number(id)+'/withdraw',{method:'POST'});
+  if(state.ticketDetail?.id===t.id)state.ticketDetail=t;
+  await refresh();notify('Request taken back.');return true;
+ }catch(err){notify(err.message,true);return false;}
+}
 function changeRequestSummary(text){
  const message=String(text||'').trim();
  if(message.startsWith('Typed form reviewed as a draft'))return 'Submitted from a form.';
@@ -505,7 +528,12 @@ function reviewLabel(item,key){
  return changeFieldLabel(key);
 }
 
+// The server says what a change is about in the words on the forms (approval_facts.py), so every screen says it the same way.
+function changeFacts(item){
+ return `<dl class="change-values">${item.facts.map(f=>`<dt>${esc(f.label)}</dt><dd>${esc(f.value)}</dd>`).join('')}</dl>`;
+}
 function proposedValues(item, data){
+ if(data===item.after&&item.facts?.length)return changeFacts(item);
  if(item.item_type==='person_custom_fields'&&data?.custom){
   const person=item.display_values?.user_id||'Staff account';
   const details=Object.entries(data.custom).map(([key,value])=>`<dt>${esc(item.person_fields?.[key]||changeFieldLabel(key))}</dt><dd>${esc(value)}</dd>`).join('');
@@ -583,21 +611,22 @@ function ticketDetail(t){
  const buttons=(i)=>!active||i.status==='rejected'?'':i.status==='returned'?`<p>Returned for correction: ${esc(plainChangeCopy(i.note||''))}</p>${state.user?.id===t.submitter_id||isAdmin()?`
  <button class="btn btn-secondary" data-action="edit-ticket-item" data-id="${i.id}">Fix change</button><button class="btn btn-primary" data-action="resubmit-item" data-id="${i.id}">Send again</button>`:''}`:
  `${i.can_approve===true&&(!oneStep||pending.length>1)?`<button class="btn btn-primary" data-action="approve-ticket-item" data-id="${i.id}">Approve item</button>`:''}
- <button class="btn btn-secondary" data-action="edit-ticket-item" data-id="${i.id}">Edit change</button>
+ ${i.can_approve===true||oneStep||t.can_approve===true||state.user?.id===t.submitter_id?`<button class="btn btn-secondary" data-action="edit-ticket-item" data-id="${i.id}">Edit change</button>`:''}
  ${i.can_return===true?`<button class="btn btn-secondary" data-action="return-item" data-id="${i.id}">Return for correction</button>`:''}
  ${i.can_reject===true?`<button class="btn btn-danger" data-action="reject-ticket-item" data-id="${i.id}">Reject change</button>`:''}`;
- return `<section class="panel section-gap ticket-review" id="ticketReview"><div class="panel-head"><div><h2 class="panel-title">Change request #${t.id} · ${esc(ticketStatusWords(reviewStatus))}</h2>
- <p class="panel-sub">${esc(changeRequestSummary(t.summary))}</p></div><button class="btn btn-secondary" data-action="close-ticket">Close</button></div>
+ return `<section class="panel section-gap ticket-review" id="ticketReview"><div class="panel-head"><div><h2 class="panel-title">${esc(requestTitle(t))}</h2>
+ <p class="panel-sub">${esc([ticketStatusWords(reviewStatus),requestBy(t),time(t.created_at),'Request #'+Number(t.id)].filter(Boolean).join(' · '))}</p></div><button class="btn btn-secondary" data-action="close-ticket">Close</button></div>
  <div class="panel-body">${bank}${t.items.map(i=>`<div class="approval-card"><h3>${esc(plainChangeCopy(i.title||'Proposed change'))}</h3>${isReplacedItem(i)?pill(statusWords('replaced'),ticketTone('replaced')):pill(statusWords(t.status==='committed'&&i.status==='approved'?'committed':i.status),ticketTone(t.status==='committed'&&i.status==='approved'?'committed':i.status))}
  ${i.status==='rejected'&&i.note?`<p>${isReplacedItem(i)?'':'Rejected: '}${esc(i.note)}</p>`:''}
  ${i.item_type === 'update_task' ? submissionEvidence(i.after?.review_history?.at(-1)) : ''}
- ${active && typeof wmPreviewControl === "function" ? wmPreviewControl(i,t.id) : ""}${proposedValues(i,i.after)}${approvalFiles(i)}<details><summary>Advanced</summary><h4>Before</h4>${proposedValues(i,i.before)}<h4>After and source details</h4>${evidenceGrid(i)}</details>
+ ${active && typeof wmPreviewControl === "function" ? wmPreviewControl(i,t.id) : ""}${proposedValues(i,i.after)}${approvalFiles(i)}<details><summary>Every field</summary>${i.before?`<h4>Before</h4>${proposedValues(i,i.before)}<h4>After</h4>`:''}${evidenceGrid(i)}</details>
  ${approvalWarnings(i)}<div class="approval-buttons">${buttons(i)}</div></div>`).join('')}
  ${oneStep?`<div class="change-approval">${checks}<button class="btn btn-primary" data-action="approve-save-change" data-id="${t.id}">${pending.length>1?"Approve and save all":"Approve and save"}</button></div>`:''}
  ${active&&t.can_approve!==true&&pending.length>0?`<p class="muted">${esc(t.reason||'An authorized reviewer needs to review this change.')}</p>`:''}
  ${canSave?`<button class="btn btn-primary" data-action="commit-ticket" data-id="${t.id}" ${reviewStatus==='rejected'?'data-record-review="true"':''}>${reviewStatus==='rejected'?'Save review':'Save approved changes'}</button>`:''}
+ ${active&&state.user?.id===t.submitter_id&&t.items.some(i=>['pending','returned'].includes(i.status))&&!t.items.some(i=>i.status==='approved')?`<button class="btn btn-secondary" data-action="withdraw-ticket" data-id="${t.id}">Take this request back</button>`:''}
  ${reviewStatus==='committed'&&isAdmin()?`<button class="btn btn-danger" data-action="reverse-ticket" data-id="${t.id}">Undo save</button>`:''}
- <details><summary>Original conversation</summary><div class="ticket-transcript">${(t.conversation||[]).map(m=>`<p><strong>${esc(m.speaker)}:</strong> ${text(m.speaker==='user'&&!m.text.startsWith('Typed form reviewed as a draft')?m.text:changeRequestSummary(m.text))}</p>`).join('')}</div></details>
+ <details><summary>History of this request</summary><div class="ticket-transcript">${(t.conversation||[]).map(m=>`<p>${m.speaker==='user'?'':m.speaker==='system'?'':'<strong>Ask Sensy:</strong> '}${text(m.speaker==='user'&&!m.text.startsWith('Typed form reviewed as a draft')?m.text:changeRequestSummary(m.text))}</p>`).join('')}</div></details>
  </div></section>`;
 }
 
@@ -615,9 +644,16 @@ function approvalFiles(c){
 }
 function approvals(){return tickets();}
 function projectNames(ids){const names=Object.fromEntries((state.projects||[]).map(p=>[p.id,p.name]));return (ids||[]).map(id=>names[id]||('#'+id)).join(', ');}
+function personNamed(id){const u=(state.users||[]).find(x=>x.id===Number(id));return u?.display_name||u?.username||'this person';}
+// Closing an account names the person and the work they still hold, so nothing is left with somebody who has gone.
+async function askCloseAccount(id){const u=(state.users||[]).find(x=>x.id===id)||{},names=new Set([u.display_name,u.username].filter(Boolean));
+ const open=(state.tasks||[]).filter(t=>names.has(t.assignee)&&!(t.is_closed??t.status==='done'));
+ const typed=await askFields(`Close ${personNamed(id)}’s account`,`<p>They are signed out everywhere and can’t sign in again.</p>${open.length?`<p><strong>${open.length} open task${open.length===1?'':'s'}</strong> stay${open.length===1?'s':''} in their name: ${open.slice(0,5).map(t=>esc(t.title)).join('; ')}${open.length>5?`; and ${open.length-5} more`:''}. Give ${open.length===1?'it':'them'} to somebody else in Tasks.</p>`:'<p>They have no open tasks.</p>'}
+  <label class="g-field"><span>Why is the account being closed?</span><textarea class="form-input" name="reason" rows="2" maxlength="300" required></textarea></label>`,'Close account',v=>v.reason.trim().length<5?'Write at least 5 characters.':'');
+ return typed?typed.reason:null;}
 function peopleButton(p){return isAdmin()?`<button class="btn btn-secondary btn-sm" data-action="project-members" data-id="${Number(p.id)}">People</button>`:'';}
 function userActions(x){if(x.role==='admin'||x.id===state.user?.id)return '<span class="muted">Owner</span>';
- return `<div class="row-actions"><button class="btn btn-secondary btn-sm" data-action="user-edit-details" data-id="${Number(x.id)}">Change details</button><button class="btn btn-secondary btn-sm" data-action="user-toggle" data-id="${Number(x.id)}" data-active="${x.active?'1':'0'}">${x.active?'Deactivate':'Reactivate'}</button>`+
+ return `<div class="row-actions"><button class="btn btn-secondary btn-sm" data-action="user-edit-details" data-id="${Number(x.id)}">Change details</button><button class="btn btn-secondary btn-sm" data-action="user-toggle" data-id="${Number(x.id)}" data-active="${x.active?'1':'0'}">${x.active?'Close account':'Open account again'}</button>`+
   `<button class="btn btn-secondary btn-sm" data-action="reset-password" data-id="${Number(x.id)}">Reset password</button>`+
   `<button class="btn btn-secondary btn-sm" data-passkey-link="${Number(x.id)}">Sign-in link</button>`+
   `<button class="btn btn-secondary btn-sm" data-passkey-recover="${Number(x.id)}">Lost device</button>`+
@@ -789,6 +825,7 @@ function loadFailure(name,err){loadFailed.add(name);loadFailedWhy=err.message;re
 function loadFailedBox(){return '<div class="notice fail" role="alert"><div>This could not load. '+(loadFailedWhy?esc(loadFailedWhy)+' ':'')+'<button type="button" class="btn btn-secondary btn-sm" data-retry-load>Try again</button></div></div>';}
 document.addEventListener('click',e=>{if(e.target.closest?.('[data-retry-load]')){loadFailed.clear();if(state.refreshFailed?.length)refresh();else render();}});
 function switchView(v){
+ if(v!==state.view&&typeof uiToastLeaveErrors==='function')uiToastLeaveErrors();
  loadFailed.clear();
  if(state.view==='automations' && v!=='automations') state.opsMode='tasks';
  if(v==='me'&&state.view!=='me')state.meFrom=state.view;if((v==='approvals')!==(state.view==='approvals')){state.ticketPageOffset=0;state.ticketDetail=null;}state.view=v;document.body.classList.toggle('chat-mode',v==='assistant');render();$('sidebar').classList.remove('open');window.scrollTo(0,0);if(VIEW_DATA[v]&&state.user)return refresh();if((v==='tickets'||v==='tasks'||v==='approvals')&&state.user)return refresh();}
@@ -892,12 +929,19 @@ function itemFieldPlan(after){   // how each field of a proposed item is edited;
   fields.push({key:k,kind,value:v});}
  return fields;}
 // Financial drafts use typed line controls. Fields with no valid choices keep their saved value.
+const factValue=(item,label)=>(item.facts||[]).find(f=>f.label===label)?.value;
 async function sharedReviewPlan(item) {
  const data = item.after || {};
  if (typeof item.item_type !== 'string') return null;
  const financial = item.shared_review && /^(finance_|sales_)/.test(item.item_type);
  const leave = item.item_type==='people_leave_request';
- if (!financial && !leave) return itemFieldPlan(data);
+ if (item.item_type==='people_attendance_fix') return [
+  {key:'user_id',kind:'readonly',value:data.user_id,label:'Person',display:factValue(item,'Person')||'Person'},
+  {key:'date',kind:'date',value:data.date,label:'Day to fix'},
+  {key:'status',kind:'choice',value:data.status,label:'Mark the day as',required:true,options:[['present','Present'],['half_day','Present half the day'],['absent','Absent']]},
+  {key:'note',kind:'text',value:data.note,label:'What happened'}];
+ if (!financial && !leave) return itemFieldPlan(data)?.map(f=>/_id$/.test(f.key)&&f.key!=='project_id'&&typeof f.value==='number'&&(item.display_values?.[f.key]||f.key==='user_id')
+  ?{...f,kind:'readonly',label:reviewLabel(item,f.key),display:item.display_values?.[f.key]||factValue(item,'Person')||'Saved choice'}:f) || null;
  const accountFields = new Set(['account_id','paid_through_id','expense_account_id','income_account_id','from_account_id','to_account_id']);
  const bankFields = new Set(['paid_through_id','from_account_id','to_account_id']);
  const [journal, bill, due, personLeave] = await Promise.all([
@@ -1004,7 +1048,7 @@ function collectItemEdit(plan,values){if(plan.nested)return collectNested(plan,v
   after[k]=raw==null?'':String(raw);}
  return after;}
 function openItemEditor(item,plan){if(plan&&!plan.nested&&typeof withRequiredFields==='function')plan=withRequiredFields(item,plan);if(plan&&!plan.nested&&typeof withContactFields==='function')plan=withContactFields(item,plan);const d=$('entryDialog');d.classList.remove('tp-dialog','pp-dialog');d.dataset.type='ticket-item';d.dataset.target=String(Number(item.id));state.itemEdit={id:item.id,plan,ticketId:state.ticketDetail?.id,entity:({create_project:'project',update_project:'project',create_task:'task',update_task:'task'})[item.item_type]};
- $('modalTitle').textContent='Edit proposed item';$('modalFields').innerHTML=`<div class="form-grid">${itemEditorMarkup(plan)}</div><p class="notice fail" id="ticketEditError" role="alert" tabindex="-1" hidden></p><p class="muted">After you save, the item has to be approved again.</p>`;$('saveEntry').textContent='Save changes';$('saveEntry').disabled=false;d.showModal();}
+ $('modalTitle').textContent='Edit this request';$('modalFields').innerHTML=`<div class="form-grid">${itemEditorMarkup(plan)}</div><p class="notice fail" id="ticketEditError" role="alert" tabindex="-1" hidden></p><p class="muted">After you save, it has to be approved again.</p>`;$('saveEntry').textContent='Save changes';$('saveEntry').disabled=false;d.showModal();}
 function failedKeys(results,keys){return results.map((r,i)=>r.status==='rejected'?keys[i]:null).filter(Boolean);}   // which requests did not come back
 function refreshBanner(){if(!(state.refreshFailed||[]).length)return '';return `<div class="notice fail" id="refreshBanner"><span>Some information could not be refreshed, so what you see may be out of date.</span><button class="btn btn-secondary btn-sm" data-action="retry-refresh">Try again</button></div>`;}
 function formRequestKey(){
@@ -1085,11 +1129,11 @@ async function loadSiteExpenseOptions(initial=false){
   const paying=[...(options.paid_through?[['petty',pettyLabel]]:[]),['personal','I paid for this myself']];
   const chip=(name,label,choices,o={})=>fieldChip({id:'se-'+name,label,...o,control:`<select class="form-input" id="se-${name}" name="${name}"${o.required?' required':''}>${choices.map(([id,txt])=>`<option value="${esc(id)}">${esc(txt)}</option>`).join('')}</select>`});
   $('siteExpenseChips').innerHTML=`${chip('site_payment','Paid through',paying,{icon:'payment',required:true})}
-    ${chip('vendor_id','Supplier',[['','Choose a project supplier'],...options.vendors.map(v=>[v.id,v.name]),['suggest','Suggest a new supplier'],['none','No supplier']],{icon:'vendor',required:true})}
+    ${chip('vendor_id','Supplier',[['','Choose a project supplier'],...options.vendors.map(v=>[v.id,v.name]),['none','No supplier (bus, tea, a shop without a bill)'],['suggest','Suggest a new supplier']],{icon:'vendor',required:true})}
     ${options.categories?.length?chip('category_id','Expense category',[['','Other expense'],...options.categories.map(c=>[c.id,c.name])],{icon:'pin'}):''}
     ${fieldChip({id:'se-date',label:'Expense date',icon:'calendar',kind:'date',prefix:true,control:`<input class="form-input" id="se-date" type="date" name="expense_date" value="${esc(options.today)}" required>`})}`;
   fields.innerHTML=`<input type="hidden" name="ledger" value="true">
-    ${options.vendors?.length?'':'<p>No suppliers on this project yet. Choose "Suggest a new supplier" and type the supplier’s name.</p>'}
+    ${options.vendors?.length?'':'<p>No suppliers on this project yet. For a bus fare, tea or a small shop choose "No supplier" and say who was paid. For a supplier you will use again choose "Suggest a new supplier".</p>'}
     <div class="field" hidden><label for="se-suggested-vendor">Supplier name for review <span class="req-star">*</span></label><input class="form-input" id="se-suggested-vendor" name="suggested_vendor_name" minlength="2" maxlength="200" disabled></div>
     <div class="field" hidden><label for="se-unregistered-payee">Who was paid? <span class="req-star">*</span></label><input class="form-input" id="se-unregistered-payee" name="no_vendor_name" minlength="2" maxlength="120" disabled></div>
     <div class="fc-grid"><div class="field"><label for="se-photo">Take or choose a receipt photo or PDF</label><input id="se-photo" class="form-input" type="file" accept="image/jpeg,image/png,application/pdf" capture="environment">
@@ -1359,10 +1403,11 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
  }
  if(a==='set-salary'){
   try{
-   const raw=await askText(`Monthly salary for ${b.dataset.name} (₹):`,'');if(raw===null)return;
-   const paise=rupeesToPaise(raw);if(!paise||paise<=0)throw new Error('Type the monthly salary in rupees, for example 45000.');
-   const from=await askText('Salary applies from (YYYY-MM-DD):',localTodayIso());if(from===null)return;
-   await api('/api/time/propose',{method:'POST',body:JSON.stringify({kind:'staff_salary_set',data:{user_id:Number(b.dataset.id),monthly_salary_paise:paise,effective_from:from.trim()}})});
+   const typed=await askFields(`Salary for ${b.dataset.name}`,`<label class="g-field"><span>Salary each month (₹)</span><input class="form-input" name="salary" inputmode="decimal" autocomplete="off" required placeholder="45,000"></label>
+    <label class="g-field"><span>From which date</span><input class="form-input" type="date" name="from" required value="${localTodayIso()}"></label><p class="muted">The hourly cost of their time is worked out from this. Earlier time keeps the salary of its own date.</p>`,'Send for approval',
+    v=>{const p=rupeesToPaise(v.salary);return p&&p>0?'':'Type the monthly salary in rupees, for example 45,000.';});if(!typed)return;
+   const paise=rupeesToPaise(typed.salary),from=typed.from;
+   await api('/api/time/propose',{method:'POST',body:JSON.stringify({kind:'staff_salary_set',data:{user_id:Number(b.dataset.id),monthly_salary_paise:paise,effective_from:from}})});
    notify('Salary sent to your Inbox. Approve it to set the hourly cost.');await refresh();
   }catch(err){notify(err.message,true);}return;
  }
@@ -1373,26 +1418,36 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
    if(a==='reset-password'){resetPasswordModal(b.dataset.id);return;}
    if(a==='dismiss-codes'){state.recoveryCodes=null;render();return;}
    if(a==='cancel-2fa-setup'){state.twoFactorSetup=null;render();return;}
-   const reason=await askText(a==='user-toggle'?(b.dataset.active==='1'?'Reason for deactivating this account:':'Reason for reactivating this account:'):'Reason for resetting their two-factor login (e.g. lost phone):','');
+   const reason=a==='user-toggle'&&b.dataset.active==='1'?await askCloseAccount(Number(b.dataset.id)):await askText(a==='user-toggle'?`Why is ${personNamed(b.dataset.id)}’s account being opened again?`:`Why reset ${personNamed(b.dataset.id)}’s two-factor login? For example, a lost phone.`,'');
    if(reason===null)return;if(reason.trim().length<5)throw new Error('Give a reason of at least 5 characters.');
-   if(a==='user-toggle'){await api('/api/users/'+Number(b.dataset.id)+'/active',{method:'PATCH',body:JSON.stringify({active:b.dataset.active!=='1',reason})});notify(b.dataset.active==='1'?'Account deactivated and signed out.':'Account reactivated.');}
+   if(a==='user-toggle'){await api('/api/users/'+Number(b.dataset.id)+'/active',{method:'PATCH',body:JSON.stringify({active:b.dataset.active!=='1',reason})});notify(b.dataset.active==='1'?'Account closed and signed out.':'Account open again.');}
    else{await api('/api/users/'+Number(b.dataset.id)+'/reset-2fa',{method:'POST',body:JSON.stringify({reason})});notify('Two-factor login reset; they have been signed out.');}
    await refresh();
   }catch(err){notify(err.message,true);}return;
  }
  if(a==='new-conversation'){state.sessionId='';state.messages=[];sessionStorage.removeItem('studioos-chat-id');render();return;}
  if(a==='ticket-page'){state.ticketPageOffset=Math.max(0,Number(b.dataset.offset)||0);state.ticketDetail=null;await refresh();return;}
- if(['open-ticket','close-ticket','approve-ticket-item','reject-ticket-item','return-item','resubmit-item','edit-ticket-item','edit-ticket-field','reverse-ticket','commit-ticket','approve-bank-batch','approve-save-change'].includes(a)){
+ if(['open-ticket','close-ticket','approve-ticket-item','reject-ticket-item','return-item','resubmit-item','withdraw-ticket','edit-ticket-item','edit-ticket-field','reverse-ticket','commit-ticket','approve-bank-batch','approve-save-change'].includes(a)){
   try{
-   if(a==='close-ticket'){state.ticketDetail=null;render();return;}
+   if(a==='close-ticket'){const y=state.ticketListY;state.ticketDetail=null;render();if(typeof y==='number')window.scrollTo(0,y);return;}
+  if(a==='withdraw-ticket'){await requestTakeBack(b.dataset.id);return;}
    if(a==='open-ticket'){
      const gen=state.session, fromHome=b.hasAttribute('data-open-inbox');
      if(fromHome)await switchView('tickets');
      if(gen!==state.session||(fromHome&&state.view!=='tickets'))return;
      const t=await api('/api/tickets/'+b.dataset.id);
      if(gen!==state.session||(fromHome&&state.view!=='tickets'))return;
+     // Beside the list: leave the list exactly where it was. On a phone or tablet the request takes the list's place.
+     const pane=document.querySelector('.sense-split-left'), paneY=pane?.scrollTop||0, y=window.scrollY;
+     if(!state.ticketDetail)state.ticketListY=y;
      state.ticketDetail=t;render();
-     document.getElementById('ticketReview')?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+     const split=document.querySelector('.sense-split');
+     if(!fromHome&&split&&getComputedStyle(split).gridTemplateColumns.split(' ').length>1){
+      const again=document.querySelector('.sense-split-left');
+      if(again)again.scrollTop=paneY;
+      window.scrollTo(0,y);
+      document.querySelector('.sense-split-left [data-action="open-ticket"].active')?.focus({preventScroll:true});
+     }else document.getElementById('ticketReview')?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
      return;
    }
    if(a==='approve-save-change'){
@@ -1603,8 +1658,17 @@ function hasUnsentSiteDraft(){
   return field.value!==field.defaultValue;
  });
 }
+function typedInDialog(dialog){return [...dialog.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]),textarea')].some(x=>x.value.trim()&&x.value!==x.defaultValue);}
+// Escape and Back ask before a new person's details are thrown away, as Cancel does. (Other forms here keep a draft.)
+$('entryDialog').addEventListener('cancel',event=>{
+ const dialog=$('entryDialog');
+ if(event.target!==dialog||dialog.dataset.type!=='user'||!typedInDialog(dialog))return;
+ event.preventDefault();
+ askConfirm('Close without adding this person? What you typed is lost.','Close').then(yes=>{if(yes)dialog.close();});
+});
 $('cancelModal').addEventListener('click',async()=>{
  const dialog=$('entryDialog'),type=dialog.dataset.type;
+ if(type==='user'&&typedInDialog(dialog)&&!await askConfirm('Close without adding this person? What you typed is lost.','Close'))return;
  if((type==='site'||type==='siteexpense')&&hasUnsentSiteDraft()){
   if(!await askConfirm('Discard this unsent draft?', 'Discard draft'))return;
  }
@@ -1659,7 +1723,7 @@ function waitingCounts(st){const wq=st.workQueue;   // the server counts across 
 function waitingItems(st,limit=5){const c=waitingCounts(st);const open=t=>!['committed','reversed'].includes(t.status)&&(t.items||[]).some(i=>i.status==='pending');const parkedDone=['approved_design_only','rejected','revoked_design_only','kept'];
  return {counts:c,tickets:(st.tickets||[]).filter(open).slice(0,limit),parked:(st.newTypes||[]).filter(h=>!parkedDone.includes(h.state)).slice(0,limit)};}
 function waitingForYou(){const w=waitingItems(state),c=w.counts;if(!c.tickets&&!c.parked&&!c.toSave&&!c.returned)return `<section class="panel v-pad"><strong>Nothing is waiting for you.</strong></section>`;   // one list of everything waiting, with a button on each row
- const ticketRows=w.tickets.map(t=>`<li class="row-between"><span><strong>Change request #${Number(t.id)}</strong> <span class="muted">${esc(changeRequestSummary(t.summary).slice(0,80))}</span></span><button class="btn btn-primary btn-sm" data-action="open-ticket" data-id="${Number(t.id)}">Review</button></li>`).join('');
+ const ticketRows=w.tickets.map(t=>`<li class="row-between"><span><strong>${esc(requestTitle(t))}</strong> <span class="muted">${esc(requestBy(t))}</span></span><button class="btn btn-primary btn-sm" data-action="open-ticket" data-id="${Number(t.id)}">Review</button></li>`).join('');
  const parkedRows=w.parked.map(h=>`<li class="row-between"><span><strong>Waiting for a place #${Number(h.id)}</strong> <span class="muted">${esc(String(h.raw_payload?.text||'').slice(0,80))}</span></span><button class="btn btn-secondary btn-sm" data-action="open-new-type" data-id="${Number(h.id)}">Review</button></li>`).join('');
  return `<section class="panel v-pad"><strong>Waiting for you</strong><ul class="rs-history">${ticketRows}${parkedRows}</ul><div class="row-between mt-17">${c.toSave?`<button class="btn btn-secondary btn-sm" data-view="tickets">${c.toSave} approved, waiting to be saved</button>`:''}${c.returned?`<button class="btn btn-secondary btn-sm" data-view="tickets">${c.returned} sent back for correction</button>`:''}${c.tickets>w.tickets.length?`<button class="btn btn-secondary btn-sm" data-view="tickets">All ${c.tickets} change requests</button>`:''}${c.parked>w.parked.length?`<button class="btn btn-secondary btn-sm" data-view="newtypes" data-tab="waiting">All ${c.parked} waiting for a place</button>`:''}</div></section>`;}
 function approvalLimitPanel(){const v=state.approvalLimit,m=state.approvalMonthly;return `<section class="panel section-gap" id="approvalLimitPanel"><div class="panel-head"><div><div class="panel-title">Manager approval limit</div><div class="panel-sub">Let Managers approve costs and payments up to this amount each, entered by someone else. Above it, only you can approve. Leave empty or 0 to switch it off.</div></div></div>

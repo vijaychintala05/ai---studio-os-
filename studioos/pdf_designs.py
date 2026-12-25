@@ -554,7 +554,7 @@ def _po_a(d, look):
                 P(f"GSTIN {d['vendor_gstin']}" if d.get('vendor_gstin') else '', look, size=9, color=MUTED)], bw, fill=look.t1)
     right = box([Label('Project and delivery', look.text), gap(4), P(d.get('project_name') or '-', look, 'Helvetica-Bold', 12),
                  P(f"Deliver to: {d['deliver_to']}" if d.get('deliver_to') else '', look, size=9, color=MUTED),
-                 P(f"Approved on: {pretty_date(d['approved_on'])}" if d.get('approved_on') else f"Status: {(d.get('status') or '').title()}", look, size=9, color=MUTED)],
+                 P(f"Order date: {pretty_date(d['order_date'])}" if d.get('order_date') else f"Status: {(d.get('status') or '').title()}", look, size=9, color=MUTED)],
                 bw, fill=look.t1)
     story += [columns([[left], [right]], [bw + 18, bw]), gap(16)]
     rows = [['No.', 'Description', 'Qty', 'Rate', 'Amount']]
@@ -577,6 +577,9 @@ def _po_b(d, look):
              columns([field(look, 'Project', d.get('project_name') or '-', size=14),
                       field(look, 'Supplier', d.get('vendor_name') or '-', size=14, sub=f"GSTIN {d['vendor_gstin']}" if d.get('vendor_gstin') else None)],
                      [CW * 0.45, CW * 0.55]), gap(16)]
+    said = [x for x in (f"Order date: {pretty_date(d['order_date'])}" if d.get('order_date') else '', f"Deliver to: {d['deliver_to']}" if d.get('deliver_to') else '', d.get('terms') or '') if x]
+    if said:
+        story += [P(x, look, size=9.5, color=MUTED) for x in said] + [gap(12)]
     for i, item, desc, q, r, tot in _po_lines(d):
         left = [columns([[P(f'{i:02d}', look, 'Courier-Bold', 11, look.text)], [P(item, look, 'Helvetica-Bold', 14, INK, leading=18), P(desc, look, size=9.5, color=MUTED)]],
                         [30, 260])]

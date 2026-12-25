@@ -191,7 +191,7 @@ async function senseOpenAction(actionId) {
     await modal(entryType, projectId ? {projectId} : {});
     return;
   }
-  if (['expenses', 'bills', 'paid', 'contacts'].includes(actionId)) {   // full pages (moneylists.js)
+  if (['expenses', 'orders', 'bills', 'paid', 'contacts'].includes(actionId)) {   // full pages (moneylists.js)
     if (SENSE_DRAWER.open) closeSenseDrawer();
     switchView(actionId);
     return;
@@ -287,7 +287,7 @@ function senseReviewRows(items) {
   const words = key => String(key).replace(/_paise$/, '').replace(/_bps$/, '').replace(/_id$/, '').replace(/_/g, ' ');
   const hidden = ['request_key', 'idempotency_key', 'receipt_ids'];   // files are shown as files below
   return (items || []).map(it => {
-    if (it.shared_review) {
+    if (it.shared_review || it.facts?.length) {
       return `<dt><strong>Change</strong></dt><dd><strong>${esc(it.title)}</strong>${proposedValues(it, it.after)}${approvalFiles(it)}${approvalWarnings(it)}</dd>`;
     }
     const shown = it.display_values || {};
@@ -311,7 +311,7 @@ async function senseOfferImmediateReview(ticketId, heading = 'Draft created') {
     SENSE_DRAWER.kind === 'review' && SENSE_DRAWER.ticketId === Number(ticketId);
   openSenseDrawer(
     heading,
-    `Ticket #${Number(ticketId)} is ready for review.`,
+    'Check it before it is saved.',
     '<div class="loading">Loading approval preview…</div>',
     '',
     'review'
@@ -326,8 +326,8 @@ async function senseOfferImmediateReview(ticketId, heading = 'Draft created') {
       ? `<button type="button" class="btn btn-accent" data-sense-approve="${Number(ticketId)}">Approve &amp; Post</button>`
       : '';
     const body = `<div class="sense-review-box">` +
-      `<div class="sense-review-kicker">Approval Ticket #${Number(ticketId)} · ${esc(statusWords(ticket.review_status || ticket.status || 'pending'))}</div>` +
-      `<p>${esc(heading)}</p>` +
+      `<div class="sense-review-kicker">${esc([ticketStatusWords(ticket.review_status || ticket.status || 'pending'), requestBy(ticket), 'Request #' + Number(ticketId)].filter(Boolean).join(' · '))}</div>` +
+      `<p><strong>${esc(requestTitle(ticket))}</strong></p>` +
       (summaryRows ? `<dl class="sense-review-rows">${summaryRows}</dl>` : '') +
       `<p class="muted">${canDirectApprove ? 'You can approve and post this now, or leave it in the Inbox.' : 'Two-person rule: because you drafted this entry (or your role requires approval), the Owner or another approver will review it in Inbox.'}</p>` +
       `</div>`;
@@ -664,8 +664,8 @@ function diRow(t, activeId) {
   const lane = diLane(t), [glyph, kindWord] = diKind(t);
   const items = t.items || [], first = items[0] || {};
   const what = diWhat(first);
-  const title = plainChangeCopy(first.title || 'Proposed change') + (what.amount ? ` · ${what.amount}` : '') + (items.length > 1 ? ` and ${items.length - 1} more` : '');
-  const sub = what.note || changeRequestSummary(t.summary);
+  const title = requestTitle(t);
+  const sub = [requestBy(t), what.note].filter(Boolean).join(' · ');
   const flags = items.flatMap(i => i.flags || []).join(' ').toLowerCase();
   const checks = DI_FLAG_WORDS.filter(([re]) => re.test(flags)).map(([, w]) => `<span class="di-chip di-chip-warn">${icon('attention', 12)}${esc(w)}</span>`).join('');
   const laneChip = lane === 'ready' ? `<span class="di-chip di-chip-ok">${icon('check', 12)}Ready for you</span>`
@@ -714,7 +714,7 @@ function senseDecisionInbox(rows, {loading, loadFailed, activeId}) {
     : ordered.length ? `<section class="panel di-pick"><div class="panel-body">${empty('◇', 'Open the first request', 'Choose a request from the list, or press J to start with the first one.')}</div></section>` : '';
   return head('Approvals', 'What needs your decision, and why. Requests you can decide are first.') +
     (loading || loadFailed ? '' : diHead(ordered)) +
-    `<div class="sense-split di-split"><div class="sense-split-left di-list">${list}${loading || loadFailed ? '' : diPager(rows.length)}</div><div class="sense-split-right">${detail}</div></div>`;
+    `<div class="sense-split di-split${state.ticketDetail ? ' has-open' : ''}"><div class="sense-split-left di-list">${list}${loading || loadFailed ? '' : diPager(rows.length)}</div><div class="sense-split-right">${detail}</div></div>`;
 }
 // The server sends the waiting requests a page at a time (DECISION_PAGE). Only when there is more than one page does this show.
 function diPager(shown) {
@@ -804,9 +804,8 @@ if (typeof tickets === 'function') {
           const status = t.review_status || t.status;
           const tone = ticketTone(status);
           return `<button type="button" class="sense-queue-item${activeId === t.id ? ' active' : ''}" data-action="open-ticket" data-id="${t.id}">` +
-            `<div class="sense-queue-top"><span class="sense-queue-title">Change request #${t.id}</span>${pill(ticketStatusWords(status), tone)}</div>` +
-            `<div class="sense-queue-meta">${esc(changeRequestSummary(t.summary))}</div>` +
-            `<div class="sense-queue-meta">${t.items.length} ${t.items.length === 1 ? 'item' : 'items'} · ${esc(time(t.created_at))}</div></button>`;
+            `<div class="sense-queue-top"><span class="sense-queue-title">${esc(requestTitle(t))}</span>${pill(ticketStatusWords(status), tone)}</div>` +
+            `<div class="sense-queue-meta">${esc([requestBy(t), time(t.created_at), 'Request #' + Number(t.id)].filter(Boolean).join(' · '))}</div></button>`;
         }).join('')
       : loadFailed ? empty('◇', 'Could not load change requests', 'Refresh data to try again.')
       : loading ? '<p class="muted" role="status">Loading change requests…</p>'
@@ -816,7 +815,7 @@ if (typeof tickets === 'function') {
       : !filtered.length ? '' : `<section class="panel"><div class="panel-body">${empty('◇', 'Select a change request', 'Choose a request from the list to review its details and available actions.')}</div></section>`;
     const rangeText = allRows.length ? `Showing ${offset + 1}–${offset + allRows.length}` : 'Showing 0';
     return head('Change requests', 'Every proposed change, waiting or done. Review side by side and approve what is ready.') + filters +
-      `<div class="sense-split"><div class="sense-split-left">${queue}` +
+      `<div class="sense-split${state.ticketDetail ? ' has-open' : ''}"><div class="sense-split-left">${queue}` +
       `<div class="g-actions ticket-pager"><button class="btn btn-secondary btn-sm" data-action="ticket-page" data-offset="${Math.max(0, offset - 100)}" ${offset === 0 ? 'disabled' : ''}>Newer</button>` +
       `<span class="muted">${rangeText}</span><button class="btn btn-secondary btn-sm" data-action="ticket-page" data-offset="${offset + 100}" ${allRows.length < 100 ? 'disabled' : ''}>Older</button></div>` +
       `</div><div class="sense-split-right">${rightPane}</div></div>`;

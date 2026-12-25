@@ -748,11 +748,11 @@ async function openTaskDetailDrawer(taskId) {
       </div>` : ''}
       <div class="tp-section">
         <div class="tp-section-title">Task discussion (${comments.length})</div>
-        ${commentRows ? `<div class="tp-comment-list">${commentRows}</div>` : '<p class="muted tp-empty-note">No comments yet. Use @name to mention a teammate.</p>'}
+        ${commentRows ? `<div class="tp-comment-list">${commentRows}</div>` : '<p class="muted tp-empty-note">No comments yet. Type @ to pick a teammate.</p>'}
         <div class="tp-comment-composer">
-          <textarea class="form-input" id="tpCommentInput" rows="2" placeholder="Write a comment or @mention a teammate…"></textarea>
+          <textarea class="form-input" id="tpCommentInput" rows="2" placeholder="Write a comment. Type @ to tell a teammate."></textarea>
           <div class="tp-comment-foot">
-            <span class="muted">Comments are permanent and append-only</span>
+            <span class="muted">A comment can’t be changed or removed</span>
             <button type="button" class="btn btn-primary btn-sm" data-tp-action="post-comment" data-id="${Number(t.id)}">Post</button>
           </div>
         </div>
@@ -1671,6 +1671,12 @@ document.addEventListener('click', async e => {
   const id = Number(stepBtn.dataset.id);
   const nextStatus = stepBtn.dataset.tpTransition;
   const evidence = nextStatus === 'in_review' ? tpReviewEvidence() : {};
+  if (nextStatus === 'blocked') {
+    const why = await requestDialog('What is stopping this task?', {type: 'textarea', required: true, maxLength: 300, action: 'Mark blocked',
+      hint: 'Say what it waits for. It is added to the task’s discussion.', validate: value => (value.trim().length < 3 ? 'Say what is stopping it.' : '')});
+    if (why === null) return;
+    evidence.note = why.trim();
+  }
   stepBtn.disabled = true;
   try {
     const res = await api(`/api/tasks/${id}/transition`, {
@@ -1975,3 +1981,34 @@ function suggestedTaskFlow(opts,kind) {
   if(!flow)return '';
   return `<p>Suggested · ${esc(flow.name)} v${Number(flow.version)} was used for ${suggestion.count} similar tasks on this project.</p>`;
 }
+
+/* @ in a task comment offers the people of the studio, so nobody has to know a username. */
+function tpMentionTyped(box) {
+  const before = box.value.slice(0, box.selectionStart), m = /(?:^|\s)@([^@\n]{0,40})$/.exec(before);
+  return m ? {text: m[1].toLowerCase(), start: before.length - m[1].length - 1} : null;
+}
+function tpMentionPaint(box) {
+  const at = tpMentionTyped(box), found = at ? peopleChoices().map(([name]) => name).filter(name => name.toLowerCase().includes(at.text) && name.toLowerCase() !== at.text.trim()).slice(0, 6) : [];
+  let list = $('tpMentionList');
+  if (!found.length) { list?.remove(); return; }
+  if (!list) {
+    list = document.createElement('div');
+    list.id = 'tpMentionList';
+    list.className = 'tp-mention-list';
+    list.setAttribute('role', 'group');
+    list.setAttribute('aria-label', 'People to mention');
+    box.insertAdjacentElement('afterend', list);
+  }
+  list.innerHTML = found.map(name => `<button type="button" class="btn btn-secondary btn-sm" data-tp-mention="${esc(name)}">@${esc(name)}</button>`).join('');
+}
+document.addEventListener('input', e => { if (e.target.id === 'tpCommentInput') tpMentionPaint(e.target); });
+document.addEventListener('click', e => {
+  const pick = e.target.closest?.('[data-tp-mention]'), box = $('tpCommentInput');
+  if (!pick || !box) return;
+  const at = tpMentionTyped(box) || {start: box.value.length};
+  const after = box.value.slice(box.selectionStart), text = box.value.slice(0, at.start) + '@' + pick.dataset.tpMention + ' ';
+  box.value = text + after;
+  box.focus();
+  box.setSelectionRange(text.length, text.length);
+  tpMentionPaint(box);
+});

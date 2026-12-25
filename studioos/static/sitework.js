@@ -756,6 +756,7 @@ document.addEventListener('change', async e => {
 document.addEventListener('input', e => {
   const form = e.target.closest?.('#swForm');
   if (!form || e.target.type === 'file') return;
+  if (e.target.id === 'sw-report-project') return;      // choosing the project is not writing
   const box = $('swSheet');
   box.dataset.edited = '1';
   $('swError').textContent = '';

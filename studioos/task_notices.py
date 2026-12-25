@@ -87,7 +87,7 @@ def send_task_reminders(db: Session, local_now: dt.datetime) -> int:
                 continue
             day = f' It is due on {rhythm_core.day_text(task.due_date)}.' if task.due_date else ''
             queued += len(notifications.send(db, [user.id], kind=kind, urgency='needs_action', title='You have a task reminder',
-                                             body=f'{task.title}.{day}' + (f' Note: {note}' if note else ''), link='/'))
+                                             body=f'{task.title}.{day}' + (f' Note: {note}' if note else ''), link=f'/#/task/{task.id}'))
     return queued
 
 

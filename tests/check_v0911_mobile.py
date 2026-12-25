@@ -55,7 +55,6 @@ def run():
         page.evaluate("()=>switchView('universal')")
         page.locator('[data-u="load-types"]').click()
         page.locator('[data-u="type"]').first.click()
-        page.locator('[data-u="load-documents"]').click()
         assert page.locator('[data-u="new-calculation"]').count()==1
         assert page.locator('[data-u="new-document"]').count()==1
         assert page.locator('[data-u="download-document"]').count()==1

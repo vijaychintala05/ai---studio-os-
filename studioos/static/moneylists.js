@@ -96,6 +96,22 @@ const ML_LISTS = {
     actions: () => (mlCanWrite() ? '<button type="button" class="btn btn-primary" data-sense-new="bill">+ New bill</button><button type="button" class="btn btn-secondary" data-sense-new="due">Bills due &amp; Pay</button>' : ''),
     empty: 'No supplier bills posted yet.',
   },
+  orders: {
+    main: 'supplier_name', title: 'Purchase orders', one: 'order', many: 'orders', sub: 'Every approved order, with what is billed and what is still to bill.',
+    url: () => '/api/books/orders-list', rows: d => d.orders, more: d => Number(d.total) > d.orders.length, date: 'order_date', amount: 'amount_paise', sort: ['id', -1],
+    search: x => [x.supplier_name, x.po_number, x.project, x.company, x.items, x.delivery_place, x.note],
+    views: [['', 'All', () => true], ...['Not billed', 'Partly billed', 'Billed'].map(s => [s, s, x => x.status === s])],
+    filters: [mlChoice('supplier_name', 'Supplier'), mlChoice('project', 'Project'), mlChoice('company', 'Company')],
+    scoped: true,
+    columns: [mlDate('order_date', 'Order date'),
+      mlCol('po_number', 'Order', {wrap: false, html: x => `<a class="link-btn ml-open" href="/api/books/purchase-orders/${Number(x.id)}/pdf" target="_blank" rel="noopener">${esc(x.po_number)}</a>`}),
+      mlCol('supplier_name', 'Supplier', {html: x => `<button type="button" class="link-btn" data-sense-open-party="${Number(x.supplier_id)}">${esc(x.supplier_name || 'Supplier')}</button>`}),
+      mlCol('project', 'Project'), mlCol('items', 'Items'), mlDate('delivery_date', 'Deliver by'), mlCol('delivery_place', 'Deliver to', {off: true}),
+      mlCol('status', 'Status', {html: x => pill(x.status, {Billed: 'good', 'Partly billed': 'warn'}[x.status] || '')}), mlCol('company', 'Company', {off: true}),
+      mlMoney('amount_paise', 'Amount'), mlMoney('left_paise', 'Still to bill')],
+    actions: () => (isAdmin() ? '<button type="button" class="btn btn-primary" data-sense-new="order-new">+ New purchase order</button>' : ''),
+    empty: 'No purchase orders approved yet.',
+  },
   paid: {
     main: 'supplier_name', title: 'Payments made', one: 'payment made', many: 'payments made', sub: 'Every payment to a supplier. A reversed payment leaves this list and its bill is owed again.',
     url: () => '/api/books/payments-made', rows: d => d.payments, date: 'payment_date', amount: 'amount_paise', sort: ['payment_date', -1],
@@ -310,8 +326,11 @@ function mlView(kind) {
   if (!rows) return top + `<section class="panel section-gap"><div class="panel-body">${gkWait(data)}${data ? gkButton('mlRetry', 'Try again') : ''}</div></section>`;
   const scope = (def.scoped || kind === 'expenses') && state.scope?.project_id ? '<p class="muted">Showing only the project chosen at the top of the screen.</p>' : '';
   const more = def.more?.(data) ? `<p class="muted">The newest ${rows.length} are shown.${kind === 'expenses' ? ' Choose dates to find older ones.' : ''}</p>` : '';
+  const waiting = data.waiting || [];
+  const wait = waiting.length ? `<div class="notice section-gap" role="status"><span><strong>${waiting.length === 1 ? '1 bill is' : `${waiting.length} bills are`} waiting for approval</strong> and not in this list yet:</span> ${waiting.slice(0, 6).map(x =>
+    `<button type="button" class="link-btn" data-action="open-ticket" data-open-inbox data-id="${Number(x.ticket_id)}">${esc([x.invoice_number, x.supplier_name].filter(Boolean).join(', ') || 'Open')}</button>`).join(' ')}${waiting.length > 6 ? ` and ${waiting.length - 6} more in Inbox` : ''}</div>` : '';
   const list = `<section class="panel ml-list"><div class="panel-body">${mlControls(kind, rows)}${scope}<div data-ml-table>${mlTable(kind, rows)}</div>${more}</div></section>`;
-  return top + `<div class="ml-layout${st.open && def.pane ? ' ml-split' : ''}">${list}${st.open && def.pane ? mlExpensePane(st.open) : ''}</div>`;
+  return top + wait + `<div class="ml-layout${st.open && def.pane ? ' ml-split' : ''}">${list}${st.open && def.pane ? mlExpensePane(st.open) : ''}</div>`;
 }
 
 /* Only the table is drawn again while typing, so the search box keeps its focus. */
@@ -410,3 +429,30 @@ render = function () {
   form.dataset.edited = 'true';
   if (active) form.elements[active]?.focus();
 };
+
+// A row's menu is laid over the list, beside its button, so opening it moves nothing. It closes when the page moves or something else is pressed.
+document.addEventListener('toggle', e => {
+  const box = e.target;
+  if (!box.matches?.('.money-row-more, .ml-table .money-more')) return;
+  const menu = box.querySelector('.money-more-menu');
+  box.classList.remove('is-placed');
+  if (!box.open || !menu || !window.matchMedia('(min-width: 741px)').matches) return;
+  document.querySelectorAll('.money-more.is-placed[open]').forEach(other => { other.open = false; });
+  box.classList.add('is-placed');
+  const at = box.querySelector('summary').getBoundingClientRect(), size = menu.getBoundingClientRect();
+  const below = at.bottom + 4 + size.height <= window.innerHeight - 8;
+  menu.style.setProperty('--menu-top', Math.max(8, below ? at.bottom + 4 : at.top - 4 - size.height) + 'px');
+  menu.style.setProperty('--menu-left', Math.max(8, Math.min(at.right - size.width, window.innerWidth - size.width - 8)) + 'px');
+}, true);
+const mlMenusShut = e => {
+  const keep = e.type === 'keydown' ? null : e.target.closest?.('.money-more.is-placed');
+  if (e.type === 'keydown' && e.key !== 'Escape') return;
+  document.querySelectorAll('.money-more.is-placed[open]').forEach(box => {
+    if (box === keep) return;
+    box.open = false;
+    if (e.type === 'keydown') box.querySelector('summary').focus();
+  });
+};
+document.addEventListener('click', mlMenusShut);
+document.addEventListener('keydown', mlMenusShut);
+document.addEventListener('scroll', e => { if (!e.target.closest?.('.money-more-menu')) mlMenusShut(e); }, {capture: true, passive: true});

@@ -121,10 +121,13 @@ function ovBody(kind) {
       `<div class="ov-actions"><button type="button" class="btn btn-primary" data-ov="open-item">Open</button>${canDone ? '<button type="button" class="btn btn-secondary" data-ov="done-item">Mark done</button>' : ''}</div>`;
   }
   if (kind === 'role') {
-    const sections = o.sections ? `<ul>${o.sections.map(s => `<li>${esc(s)}</li>`).join('')}</ul>` : '';
-    return `<p class="muted">See ${state.scope ? esc(state.scope.name) : 'a project'} as another role would. Nothing is changed.</p>` +
+    const menu = o.role ? navEntriesFor(o.role, (typeof ROLE_MENU !== 'undefined' ? ROLE_MENU[o.role] : undefined)).filter(x => x.section) : [];
+    const areas = [...new Set(menu.map(x => x.section))].map(name => `<li><strong>${esc(name)}</strong>: ${esc(menu.filter(x => x.section === name).map(x => x.label).join(', '))}</li>`).join('');
+    const sections = o.role ? `<h3 class="w-sub">Their menu</h3><ul>${areas}</ul>` + (o.sections ? `<h3 class="w-sub">What they see in ${esc(state.scope.name)}</h3><ul>${o.sections.map(s => `<li>${esc(s)}</li>`).join('')}</ul>
+      <button type="button" class="btn btn-primary" data-ov="role-open">Open the project as they see it</button>` : '') : '';
+    return `<p class="muted">See StudioOS as another role would. Nothing is changed.</p>` +
       `<div class="ov-chips">${OV_ROLES.map(r => `<button type="button" class="ov-chip" data-ov="role" data-value="${r}" aria-pressed="${o.role === r}">${esc(r.replace('_', ' '))}</button>`).join('')}</div>` +
-      (state.scope ? sections || '<p class="muted">Choose a role.</p>' : '<p class="muted">Choose a project first (the scope button at the top).</p>');
+      (sections || '<p class="muted">Choose a role.</p>') + (state.scope ? '' : '<p class="muted">To see a project as they see it, open the project first.</p>');
   }
   return '';
 }
@@ -329,7 +332,7 @@ render = function () {
 };
 
 // ------------------------------------------------------------------ the strip, and the buttons in the top bar
-const OV_NARROWED = ['tasks', 'site', 'workmgmt', 'expenses', 'bills', 'paid', 'sitework'];     // these lists keep to the chosen project
+const OV_NARROWED = ['tasks', 'site', 'workmgmt', 'expenses', 'orders', 'bills', 'paid', 'sitework'];     // these lists keep to the chosen project
 function ovChrome() {
   if (!state.user) return;
   let strip = document.getElementById('scopeStrip');
@@ -444,9 +447,19 @@ document.addEventListener('click', async e => {
     t.remove();
     return;
   }
+  if (a === 'role-open') {
+    const role = state.ov.role, id = state.scope.project_id;
+    ovClose(true);
+    ppSelect(id);
+    state.pp.asRole = role;
+    switchView('project');
+    ppLoad(id, true).then(loaded => { if (loaded) render(); });
+    return;
+  }
   if (a === 'role') {
-    if (!state.scope) return;
     state.ov.role = b.dataset.value;
+    state.ov.sections = null;
+    if (!state.scope) { ovDraw(); return; }
     try {
       const d = await api(`/api/projects/${state.scope.project_id}/page?as_role=${encodeURIComponent(b.dataset.value)}`);
       state.ov.sections = d.sections.map(s => PP_TITLES[s] || s);

@@ -446,6 +446,24 @@ def _log(db, item, entry, action, actor, reason=''):
     db.add(TimeEntryLog(entry_id=entry.id, action=action, actor=actor, reason=reason, ticket_id=item.ticket_id))
 
 
+def stop_timers_on(db, task, item, actor):
+    """A finished task takes no more time: a timer still running on it stops, and what it measured goes to that person's
+    My time as a draft. Time over the daily limit is not guessed at; the timer only stops."""
+    from .time_models import TimerRun
+    for run in db.scalars(select(TimerRun).where(TimerRun.task_id == task.id, TimerRun.stopped_at.is_(None), TimerRun.discarded.is_(False))):
+        run.stopped_at = now()
+        started = run.started_at if run.started_at.tzinfo else run.started_at.replace(tzinfo=dt.timezone.utc)
+        minutes = max(1, round((run.stopped_at - started).total_seconds() / 60))
+        day = started.astimezone(studio_zone()).date().isoformat()
+        if _minutes(db, run.user_id, day, day) + minutes > setting(db, 'time_daily_limit_minutes'):
+            continue
+        entry = TimeEntry(user_id=run.user_id, task_id=task.id, activity='', work_date=day, minutes=minutes,
+                          note='Timer stopped when the task was finished', source='timer')
+        db.add(entry)
+        db.flush()
+        _log(db, item, entry, 'logged', actor)
+
+
 def _apply_time_log(db, item, d, actor):
     user = _actor(db, item)
     e = TimeEntry(user_id=user.id, task_id=d.get('task_id'), activity=(d.get('activity') or '').strip(), work_date=d['work_date'],

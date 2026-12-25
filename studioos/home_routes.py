@@ -67,21 +67,19 @@ def project_health_row(health, include_blocker=False):
 
 
 def _approval_count(db, user):
-    pending = select(ApprovalTicketItem.id).where(ApprovalTicketItem.ticket_id == ApprovalTicket.id,
-                                                 ApprovalTicketItem.status == 'pending').exists()
-    counted = visible_ticket_query(user).with_only_columns(func.count(), maintain_column_froms=True)
-    return int(db.scalar(counted.where(ApprovalTicket.status.notin_(('committed', 'reversed')), pending)) or 0)
+    from .tickets import waiting_for
+    return len(waiting_for(db, user))
 
 
 # F7: the words and colour a request outcome has on every screen (same as the front end's ticketStatusWords / ticketTone).
 OUTCOME_WORDS = {'committed': 'Saved', 'rejected': 'Rejected', 'replaced': 'Replaced by a newer submission', 'returned': 'Returned for correction',
-                 'reversed': 'Undone'}
-OUTCOME_TONE = {'committed': 'good', 'rejected': 'critical', 'reversed': 'gray', 'replaced': 'gray'}
+                 'reversed': 'Undone', 'withdrawn': 'Taken back'}
+OUTCOME_TONE = {'committed': 'good', 'rejected': 'critical', 'reversed': 'gray', 'replaced': 'gray', 'withdrawn': 'gray'}
 
 
 def _my_requests(db, user):
     """The person's own recent change requests with the outcome each one reached, newest first."""
-    from .chat_ux import ITEM_TITLES
+    from .approval_facts import request_words
 
     cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=14)
     tickets = db.scalars(select(ApprovalTicket).where(ApprovalTicket.submitter_id == user.id, ApprovalTicket.created_at >= cutoff)
@@ -90,11 +88,7 @@ def _my_requests(db, user):
     for t in tickets:
         items = db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id == t.id).order_by(ApprovalTicketItem.id)).all()
         outcome = ticket_outcome(t, items)
-        summary = (t.summary or '').split(' {', 1)[0].splitlines()
-        label = summary[0].strip() if summary else ''
-        if not label or label.startswith('Typed form reviewed as a draft'):
-            label = ITEM_TITLES.get(items[0].item_type, 'Submitted from a form') if items else 'Submitted from a form'
-        rows.append({'label': f"Change request #{t.id}: {label[:60]}", 'ticket_id': t.id, 'status': OUTCOME_WORDS.get(outcome, 'Waiting for approval'),
+        rows.append({'label': request_words(db, t, items)['headline'][:120], 'ticket_id': t.id, 'status': OUTCOME_WORDS.get(outcome, 'Waiting for approval'),
                      'tone': OUTCOME_TONE.get(outcome, 'warn'), 'screen': 'tickets'})
     return _review_decisions(db, user, cutoff) + rows
 

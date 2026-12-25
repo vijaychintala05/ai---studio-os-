@@ -309,8 +309,10 @@
   body.print-voucher::before,body.print-voucher::after,body.print-voucher *:has(.ml-voucher)::before,body.print-voucher *:has(.ml-voucher)::after{display:none!important}
 }
 .ml-history{list-style:none;margin:0;padding:0;display:grid;gap:var(--space-3)}
-/* A menu inside a table row opens in place, so the table's own scrolling cannot cut it off. */
+/* A menu inside a table row opens over the rows, where the page puts it (moneylists.js), so the row never jumps and the table's
+   own scrolling cannot cut it off. On a phone, and before it is placed, it opens in the row. */
 .money-row-more .money-more-menu,.ml-table .money-more-menu{position:static;box-shadow:none;min-width:0;margin-top:var(--space-1)}
+.money-more.is-placed .money-more-menu{position:fixed;inset:var(--menu-top) auto auto var(--menu-left);z-index:60;margin:0;min-width:200px;max-height:min(420px,calc(100dvh - 24px));overflow-y:auto;box-shadow:0 10px 36px var(--workspace-shadow)}
 .money-row-more>summary{display:inline-flex}
 /* Bank statement lines: one row each; open it to see the matches. */
 .bf-rows{list-style:none;margin:0;padding:0;border-top:var(--line-width) solid var(--line)}

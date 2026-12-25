@@ -267,6 +267,27 @@
   }
 
   let renderVersion = 0;
+  /* A notice opens the very thing it is about: the request or the task, not only the app's first screen. */
+  async function openNoticeLink(link) {
+    const found = /^\/?#\/(tickets|task|approvals)(?:\/(\d+))?$/.exec(link || '');
+    if (!found) return false;
+    if (found[1] === 'task') { openTaskDetailDrawer(Number(found[2])); return true; }
+    try {
+      const ticket = found[2] ? await api('/api/tickets/' + Number(found[2])) : null;
+      switchView(found[1]);
+      state.ticketDetail = ticket;
+      window.render();
+      if (ticket) document.getElementById('ticketReview')?.scrollIntoView({block: 'start'});
+    } catch (e) { notify(e.message, true); }
+    return true;
+  }
+  // The same link opened from a phone alert or an email arrives in the address, once the person is signed in.
+  const arrived = /^#\/(tickets|task)\/\d+$/.test(location.hash) ? location.hash : '';
+  if (arrived && typeof onAfterRender === 'function') {
+    let done = false;
+    onAfterRender(() => { if (done || !state.user || state.mustSetup2fa || !Array.isArray(state.tickets)) return; done = true; openNoticeLink(arrived); });
+  }
+
   async function render() {
     const version = ++renderVersion;
     const data = await refreshCount();
@@ -289,7 +310,8 @@
       row.addEventListener('click', async () => {
         try { await api(`/api/notifications/${item.id}/read`, {method: 'POST'}); } catch (e) { /* still open it */ }
         refreshCount();
-        if (item.link && item.link.startsWith('/') && !item.link.startsWith('//')) location.assign(item.link); else render();
+        if (await openNoticeLink(item.link)) { panel.hidden = true; btn.setAttribute('aria-expanded', 'false'); renderVersion++; return; }
+        if (item.link && item.link !== '/' && item.link.startsWith('/') && !item.link.startsWith('//')) location.assign(item.link); else render();
       });
       panel.appendChild(row);
     }

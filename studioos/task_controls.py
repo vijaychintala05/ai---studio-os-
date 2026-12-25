@@ -335,8 +335,15 @@ def default_reviewer(db: Session, user, project_id: int) -> str:
     return (chosen.display_name or chosen.username) if chosen else ''
 
 
-def _extract_mentions(body: str) -> list[str]:
-    found = re.findall(r'@([A-Za-z0-9_.-]{2,40})', body or '')
+def _extract_mentions(body: str, people=()) -> list[str]:
+    """Who a comment names. A full name after @ is matched first, longest name first, and kept as that person's username."""
+    text, found = body or '', []
+    for name, username in sorted(people, key=lambda p: -len(p[0])):
+        pattern = r'@' + re.escape(name) + r'(?![A-Za-z0-9_])'
+        if name and re.search(pattern, text, re.I):
+            found.append(username)
+            text = re.sub(pattern, ' ', text, flags=re.I)
+    found += [m.rstrip('.-') for m in re.findall(r'@([A-Za-z0-9_.-]{2,40})', text)]
     return list(dict.fromkeys(found))[:20]
 
 
@@ -371,7 +378,8 @@ def add_comment(db: Session, task: Task, user: User, body: str) -> TaskComment:
         .order_by(TaskComment.id.desc())
         .limit(1)
     ) or ''
-    mentions = _extract_mentions(text_body)
+    people = [(u.display_name or u.username, u.username) for u in db.scalars(select(User).where(User.active.is_(True)))] if '@' in text_body else []
+    mentions = _extract_mentions(text_body, people)
     ts = now()
     author_name = (user.display_name or user.username or '').strip()
     payload = json.dumps(

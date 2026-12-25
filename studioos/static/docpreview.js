@@ -114,7 +114,10 @@ function dpPaintActions(root, ctx) {
     share.email_url ? `<a class="btn btn-secondary btn-sm" href="${esc(share.email_url)}">Email ${esc(share.party_name)}</a>` : '',
     share.message ? '<button type="button" class="btn btn-secondary btn-sm" data-dp-copy>Copy message</button>' : '',
   ].filter(Boolean).join(' ');
-  const options = (h.accounts || []).map(a => `<option value="${Number(a.id)}" data-kind="${esc(a.kind || '')}">${esc(a.name)}</option>`).join('');
+  // The same rule as New, Client payment: with one bank account it is chosen, with several the person picks.
+  const banks = (h.accounts || []).filter(a => a.kind === 'bank');
+  const only = banks.length === 1 ? banks[0].id : (h.accounts || []).length === 1 ? h.accounts[0].id : null;
+  const options = (only === null ? '<option value="" selected>Choose a bank or cash account</option>' : '') + (h.accounts || []).map(a => `<option value="${Number(a.id)}" data-kind="${esc(a.kind || '')}"${a.id === only ? ' selected' : ''}>${esc(a.name)}</option>`).join('');
   const left = isBill && h.available_payment_paise != null ? Number(h.available_payment_paise) : Number(h.owed_paise);
   const waitingNote = isBill && Number(h.pending_payment_paise) > 0
     ? `<p class="muted">${esc(dpRs(h.pending_payment_paise))} is already waiting for approval, so ${esc(dpRs(left))} is left to pay.</p>` : '';

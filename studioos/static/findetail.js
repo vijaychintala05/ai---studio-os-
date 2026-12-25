@@ -63,7 +63,7 @@ function fdView() {
   const title = 'Stock and purchases';
   const companies = gkGet('fd:companies', async () => (await api('/api/books/home')).companies);
   if (!Array.isArray(companies)) return head(title) + gkWait(companies);
-  if (!companies.length) return head(title) + '<section class="panel section-gap"><div class="panel-body">' + empty('₹', 'Set up your company first', 'Then this screen fills in.', {label: 'Open Accounting & setup', view: 'ledger'}) + '</div></section>';
+  if (!companies.length) return head(title) + '<section class="panel section-gap"><div class="panel-body">' + companyFirst() + '</div></section>';
   const ui = state.gk.ui;
   if (!companies.some(c => c.entity_id === ui.fdEntity)) ui.fdEntity = companies[0].entity_id;
   const pick = `<div class="g-form">${gkSelect('Company', 'company', companies.map(c => [c.entity_id, c.name]), ui.fdEntity, 'data-gk-change="company"')}</div>`;
@@ -113,12 +113,15 @@ function fdStock() {
     else {
       body += gkTable(['Received', 'Quantity', 'Value'], s.receipts.map(r => ['Received', Number(r.quantity), esc(gkRs(r.value_paise))])
         .concat(s.issues.map(i => ['Issued to site', Number(i.quantity), esc(gkRs(i.value_paise))])), 'Nothing received on this order yet.');
+      if (s.stock_tracking === false) body += `<div class="notice warn" id="fdStockOff"><strong>Stock tracking is switched off for this company.</strong> <span>Goods received, stock invoices and issues to site need it. ` +
+        `${isAdmin() ? 'Switch it on below.' : 'Ask the owner to switch it on here.'} Without it, enter what you buy as a supplier bill.</span></div>`;
+      else {
       body += `<div class="money-subcard"><h3 class="money-subcard-title">1. Receive goods (GRN)</h3>` +
         gkForm('grn', gkInput('Quantity received', 'quantity', 'required inputmode="numeric"') + gkInput('Cost of one (₹)', 'unit', 'required inputmode="decimal"') +
         gkInput('Delivery note number', 'reference', 'required maxlength="120"'), 'Draft goods receipt') + '</div>';
       body += `<div class="money-subcard"><h3 class="money-subcard-title">2. Record supplier stock invoice</h3>` +
         (ui.fdInvoiceErrors?.[fdInvoiceScope(ui)] ? `<p class="muted" id="fdInvoiceError" role="alert">${esc(ui.fdInvoiceErrors[fdInvoiceScope(ui)])}</p>` : '') +
-        `<p class="muted">All three fields are required. Payment terms are whole days from invoice date to due date; use 0 when due on the invoice date.</p>` +
+        `<p class="muted">Fill in every box. Payment terms are whole days from invoice date to due date; use 0 when due on the invoice date.</p>` +
         (() => {
           const scope = fdInvoiceScope(ui);
           const draft = ui.fdInvoiceDrafts?.[scope] || {};
@@ -131,9 +134,10 @@ function fdStock() {
         })() + '</div>';
       body += `<div class="money-subcard"><h3 class="money-subcard-title">3. Issue material to site</h3>` +
         gkForm('issue', gkInput('Quantity issued to site', 'quantity', 'required inputmode="numeric"') + gkInput('Issue slip number', 'reference', 'required maxlength="120"'), 'Draft material issue') + '</div>';
+      }
     }
   }
-  const enable = isAdmin() ? `<div class="money-subcard"><h3 class="money-subcard-title">Enable stock tracking</h3>` +
+  const enable = isAdmin() ? `<div class="money-subcard"><h3 class="money-subcard-title">Switch stock tracking on</h3><p class="muted">Do this once for the company. It needs an account for stock you hold, and one for goods that came before their bill.</p>` +
     gkForm('enable', gkInput('Stock account code', 'inventory_code', 'required maxlength="20" placeholder="1400"') +
     gkInput('Goods-received-not-billed account code', 'grni_code', 'required maxlength="20" placeholder="2200"'), 'Draft: turn stock tracking on') + '</div>' : '';
   return gkPanel('Stock on purchase orders', 'Receive goods, record the invoice, issue material to site.', body + enable);

@@ -6,7 +6,7 @@
    unchanged and both are hidden above phone width (shell.css). Loaded after app.js and the screen modules. No inline styles. */
 
 const SHELL_HOME = {site_engineer: 'home', architect: 'home', manager: 'home', admin: 'home', accounts: 'home', viewer: 'home'};   // the Home screen builds each role's own widgets
-const SHELL_MONEY = ['books', 'sales', 'receipts', 'reports', 'taxtools', 'party', 'expenses', 'bills', 'paid', 'contacts', 'ledger', 'chart', 'budget', 'activity', 'bankfeed', 'monthend', 'moneyfiles', 'periodclose', 'findetail', 'taxrules'];
+const SHELL_MONEY = ['books', 'sales', 'receipts', 'reports', 'taxtools', 'party', 'expenses', 'orders', 'bills', 'paid', 'contacts', 'ledger', 'chart', 'budget', 'activity', 'bankfeed', 'monthend', 'moneyfiles', 'periodclose', 'findetail', 'taxrules'];
 
 function shellTabs(role, menu) {
   const home = {key: 'home', label: 'Home', icon: 'home', top: SHELL_HOME[role] || 'overview', views: ['home', 'today', 'overview', 'insights', 'mytime', 'myclaims', 'mywork']};
@@ -67,7 +67,10 @@ function shellSubMenu() {
     pop.id = 'subMenu';
     pop.className = 'sub-pop';
     pop.hidden = true;
-    document.body.append(pop, btn);
+    // The button has its own row above the screen, so it never lies over what is being read.
+    const main = document.getElementById('mainContent');
+    document.body.append(pop);
+    main.parentNode.insertBefore(btn, main);
   }
   const area = navAreaMenu();
   if (!area || area.view !== btn.dataset.area) shellSubClose();
@@ -88,7 +91,8 @@ function shellSubPaint(open) {
   if (!btn) return;
   btn.setAttribute('aria-expanded', String(open));
   btn.setAttribute('aria-label', open ? 'Close the screen list' : 'Screens here');
-  btn.innerHTML = icon(open ? 'close' : 'menu', 24);
+  const area = navAreaMenu();
+  btn.innerHTML = `${icon(open ? 'close' : 'menu', 20)}<span>${esc(open ? 'Close the list' : area ? area.label + ' screens' : 'Screens')}</span>`;
 }
 
 function shellSubClose(focus) {
@@ -118,17 +122,6 @@ document.addEventListener('toggle', e => {
   const d = e.target;
   if (d.matches?.('.sub-group') && d.open) d.parentElement.querySelectorAll('.sub-group[open]').forEach(x => { if (x !== d) x.open = false; });
 }, true);
-// The button steps back while the page is moving, so it does not hide what is being read.
-(() => {
-  let timer = 0;
-  addEventListener('scroll', e => {
-    const btn = document.getElementById('subMenuBtn');
-    if (!btn || e.target.closest?.('#subMenu')) return;
-    btn.classList.add('faded');
-    clearTimeout(timer);
-    timer = setTimeout(() => btn.classList.remove('faded'), 500);
-  }, {passive: true, capture: true});
-})();
 
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-shell-tab]');

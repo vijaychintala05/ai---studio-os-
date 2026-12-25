@@ -18,7 +18,7 @@ function pcView() {
   const raw = gkGet('pc:options', pcOptions);
   const opts = pcCompanies();
   if (!opts) return head(title, sub) + gkWait(raw);
-  if (!opts.companies.length) return head(title, sub) + '<section class="panel section-gap"><div class="panel-body">' + empty('₹', 'Set up your company first', 'Then this screen fills in.', {label: 'Open Accounting & setup', view: 'ledger'}) + '</div></section>';
+  if (!opts.companies.length) return head(title, sub) + '<section class="panel section-gap"><div class="panel-body">' + companyFirst() + '</div></section>';
   const ui = state.gk.ui;
   if (!opts.companies.some(c => c.id === ui.pcEntity)) ui.pcEntity = opts.companies[0].id;
   const company = `<div class="g-form">${gkSelect('Company', 'company', opts.companies.map(c => [c.id, c.name]), ui.pcEntity, 'data-gk-change="company"')}</div>`;
@@ -56,8 +56,8 @@ function pcReadiness(company) {
   const rows = [
     ['Pending approval requests', pendingTickets === 0 ? pill('Ready', 'good') : pill(`${pendingTickets} waiting`, 'warn'),
       pendingTickets === 0 ? 'All requests are decided.' : 'Review waiting requests in Inbox before closing the month.'],
-    ['Unmatched bank payments', unmatched === null ? 'Loading…' : (unmatched === 0 ? pill('Ready', 'good') : pill(`${unmatched} unmatched`, 'warn')),
-      unmatched === 0 ? 'All bank payments are matched.' : 'Match bank payments in Books → Bank feed before locking Bank.'],
+    ['Payments not matched to the bank', unmatched === null ? 'Loading…' : (unmatched === 0 ? pill('Ready', 'good') : pill(`${unmatched} unmatched`, 'warn')),
+      unmatched === 0 ? 'All bank payments are matched.' : 'Match them in Money → Bank feed before you close Bank.'],
     [`Month locks (${ym})`, missingAreas.length === 0 ? pill('All areas locked', 'good') : pill(`${missingAreas.length} open`, 'warn'),
       missingAreas.length === 0 ? 'Sales, Purchases and Bank are locked.' : `Still open: ${missingAreas.join(', ')}.`],
   ];

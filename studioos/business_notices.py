@@ -80,7 +80,7 @@ def task_assigned(db: Session, today: dt.date) -> int:
                 continue
             if not can_access_task(db, user, task):
                 continue
-            sent += _once(db, user, f'task_new:{task.id}:{user.id}', 'needs_action', 'A task was given to you', task.title)
+            sent += _once(db, user, f'task_new:{task.id}:{user.id}', 'needs_action', 'A task was given to you', task.title, link=f'/#/task/{task.id}')
     return sent
 
 
@@ -97,7 +97,7 @@ def mentions(db: Session, today: dt.date) -> int:
                 continue
             if can_access_task(db, user, task):
                 sent += _once(db, user, f'mention:{comment.id}:{user.id}', 'needs_action', 'You were mentioned in a task',
-                              f'{comment.author_name or "Someone"} on "{task.title}"')
+                              f'{comment.author_name or "Someone"} on "{task.title}"', link=f'/#/task/{task.id}')
     return sent
 
 
@@ -217,17 +217,34 @@ def holiday_tomorrow(db: Session, today: dt.date) -> int:
 
 def approvals(db: Session, today: dt.date) -> int:
     sent = 0
-    waiting = db.scalar(select(func.count(ApprovalTicketItem.id)).where(ApprovalTicketItem.status == 'pending')) or 0
-    if waiting:
-        for user in _people(db, APPROVER_ROLES):
-            sent += _once(db, user, f'approve_wait:{today.isoformat()}', 'needs_action', 'Drafts are waiting for your approval',
-                          f'{waiting} draft item{"s" if waiting != 1 else ""} waiting.')
+    from .tickets import SUPERSEDED_REVIEW_NOTE, WITHDRAWN_NOTE, waiting_for
+    for user in _people(db, APPROVER_ROLES):
+        waiting = len(waiting_for(db, user))
+        if waiting:
+            sent += _once(db, user, f'approve_wait:{today.isoformat()}', 'needs_action', 'Requests are waiting for your approval',
+                          f'{waiting} request{"s" if waiting != 1 else ""} waiting.', link='/#/approvals')
     since = now() - RECENT
     for ticket in db.scalars(select(ApprovalTicket).where(ApprovalTicket.status == 'committed', ApprovalTicket.committed_at >= since)):
         user = db.get(User, ticket.submitter_id)
         if user is not None and user.active:
-            sent += _once(db, user, f'approved:{ticket.id}', 'normal', 'Your draft was approved', plain_summary(ticket.summary))
+            sent += _once(db, user, f'approved:{ticket.id}', 'normal', 'Your request was approved', _about(db, ticket), link=f'/#/tickets/{ticket.id}')
+    for item in db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.status.in_(('rejected', 'returned')), ApprovalTicketItem.decided_at >= since)
+                           .order_by(ApprovalTicketItem.id)):
+        ticket = db.get(ApprovalTicket, item.ticket_id)
+        user = db.get(User, ticket.submitter_id) if ticket and ticket.submitter_id else None
+        if user is None or not user.active or item.decided_by in (None, user.id) or item.review_note in (SUPERSEDED_REVIEW_NOTE, WITHDRAWN_NOTE):
+            continue
+        back = item.status == 'returned'
+        sent += _once(db, user, f'{item.status}:{item.id}', 'needs_action' if back else 'normal',
+                      'A request came back to you for a fix' if back else 'Your request was rejected',
+                      _about(db, ticket) + (f'. {item.review_note.strip()}' if (item.review_note or '').strip() else ''), link=f'/#/tickets/{ticket.id}')
     return sent
+
+
+def _about(db: Session, ticket) -> str:
+    from .approval_facts import request_words
+    items = db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id == ticket.id).order_by(ApprovalTicketItem.id)).all()
+    return request_words(db, ticket, items)['headline'][:300]
 
 
 # ---------------------------------------------------------------- money (daily)

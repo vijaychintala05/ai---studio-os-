@@ -184,7 +184,65 @@ def _own_place(db, data, skip):
         raise ValueError(place)
 
 
+def _repeat_milestone(db, data, skip):
+    from .work_models import ProjectStage
+    name = data.get('name')
+    if any(_same(row, name) for row in db.scalars(select(ProjectStage.name).where(ProjectStage.project_id == data.get('project_id')))):
+        raise ValueError(f'This project already has a milestone called {str(name).strip()}. Give this one another name.')
+    for item in waiting_items(db, 'work_stage', skip_item_id=skip):
+        d = item.after_data or {}
+        if d.get('project_id') == data.get('project_id') and _same(d.get('name'), name):
+            raise ValueError(f'A milestone called {str(name).strip()} is already waiting for approval ({_wait(item)}).')
+
+
+def _people(db) -> dict[str, bool]:
+    """{name or username: is the account open?} for everybody with an account."""
+    from .db import User
+    out: dict[str, bool] = {}
+    for u in db.scalars(select(User)):
+        for name in (u.display_name, u.username):
+            if name:
+                key = ' '.join(name.casefold().split())
+                out[key] = out.get(key, False) or bool(u.active)
+    return out
+
+
+def _person_left(db, name, before='') -> None:
+    """Work is never given to somebody whose account is closed. A record that already names them can still be corrected."""
+    key = ' '.join(str(name or '').casefold().split())
+    if key and key != ' '.join(str(before or '').casefold().split()) and _people(db).get(key) is False:
+        raise ValueError(f'{str(name).strip()} has left: the account is closed. Choose somebody else.')
+
+
+def _ask_person(db, name, before, what) -> list[str]:
+    key = ' '.join(str(name or '').casefold().split())
+    if not key or key == ' '.join(str(before or '').casefold().split()) or key in _people(db):
+        return []
+    return [f'Nobody in StudioOS is called {str(name).strip()}. {what}']
+
+
+def _task_before(db, data):
+    from .db import Task
+    task = db.get(Task, data['id']) if type(data.get('id')) is int else None
+    return task.assignee if task is not None else ''
+
+
+def _task_person(db, data, skip):
+    _person_left(db, data.get('assignee'), _task_before(db, data))
+
+
+def _project_person(db, data, skip):
+    project = _project(db, data.get('id'))
+    _person_left(db, data.get('manager'), project.manager if project is not None else '')
+
+
+def _ask_task(db, data, skip):
+    return _ask_person(db, data.get('assignee'), _task_before(db, data), 'They will not see this task or be told about it.')
+
+
 _REPEATS = {
+    'work_stage': _repeat_milestone, 'create_task': _task_person, 'update_task': _task_person,
+    'create_project': _project_person, 'update_project': _project_person,
     'metadata_record': _own_place,
     'holiday_add': _repeat_holiday, 'work_link': _repeat_link, 'finance_setup': _repeat_setup,
     'sales_invoice': _all(_wrong_year('invoice_number', 'invoice_date', 'Invoice', 'invoice'),
@@ -373,6 +431,7 @@ def _project(db, ident):
 def _ask_project(db, data, skip):
     out, today = [], _today()
     project = _project(db, data.get('id'))
+    out += _ask_person(db, data.get('manager'), project.manager if project is not None else '', 'They will not see this project.')
     end = _day(data.get('end_date'))
     if end and end < today and (project is None or project.end_date != data['end_date']):
         out.append(f'The target end date, {_date_words(data["end_date"])}, has already passed.')
@@ -426,6 +485,6 @@ def _ask_repeating(db, data, skip):
 _QUESTIONS = {
     'sales_receipt': _ask_receipt, 'sales_credit_note': _ask_credit, 'sales_invoice': _ask_invoice, 'finance_direct_bill': _ask_bill,
     'finance_expense': _ask_expense, 'finance_po': _ask_order,
-    'create_project': _ask_project, 'update_project': _ask_project, 'time_log': _ask_time, 'time_edit': _ask_time,
+    'create_project': _ask_project, 'update_project': _ask_project, 'create_task': _ask_task, 'update_task': _ask_task, 'time_log': _ask_time, 'time_edit': _ask_time,
     'finance_recurring_entry': _ask_repeating,
 }

@@ -528,7 +528,9 @@ def party_page(party_id: int, date_from: str | None = None, date_to: str | None 
                     'refund_accounts': refund_accounts,
                     'unallocated_advance_paise': sum(a['remaining_paise'] for a in unallocated),
                     'owed_paise': sum(r['owed_paise'] for r in rows),
-                    'ageing': ageing(rows), 'orders': [{'id': p.id, 'po_number': p.po_number, 'amount_paise': p.amount_paise} for p in reversed(orders)]})
+                    'ageing': ageing(rows), 'orders': [{'id': p.id, 'po_number': p.po_number, 'amount_paise': p.amount_paise,
+                                'billed_paise': po_billed_paise(db, p.id), 'project': next((x['name'] for x in projects if x['id'] == p.project_id), '')}
+                               for p in reversed(orders)]})
     return out
 
 
@@ -586,7 +588,11 @@ def bill_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Dep
     allowed = visible_project_ids(db, user)
     from .expense_lines import company_state
     # state_code lets the form pick CGST + SGST or IGST from the supplier's GSTIN, as the server checks.
-    companies = [{'id': e.id, 'name': e.name, 'state_code': company_state(db, e.id)}
+    from .purchase_path import current, refusal
+    def refused(entity_id):
+        path = current(db, entity_id)
+        return refusal(path['path'], path['how'], 'bills')
+    companies = [{'id': e.id, 'name': e.name, 'state_code': company_state(db, e.id), 'bills_refused': refused(e.id)}
                  for e in db.scalars(select(AccountingEntity).order_by(AccountingEntity.id))]
     vendors = [{'id': p.id, 'name': p.name, 'gstin': p.gstin, 'pan': p.pan,
                 'gst_treatment': p.gst_treatment, 'state_code': p.state_code,
@@ -612,7 +618,9 @@ def bill_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Dep
             pos.append({'id': po.id, 'entity_id': po.entity_id, 'supplier_id': po.supplier_id,
                         'po_number': po.po_number, 'amount_paise': po.amount_paise, 'remaining_paise': rem})
     from .item_list import UNITS, items as item_list
-    return {'companies': companies, 'vendors': vendors, 'accounts': accounts,
+    from .purchase_orders import next_number
+    numbers = db.scalars(select(FinancePurchaseOrder.po_number).order_by(FinancePurchaseOrder.id.desc())).all()
+    return {'companies': companies, 'vendors': vendors, 'accounts': accounts, 'next_order_number': next_number(numbers),
             'projects': projects, 'documents': docs, 'purchase_orders': pos, 'items': item_list(db), 'units': list(UNITS),
             'today': _today().isoformat()}
 
@@ -761,6 +769,24 @@ def contacts_list(user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Dep
                           'trade': p.trade or '', 'we_owe_paise': owed['to', p.id], 'owes_us_paise': owed['by', p.id]} for p in rows]}
 
 
+def waiting_bills(db: Session, user) -> list[dict]:
+    """Supplier bills sent for approval and not posted yet, so a bill just entered does not look as if it was lost."""
+    from .direct_bills import bill_line_projects
+    from .send_checks import waiting_items
+    allowed = visible_project_ids(db, user)
+    items = [i for i in waiting_items(db, 'finance_direct_bill') if isinstance(i.after_data, dict)]
+    names = {p.id: p.name for p in db.scalars(select(Party).where(
+        Party.id.in_({i.after_data.get('supplier_id') for i in items} - {None} or {-1})))}
+    out = []
+    for i in items:
+        d = i.after_data
+        if allowed is not None and not (bill_line_projects(d) & set(allowed)):
+            continue
+        out.append({'ticket_id': i.ticket_id, 'invoice_number': d.get('invoice_number') or '',
+                    'supplier_name': names.get(d.get('supplier_id'), '')})
+    return out
+
+
 @router.get('/bills-list')
 def bills_list(user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
     """Every posted supplier bill, paid or not, newest first, with a plain status, like Zoho's Bills list.
@@ -795,7 +821,15 @@ def bills_list(user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depend
     counts = {}
     for x in out:
         counts[x['status']] = counts.get(x['status'], 0) + 1
-    return {'today': today.isoformat(), 'bills': out[:BILLS_PAGE_LIMIT], 'counts': counts, 'total': len(out)}
+    return {'today': today.isoformat(), 'bills': out[:BILLS_PAGE_LIMIT], 'counts': counts, 'total': len(out),
+            'waiting': waiting_bills(db, user)}
+
+
+@router.get('/orders-list')
+def purchase_orders_list(user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+    """Every approved purchase order, newest first, with what is billed and what is still to bill."""
+    from .purchase_orders import orders_list
+    return orders_list(db, user)
 
 
 @router.get('/payments-made')

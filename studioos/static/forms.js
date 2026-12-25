@@ -211,6 +211,17 @@ function entryControlLabel(form, control) {
   return text.replace(/\*/g, '').replace(/\(.*?\)/g, '').trim();
 }
 
+// Once a box is filled in, it stops being red, and the message names only what is still missing.
+document.addEventListener('input', e => {
+  const form = e.target.form, bar = form?.querySelector('#entryMissing');
+  if (!bar || !e.target.checkValidity?.() || !e.target.hasAttribute('aria-invalid')) return;
+  e.target.removeAttribute('aria-invalid');
+  e.target.closest('.field')?.classList.remove('field-invalid');
+  const left = [...new Set([...form.querySelectorAll('[aria-invalid]')].map(control => entryControlLabel(form, control)).filter(Boolean))];
+  if (left.length) bar.textContent = 'Not saved yet. Please fill in: ' + left.join(', ') + '.';
+  else bar.remove();
+});
+
 function checkEntryForm(form) {
   form.querySelectorAll('.field-invalid').forEach(node => node.classList.remove('field-invalid'));
   form.querySelectorAll('[aria-invalid]').forEach(node => node.removeAttribute('aria-invalid'));

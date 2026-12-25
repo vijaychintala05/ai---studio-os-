@@ -41,6 +41,9 @@ a,.link-btn,.cx-link{color:var(--link)}
 }
 .site-quick-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .75rem; margin-bottom: 1rem; }
 .site-quick-actions .btn { min-height: 48px; justify-content: center; }
+.ticket-review details>summary{display:flex;align-items:center;gap:8px;width:fit-content;padding:0 14px;margin:12px 0;border:var(--line-width) solid var(--line);border-radius:var(--radius-card);background:var(--card)}
+.ticket-review details>summary::before{content:"";width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);flex:none}
+.ticket-review details[open]>summary::before{transform:rotate(45deg)}
 .change-values { display: grid; grid-template-columns: minmax(6rem, 1fr) minmax(0, 2fr); gap: .4rem .75rem; margin: .75rem 0; }
 .change-values dt { color: var(--muted); }
 .change-values dd { margin: 0; overflow-wrap: anywhere; }

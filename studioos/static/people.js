@@ -188,7 +188,7 @@ function pePeopleView() {
   const attention = data.people.filter(p => p.login_still_on);
   const options = key => [...new Set(shown.map(p => p[key]).filter(Boolean))].sort().map(v => [v, v]);
   const filter = peFilter('All teams', 'peTeam', teams.map(t => [t.key, t.name]));
-  const tools = '<div class="pe-tools">' + gkButton('openPerson', 'My profile', `data-id="${state.user.id}"`) +
+  const tools = '<div class="pe-tools">' + (isAdmin() ? '<button type="button" class="btn btn-primary" data-action="user">Add person</button>' : '') + gkButton('openPerson', 'My profile', `data-id="${state.user.id}"`) +
     (data.people.some(p => !peCurrent(p)) ? gkButton('leavers', ui.peLeavers ? 'Hide people who left' : 'Show people who left') : '') + '</div>';
   return head('People', `${shown.filter(peCurrent).length} current people · ${teams.length} teams and departments`) + tools +
     (attention.length ? '<div class="pe-alert"><strong>Needs your attention</strong> ' + attention.map(peMember).join(' ') +
@@ -681,10 +681,11 @@ function peLeaveView() {
     askBusy ? 'Sending…' : 'Ask for leave', askBusy ? 'aria-busy="true"' : '') : gkWait(mine);
   const myRequests = reqs && !reqs.gkError ? gkStackTable(['Request', 'From', 'To', 'Status', ''], (reqs.mine || []).map(r => [
     esc(peRequestWhat(r)), esc(dayText(r.kind === 'attendance' ? r.date : r.from_date)), esc(r.kind === 'attendance' ? '' : dayText(r.to_date)),
-    pill(r.status === 'waiting' ? 'Waiting for a decision' : r.status === 'approved' ? 'Approved' : r.status === 'cancelled' ? 'Cancelled' : r.status,
-      r.status === 'approved' ? 'good' : r.status === 'waiting' ? 'warn' : ''),
+    pill(r.status === 'waiting' ? 'Waiting for a decision' : r.status === 'returned' ? 'Sent back to you for a fix' : r.status === 'approved' ? 'Approved' : r.status === 'cancelled' ? 'Cancelled' : r.status,
+      r.status === 'approved' ? 'good' : ['waiting', 'returned'].includes(r.status) ? 'warn' : '') + (r.note ? `<div class="muted">${esc(r.note)}</div>` : ''),
     r.status === 'approved' && r.leave_id && r.to_date >= today ? gkButton('cancelLeave', 'Cancel', `data-id="${Number(r.leave_id)}" data-start="${esc(r.from_date)}" data-end="${esc(r.to_date)}" data-half="${esc(r.half_day||'')}"`)
-      : r.status === 'waiting' && r.kind === 'leave' && r.item_id ? gkButton('changeLeave', 'Change', `data-id="${Number(r.item_id)}"`) : '']),
+      : r.status === 'returned' ? gkButton('review', 'Open and fix', `data-id="${Number(r.ticket_id)}"`) + ' ' + peTakeBack(r)
+      : r.status === 'waiting' && r.item_id ? (r.kind === 'leave' ? gkButton('changeLeave', 'Change', `data-id="${Number(r.item_id)}"`) + ' ' : '') + peTakeBack(r) : '']),
     'You have not asked for leave yet.') + peLeaveChangeForm(reqs, mine) : gkWait(reqs);
   const claims = reqs && !reqs.gkError ? reqs.claims || {} : {};
   const claimRows = [...(claims.approved || []).map(c => [c, 'Approved, awaiting payout']), ...(claims.pending || []).map(c => [c, 'Waiting for approval']), ...(claims.rejected || []).map(c => [c, 'Sent back']),
@@ -709,12 +710,15 @@ function peLeaveView() {
   ]);
 }
 
+const peTakeBack = r => gkButton('takeBack', 'Take back', `data-id="${Number(r.ticket_id)}"`);
+
 gkScreen('leave', {
   title: 'Leave', roles: ['admin', 'manager', 'architect', 'site_engineer', 'accounts'], view: peLeaveView,
   click: {
     openPerson: el => peOpenPerson(el.dataset.id),
     month: el => { state.gk.ui.peMonth = el.dataset.month; },
     review: el => senseOfferImmediateReview(Number(el.dataset.id), 'Request'),
+    takeBack: async el => { if (await requestTakeBack(el.dataset.id)) gkForget('pe:'); },
     retryLeavePolicy: el => gkForget(`pe:policy:${Number(state.user?.id)}:${Number(el.dataset.year)}`),
     changeLeave: el => { state.gk.ui.peChangeLeave = Number(el.dataset.id); },
     closeChangeLeave: () => {
