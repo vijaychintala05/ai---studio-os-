@@ -67,9 +67,6 @@ function zxLinesPayload(values) {                 // null for a plain expense; o
 function zohoExpenseView(m, v, r) {
   const opts = (rows, value, blank) => (blank ? `<option value="">${esc(blank)}</option>` : '') +
     rows.map(([id, title]) => `<option value="${esc(id)}"${String(id) === String(value) ? ' selected' : ''}>${esc(title)}</option>`).join('');
-  const row = (name, label, control, {required = false, hint = '', after = '', pair = false} = {}) =>
-    `<div class="zx-row${required ? ' req' : ''}"><label class="zx-label" for="zx-${name}">${esc(label)}</label>` +
-    `<div class="zx-control">${pair ? `<div class="zx-pair">${control}${after}</div>` : control + after}${hint ? `<small class="muted zx-hint">${hint}</small>` : ''}</div></div>`;
   const select = (name, rows, value, required, blank) =>
     `<select class="form-input" id="zx-${name}" name="${name}"${required ? ' required' : ''}>${opts(rows, value, blank)}</select>`;
   const groupedAccountOpts = (value, blank) => {
@@ -102,54 +99,53 @@ function zohoExpenseView(m, v, r) {
       `<button type="button" class="icon-btn zx-item-remove" data-zx="remove-item" data-i="${i}" aria-label="Remove line ${i + 1}"${items.length < 2 ? ' disabled' : ''}>✕</button></div>`).join('') +
     `</div><div class="zx-itemactions"><button type="button" class="zx-link" data-zx="add-item"${items.length >= 10 ? ' disabled' : ''}>+ Add another line</button>` +
     `<button type="button" class="zx-link" data-zx="single">Back to a single account</button></div>`;
-  const rows = [
-    row('date', 'Date', `<input class="form-input" type="date" id="zx-date" name="date" required value="${esc(v.date || '')}">`, {required: true}),
-    itemised ? row('items', 'Itemize', itemTable + '<input type="hidden" name="itemize" value="1">', {required: true}) : row('expense_account_id', 'Expense Account',
-      `<select class="form-input" id="zx-expense_account_id" name="expense_account_id" required>${groupedAccountOpts(v.expense_account_id, 'Select an account')}</select>`, {required: true, pair: true,
-        after: '<button type="button" class="zx-link" data-zx="itemize">Itemize</button>'}),
-    !itemised && r.categories?.length ? row('category_id', 'Category',
-      select('category_id', r.categories.map(c => [c.id, c.name]), v.category_id, false, 'Choose an account manually'),
-      {hint: 'An approved category fills in its expense account.'}) : '',
-    itemised ? '' : row('amount', 'Amount', `<div class="zx-money"><span class="zx-cur" aria-hidden="true">INR</span>` +
-      `<input class="form-input" id="zx-amount" name="amount" inputmode="decimal" autocomplete="off" placeholder="0.00" required aria-describedby="money-entry-amount-echo" value="${esc(v.amount || '')}"></div>`,
-      {required: true, after: `<small class="muted amount-echo" id="money-entry-amount-echo" data-amount-for="amount" aria-live="polite">${esc(amountEcho(v.amount || ''))}</small>`}),
-    itemised ? '' : row('km', 'Or by distance', `<div class="zx-km"><input class="form-input" id="zx-km" name="km" inputmode="decimal" autocomplete="off" placeholder="Kilometres" aria-label="Kilometres travelled" value="${esc(v.km || '')}">` +
-      `<input class="form-input" name="km_rate" inputmode="decimal" autocomplete="off" placeholder="₹ per km" aria-label="Rate per kilometre in rupees" value="${esc(v.km_rate || '')}"></div>`,
-      {hint: 'For travel claims: distance times rate fills the amount and the note.'}),
-    itemised ? '' : row('tax_bps', 'Tax', select('tax_bps', rateRows, v.tax_bps || '0', false, '')),
-    anyTax ? row('tax_mode', 'Amount is', `<div class="zx-radios"><label class="zx-inline"><input type="radio" name="tax_mode" value="exclusive"${v.tax_mode === 'inclusive' ? '' : ' checked'}> <span>Tax Exclusive</span></label>` +
-      `<label class="zx-inline"><input type="radio" name="tax_mode" value="inclusive"${v.tax_mode === 'inclusive' ? ' checked' : ''}> <span>Tax Inclusive</span></label></div>`,
-      {hint: 'Exclusive: GST is added on top of what you type. Inclusive: what you type already contains GST.'}) : '',
-    anyTax ? row('place_of_supply', 'Place of Supply', select('place_of_supply', states.map(([code, name]) => [code, `${name} (${code})`]), v.place_of_supply || gst.company_state, false, ''),
-      {hint: `<span data-zx-pos-hint>${!gst.company_state ? 'Set the company\u2019s GST state in Tax &amp; Recurring first, so StudioOS knows CGST + SGST or IGST.' : figures && !figures.intra ? (gst.inter_ready ? 'Another state: IGST is claimed.' : 'Ask Accounts to set up the Input IGST account first.')
-        : (gst.intra_ready ? 'Your own state: CGST and SGST are claimed.' : 'Ask Accounts to set up the Input CGST and Input SGST accounts first.')}</span>`}) : '',
-    (itemised || anyTax) ? `<div class="zx-row"><span class="zx-label"></span><div class="zx-control"><div class="zx-totals" data-zx-totals aria-live="polite">${zxTotalsHtml(figures)}</div></div></div>` : '',
-    row('paid_through_id', 'Paid Through',
-      select('paid_through_id', [...r.paid_through.map(x => [x.id, x.name]), ['personal', 'I paid for this myself']], v.paid_through_id, true, 'Select an account'), {required: true}),
-    row('vendor_id', 'Supplier', select('vendor_id', [...r.parties.map(x => [x.id, x.name]), ['none', 'No supplier']], v.vendor_id, true, 'Select a supplier'), {required: true}),
-    v.vendor_id === 'none' ? row('no_vendor_name', 'Who was paid?',
-      `<input class="form-input" id="zx-no_vendor_name" name="no_vendor_name" maxlength="120" required value="${esc(v.no_vendor_name || '')}">`,
-      {required: true, hint: 'For small one-off expenses without a supplier profile (e.g. auto fare, tea, hardware shop).'}) : '',
-    row('reference', 'Invoice#', `<input class="form-input" id="zx-reference" name="reference" maxlength="80" value="${esc(v.reference || '')}">`),
-    row('customer_id', 'Customer Name', select('customer_id', (r.customers || []).map(x => [x.id, x.name]), v.customer_id, false, 'Select or add a customer'),
-      {pair: true, after: `<label class="zx-inline"><input type="checkbox" name="billable" value="1"${billable ? ' checked' : ''}${v.customer_id ? '' : ' disabled'}> <span>Billable</span></label>`,
-        hint: v.customer_id ? '' : 'Choose a customer to make this expense billable.'}),
-    billable ? row('markup', 'Markup', `<div class="zx-pct"><input class="form-input" id="zx-markup" name="markup" type="number" min="0" max="100" step="0.01" inputmode="decimal" placeholder="0" value="${esc(v.markup || '')}"><span aria-hidden="true">%</span></div>`,
-      {hint: 'Added to the cost when it is put on the customer’s invoice.'}) : '',
-    row('project_id', 'Project', select('project_id', (state.projects || []).filter(p => !m.bankContext || Number(p.company_id) === Number(m.options.entity_id)).map(p => [p.id, p.name]), v.project_id, false, 'Office / common costs')),
-    row('note', 'Notes', `<textarea class="form-input" id="zx-note" name="note" rows="3" maxlength="400">${esc(v.note || '')}</textarea>`),
+  const chip = (name, label, icon, control, o = {}) => fieldChip({id: 'zx-' + name, label: esc(label), icon, control, kind: o.kind || 'select', prefix: o.prefix});
+  const text = (name, label, value, attrs) => `<input class="form-input" id="zx-${name}" name="${name}" value="${esc(value || '')}" placeholder="${esc(label)}" ${attrs}>`;
+  const note = html => `<p class="fc-note">${html}</p>`;
+  const lead = itemised ? '' : `<label class="sr-only" for="zx-amount">Amount (₹)</label><div class="fc-name fc-amount"><span class="fc-rupee" aria-hidden="true">₹</span>` +
+    `<input class="form-input fc-title" id="zx-amount" name="amount" inputmode="decimal" autocomplete="off" placeholder="0.00" required aria-describedby="money-entry-amount-echo" value="${esc(v.amount || '')}"><span class="req-star" aria-hidden="true">*</span></div>` +
+    `<small class="muted amount-echo" id="money-entry-amount-echo" data-amount-for="amount" aria-live="polite">${esc(amountEcho(v.amount || ''))}</small>`;
+  const chips = [
+    chip('date', 'Date', 'calendar', `<input class="form-input" type="date" id="zx-date" name="date" required value="${esc(v.date || '')}">`, {kind: 'date'}),
+    itemised ? '' : chip('expense_account_id', 'Expense Account', 'books',
+      `<select class="form-input" id="zx-expense_account_id" name="expense_account_id" required>${groupedAccountOpts(v.expense_account_id, 'Select an account')}</select>`),
+    !itemised && r.categories?.length ? chip('category_id', 'Category', 'books', select('category_id', r.categories.map(c => [c.id, c.name]), v.category_id, false, 'Choose an account manually')) : '',
+    chip('vendor_id', 'Supplier', 'me', select('vendor_id', [...r.parties.map(x => [x.id, x.name]), ['none', 'No supplier']], v.vendor_id, true, 'Select a supplier')),
+    v.vendor_id === 'none' ? chip('no_vendor_name', 'Who was paid?', 'me', text('no_vendor_name', 'Who was paid?', v.no_vendor_name, 'maxlength="120" required'), {kind: 'text'}) : '',
+    chip('paid_through_id', 'Paid Through', 'payment',
+      select('paid_through_id', [...r.paid_through.map(x => [x.id, x.name]), ['personal', 'I paid for this myself']], v.paid_through_id, true, 'Select an account'), {prefix: true}),
+    chip('project_id', 'Project', 'projects', select('project_id', (state.projects || []).filter(p => !m.bankContext || Number(p.company_id) === Number(m.options.entity_id)).map(p => [p.id, p.name]), v.project_id, false, 'Office / common costs')),
+    chip('reference', 'Invoice#', 'scope', text('reference', 'Invoice#', v.reference, 'maxlength="80"'), {kind: 'text'}),
+    itemised ? '' : chip('tax_bps', 'Tax', 'payment', select('tax_bps', rateRows, v.tax_bps || '0', false, ''), {prefix: true}),
+    anyTax ? chip('place_of_supply', 'Place of supply', 'projects', select('place_of_supply', states.map(([code, name]) => [code, `${name} (${code})`]), v.place_of_supply || gst.company_state, false, ''), {prefix: true}) : '',
+    chip('customer_id', 'Customer Name', 'me', select('customer_id', (r.customers || []).map(x => [x.id, x.name]), v.customer_id, false, 'Select or add a customer'), {prefix: true}),
+    billable ? chip('markup', 'Markup %', 'payment', `<input class="form-input" id="zx-markup" name="markup" type="number" min="0" max="100" step="0.01" inputmode="decimal" placeholder="Markup %" value="${esc(v.markup || '')}">`, {kind: 'text'}) : '',
+    itemised ? '' : chip('km', 'Kilometres', 'scope', text('km', 'Or kilometres', v.km, 'inputmode="decimal" autocomplete="off" aria-label="Kilometres travelled"'), {kind: 'text'}),
+    itemised ? '' : chip('km_rate', '₹ per km', 'scope', text('km_rate', '× ₹ per km', v.km_rate, 'inputmode="decimal" autocomplete="off" aria-label="Rate per kilometre in rupees"'), {kind: 'text'}),
   ].join('');
+  const posHint = !gst.company_state ? 'Set the company\u2019s GST state in Tax &amp; Recurring first, so StudioOS knows CGST + SGST or IGST.'
+    : figures && !figures.intra ? (gst.inter_ready ? 'Another state: IGST is claimed.' : 'Ask Accounts to set up the Input IGST account first.')
+    : (gst.intra_ready ? 'Your own state: CGST and SGST are claimed.' : 'Ask Accounts to set up the Input CGST and Input SGST accounts first.');
+  const options = `<div class="zx-options">` +
+    (itemised ? '' : '<button type="button" class="zx-link" data-zx="itemize">Itemize</button>') +
+    `<label class="zx-inline"><input type="checkbox" name="billable" value="1"${billable ? ' checked' : ''}${v.customer_id ? '' : ' disabled'}> <span>Billable to the customer</span></label></div>`;
+  const taxRows = anyTax ? `<div class="zx-radios" role="radiogroup" aria-label="Amount is"><label class="zx-inline"><input type="radio" name="tax_mode" value="exclusive"${v.tax_mode === 'inclusive' ? '' : ' checked'}> <span>Tax Exclusive</span></label>` +
+    `<label class="zx-inline"><input type="radio" name="tax_mode" value="inclusive"${v.tax_mode === 'inclusive' ? ' checked' : ''}> <span>Tax Inclusive</span></label></div>` +
+    note('Exclusive: GST is added on top of what you type. Inclusive: what you type already contains GST.') + note(`<span data-zx-pos-hint>${posHint}</span>`) : '';
   const filed = r.receipts.filter(x => String(x.project_id || '') === String(v.project_id || ''));
-  const side = `<aside class="zx-side"><div class="zx-drop" data-drop-files><div class="zx-drop-title">Attach Receipt</div>` +
-    `<p class="muted">Drag or drop your receipts here, or</p><label class="btn btn-secondary btn-sm" for="moneyFiles">Browse files</label>` +
+  const receipts = `<div class="zx-drop" data-drop-files><span class="zx-drop-title">Attach receipt</span>` +
+    `<label class="btn btn-secondary btn-sm" for="moneyFiles">Browse files</label>` +
     `<input type="file" class="zx-file-input" id="moneyFiles" data-upload-files accept="image/jpeg,image/png,application/pdf" multiple>` +
-    `<small class="muted">Up to 5 files · JPG, PNG or PDF · 8 MB each</small></div>` +
+    `<small class="muted">Or drop them here · up to 5 · JPG, PNG or PDF · 8 MB each</small></div>` +
     `<div class="file-previews" aria-live="polite">${typeof moneyFilePreviewsHtml === 'function' ? moneyFilePreviewsHtml() : ''}</div>` +
-    (filed.length ? `<div class="zx-filed"><label for="zx-receipt_id">Or one already filed with this project</label>${select('receipt_id', filed.map(x => [x.id, x.name]), v.receipt_id, false, 'None')}</div>` : '') + `</aside>`;
+    (filed.length ? `<div class="fc-chips">${chip('receipt_id', 'Or a receipt already filed', 'books', select('receipt_id', filed.map(x => [x.id, x.name]), v.receipt_id, false, 'None'), {prefix: true})}</div>` : '');
   return head('New expense', (m.bankContext ? 'Company: ' + m.options.company_name + '. ' : '') + 'Opens a change request. Books change only after a person reviews and approves it.') +
-    `<form id="moneyEntryForm" class="zx-page"><div class="zx-card"><div class="zx-cardhead"><span class="zx-tab" aria-current="page">Record Expense</span>` +
+    `<form id="moneyEntryForm" class="zx-page fc-page"><div class="zx-card"><div class="zx-cardhead"><span class="zx-tab" aria-current="page">Record Expense</span>` +
     `<label class="zx-type"><span class="muted">Entry type</span><select class="form-input" name="recipe" aria-label="Entry type">${opts(m.options.recipes.map(x => [x.key, x.title]), r.key)}</select></label></div>` +
-    `<div class="zx-body"><div class="zx-fields">${rows}</div>${side}</div></div>` +
+    `<div class="zx-body fc">${lead}${itemised ? itemTable + '<input type="hidden" name="itemize" value="1">' : ''}<div class="fc-chips">${chips}</div>${options}${taxRows}` +
+    ((itemised || anyTax) ? `<div class="zx-totals" data-zx-totals aria-live="polite">${zxTotalsHtml(figures)}</div>` : '') +
+    `<label class="sr-only" for="zx-note">Notes</label><textarea class="form-input fc-brief" id="zx-note" name="note" rows="1" maxlength="400" placeholder="Notes">${esc(v.note || '')}</textarea>` +
+    `${receipts}</div></div>` +
     `<div class="zx-footer"><button class="btn btn-primary" type="submit">Send for approval</button>` +
     `<button class="btn btn-secondary" type="submit" data-next="1">Send and add another</button>` +
     `<button class="btn btn-secondary" type="button" data-money="cancel">Cancel</button></div></form>`;
@@ -183,7 +179,7 @@ function moneyEntryView() {
     </div><div class="g-actions"><button class="btn btn-primary" type="submit">Propose entry</button><button class="btn btn-secondary" type="button" data-money="cancel">Cancel</button></div></form></section>`;
 }
 const _moneyRender=render;
-render=function(){if(state.view==='chart'&&state.moneyEntry){updateIdentity();$('mainContent').innerHTML=moneyEntryView();$('breadcrumb').textContent=state.moneyEntry.values.recipe==='expense'?'New expense':'New money entry';return;}_moneyRender();};
+render=function(){if(state.view==='chart'&&state.moneyEntry){updateIdentity();$('mainContent').innerHTML=moneyEntryView();fcMount($('mainContent'));$('breadcrumb').textContent=state.moneyEntry.values.recipe==='expense'?'New expense':'New money entry';return;}_moneyRender();};
 async function openMoneyEntry(projectId, prefill = null, bankContext = null) {
   const session = state.session;
   try {

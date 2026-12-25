@@ -347,14 +347,16 @@ function bkBillsDueHtml() {
   }
   return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">Bills due</div><div class="panel-sub">Tick the bills to pay together. Each payment becomes an item on one approval request.</div></div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">` +
     vendorBanner + '<div data-bk-due-credit-panel></div>' +
-    `<form id="bkPaySelectedForm" data-entity="${Number(entId)}" data-request-key="${esc(formRequestKey())}">` +
+    `<form id="bkPaySelectedForm" class="fc-page" data-entity="${Number(entId)}" data-request-key="${esc(formRequestKey())}">` +
     (companyPicker ? `<div class="g-form section-gap">${companyPicker}</div>` : '') +
     `<div class="money-summary-bar"><label class="checkbox-row"><input type="checkbox" id="bkDueSelectAll"${eligible ? '' : ' disabled'}> <span>Select all (${eligible})</span></label>` +
     `<strong id="bkDueSummary" aria-live="polite">0 bills selected · Total ₹0.00</strong></div>` +
     bkDueGroupHtml('Overdue', overdue) + bkDueGroupHtml('Due this week', week) + bkDueGroupHtml('Due later', later) +
-    `<div class="g-form money-form-divider"><label class="g-field"><span>Pay from</span><select name="paid_through_id" class="form-input" required>${accOpts}</select></label>` +
-    `<label class="g-field"><span>Payment date</span><input type="date" name="payment_date" class="form-input" required value="${esc(d.today || '')}" max="${esc(d.today || '')}"></label>` +
-    `<label class="g-field"><span>Reference (UTR or cheque no.)</span><input name="payment_reference" class="form-input" maxlength="120" required placeholder="UTR / cheque ref"></label></div>` +
+    `<div class="fc money-form-divider"><div class="fc-chips">` +
+    fieldChip({id: 'bkDuePayFrom', label: 'Pay from', icon: 'payment', prefix: true, control: `<select id="bkDuePayFrom" name="paid_through_id" class="form-input" required>${accOpts}</select>`}) +
+    fieldChip({id: 'bkDuePayDate', label: 'Payment date', icon: 'calendar', kind: 'date', control: `<input type="date" name="payment_date" id="bkDuePayDate" class="form-input" required value="${esc(d.today || '')}" max="${esc(d.today || '')}">`}) +
+    fieldChip({id: 'bkDuePayRef', label: 'Reference (UTR or cheque no.)', icon: 'scope', kind: 'text', control: '<input id="bkDuePayRef" name="payment_reference" class="form-input" maxlength="120" required placeholder="UTR / cheque ref">'}) +
+    `</div></div>` +
     `<div class="money-form-actions"><button type="submit" class="btn btn-primary"${eligible ? '' : ' disabled'}>Pay selected</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
 }
 
