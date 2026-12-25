@@ -126,6 +126,13 @@ function tpDependencyChoices(tasks, d) {
   return (tasks || []).filter(t => Number(t.id) !== self && !taken.has(Number(t.id)));
 }
 
+// Blocked needs its reason, wherever the status is changed from. Null if cancelled.
+function tpAskBlocked() {
+  return requestDialog('What is stopping this task?', {initial: '', type: 'textarea', required: true, maxLength: 300, action: 'Mark blocked',
+    hint: 'Say what it waits for. It is added to the task’s discussion.', validate: value => (value.trim().length < 3 ? 'Say what is stopping it.' : '')})
+    .then(value => (value === null ? null : value.trim()));
+}
+
 function tpRoleLabel(role) {
   return TP_ROLE_LABELS[role] || (role ? String(role).replaceAll('_', ' ') : 'Team member');
 }
@@ -479,8 +486,10 @@ async function openTaskPanel(opts = {}) {
   } else {
     tpState.editTaskId = null;
     delete d.dataset.editTaskId;
-    $('modalTitle').textContent = 'Create task';
-    $('saveEntry').textContent = 'Save task';
+    // A scope change, a drawing pin or a handover check has its own form, so it is named for what it makes.
+    const special = typeof operationAdd === 'object' ? operationAdd[opts.prefill?.task_type] : '';
+    $('modalTitle').textContent = special || 'Create task';
+    $('saveEntry').textContent = special ? special.replace('Add ', 'Save ') : 'Save task';
     tpResetDraft(opts);
   }
   try {
@@ -494,6 +503,9 @@ async function openTaskPanel(opts = {}) {
   fcStart();
   $('modalFields').innerHTML = tpRenderPanel();
   fcMount($('modalFields'));
+  tpState.openedTask = opts.editTask || null;
+  tpState.openedPayload = null;
+  if (opts.editTask) try { tpState.openedPayload = structuredClone(tpBuildPayload()); } catch (_) { /* a saved task that breaks a newer rule: every box is sent, as before */ }
   if (!d.open) d.showModal();
   $('f-title').focus();
 }
@@ -582,6 +594,22 @@ function tpBuildPayload() {
   return payload;
 }
 
+// An edit sends only the boxes that were changed, with what each one said when the form opened, so a change somebody
+// else saved meanwhile is never wiped (the server compares, and asks before it replaces anything).
+function tpEditPayload() {
+  const payload = tpBuildPayload(), opened = tpState.openedPayload, task = tpState.openedTask;
+  if (!payload || !opened) return payload;
+  const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  const changed = {}, seen = {};
+  for (const [key, value] of Object.entries(payload)) {
+    if (key === 'project_id' || (key === 'subtasks' && !value.length) || same(value, opened[key])) continue;
+    changed[key] = value;
+    if (key in task) seen[key] = task[key];
+  }
+  if (!Object.keys(changed).length) throw new Error('Nothing was changed.');
+  return {...changed, seen};
+}
+
 const tpUploadedNames = new Map();   // link of a file uploaded here -> the name it was chosen under
 
 function tpReviewEvidence() {
@@ -655,7 +683,6 @@ async function openTaskDetailDrawer(taskId) {
           </div>
           <div class="row-actions">
             ${canEdit ? `<button type="button" class="btn btn-secondary btn-sm" data-tp-action="edit-detail-task" data-id="${Number(t.id)}">Edit task</button>` : ''}
-            <button type="button" class="btn btn-secondary btn-sm" data-tp-action="ask-about-task" data-id="${Number(t.id)}">Ask Sensy</button>
             ${canDeleteTask ? `<button type="button" class="tp-act-btn tp-act-del" data-nw="delete-task" data-id="${Number(t.id)}" title="Delete task" aria-label="Delete task">Delete</button>` : ''}
           </div>
         </div>
@@ -668,7 +695,7 @@ async function openTaskDetailDrawer(taskId) {
 
       ${t.room || t.trade ? `<p>${esc([t.room, t.trade].filter(Boolean).join(' · '))}</p>` : ''}
       ${t.automation ? taskFlowPanel(t, canEdit) : canEdit ? `<div class="tp-stage-stepper"  role="group" aria-label="Task workflow stage">
-        ${[['open', '1. Open'], ['in_progress', '2. In progress'], ['in_review', '3. In review'], ['done', '4. Completed']].map(([k, lbl], idx) => {
+        ${[['open', 'Not started'], ['in_progress', 'In progress'], ['in_review', 'In review'], ['done', 'Done']].map(([k, lbl], idx) => {
           const cur = tpNormStatus(t.status);
           const order = {open: 0, in_progress: 1, in_review: 2, done: 3, blocked: -1};
           const active = cur === k;
@@ -729,15 +756,19 @@ async function openTaskDetailDrawer(taskId) {
       </div>` : ''}
       <div class="tp-section">
         <div class="tp-section-title">Task discussion (${comments.length})</div>
-        ${commentRows ? `<div class="tp-comment-list">${commentRows}</div>` : '<p class="muted tp-empty-note">No comments yet. Use @name to mention a teammate.</p>'}
+        ${commentRows ? `<div class="tp-comment-list">${commentRows}</div>` : '<p class="muted tp-empty-note">No comments yet. Type @ to pick a teammate.</p>'}
         <div class="tp-comment-composer">
-          <textarea class="form-input" id="tpCommentInput" rows="2" placeholder="Write a comment or @mention a teammate…"></textarea>
+          <textarea class="form-input" id="tpCommentInput" rows="2" placeholder="Write a comment. Type @ to tell a teammate."></textarea>
           <div class="tp-comment-foot">
-            <span class="muted">Comments are permanent and append-only</span>
+            <span class="muted">A comment can’t be changed or removed</span>
             <button type="button" class="btn btn-primary btn-sm" data-tp-action="post-comment" data-id="${Number(t.id)}">Post</button>
           </div>
         </div>
       </div>
+      ${(t.audit_history || []).length ? `<details class="tp-sys-details">
+        <summary>What happened <span class="muted">${t.audit_history.length}</span></summary>
+        <ul class="mw-history">${t.audit_history.map(h => `<li><strong>${esc(h.actor)}</strong>: ${esc(h.description)} <small class="muted">${esc(time(h.created_at))}</small></li>`).join('')}</ul>
+      </details>` : ''}
       <details class="tp-sys-details">
         <summary>System information <span class="muted">${esc(t.task_code)} · R${Number(t.revision_no || 1)} · Created ${esc(createdFmt)}</span></summary>
         <div class="tp-prop-grid tp-sys-grid">
@@ -1509,7 +1540,10 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
           ? empty('☑', 'No tasks yet', 'Tasks added to this project appear here.')
           : (state.ovFilterActive && state.ovTotalTasks > 0
             ? empty('☑', 'No tasks match your current filters', 'Clear or adjust your filters to see all tasks.')
-            : empty('☑', 'No tasks yet', readOnly ? 'Tasks from projects you can view will appear here.' : 'Create a project task or personal task manually, or by talking to AI.'))));
+            : state.scope?.project_id
+              ? empty('☑', `No tasks in ${state.scope.name}`, 'You are looking at one project. Other projects may have tasks.') +
+                '<p class="actions"><button type="button" class="btn btn-secondary btn-sm" data-ov="widen">Show every project</button></p>'
+              : empty('☑', 'No tasks yet', readOnly ? 'Tasks from projects you can view will appear here.' : 'Create a project task or personal task manually, or by talking to AI.'))));
     return bar + emptyMsg;
   }
 
@@ -1649,6 +1683,11 @@ document.addEventListener('click', async e => {
   const id = Number(stepBtn.dataset.id);
   const nextStatus = stepBtn.dataset.tpTransition;
   const evidence = nextStatus === 'in_review' ? tpReviewEvidence() : {};
+  if (nextStatus === 'blocked') {
+    const why = await tpAskBlocked();
+    if (why === null) return;
+    evidence.note = why;
+  }
   stepBtn.disabled = true;
   try {
     const res = await api(`/api/tasks/${id}/transition`, {
@@ -1658,7 +1697,8 @@ document.addEventListener('click', async e => {
     if (res.applied) {
       notify(`Task moved to ${tpStatusWord(nextStatus)}.`);
     } else {
-      notify(`Change request #${res.ticket_id} sent for approval. Track it in Inbox under Change requests.`);
+      notify(res.repeat ? `This is already waiting for approval (change request #${res.ticket_id}).`
+        : `Change request #${res.ticket_id} sent for approval. Track it in Inbox under Change requests.`);
     }
     await refresh();
     await openTaskDetailDrawer(id);
@@ -1952,3 +1992,39 @@ function suggestedTaskFlow(opts,kind) {
   if(!flow)return '';
   return `<p>Suggested · ${esc(flow.name)} v${Number(flow.version)} was used for ${suggestion.count} similar tasks on this project.</p>`;
 }
+
+/* @ in a task comment offers the people of the studio, so nobody has to know a username. */
+function tpMentionTyped(box) {
+  const before = box.value.slice(0, box.selectionStart), m = /(?:^|\s)@([^@\n]{0,40})$/.exec(before);
+  return m ? {text: m[1].toLowerCase(), start: before.length - m[1].length - 1} : null;
+}
+function tpMentionPaint(box) {
+  const at = tpMentionTyped(box), people = tpState.options?.people;
+  if (at && !people && !tpState.optionsAsked) {                          // only the owner has the team list already loaded
+    tpState.optionsAsked = true;
+    tpLoadOptions().then(() => { if (box.isConnected) tpMentionPaint(box); }).catch(() => { tpState.optionsAsked = false; });
+  }
+  const found = at ? (people || []).map(p => p.display_name).filter(name => name.toLowerCase().includes(at.text) && name.toLowerCase() !== at.text.trim()).slice(0, 6) : [];
+  let list = $('tpMentionList');
+  if (!found.length) { list?.remove(); return; }
+  if (!list) {
+    list = document.createElement('div');
+    list.id = 'tpMentionList';
+    list.className = 'tp-mention-list';
+    list.setAttribute('role', 'group');
+    list.setAttribute('aria-label', 'People to mention');
+    box.insertAdjacentElement('afterend', list);
+  }
+  list.innerHTML = found.map(name => `<button type="button" class="btn btn-secondary btn-sm" data-tp-mention="${esc(name)}">@${esc(name)}</button>`).join('');
+}
+document.addEventListener('input', e => { if (e.target.id === 'tpCommentInput') tpMentionPaint(e.target); });
+document.addEventListener('click', e => {
+  const pick = e.target.closest?.('[data-tp-mention]'), box = $('tpCommentInput');
+  if (!pick || !box) return;
+  const at = tpMentionTyped(box) || {start: box.value.length};
+  const after = box.value.slice(box.selectionStart), text = box.value.slice(0, at.start) + '@' + pick.dataset.tpMention + ' ';
+  box.value = text + after;
+  box.focus();
+  box.setSelectionRange(text.length, text.length);
+  tpMentionPaint(box);
+});

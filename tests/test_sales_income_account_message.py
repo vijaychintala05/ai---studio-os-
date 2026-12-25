@@ -43,7 +43,7 @@ assert.match(named.message, /^Fictional Client has no client account/);
 assert.equal(named.openClientAccount.id, 4);
 let other;
 try { salesNeedAccount(null, 'output CGST'); } catch (error) { other = error.message; }
-assert.equal(other, 'Ask Accounts to set up the output CGST account for this company.');
+assert.equal(other, 'This company has no output CGST account yet. Add it in Money, Accounting and setup, Chart of accounts, + New account, then send this again.');
 `, ctx);
 """
     result = subprocess.run(['node', '-', str(static)], input=program, text=True, encoding='utf-8', capture_output=True)

@@ -110,12 +110,15 @@ async function tpMoveTask(id, nextStatus, from) {
   let moved = false;
   let openDetails = false;
   try {
-    const res = await api(`/api/tasks/${id}/transition`, {method: 'POST', body: JSON.stringify({status: nextStatus})});
-    if (res.applied) {
+    const why = nextStatus === 'blocked' ? await tpAskBlocked() : '';         // Cancel puts the task back where it was
+    const res = why === null ? null : await api(`/api/tasks/${id}/transition`, {method: 'POST', body: JSON.stringify({status: nextStatus, ...(why && {note: why})})});
+    if (!res) {
+      // nothing was asked for, so nothing is said
+    } else if (res.applied) {
       moved = true;
       notify(`Task moved to ${tpStatusWord(nextStatus)}.`);
     } else {
-      notify(`Change request #${res.ticket_id} sent for approval. Track it in Inbox under Change requests.`);
+      notify(res.repeat ? `This is already waiting for approval (change request #${res.ticket_id}).` : `Change request #${res.ticket_id} sent for approval. Track it in Inbox under Change requests.`);
     }
   } catch (err) {
     notify(err.message, true);

@@ -10,7 +10,7 @@ function meView() {
   const options = gkGet('me:companies', () => api('/api/books/bill-options'));
   if (!options || options.gkError) return head(title, sub) + gkWait(options);
   const companies = options.companies || [];
-  if (!companies.length) return head(title, sub) + '<section class="panel section-gap"><div class="panel-body">' + empty('₹', 'Set up your company first', 'Then this screen fills in.', {label: 'Open Accounting & setup', view: 'ledger'}) + '</div></section>';
+  if (!companies.length) return head(title, sub) + '<section class="panel section-gap"><div class="panel-body">' + companyFirst() + '</div></section>';
   const company = Number(state.gk.ui.meCompany || companies[0].id);
   const month = meMonth();
   const picker = `<div class="g-form">${gkSelect('Company', 'company', companies.map(c => [c.id, c.name]), company, 'data-gk-change="company"')}` +

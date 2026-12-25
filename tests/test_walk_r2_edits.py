@@ -192,7 +192,7 @@ const fn = src.slice(src.indexOf('function partyGstinMissing'), src.indexOf('\n}
 const ctx = vm.createContext({}); vm.runInContext(fn, ctx);
 console.log(JSON.stringify({
   missing: vm.runInContext("partyGstinMissing({gst_treatment: 'registered_regular', gstin: ' '})", ctx),
-  given: vm.runInContext("partyGstinMissing({gst_treatment: 'registered_regular', gstin: '29ABCDE1234F1Z5'})", ctx),
+  given: vm.runInContext("partyGstinMissing({gst_treatment: 'registered_regular', gstin: '29ABCDE1234F1ZW'})", ctx),
   unreg: vm.runInContext("partyGstinMissing({gst_treatment: 'unregistered', gstin: ''})", ctx)}));
 """)
     assert 'GSTIN is mandatory' in got['missing'] and got['given'] == '' and got['unreg'] == ''

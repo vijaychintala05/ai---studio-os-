@@ -37,7 +37,7 @@ def test_credit_note_cannot_take_back_more_gst_than_the_invoice_charged(admin):
     save(admin, first.json())
     second = _propose(admin, _draft(entity, cid, pid, 'CN-TAX-3', 100_000, 90_001, inv_id))
     assert second.status_code == 422 and '₹900.00' in second.text, second.text
-    exact = _propose(admin, _draft(entity, cid, pid, 'CN-TAX-4', 100_000, 90_000, inv_id))
+    exact = _propose(admin, _draft(entity, cid, pid, 'CN-TAX-4', 500_000, 90_000, inv_id))
     assert exact.status_code == 200, exact.text
 
 

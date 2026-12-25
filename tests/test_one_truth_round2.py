@@ -144,9 +144,9 @@ def test_month_end_counts_overdue_older_order_bills_like_the_bills_list(admin):
 def test_the_company_state_code_must_be_the_state_its_gstin_starts_with(admin):
     entity, _, _ = _setup_with_chart(admin)
     bad = write(admin, 'post', '/api/universal/proposals', {'kind': 'finance_tax_setting', 'evidence': 'Fictional',
-                                                           'data': {'entity_id': entity, 'gstin': '29ABCDE1234F1Z5', 'state_code': '27'}})
+                                                           'data': {'entity_id': entity, 'gstin': '29ABCDE1234F1ZW', 'state_code': '27'}})
     assert bad.status_code in (400, 422) and 'registered in state 29' in bad.text
-    save(admin, books_propose(admin, 'finance_tax_setting', {'entity_id': entity, 'gstin': '29ABCDE1234F1Z5', 'state_code': '29'}))
+    save(admin, books_propose(admin, 'finance_tax_setting', {'entity_id': entity, 'gstin': '29ABCDE1234F1ZW', 'state_code': '29'}))
 
 
 # 17. Leave goes through the balance once a policy exists -----------------------------------------------------------

@@ -41,6 +41,9 @@ a,.link-btn,.cx-link{color:var(--link)}
 }
 .site-quick-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .75rem; margin-bottom: 1rem; }
 .site-quick-actions .btn { min-height: 48px; justify-content: center; }
+.ticket-review details>summary{display:flex;align-items:center;gap:8px;width:fit-content;padding:0 14px;margin:12px 0;border:var(--line-width) solid var(--line);border-radius:var(--radius-card);background:var(--card)}
+.ticket-review details>summary::before{content:"";width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);flex:none}
+.ticket-review details[open]>summary::before{transform:rotate(45deg)}
 .change-values { display: grid; grid-template-columns: minmax(6rem, 1fr) minmax(0, 2fr); gap: .4rem .75rem; margin: .75rem 0; }
 .change-values dt { color: var(--muted); }
 .change-values dd { margin: 0; overflow-wrap: anywhere; }
@@ -94,6 +97,7 @@ a,.link-btn,.cx-link{color:var(--link)}
 .site-note{display:block;margin-top:4px}.site-note-line{display:block;overflow-wrap:anywhere}
 .modal form{display:flex;flex-direction:column;max-height:88vh}
 #modalFields{overflow-y:auto;max-height:62vh;padding-right:4px}
+.modal{background:var(--card)}   /* the same ground as the buttons’ strip, so no band shows behind them */
 .modal-actions{position:sticky;bottom:0;background:var(--card);padding-top:12px;margin-top:16px;border-top:var(--line-width) solid var(--line)}
 .approval-meta{margin:2px 0 10px;color:var(--muted);font-size:var(--fs-caption)}
 .approval-card p{color:var(--muted)}
@@ -148,3 +152,14 @@ html{scrollbar-gutter:stable}
 .off-snag{display:grid;gap:var(--space-2);padding-top:var(--space-3);border-top:var(--line-width) solid var(--line);overflow-wrap:anywhere}
 .off-pair{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-3)}
 .off-pair .btn{min-height:48px;justify-content:center}
+
+/* The question box: its buttons sit on the box itself, with no band behind them, and facts read as a short list. */
+#actionDialog .modal-actions { position: static; background: none; border-top: 0; padding-block: 0; }
+.dialog-facts { margin: 0; padding-inline-start: 1.1rem; display: grid; gap: var(--space-2); }
+/* What stands under the change itself (Approve, take back, history) keeps clear of the panel's edge. */
+#ticketReview>.panel-body{padding:var(--space-4) var(--space-4) var(--space-5)}
+
+/* The quote panel holds its own content, so it brings its own edge. */
+.modal.sales-quote-dialog{padding:var(--space-5)}
+.sales-quote-dialog>:is(.modal-head,p,dl,.w-table-wrap){margin-bottom:var(--space-3)}
+.sales-quote-dialog .modal-actions{background:none;padding:0;margin:var(--space-3) 0 0}

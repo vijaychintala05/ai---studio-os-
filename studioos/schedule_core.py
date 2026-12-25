@@ -442,6 +442,21 @@ def week_start(d):
     return d - dt.timedelta(days=d.weekday())
 
 
+# One set of words for how busy a person is, on every screen that says it (Weekly workload, the team board and the chat).
+LOAD_WORDS = {'away': 'Away', 'away_work': 'Away, but has work', 'over': 'Too much', 'full': 'Full', 'room': 'Has room', 'free': 'Free',
+              'unknown': 'Not known: tasks have no hours'}
+
+
+def load_key(planned, capacity, unestimated=0):
+    """planned and capacity in minutes. With no planned hours but open tasks that carry none, nobody can say the person is free."""
+    if not capacity:
+        return 'away_work' if planned else 'away'
+    if not planned:
+        return 'unknown' if unestimated else 'free'
+    share = 100 * planned / capacity
+    return 'over' if share > 100 else 'full' if share >= 80 else 'room'
+
+
 def person_weeks(tasks, weeks, *, daily_minutes, cal, leave_days, today):
     """One person's planned minutes in each week against the minutes they can work. tasks: [{'id','minutes','start','due'}].
     The estimate is spread evenly over the task's working days, the same way the workload check spreads it; days already
@@ -476,4 +491,8 @@ def person_weeks(tasks, weeks, *, daily_minutes, cal, leave_days, today):
         for w, minutes in mine.items():
             out[index[w]]['planned'] += minutes
             out[index[w]]['tasks'].append({'id': t['id'], 'minutes': minutes})
+    no_hours = {t['id'] for t in tasks if not t.get('minutes')}
+    for w in out:
+        w['load'] = load_key(w['planned'], w['capacity'], sum(1 for t in w['tasks'] if t['id'] in no_hours) or (len(late) + len(undated) if w is out[0] else 0))
+        w['words'] = LOAD_WORDS[w['load']]
     return {'weeks': out, 'late': late, 'unestimated': unestimated, 'undated': undated}

@@ -17,7 +17,7 @@ const ppRs = paiseText;
 const ppContactRole = role => ({vendor:'Supplier', consultant:'Consultant', contractor:'Contractor', 'co-client':'Co-client', client:'Client'})[role] || role;
 
 function ppSelect(id) {
-  Object.assign(state.pp, {id, data: null, accounting: null, chat: null, load: null});
+  Object.assign(state.pp, {id, data: null, accounting: null, chat: null, load: null, asRole: null});
 }
 
 async function ppLoad(id, opening = false) {
@@ -28,11 +28,12 @@ async function ppLoad(id, opening = false) {
   const current = () => state.pp.load === load && state.pp.id === id &&
     state.view === 'project' && state.session === session;
   try {
-    const data = await api(`/api/projects/${Number(id)}/page`);
+    const data = state.pp.asRole ? await api(`/api/projects/${Number(id)}/page?as_role=${encodeURIComponent(state.pp.asRole)}`)
+      : await api(`/api/projects/${Number(id)}/page`);
     if (!current()) return false;
     state.pp.data = data;
     state.pp.accounting = null;
-    const role = state.user?.role;
+    const role = state.pp.asRole || state.user?.role;
     if (roleIn('MONEY_READ_ROLES', role)) {
       let accounting = null;
       try { accounting = await api(`/api/books/projects/${Number(id)}/accounting`); } catch (e) { /* optional */ }
@@ -110,7 +111,7 @@ function ppSection(key, d) {
       `<div class="pp-photos">${(x.photos || []).map(ph => `<a href="${esc(ph.url)}" target="_blank" rel="noopener"><img class="pp-photo" src="${esc(ph.url)}" alt="${esc(ph.slot || 'Photo')} photo of ${esc(x.title)}" width="64" height="64" loading="lazy"></a>`).join('')}</div>` +
       `${canPhoto ? `<div class="pp-photo-add"><button type="button" class="btn btn-secondary btn-sm" data-pp="photo" data-id="${Number(x.id)}" data-slot="before">Photo before</button> <button type="button" class="btn btn-secondary btn-sm" data-pp="photo" data-id="${Number(x.id)}" data-slot="after">Photo after</button></div>` : ''}</li>`).join('');
     const shownNote = Number(d.shown || d.items.length) < Number(d.open) ? `, showing the ${Number(d.shown || d.items.length)} due soonest` : '';
-    return (rows ? `<p class="muted">${Number(d.open)} open${shownNote}</p><ul class="pp-snags">${rows}</ul><input type="file" id="ppPhotoInput" class="newtype-file-input" accept="image/jpeg,image/png" capture="environment" aria-label="Choose a photo" hidden>` : empty('◇', 'No open snags', 'Defects raised on this project appear here until they are closed.'));
+    return (rows ? `<p class="muted">${Number(d.open)} open${shownNote}</p><ul class="pp-snags">${rows}</ul><input type="file" id="ppPhotoInput" class="newtype-file-input" accept="image/jpeg,image/png" capture="environment" aria-label="Choose a photo" hidden>` : empty('◇', 'No open snags', 'Defects raised on this project appear here until they are closed.')) + (canPhoto && !state.pp.asRole ? '<div class="row-actions section-gap"><button type="button" class="btn btn-secondary" data-pp="add-snag">Report a snag</button></div>' : '');
   }
   if (key === 'site') {
     const more = Number(d.total) > d.items.length ? `<p class="muted">Showing the latest ${d.items.length} of ${Number(d.total)} reports.</p>` : '';
@@ -128,7 +129,7 @@ function ppSection(key, d) {
       ? `<div class="pp-reminder-banner"><strong>No spending budget yet.</strong> Expenses and purchase orders are still recorded. They count against the budget once you set it from an approved client invoice.</div>`
       : '';
     const deriveBtn = canDerive
-      ? `<div class="row-actions section-gap"><button type="button" class="btn btn-primary btn-sm" data-pp-derive-budget="${Number(state.pp.id)}">${undecided ? 'Set budget from approved invoice' : 'Revise budget from invoice'}</button></div>`
+      ? `<div class="row-actions section-gap"><button type="button" class="btn btn-primary btn-sm" data-pp-derive-budget="${Number(state.pp.id)}">${undecided ? 'Set the budget' : 'Change the budget'}</button></div>`
       : '';
     const revs = (d.budget_revisions || []).length
       ? `<div class="section-gap"><div class="w-sub">Approved spending budget revision history</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th>Previous</th><th>Approved spending budget</th><th>Reason</th><th>Approved by</th></tr></thead><tbody>${d.budget_revisions.map(r => `<tr><td><strong>${esc(r.invoice_number)}</strong></td><td>${r.previous_budget_paise != null ? esc(ppRs(r.previous_budget_paise)) : 'Not decided'}</td><td><strong>${esc(ppRs(r.new_budget_paise))}</strong></td><td>${esc(r.reason || '—')}</td><td>${esc(r.approved_by || '—')}</td></tr>`).join('')}</tbody></table></div></div>`
@@ -148,7 +149,7 @@ function ppSection(key, d) {
     const kpis = `<section class="pp-ledger"><h3>Orders, bills and invoices</h3><div class="sense-kpi-grid">` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Ordered from suppliers (POs)</div><div class="sense-kpi-val">${esc(ppRs(acc.po_committed_paise))}</div><div class="sense-kpi-sub">Not yet billed ${esc(ppRs(acc.po_remaining_paise))}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Supplier bills</div><div class="sense-kpi-val">${esc(ppRs(acc.bills_total_paise))}</div><div class="sense-kpi-sub">Owed ${esc(ppRs(acc.bills_owed_paise))}</div></div>` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Invoiced to the client</div><div class="sense-kpi-val">${esc(ppRs(acc.invoiced_paise))}</div><div class="sense-kpi-sub">Collected ${esc(ppRs(acc.collected_paise))}${acc.tds_withheld_paise ? ` (received ${esc(ppRs(acc.received_paise))} + TDS ${esc(ppRs(acc.tds_withheld_paise))})` : ''}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Invoiced to the client</div><div class="sense-kpi-val">${esc(ppRs(acc.invoiced_paise))}</div><div class="sense-kpi-sub">Collected ${esc(ppRs(acc.collected_paise))}${acc.tds_withheld_paise ? ` (received ${esc(ppRs(acc.received_paise))} + TDS ${esc(ppRs(acc.tds_withheld_paise))})` : ''}${acc.reduced_paise ? ` · credit notes and write-offs ${esc(ppRs(acc.reduced_paise))}` : ''}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Net profit in Books (invoiced less costs)</div><div class="sense-kpi-val ${netTone}">${esc(ppRs(acc.pnl.net_profit_paise))}</div><div class="sense-kpi-sub">Gross ${esc(ppRs(acc.pnl.gross_profit_paise))} · staff time ${esc(ppRs(acc.staff_time_paise || 0))}</div></div>` +
       `</div></section>`;
     // Projects and Cash (BOOKS_PROJECTS_GAPS): what came in, what went out, and what is still loose on this project.
@@ -180,7 +181,7 @@ function ppSection(key, d) {
     const known = new Set(d.members.map(x => x.name));
     const o = d.open_tasks_by_person.filter(x => !known.has(x.name)).map(x => person(x.name, 'Has tasks, not on the project team', `<span class="muted">${tasksText(Number(x.open))}</span>`)).join('');
     const team = m || o ? `<h3>Team</h3><ul class="pp-people">${m}${o}</ul>` : '';
-    return (team || '<p class="muted">Nobody is assigned yet.</p>') + ppContacts(d);
+    return (team || '<p class="muted">Nobody is on this project yet.</p>') + (isAdmin() ? `<div class="row-actions section-gap"><button type="button" class="btn btn-secondary" data-action="project-members" data-id="${Number(state.pp.id)}">Add or remove people</button></div>` : '<p class="muted">The owner adds people to a project.</p>') + ppContacts(d);
   }
   return '';
 }
@@ -236,7 +237,7 @@ function ppSetup(d) {
   const button = (label, attrs) => `<button type="button" class="btn btn-secondary btn-sm" ${attrs}>${esc(label)}</button>`;
   const row = (title, meta, action) => `<li><span class="pp-todo" aria-hidden="true"></span><strong>${esc(title)}</strong><span class="sr-only">${esc(meta)}</span>${action}</li>`;
   (d.project?.pending_setup || []).forEach(item => rows.push(row(item.label, 'Pending project setup', canManage
-    ? (item.action === 'derive-budget' ? button('Set from invoice', `data-pp-derive-budget="${Number(d.project.id)}"`) : button('Update', 'data-pp="edit-details"')) : '')));
+    ? (item.action === 'derive-budget' ? button('Set budget', `data-pp-derive-budget="${Number(d.project.id)}"`) : button('Update', 'data-pp="edit-details"')) : '')));
   return rows.length ? `<ul class="pp-setup">${rows.join('')}</ul>` : '';
 }
 
@@ -260,7 +261,7 @@ function ppOverviewPanel(d, blocker) {
     line('Approved spending budget', money.budget_undecided ? 'Not decided' : esc(ppRs(money.approved_budget_paise ?? money.budget_paise))) +
     line('Spent so far', esc(ppRs(money.cost_to_date_paise))) +
     line('Ordered, not yet billed', esc(ppRs(money.committed_paise || 0))) +
-    (acc ? line('Invoiced to client', esc(ppRs(acc.invoiced_paise))) + line('Collected', esc(ppRs(acc.collected_paise))) + (acc.tds_withheld_paise ? line('Received in bank', esc(ppRs(acc.received_paise))) + line('TDS withheld by clients', esc(ppRs(acc.tds_withheld_paise))) : '') : '') +
+    (acc ? line('Invoiced to client', esc(ppRs(acc.invoiced_paise))) + line('Collected', esc(ppRs(acc.collected_paise))) + (acc.reduced_paise ? line('Credit notes and write-offs', esc(ppRs(acc.reduced_paise))) : '') + (acc.tds_withheld_paise ? line('Received in bank', esc(ppRs(acc.received_paise))) + line('TDS withheld by clients', esc(ppRs(acc.tds_withheld_paise))) : '') : '') +
     '</dl>', more('Accounting', 'money')) : '';
   const sitePanel = d.data?.site ? panel('Latest from site', report
     ? `<ol class="pp-diary"><li>${ppDiaryDate(report.date)}<p>${esc(report.note)}</p></li></ol>` : '<p class="muted">No site report yet.</p>', more('Site and snags', 'site')) : '';
@@ -280,6 +281,8 @@ function ppView() {
     return head('Project', 'Loading…') + '<div class="loading">Loading…</div>';
   }
   const d = state.pp.data, p = d.project, [hl, tone] = PP_HEALTH[d.health.status] || [d.health.status, 'gray'];
+  // The mark beside the name is about dates. Money over the budget gets its own mark, for people who may see money.
+  const overBudget = Number(d.data?.money?.utilisation_pct) > 100;
   const blocker = d.health.blocking && d.health.status === 'at_risk' ? `<p class="muted">Blocking: ${esc(d.health.blocking.title)} (${esc(d.health.blocking.reason)})</p>` : '';
   const portalPanel = typeof paProjectPanel === 'function' ? paProjectPanel(p.id) : '';       // "Client portal" (staff roles only; portal_admin.js)
   const chat = state.pp.chat ? `<section class="panel" id="pp-chat"><div class="panel-head"><div><div class="panel-title">Team chat</div><div class="panel-sub">Everyone on this project reads this. Messages are not edited or deleted.</div></div><button type="button" class="btn btn-secondary btn-sm" data-pp="chat-refresh">Refresh</button></div><div class="panel-body">` +
@@ -306,6 +309,7 @@ function ppView() {
     }
     if (d.data.people) tabs.push({key: 'team', label: 'Project team'});
   }
+  const lookingAs = d.as_role ? `<div class="notice warn" role="status"><span>You are looking at this project as <strong>${esc(tpRoleLabel(d.as_role))}</strong>. Nothing here is changed.</span> <button type="button" class="btn btn-secondary btn-sm" data-pp="stop-as-role">Stop</button></div>` : '';
   const activeTab = tabs.some(t => t.key === state.pp.tab) ? state.pp.tab : 'overview';
   const counts = {tasks: d.data?.tasks?.open, site: d.data?.snags?.open};
   const tabBar = `<div class="sense-tabs" role="tablist" aria-label="Project workspace">` +
@@ -346,9 +350,9 @@ function ppView() {
     `${fact(fieldLabel('project', 'end_date'), p.end_date ? esc(plDate(p.end_date)) : '')}${fact(fieldLabel('project', 'project_code'), esc(p.project_code || ''))}${fact('Company', esc(p.company_name || ''))}</div>`;
   const top = `<header class="pp-top"><div class="pp-trail"><button type="button" class="pp-back" data-pp="all">All projects</button>${switcher}` +
     `<span class="pp-trail-end">${!d.as_role && typeof automationShortcut === 'function' ? automationShortcut('runs') : ''}${canEditDetails ? '<button type="button" class="pp-back" data-pp="edit-details">Edit project details</button>' : ''}</span></div>` +
-    `<div class="pp-title-row"><div class="pp-title"><h1>${esc(p.name)}</h1>${d.data?.tasks && !(d.data.tasks.open + d.data.tasks.done) ? '' : pill(hl, tone)}</div><div class="pp-actions">${actions}</div></div>` +
+    `<div class="pp-title-row"><div class="pp-title"><h1>${esc(p.name)}</h1>${d.data?.tasks && !(d.data.tasks.open + d.data.tasks.done) ? '' : pill(overBudget && hl === 'On track' ? 'Dates on track' : hl, overBudget && tone === 'good' ? 'gray' : tone)}${overBudget ? ' ' + pill('Over budget', 'critical') : ''}</div><div class="pp-actions">${actions}</div></div>` +
     `${ppProgramme(p, d.stages, d.today)}${facts}</header>`;
-  const page = inner => `<div class="pp-page" data-tab-open="${activeTab}">${inner}</div>`;
+  const page = inner => `${lookingAs}<div class="pp-page" data-tab-open="${activeTab}">${inner}</div>`;
   if (typeof projectWorkspace !== 'function') return page(top + tabBar + bodyPanel);
   if (activeTab === 'overview') bodyPanel = projectWidgets(d) + bodyPanel;
   if (activeTab === 'team') bodyPanel = '<section class="panel panel-body">' + ppSection('people', d.data.people) + '</section>';
@@ -429,8 +433,10 @@ document.addEventListener('click', e => {
       menu.querySelector('summary').focus();
     } else document.querySelector('.ops-nav [aria-selected=true]')?.focus();
     return; }
+  if (b.dataset.pp === 'stop-as-role') { state.pp.asRole = null; ppLoad(state.pp.id).then(done => { if (done) render(); }); return; }
   if (b.dataset.pp === 'add-task') { openTaskPanel({projectId: state.pp.id}); return; }
   if (b.dataset.pp === 'all-files') { state.docPick = String(state.pp.id); switchView('documents'); return; }
+  if (b.dataset.pp === 'add-snag') { swSnagNew(state.pp.id); return; }
   if (b.dataset.pp === 'add-report') { modal('site', {projectId: state.pp.id}); return; }
   if (b.dataset.pp === 'add-expense') { modal('siteexpense', {projectId: state.pp.id}); return; }
   if (b.dataset.pp === 'jump') { e.preventDefault(); document.getElementById('pp-' + b.dataset.key)?.scrollIntoView({block: 'start'}); }
@@ -475,6 +481,7 @@ document.addEventListener('submit', async e => {
       })});
       if (state.pp.id === projectId) { state.pp.contactEdit = null; render(); }
       notify(`Change request #${ticket.ticket_id} for the project contacts sent for approval. Track it in Inbox under Change requests.`);
+      if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(ticket.ticket_id, 'Project people ready to check');
     } catch (error) { notify(error.message, true); }
     finally { if (button) button.disabled = false; }
     return;

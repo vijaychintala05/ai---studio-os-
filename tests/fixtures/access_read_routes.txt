@@ -22,6 +22,7 @@
 /api/books/contacts
 /api/books/items
 /api/books/items/{item_id}/costs
+/api/books/orders-list
 /api/books/tds-suggest
 /api/books/bills-due
 /api/books/bills-list
@@ -61,6 +62,7 @@
 /api/budgets
 /api/budgets/project/{project_id}
 /api/budgets/project/{project_id}/money
+/api/changes
 /api/chat/alerts
 /api/chat/history/{session_id}
 /api/chat/sessions
@@ -165,6 +167,7 @@
 /api/restructure/pack-upgrade/{pack}
 /api/rhythm/mine
 /api/rhythm/projects
+/api/sales/next-numbers
 /api/studio-facts
 /api/sales/clients/{client_id}/statement
 /api/sales/clients/{client_id}/statement.pdf

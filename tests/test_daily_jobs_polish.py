@@ -75,7 +75,7 @@ def test_review_panel_uses_the_plain_title_and_hides_raw_ids():
 def test_saving_from_the_review_panel_says_so_in_plain_words():
     ux = js('sense_ux.js')
     assert 'approved and posted.`' not in ux
-    assert "notify('Approved and saved.')" in ux
+    assert "notify('Approved and saved.', false, null, savedNext(saved))" in ux
 
 
 # ---------------------------------------------------------------- forms in the side panel
@@ -107,7 +107,7 @@ def test_home_activity_shows_what_happened_not_bookkeeping_lines(admin):
     rows = admin.get('/api/activity').json()
     plain = {r['description']: r.get('plain') for r in rows}
     commit = next(d for d in plain if re.match(r'Ticket #\d+, item #\d+: create_project$', d))
-    assert plain[commit] == 'Saved: New project'
+    assert re.fullmatch(r'Saved: New project, Fictional \w.*', plain[commit])     # which project, too
     app = js('app.js')
     assert "'ticket_content_fingerprint'" in app and "'commit_ticket'" in app
     assert 'ACTIVITY_BOOKKEEPING.has(a.action)' in js('home.js')   # Home's activity list (homeFeed) leaves the bookkeeping lines out

@@ -34,7 +34,7 @@ def _setup_company_and_vendor(admin):
 
     with SessionLocal() as db:
         extra = GLAccount(entity_id=entity_id, code='5010', name='Fictional Tiles Expense', kind='expense', active=True, posting_allowed=True)
-        vendor = Party(kind='vendor', name='Fictional Tile House', phone='9876543210', gstin='29ABCDE1234F1Z5')
+        vendor = Party(kind='vendor', name='Fictional Tile House', phone='9876543210', gstin='29ABCDE1234F1ZW')
         db.add_all([extra, vendor])
         db.commit()
         extra_acc_id, vendor_id = extra.id, vendor.id

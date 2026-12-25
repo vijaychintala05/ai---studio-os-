@@ -179,7 +179,7 @@ def _clean_lines(db: Session, entity_id: int, lines, actor):
         bps = raw.get('tax_rate_bps', 0)
         from .tax_engine import check_gst_rate
         check_gst_rate(bps, f'Bill line {idx}: GST rate')
-        tax_paise = (amount * bps + 5000) // 10000 if bps else 0
+        tax_paise = bill_line_tax(amount, bps)
         pid = raw.get('project_id')
         if pid is not None:
             proj = db.get(Project, pid) if type(pid) is int else None
@@ -721,3 +721,15 @@ def apply(db: Session, item, actor: str) -> dict:
               f'Posted supplier bill {bill.invoice_number} for {supplier.name} (₹{bill.amount_paise / 100:,.2f})', actor=actor)
     db.flush()
     return {'type': 'direct_bill', 'id': bill.id, 'item_id': item.id}
+
+
+def bill_line_tax(amount_paise: int, rate_bps: int) -> int:
+    """GST on one line of a supplier's bill: the whole rate, rounded once, as suppliers print it. (Our own invoices work out
+    CGST and SGST each on its own, so that the two are always equal: number_input.gst_amounts.)"""
+    return (amount_paise * rate_bps + 5000) // 10000 if rate_bps else 0
+
+
+def bill_line_projects(data: dict) -> set[int]:
+    """Every project a bill draft names, on the bill itself or on its lines."""
+    rows = [data, *[x for x in data.get('lines') or [] if isinstance(x, dict)]]
+    return {x['project_id'] for x in rows if isinstance(x.get('project_id'), int)}

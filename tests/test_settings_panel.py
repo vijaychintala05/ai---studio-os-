@@ -137,7 +137,7 @@ def test_save_and_reset_write_the_history(admin, monkeypatch):
     assert C.saved_value('jobs_hour') is None
     history = admin.get('/api/settings/all/history').json()
     assert [h['what'] for h in history[:2]] == ['Reset "Hour the daily jobs run" from 9 to 7', 'Changed "Hour the daily jobs run" from 7 to 9']
-    assert history[0]['who'] == 'admin'
+    assert history[0]['who'] == 'StudioOS Administrator'     # the person's name, not the sign-in name
 
 
 def test_bad_values_are_refused_in_plain_words(admin):
@@ -284,7 +284,7 @@ def test_screen_lists_groups_finds_and_saves():
 """)
     page = got['page']
     assert 'All settings' in page and 'Hour the daily jobs run' in page and 'Changed &quot;Hour the daily jobs run&quot;' in page
-    assert 'data-view="pdflook"' in page and 'Ask to change' in page and 'Set in the server file as <code>STUDIOOS_TIMEZONE</code>' in page
+    assert 'data-gk-click="as-open"' in page and 'Ask to change' in page and 'Set in the server file as <code>STUDIOOS_TIMEZONE</code>' in page
     assert 'aria-label="Save Hour the daily jobs run"' in page and 'class="as-row"' in page
     assert 'Invoice number prefix' in got['found'] and 'Hour the daily jobs run' not in got['found']
     assert got['sent'] == ['/api/settings/all/expense_no_vendor_limit', 'PUT', {'value': 350050}]

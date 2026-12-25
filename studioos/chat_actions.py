@@ -712,7 +712,7 @@ def _bank_lines(db, user) -> dict:
         return _reply('Every bank statement line is matched.')
     return _reply(f'{total} bank line{"" if total == 1 else "s"} not matched yet:\n' + '\n'.join(lines) +
                   '\nMatching is done on the Banking screen, where each match is approved.',
-                  [{'label': 'Open Banking and controls', 'view': 'bankfeed', 'kind': 'screen'}])
+                  [{'label': 'Open Bank feed', 'view': 'bankfeed', 'kind': 'screen'}])
 
 
 def _month_end(db, user, message) -> dict:

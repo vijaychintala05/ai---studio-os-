@@ -8,17 +8,18 @@ from __future__ import annotations
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .number_input import whole_number
-from .quantity import line_amount, parse_quantity, whole_part
+from .number_input import gst_amounts, whole_number
+from .quantity import line_value, parse_quantity, whole_part
 from .project_links import project_client, project_for_company
 from .db import (AccountingEntity, SalesQuote, SalesQuoteAcceptance,
                  SalesQuoteLine)
 
-SALES_QUOTE_TYPES = frozenset({'sales_quote', 'sales_accept_quote'})
+SALES_QUOTE_TYPES = frozenset({'sales_quote', 'sales_accept_quote', 'sales_decline_quote'})
 SALES_QUOTE_FIELDS = {
     'sales_quote': {'entity_id', 'client_id', 'project_id', 'quote_number', 'quote_date',
                     'valid_until', 'lines', 'note'},
     'sales_accept_quote': {'quote_id', 'accepted_date', 'note'},
+    'sales_decline_quote': {'quote_id', 'declined_date', 'reason'},
 }
 
 
@@ -27,7 +28,21 @@ def _iso(val: str, label: str) -> str:
     return iso_day(val, label)
 
 
-def _line_discount(ln: dict, rate: int, idx: int) -> tuple[int | None, int | None]:
+def declined(db: Session, quote_ids=None) -> dict[int, dict]:
+    """{quote id: {declined_date, reason}} for quotes a client said no to. The approved request is the record: it is
+    append-only like every request, so nothing else is stored. A newer version of the quote starts open again."""
+    from .db import ApprovalTicket, ApprovalTicketItem
+    wanted = None if quote_ids is None else set(quote_ids)
+    out = {}
+    for data in db.scalars(select(ApprovalTicketItem.after_data).join(ApprovalTicket, ApprovalTicket.id == ApprovalTicketItem.ticket_id).where(
+            ApprovalTicketItem.item_type == 'sales_decline_quote', ApprovalTicketItem.status == 'approved', ApprovalTicket.status == 'committed').order_by(ApprovalTicketItem.id)):
+        qid = (data or {}).get('quote_id')
+        if qid and (wanted is None or qid in wanted):
+            out[qid] = {'declined_date': data.get('declined_date') or '', 'reason': data.get('reason') or ''}
+    return out
+
+
+def line_discount(ln: dict, rate: int, idx: int) -> tuple[int | None, int | None]:
     """A line's discount (basis points) and its rate before the discount, or (None, None) for a line without one.
     The saved rate is the rate after the discount, rounded to the paisa, so the two must agree."""
     raw_disc, raw_list = ln.get('discount_bps'), ln.get('list_rate_paise')
@@ -91,11 +106,11 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
                 raise ValueError(f'Line {idx}: quantity and rate must be positive.')
             from .tax_engine import check_gst_rate
             check_gst_rate(bps, f'Line {idx}: GST rate')   # the one rate list, as bills and expenses use
-            disc, list_rate = _line_discount(ln, rate, idx)
-            base_amt = line_amount(milli, rate)
+            disc, list_rate = line_discount(ln, rate, idx)
+            base_amt = line_value(milli, rate, disc, list_rate)
             if base_amt <= 0:
                 raise ValueError(f'Line {idx}: quantity times rate comes to less than one paisa.')
-            tax_amt = (base_amt * bps + 5000) // 10000
+            tax_amt = sum(gst_amounts(base_amt, bps))   # the same paise the invoice made from this quote will charge
             subtotal += base_amt
             tax_total += tax_amt
             lines.append({
@@ -147,6 +162,27 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             raise ValueError('Accepted date cannot be in the future. Record the acceptance on the day the client accepts.')
         return {'quote_id': q.id, 'accepted_date': adate, 'note': str(d.get('note') or '').strip()[:300]}
 
+    if typ == 'sales_decline_quote':
+        q = db.get(SalesQuote, int(d.get('quote_id') or 0))
+        if not q:
+            raise ValueError('Quote not found.')
+        siblings = list(db.execute(select(SalesQuote.id, SalesQuote.version).where(
+            SalesQuote.entity_id == q.entity_id, SalesQuote.quote_number == q.quote_number)))
+        if db.scalar(select(SalesQuoteAcceptance.id).where(SalesQuoteAcceptance.quote_id.in_([i for i, _ in siblings]))):
+            raise ValueError(f'Quote {q.quote_number} is already accepted.')
+        if q.version < max(v for _, v in siblings):
+            raise ValueError(f'Quote {q.quote_number} has a newer version. Mark that version instead.')
+        if q.id in declined(db, [q.id]):
+            raise ValueError(f'Quote {q.quote_number} is already marked declined.')
+        day = _iso(d.get('declined_date'), 'Declined date')
+        from .chart_of_accounts import local_today
+        if day < q.quote_date or day > local_today().isoformat():
+            raise ValueError(f'The declined date must be from the quote date ({q.quote_date}) to today.')
+        reason = str(d.get('reason') or '').strip()
+        if len(reason) < 3:
+            raise ValueError('Say in a few words why the client declined.')
+        return {'quote_id': q.id, 'declined_date': day, 'reason': reason[:300]}
+
     raise ValueError(f'Unknown sales quote item type: {typ}')
 
 
@@ -155,6 +191,9 @@ def preview(db: Session, typ: str, d: dict, actor=None) -> dict:
     if typ == 'sales_quote':
         return {'summary': f"Quote {clean['quote_number']} (total ₹{clean['total_paise'] / 100:,.2f}) — does not post to the ledger",
                 'lines': []}
+    if typ == 'sales_decline_quote':
+        q = db.get(SalesQuote, clean['quote_id'])
+        return {'summary': f'Quote {q.quote_number} declined by the client on {clean["declined_date"]}. Nothing goes to the books.', 'lines': []}
     return {'summary': f"Accept quote #{clean['quote_id']} on {clean['accepted_date']} — does not post to the ledger", 'lines': []}
 
 
@@ -209,5 +248,8 @@ def apply(db: Session, item, actor) -> dict:
         db.add(acc)
         db.flush()
         return {'record_type': 'sales_quote_acceptance', 'id': acc.id}
+
+    if typ == 'sales_decline_quote':
+        return {'record_type': 'sales_quote', 'id': clean['quote_id']}      # the approved request itself is the record
 
     raise ValueError(f'Unknown sales quote item type: {typ}')

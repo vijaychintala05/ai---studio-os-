@@ -71,7 +71,7 @@ def inbox_setup():
     end = SENSE.index("document.addEventListener('click', e => {\n  const step")
     return (
         "const state = {user: {id: 7}};\n"
-        "const plainChangeCopy = s => s; const changeRequestSummary = s => s; const time = s => 'today';\n"
+        "const plainChangeCopy = s => s; const changeRequestSummary = s => s; const time = s => 'today'; const requestTitle = t => t.headline || t.summary; const requestBy = t => (t.submitter_id === 7 ? 'You sent this' : '');\n"
         "const paiseText = p => '₹' + (p / 100).toLocaleString('en-IN');\n"
         "const homeSegs = (parts, label) => `<svg aria-label=\"${label}\"></svg>`;\n"
         + SENSE[start:end]
@@ -82,7 +82,7 @@ ROWS = json.dumps([
     {'id': 1, 'summary': 'Fictional waiting', 'reason': 'Another person must approve your own entry', 'submitter_id': 7,
      'items': [{'title': 'Expense', 'status': 'pending', 'after': {'amount_paise': 120000, 'note': 'Fictional site tea'}}]},
     {'id': 2, 'summary': 'Fictional back', 'items': [{'title': 'Task change', 'status': 'returned', 'after': {}}]},
-    {'id': 3, 'summary': 'Fictional ready', 'can_approve': True,
+    {'id': 3, 'summary': 'Fictional ready', 'headline': 'Expense · ₹45,000 and 1 more', 'can_approve': True,
      'items': [{'title': 'Expense', 'status': 'pending', 'flags': ['unusually_high_amount'], 'after': {'amount_paise': 4500000, 'note': 'Fictional teak'}},
                {'title': 'Expense', 'status': 'pending', 'after': {}}]},
 ])

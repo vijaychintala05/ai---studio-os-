@@ -32,7 +32,7 @@ MONEY_ITEM_TYPES = ('record_cost','update_cost','record_payment','legacy_money_a
                     'finance_direct_bill_payment','finance_reverse_direct_bill_payment','finance_allocate_direct_bill','finance_reverse_direct_bill_allocation',
                     'finance_transfer','finance_reverse_transfer','finance_manual_journal','finance_reverse_manual_journal',
                     'finance_bank_rule','finance_unreconcile_bank','finance_bank_match','finance_bank_unmatch','finance_bank_line_exclude','finance_bank_line_restore','finance_bank_period_reconcile','finance_bank_period_unreconcile','finance_deposit','finance_bank_access','finance_tag_define','finance_tag_assign','finance_asset_register','finance_asset_depreciate','finance_attach_document',
-                    'sales_quote','sales_accept_quote','sales_invoice','sales_reverse_invoice',
+                    'sales_quote','sales_accept_quote','sales_decline_quote','sales_invoice','sales_reverse_invoice',
                     'sales_receipt','sales_reverse_receipt','sales_advance','sales_allocate_advance','sales_reverse_advance_allocation','sales_reverse_advance',
                     'finance_vendor_credit','finance_reverse_vendor_credit','sales_credit_note','sales_reverse_credit_note',
                     'finance_tax_setting','finance_recurring_entry','finance_account_budget',

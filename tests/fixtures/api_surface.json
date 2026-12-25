@@ -252,6 +252,7 @@
   "GET /api/books/bills-due",
   "GET /api/books/contacts",
   "GET /api/books/bills-list",
+  "GET /api/books/orders-list",
   "GET /api/books/payments-made",
   "POST /api/books/pay-selected",
   "GET /api/books/journal-options",
@@ -362,10 +363,12 @@
   "GET /api/books/payments/{payment_id}/remittance.pdf",
   "GET /api/books/projects/{project_id}/accounting",
   "GET /api/sales/options",
+  "GET /api/sales/next-numbers",
   "GET /api/sales/summary",
   "GET /api/sales/quotes",
   "POST /api/sales/quotes",
   "POST /api/sales/quotes/{quote_id}/accept",
+  "POST /api/sales/quotes/{quote_id}/decline",
   "GET /api/sales/invoices",
   "POST /api/sales/invoices",
   "GET /api/sales/invoices/{invoice_id}/pdf",
@@ -503,6 +506,7 @@
   "POST /api/petty-cash/proposals",
   "GET /api/activity",
   "GET /api/activity/people",
+  "GET /api/changes",
   "GET /api/summary",
   "GET /api/documents",
   "GET /api/documents/categories",
@@ -553,6 +557,7 @@
   "GET /api/tickets/{ticket_id}",
   "POST /api/tickets/items/{item_id}/approve",
   "POST /api/tickets/items/{item_id}/reject",
+  "POST /api/tickets/{ticket_id}/withdraw",
   "POST /api/tickets/items/{item_id}/return",
   "POST /api/tickets/items/{item_id}/resubmit",
   "PATCH /api/tickets/items/{item_id}",
@@ -710,7 +715,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 635,
+ "route_count": 640,
  "routes": [
   {
    "dependencies": [],
@@ -2493,6 +2498,19 @@
   {
    "dependencies": [
     "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
+   ],
+   "handler": "purchase_orders_list",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/orders-list",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
     "get_db"
    ],
    "handler": "party_page",
@@ -3123,6 +3141,18 @@
     "POST"
    ],
    "path": "/api/budgets/propose",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "changes",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/changes",
    "status_code": null
   },
   {
@@ -5925,6 +5955,19 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "sales_next_numbers",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/sales/next-numbers",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "sales_options",
    "methods": [
     "GET"
@@ -5982,6 +6025,19 @@
     "POST"
    ],
    "path": "/api/sales/quotes/{quote_id}/accept",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "decline_quote_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/sales/quotes/{quote_id}/decline",
    "status_code": null
   },
   {
@@ -7018,6 +7074,18 @@
     "POST"
    ],
    "path": "/api/tickets/{ticket_id}/reverse",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "withdraw_ticket",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/tickets/{ticket_id}/withdraw",
    "status_code": null
   },
   {

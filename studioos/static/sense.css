@@ -221,6 +221,7 @@ select.form-input{min-height:44px;padding-top:6px;padding-bottom:6px;line-height
 @media (max-width:900px){
   .sense-split{grid-template-columns:1fr}
   .sense-split-left{max-height:none}
+  .sense-split.has-open>.sense-split-left{display:none}   /* an open request takes the list's place; Close brings the list back where it was */
 }
 /* The drawer's grab handle exists for the phone sheet only. */
 .sense-drawer-handle{display:none}

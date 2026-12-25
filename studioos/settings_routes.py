@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 
+import re
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import or_, select
@@ -71,16 +73,40 @@ def all_settings(user: User = Depends(permit(*ADMIN_ONLY)), db: Session = Depend
     return C.catalog(db)
 
 
+def _ticket_change(db: Session, row: Audit) -> str | None:
+    """A setting changed through an approved request: its name, the new value and the value before, read from that request."""
+    found = re.match(r'Ticket #(\d+), item #(\d+)', row.description or '')
+    if not found:
+        return None
+    from .approval_facts import facts, label
+    from .db import ApprovalTicketItem
+    item = db.get(ApprovalTicketItem, int(found[2]))
+    if item is None:
+        return None
+    lines = {x['label']: x['value'] for x in facts(db, item)}
+    name = lines.pop('Setting', None) or {'budget_mode': 'When a budget is passed', 'view_setting': 'Who may add views without approval'}.get(item.item_type) or label(item.item_type)
+    lines.pop('Now', None)
+    new = lines.pop('New', None) or lines.pop('Value', None)
+    before = (item.before_data or {}).get('value')
+    words = f'{name}: {new}' if new else ', '.join([name, *(f'{k} {v}' for k, v in lines.items())])
+    return f"{words}{f' (before: {before})' if before not in (None, '', []) else ''}. Request #{found[1]}"
+
+
 @router.get('/history')
 def history(user: User = Depends(permit(*ADMIN_ONLY)), db: Session = Depends(get_db)):
     """The latest setting changes, newest first (from the audit log, which cannot be edited)."""
     rows = db.scalars(select(Audit).where(or_(
         Audit.entity_type == 'setting', Audit.entity_type.startswith(GUIDANCE_AUDIT_PREFIX, autoescape=True)))
         .order_by(Audit.created_at.desc(), Audit.id.desc()).limit(HISTORY_LIMIT))
-    out = []
+    from .activity_words import sender_names
+    rows, out = rows.all(), []
+    names = sender_names(db, rows)
     for row in rows:
         entry = {'id': row.id, 'when': row.created_at.isoformat() if row.created_at else None,
-                 'who': row.actor, 'what': row.description}
+                 'who': names.get(row.actor) or row.actor, 'what': row.description}
+        said = _ticket_change(db, row)
+        if said:
+            entry['what'] = said
         revision = _revision_details(row)
         if revision:
             prefix = f'Restored version #{row.entity_id} of' if row.action == 'restore' else 'Saved'

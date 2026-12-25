@@ -38,7 +38,7 @@ function acDays(list) {
   }
   return days.map(d => `<section class="ac-day"><h2>${esc(acDayName(d.day))}</h2><ol>` + d.rows.map(([a, at]) => {
     const words = a.words.charAt(0).toUpperCase() + a.words.slice(1) + (a.count > 1 ? ` × ${a.count}` : '');
-    return `<li class="activity-row ac-row"><time datetime="${esc(a.created_at)}">${esc(at)}</time><div class="ac-what"><span>${esc(words)}</span>${a.words !== a.description ? `<details><summary>Audit details</summary><p>${esc(a.description)}</p></details>` : ''}</div><span class="ac-who">${esc(a.actor)}</span></li>`;
+    return `<li class="activity-row ac-row"><time datetime="${esc(a.created_at)}">${esc(at)}</time><div class="ac-what"><span>${esc(words)}</span>${a.words !== a.description ? `<details><summary>Audit details</summary><p>${esc(a.description)}</p></details>` : ''}</div><span class="ac-who">${esc(a.who || a.actor)}</span></li>`;
   }).join('') + '</ol></section>').join('');
 }
 
@@ -48,7 +48,7 @@ function acView() {
   const pills = AC_KINDS.map(([k, label]) => `<button type="button" class="sense-filter-pill${f.kind === k ? ' active' : ''}" data-gk-click="acKind" data-id="${k}" aria-pressed="${f.kind === k}">${label}</button>`).join('');
   const filters = `<div class="activity-filters"><div class="sense-filter-bar" role="group" aria-label="Show">${pills}</div><div class="ac-find">` +
     gkInput('Find words', 'q', 'data-gk-change="acSet" maxlength="80" autocomplete="off"', 'search', f.q) +
-    gkSelect('Person', 'actor', [['', 'Anyone'], ...(Array.isArray(people) ? people : []).map(p => [p, p])], f.actor, 'data-gk-change="acSet"') +
+    gkSelect('Person', 'actor', [['', 'Anyone'], ...(Array.isArray(people) ? people : []).map(p => [p.actor, p.name])], f.actor, 'data-gk-change="acSet"') +
     gkInput('From', 'day_from', 'data-gk-change="acSet"', 'date', f.day_from) + gkInput('To', 'day_to', 'data-gk-change="acSet"', 'date', f.day_to) + (['actor', 'q', 'day_from', 'day_to'].some(k => f[k]) ? gkButton('acClear', 'Clear filters') : '') + '</div></div>';
   const filtered = ['actor', 'q', 'day_from', 'day_to'].some(k => f[k]);
   const body = !Array.isArray(list) ? gkWait(list) : list.length

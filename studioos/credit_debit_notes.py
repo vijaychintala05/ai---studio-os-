@@ -8,6 +8,7 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .money_format import inr
 from .number_input import whole_number
 from .project_links import project_client, project_for_company
 from .chart_rules import account_is_postable
@@ -56,6 +57,25 @@ def _tax_left(db: Session, model, link_col, link_id: int, doc_tax: int) -> int:
         link_col == link_id, model.journal_id.is_not(None),
         ~select(FinanceReversal.id).where(FinanceReversal.original_journal_id == model.journal_id).exists()))
     return max(0, int(doc_tax or 0) - int(credited or 0))
+
+
+def invoice_gst_range(db: Session, inv, taxable: int) -> tuple[int, int]:
+    """The least and the most GST a credit of this value can carry: the invoice's own rates on the amount."""
+    from .db import SalesInvoiceLine
+    from .number_input import gst_amounts
+    rates = sorted(set(db.scalars(select(SalesInvoiceLine.tax_rate_bps).where(SalesInvoiceLine.invoice_id == inv.id)))) or [0]
+    inter = inv.supply_type == 'inter'
+    return sum(gst_amounts(taxable, rates[0], inter=inter)), sum(gst_amounts(taxable, rates[-1], inter=inter))
+
+
+def check_invoice_rate(db: Session, inv, taxable: int, tax: int) -> None:
+    """The GST on a credit note is the invoice's rate on the value taken back. A note with no GST at all is allowed (the
+    client then keeps the credit they claimed); send_checks asks about it first."""
+    low, high = invoice_gst_range(db, inv, taxable)
+    if tax and not low - 100 <= tax <= high + 100:       # up to a rupee either way is rounding
+        right = inr(high) if low == high else f'between {inr(low)} and {inr(high)}'
+        raise ValueError(f'The GST on {inr(taxable)} should be {right}, the rate on invoice {inv.invoice_number}. '
+                         f'This credit note has {inr(tax)}.')
 
 
 def _sgst_acc(db: Session, ent_id: int, d: dict, tax: int, tax_acc_id: int | None, label: str) -> int | None:
@@ -321,6 +341,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             if tax > left:
                 raise ValueError(f'The GST on this credit note (₹{tax / 100:,.2f}) is more than the GST left on invoice '
                                  f'{inv.invoice_number} (₹{left / 100:,.2f}).')
+            check_invoice_rate(db, inv, taxable, tax)
             if tax > 0:
                 check_gst_heads(db, f'Invoice {inv.invoice_number}', inv.cgst_paise, inv.sgst_paise, inv.igst_paise,
                                 tax_acc_id, sgst_acc_id, invoice_gst_accounts(db, inv))

@@ -1,0 +1,533 @@
+"""What an approval is about, in the words on the forms: one place for the review box, the Inbox list, Home and notices.
+
+Before this, each screen printed the stored field names and numbers ("statement line ids 2", "User id 8", "720 minutes"), so
+a person could not tell what they were approving. ``facts`` turns one item into labelled lines, ``headline`` a whole request
+into one line. Nothing here decides anything or changes a record.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import re
+from decimal import Decimal
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from . import db as M
+from .chat_ux import FIELD_LABELS, ITEM_TITLES, format_value
+from .money_format import inr
+from .validators import day_or_none
+
+MONTHS = 'January February March April May June July August September October November December'.split()
+
+# Which record an id points at. A reversal's own field is in REVERSES.
+IDS = {
+    'project_id': 'Project', 'project': 'Project', 'entity_id': 'AccountingEntity', 'company_id': 'AccountingEntity',
+    'client_id': 'Party', 'supplier_id': 'Party', 'vendor_id': 'Party', 'party_id': 'Party', 'contractor_id': 'Party', 'suggested_party_id': 'Party',
+    'user_id': 'User', 'lead_id': 'User', 'manager_id': 'User', 'bank_id': 'RegisteredBank', 'document_id': 'Document',
+    'evidence_document_id': 'Document', 'po_id': 'FinancePurchaseOrder', 'invoice_id': 'SalesInvoice', 'quote_id': 'SalesQuote',
+    'task_id': 'Task', 'parent_task_id': 'Task', 'predecessor_id': 'Task', 'successor_id': 'Task',
+    'credit_note_id': 'SalesCreditNote', 'category_id': 'FinanceExpenseCategory',
+}
+REVERSES = {
+    'sales_reverse_receipt': ('receipt_id', 'SalesReceipt'), 'sales_reverse_invoice': ('invoice_id', 'SalesInvoice'),
+    'sales_reverse_credit_note': ('credit_note_id', 'SalesCreditNote'), 'sales_reverse_advance': ('advance_id', 'SalesAdvance'),
+    'sales_reverse_advance_allocation': ('allocation_id', 'SalesAdvanceAllocation'),
+    'sales_reverse_write_off': ('write_off_id', 'SalesInvoiceWriteOff'), 'sales_reverse_client_refund': ('refund_id', 'SalesClientRefund'),
+    'sales_reverse_credit_note_allocation': ('allocation_id', 'SalesCreditNoteAllocation'),
+    'finance_reverse_direct_bill': ('bill_id', 'FinanceDirectBill'), 'finance_reverse_direct_bill_payment': ('payment_id', 'FinanceDirectBillPayment'),
+    'finance_reverse_bill': ('bill_id', 'FinanceSupplierBill'), 'finance_reverse_payment': ('payment_id', 'FinanceSupplierPayment'),
+    'finance_reverse_expense': ('expense_id', 'FinanceExpense'), 'finance_reverse_staff_payment': ('payment_id', 'FinanceStaffReimbursement'),
+    'finance_reverse_transfer': ('transfer_id', 'FinanceTransfer'), 'finance_reverse_manual_journal': ('manual_journal_id', 'FinanceManualJournal'),
+    'finance_reverse_vendor_credit': ('vendor_credit_id', 'FinanceVendorCredit'), 'finance_reverse_supplier_refund': ('refund_id', 'FinanceSupplierRefund'),
+    'finance_reverse_advance': ('advance_id', 'FinanceSupplierAdvance'), 'finance_stop_recurring_entry': ('recurring_entry_id', 'FinanceRecurringEntry'),
+    'finance_stop_bank_rule': ('rule_id', 'FinanceBankRule'), 'finance_reverse_text_entry': ('entry_id', 'FinanceTextEntry'),
+}
+LABELS = {
+    **FIELD_LABELS,
+    'title': 'Title', 'user_id': 'Person', 'lead_id': 'Team lead', 'member_ids': 'Members', 'manager_id': 'Reports to', 'effective_from': 'From',
+    'designation': 'Job title', 'department': 'Department', 'work_state': 'State', 'work_location': 'Place of work', 'daily_minutes': 'Hours a day',
+    'work_week': 'Working days', 'leave_type': 'Leave type', 'from_date': 'From', 'to_date': 'To', 'half_day': 'Half day', 'days': 'Days',
+    'year': 'Year', 'types': 'Leave types', 'monthly_limit': 'Most days a month', 'comp_off_expiry_days': 'Comp-off runs out after (days)',
+    'year_month': 'Month', 'area': 'Part of the books', 'task_id': 'Task', 'minutes': 'Time', 'work_date': 'Day', 'activity': 'Activity',
+    'rate_paise_per_hour': 'Cost an hour', 'monthly_salary_paise': 'Salary a month', 'bank_id': 'Bank account', 'po_id': 'Purchase order',
+    'po_number': 'Order number', 'order_date': 'Order date', 'delivery_date': 'Deliver by', 'delivery_place': 'Deliver to', 'quote_id': 'Quote', 'credit_note_id': 'Credit note', 'note_number': 'Credit note number', 'note_date': 'Credit note date',
+    'taxable_paise': 'Amount before GST', 'tax_paise': 'GST', 'total_paise': 'Total', 'subtotal_paise': 'Before GST', 'quote_number': 'Quote number',
+    'quote_date': 'Quote date', 'valid_until': 'Valid until', 'bill_date': 'Bill date', 'payment_terms_days': 'Payment terms (days)', 'tds_section': 'TDS section',
+    'reference': 'Reference', 'vendor': 'Supplier', 'payment_reference': 'Reference', 'reference_number': 'Invoice number', 'from_account_id': 'From', 'to_account_id': 'To',
+    'into_account_id': 'Into', 'transfer_date': 'Date', 'entry_date': 'Date', 'narration': 'Note', 'state_code': 'GST state', 'gst_treatment': 'GST treatment',
+    'billing_address': 'Billing address', 'shipping_address': 'Shipping address', 'email': 'Email', 'pan': 'PAN', 'place_of_supply': 'Place of supply',
+    'expense_account_id': 'Expense account', 'income_account_id': 'Income account', 'account_id': 'Account', 'signed_amount_paise': 'Amount',
+    'booking_date': 'Date', 'statement_reference': 'Bank’s reference', 'closing_balance_paise': 'Bank’s closing balance', 'evidence_document_id': 'Proof',
+    'budget_paise': 'Budget', 'fiscal_year': 'Financial year', 'next_run_date': 'First date', 'cadence': 'How often', 'entry_kind': 'What repeats',
+    'write_off_date': 'Date', 'refund_date': 'Date', 'allocation_date': 'Date', 'quantity': 'Quantity', 'unit_cost_paise': 'Cost of one',
+    'receipt_reference': 'Delivery note', 'issue_reference': 'Issue slip', 'why': 'Why', 'purpose': 'Used for', 'end_date': 'Target end date',
+    'manager': 'Project manager', 'project_type': 'Kind of project', 'review_note': 'Review note', 'retention_paise': 'Held back', 'severity': 'How serious',
+    'room_id': 'Room', 'trade_id': 'Trade', 'place': 'Place', 'owner': 'Who fixes it', 'detail': 'Detail', 'handover_date': 'Handover', 'start': 'Start',
+    'tax_mode': 'GST', 'personal_paise': 'Own money', 'billable': 'Bill the client', 'due': 'Due', 'gst_rate': 'GST rate', 'states': 'States',
+    'rcm_kind': 'Reverse charge', 'default_tds_section': 'Usual TDS section', 'entity_name': 'Company', 'bank_name': 'Bank account', 'bank_masked': 'Account ends in',
+    'warranty_end': 'Warranty ends', 'tds_deductor_active': 'Deducts TDS', 'attachment_id': 'File', 'bank_account_name': 'Bank account name', 'bank_ifsc': 'IFSC', 'bank_masked_number': 'Account ends in',
+}
+# Kept out of the box: how the request travels, not what it does.
+HIDDEN = {'request_key', 'idempotency_key', 'receipt_ids', 'expected', 'expected_digest', 'expected_version', 'expected_revision', 'revision', 'seen', 'sha256',
+          'site_expense', 'receipt_intake_id', 'evidence_intake_id', 'review_history', 'chain_hash', 'source_digest', 'rounding_account_id', 'cgst_account_id',
+          'sgst_account_id', 'igst_account_id', 'ar_account_id', 'ap_account_id', 'tax_account_id', 'tds_account_id', 'advance_account_id', 'personal_payment',
+          'supply_type', 'workflow_version', 'type_key', 'source_id', 'check_id', 'subtasks_done', 'code', 'position', 'attachments', 'links'}
+CHOICES = {
+    'half_day': {'first': 'First half', 'second': 'Second half', 'first_half': 'First half', 'second_half': 'Second half'},
+    'cadence': {'monthly': 'Every month', 'quarterly': 'Every three months', 'yearly': 'Every year'},
+    'entry_kind': {'direct_bill': 'Supplier bill', 'sales_invoice': 'Client invoice', 'manual_journal': 'Journal entry', 'expense': 'Expense'},
+    'tax_mode': {'inclusive': 'Included in the amount', 'exclusive': 'On top of the amount', 'none': 'No GST'},
+    'gst_treatment': {'unregistered': 'Not registered', 'registered_regular': 'Registered, regular', 'registered_composition': 'Registered, composition',
+                      'consumer': 'Consumer', 'overseas': 'Outside India', 'sez': 'SEZ'},
+    'priority': {'low': 'Low', 'medium': 'Medium', 'high': 'High', 'urgent': 'Urgent'},
+    'area': {'sales': 'Sales', 'purchases': 'Purchases', 'bank': 'Bank', 'books': 'Accounting', 'time': 'Time'},
+    'source_kind': {'advance': 'Advance', 'credit_note': 'Credit note', 'vendor_credit': 'Supplier credit', 'cash_advance': 'Cash advance'},
+}
+DAY_NAMES = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
+
+
+def day_words(value) -> str:
+    d = day_or_none(str(value)[:10])
+    if d is None:
+        return str(value)
+    return f'{d.day} {MONTHS[d.month - 1][:3]} {d.year}'
+
+
+def month_words(value) -> str:
+    m = re.fullmatch(r'(\d{4})-(\d{2})', str(value or ''))
+    return f'{MONTHS[int(m[2]) - 1]} {m[1]}' if m and 1 <= int(m[2]) <= 12 else str(value)
+
+
+def time_words(minutes) -> str:
+    if type(minutes) is not int:
+        return str(minutes)
+    h, m = divmod(abs(minutes), 60)
+    return ' '.join(x for x in (f'{h} h' if h else '', f'{m} min' if m or not h else '') if x)
+
+
+def user_name(row) -> str:
+    return ((row.display_name or row.username) if row else '') or ''
+
+
+def person_name(db: Session, value) -> str:
+    """A stored person (id, login or name) as the name people know them by."""
+    if type(value) is int:
+        return user_name(db.get(M.User, value)) or 'Someone who has left'
+    row = db.scalar(select(M.User).where(M.User.username == str(value)))
+    return user_name(row) or str(value)
+
+
+def record_name(db: Session, model: str, ident) -> str | None:
+    if type(ident) is not int:
+        return None
+    row = db.get(getattr(M, model), ident)
+    if row is None:
+        return None
+    if model == 'User':
+        return user_name(row)
+    for attr in ('invoice_number', 'quote_number', 'po_number', 'note_number', 'display_name', 'name', 'title'):
+        value = getattr(row, attr, None)
+        if value:
+            party = next((record_name(db, 'Party', getattr(row, k, None)) for k in ('client_id', 'supplier_id') if getattr(row, k, None)), None)
+            return f'{value} · {party}' if party and attr.endswith('_number') else str(value)
+    return None
+
+
+def describe_record(db: Session, row) -> list[tuple[str, str]]:
+    """The facts that tell one saved money record from another: who, which, how much, when."""
+    out = []
+    parent = row
+    for key, model in (('invoice_id', 'SalesInvoice'), ('bill_id', None), ('advance_id', None), ('credit_note_id', 'SalesCreditNote')):
+        ident = getattr(row, key, None)
+        if ident and model:
+            parent = db.get(getattr(M, model), ident) or row
+            break
+        if ident and key == 'bill_id':
+            parent = db.get(M.FinanceDirectBill if 'Direct' in type(row).__name__ else M.FinanceSupplierBill, ident) or row
+            break
+    for source in (row, parent):
+        for key, label in (('client_id', 'Client'), ('supplier_id', 'Supplier'), ('vendor_id', 'Supplier')):
+            name = record_name(db, 'Party', getattr(source, key, None))
+            if name and label not in dict(out):
+                out.append((label, name))
+    for source in (row, parent):
+        for key, label in (('invoice_number', 'Invoice number'), ('note_number', 'Credit note number'), ('title', 'Title'), ('match_text', 'Looks for')):
+            value = getattr(source, key, None)
+            if value and label not in dict(out):
+                out.append((label, str(value)))
+    amount = next((getattr(row, k) for k in ('total_paise', 'amount_paise') if type(getattr(row, k, None)) is int), None)
+    if amount is not None:
+        out.append(('Amount', inr(amount)))
+    day = next((getattr(row, k) for k in ('receipt_date', 'payment_date', 'invoice_date', 'note_date', 'bill_date', 'transfer_date', 'entry_date',
+                                          'write_off_date', 'refund_date', 'allocation_date', 'date') if getattr(row, k, None)), None)
+    if day:
+        out.append(('Date', day_words(day)))
+    ref = getattr(row, 'reference', None) or getattr(row, 'payment_reference', None)
+    if ref:
+        out.append(('Reference', str(ref)))
+    project = record_name(db, 'Project', getattr(row, 'project_id', None) or getattr(parent, 'project_id', None))
+    if project:
+        out.append(('Project', project))
+    return out
+
+
+def _line(db: Session, line: dict) -> str:
+    parts = []
+    if line.get('side') in ('debit', 'credit'):
+        parts.append('Debit' if line['side'] == 'debit' else 'Credit')
+    words = line.get('description') or line.get('title') or line.get('item') or line.get('note') or line.get('name')
+    if isinstance(words, str) and words:
+        parts.append(words)
+    qty, rate = line.get('quantity', line.get('qty')), line.get('list_rate_paise') or line.get('rate_paise') or line.get('unit_rate_paise')
+    if qty is not None and type(rate) is int:
+        parts.append(f'{qty} × {inr(rate, always_decimals=True)}')
+    if line.get('discount_bps'):
+        parts.append(f'less {percent(line["discount_bps"])} discount')
+    amount = line.get('amount_paise') or line.get('debit_paise') or line.get('credit_paise')
+    if type(amount) is int:
+        parts.append(inr(amount))
+    if type(line.get('tax_rate_bps')) is int:
+        parts.append(f'GST {percent(line["tax_rate_bps"])}')
+    if line.get('sac_hsn'):
+        parts.append(f'SAC/HSN {line["sac_hsn"]}')
+    account = record_name(db, 'GLAccount', line.get('account_id'))
+    if account:
+        parts.append(account)
+    return ' · '.join(parts) or ', '.join(f'{label(k)} {v}' for k, v in line.items() if v not in (None, '', []) and not isinstance(v, (dict, list)))
+
+
+def percent(bps) -> str:
+    return f'{Decimal(bps) / 100:f}'.rstrip('0').rstrip('.') + '%' if bps else '0%'
+
+
+def label(key: str) -> str:
+    if key in LABELS:
+        return LABELS[key]
+    words = re.sub(r'(_paise|_bps|_ids?|_minutes)$', '', key).replace('_', ' ').strip()
+    return words[:1].upper() + words[1:]
+
+
+def value_words(db: Session, key: str, value, shown: dict) -> str | None:
+    """One stored value as a person would write it. None leaves the line out."""
+    if value is None or value == '' or value == [] or value == {}:
+        return None
+    if shown.get(key) not in (None, ''):
+        return str(shown[key])
+    if key in CHOICES and isinstance(value, str) and value in CHOICES[key]:
+        return CHOICES[key][value]
+    if isinstance(value, bool):
+        return 'Yes' if value else 'No'
+    if key == 'status' and isinstance(value, str):
+        from .activity_words import _task_value
+        return _task_value('status', value)
+    if key == 'checklist' and isinstance(value, list):
+        return '; '.join(f"{x.get('text')}{' (done)' if x.get('done') else ''}" for x in value if isinstance(x, dict) and x.get('text')) or None
+    if key.endswith('_paise') and type(value) is int or key == 'rate_paise_per_hour':
+        return inr(value)
+    if key.endswith('_bps') and type(value) is int:
+        return percent(value)
+    if key in ('minutes', 'estimated_minutes', 'daily_minutes', 'add_time_minutes') and type(value) is int:
+        return time_words(value)
+    if key == 'year_month':
+        return month_words(value)
+    if key in ('assignee', 'reviewer', 'client_reviewer', 'manager', 'owner'):
+        return person_name(db, value)
+    if key == 'state_code' or key == 'place_of_supply' or key == 'work_state':
+        from .gst_states import STATE_NAMES
+        from .people_core import INDIA_STATES
+        return STATE_NAMES.get(str(value)) or INDIA_STATES.get(str(value)) or str(value)
+    if key.endswith('account_id'):
+        return record_name(db, 'GLAccount', value)
+    if key in IDS:
+        return record_name(db, IDS[key], value)
+    if key in ('member_ids', 'user_ids', 'collaborators'):
+        return ', '.join(person_name(db, v) for v in value) or None
+    if key.endswith('_date') or key in ('date', 'due_date', 'valid_until', 'effective_from'):
+        return day_words(value)
+    if key == 'work_week' and isinstance(value, dict):
+        return '; '.join(f'{DAY_NAMES[int(d)] if str(d).isdigit() and int(d) < 7 else d}: {v}' for d, v in value.items() if v)
+    if isinstance(value, list) and value and all(isinstance(x, dict) for x in value):
+        return '; '.join(_line(db, x) for x in value)
+    if isinstance(value, list):
+        return ', '.join(str(x) for x in value if not isinstance(x, (dict, list)))
+    if isinstance(value, dict):
+        return '; '.join(f'{label(str(k))}: {v}' for k, v in value.items() if v not in (None, '', []) and not isinstance(v, (dict, list))) or None
+    if key.endswith('_id') or key == 'id':
+        return None                              # a number nobody can read is left out rather than shown
+    text = format_value(key, value)
+    return text[:1].upper() + text[1:].replace('_', ' ') if re.fullmatch(r'[a-z]+(_[a-z]+)+', text) else text
+
+
+# ------------------------------------------------------------------ requests that need more than their own fields
+
+def _reversal(db, item, d):
+    key, model = REVERSES[item.item_type]
+    row = db.get(getattr(M, model), d.get(key)) if type(d.get(key)) is int else None
+    return describe_record(db, row) if row is not None else []
+
+
+def _leave(db, item, d):
+    from . import people_leave as L
+    who, start, end = d.get('user_id'), d.get('from_date'), d.get('to_date') or d.get('from_date')
+    first, last = day_or_none(start), day_or_none(end)
+    if first is None or last is None:
+        return []
+    halves = sum(L.day_weights(db, first, last, L._state(db, who), who).values())
+    if d.get('half_day'):
+        halves = min(halves, 1)
+    out = [('Working days', L_days(halves))]
+    if d.get('leave_type'):
+        rows = {r['type']: r for r in L.balances(db, who, first.year, exclude_item_id=item.id)['types']}
+        row = rows.get(d['leave_type'])
+        if row and row.get('has_balance'):
+            left = row['left']
+            out.append(('Leave left before this', f'{left:g} day{"" if left == 1 else "s"} of {d["leave_type"]}'))
+    from .work_mgmt_models import LeaveRequest
+    away = db.scalars(select(LeaveRequest).where(LeaveRequest.status == 'approved', LeaveRequest.user_id != who,
+                                                 LeaveRequest.from_date <= end, LeaveRequest.to_date >= start)).all()
+    names = list(dict.fromkeys(person_name(db, r.user_id) for r in away))
+    out.append(('Also away then', ', '.join(names) if names else 'Nobody'))
+    return out
+
+
+def L_days(halves) -> str:
+    n = halves / 2
+    return f'{n:g} day{"" if n == 1 else "s"}'
+
+
+def _bank_match(db, item, d):
+    out = []
+    lines = d.get('statement_line_ids') or ([d['statement_line_id']] if d.get('statement_line_id') else [])
+    journals = d.get('journal_ids') or ([d['journal_id']] if d.get('journal_id') else [])
+    for ident in lines:
+        row = db.get(M.FinanceBankStatementLine, ident)
+        if row:
+            way = 'in' if row.signed_amount_paise > 0 else 'out'
+            out.append(('On the bank statement', f'{inr(abs(row.signed_amount_paise))} {way} · {day_words(row.booking_date)} · {row.description or row.statement_reference}'))
+    from .bank_feed import entry_kind_label
+    for ident in journals:
+        row = db.get(M.GLJournal, ident)
+        if row:
+            total = sum(x.amount_paise for x in db.scalars(select(M.GLLine).where(M.GLLine.journal_id == ident, M.GLLine.side == 'debit')))
+            party = next((record_name(db, 'Party', x) for x in db.scalars(select(M.GLLine.party_id).where(M.GLLine.journal_id == ident)) if x), None)
+            out.append(('In the books', ' · '.join(x for x in (entry_kind_label(row.source_event), inr(total), day_words(row.entry_date or row.posted_at), party) if x)))
+    return out
+
+
+def _leave_policy(db, item, d):
+    out = []
+    for t in d.get('types') or []:
+        if isinstance(t, dict):
+            carry = t.get('carry_forward_max') or 0
+            out.append((str(t.get('name')), f'{t.get("yearly_days"):g} days a year, ' + (f'up to {carry:g} carried forward' if carry else 'none carried forward')
+                        if isinstance(t.get('yearly_days'), (int, float)) else str(t.get('yearly_days'))))
+    return out
+
+
+def _time_setting(db, item, d):
+    from .time_rules import SETTING_LABELS, SETTINGS
+    key, value = str(d.get('key') or ''), d.get('value')
+    say = (lambda v: time_words(int(v)) if key.endswith('_minutes') else f'{v} hours' if key.endswith('_hours') else str(v))
+    row = db.get(M.Config, key)
+    old = row.value if row and row.value not in (None, '') else SETTINGS.get(key, (None,))[0]
+    out = [('Setting', SETTING_LABELS.get(key, label(key)))]
+    try:
+        out += [('Now', say(old)), ('New', say(value))] if old is not None and item.status == 'pending' else [('New', say(value))]
+    except (TypeError, ValueError):
+        out.append(('New', str(value)))
+    return out
+
+
+def _task(db, item, d):
+    row = db.get(M.Task, d.get('task_id')) if type(d.get('task_id')) is int else None
+    if not row:
+        return []
+    return [('Project', record_name(db, 'Project', row.project_id) or 'No project'), ('Who', person_name(db, row.assignee) if row.assignee else 'Nobody yet'),
+            ('Status', str(row.status).replace('_', ' ').capitalize())]
+
+
+def _reopen(db, item, d):
+    from .period_models import PeriodAreaLock
+    row = db.get(PeriodAreaLock, d.get('lock_id')) if type(d.get('lock_id')) is int else None
+    return [('Month', month_words(row.year_month)), ('Part of the books', CHOICES['area'].get(row.area, row.area)),
+            ('Company', record_name(db, 'AccountingEntity', row.entity_id) or ''), ('Closed by', person_name(db, row.locked_by))] if row else []
+
+
+def _holiday(db, item, d):
+    from .time_models import WorkHoliday
+    row = db.get(WorkHoliday, d.get('holiday_id')) if type(d.get('holiday_id')) is int else None
+    return [('Holiday', row.name), ('Date', day_words(row.date))] if row else []
+
+
+def _time_entry(db, item, d):
+    from .time_models import TimeEntry
+    row = db.get(TimeEntry, d.get('entry_id')) if type(d.get('entry_id')) is int else None
+    if row is None:
+        return []
+    return [('Person', person_name(db, row.user_id)), ('Task', record_name(db, 'Task', row.task_id) or row.activity), ('Day', day_words(row.work_date)),
+            ('Time', time_words(row.minutes))] + ([('Note', row.note)] if row.note else [])
+
+
+def _budget(db, item, d):
+    try:
+        from .project_budget import validate_budget_from_invoice
+        made = validate_budget_from_invoice(db, d)
+    except ValueError:       # the request itself says why it cannot be saved; the box only misses these lines
+        return []
+    project = made['project']
+    kept = project.contract_value_paise is not None and (project.contract_status == 'finalised' or made['pretax_paise'] < project.contract_value_paise)
+    value = project.contract_value_paise if kept else made['pretax_paise']                  # what the save itself does
+    return [('Budget', inr(made['derived_paise'])), ('Budget now', inr(project.approved_budget_paise) if project.approved_budget_paise is not None else 'Not set'),
+            ('Client contract value', inr(value)), ('Worked out as', f'{inr(made["pretax_paise"])} less {percent(made["margin_bps"])} margin')]
+
+
+def _invoice_sums(db, item, d):
+    """The invoice as it will read: value, GST, the rounding to a whole rupee, and the total."""
+    from .sales_invoices import round_nearest_rupee_paise
+    value, tax = line_sums(item)
+    total, rounding = round_nearest_rupee_paise(value + tax)
+    return [('Before GST', inr(value)), ('GST', inr(tax)), *([('Rounding', inr(rounding))] if rounding else []), ('Total', inr(total))]
+
+
+EXTRA = {
+    'sales_invoice': _invoice_sums,
+    **dict.fromkeys(REVERSES, _reversal), 'people_leave_request': _leave, 'finance_bank_match': _bank_match, 'finance_reconcile_bank': _bank_match,
+    'people_leave_policy_set': _leave_policy, 'time_setting': _time_setting, 'work_task_delete': _task, 'work_task_restore': _task,
+    'period_area_reopen': _reopen, 'holiday_remove': _holiday, 'project_budget_from_invoice': _budget,
+    **dict.fromkeys(('time_submit', 'time_edit', 'time_approve', 'time_reject', 'time_send_back'), _time_entry),
+}
+# Raw fields the lines above already say better.
+SAID = {'project_budget_from_invoice': {'basis', 'margin_bps'}, 'people_leave_policy_set': {'types'}, 'time_setting': {'key', 'value'}, 'finance_bank_match': {'statement_line_ids', 'journal_ids', 'adjustments'},
+        'finance_reconcile_bank': {'statement_line_id', 'journal_id'}, 'period_area_reopen': {'lock_id'}, 'holiday_remove': {'holiday_id'},
+        **{typ: {key} for typ, (key, _m) in REVERSES.items()}}
+
+
+def facts(db: Session, item, shown: dict | None = None, review: dict | None = None) -> list[dict]:
+    """[{label, value}] for one item. ``shown`` holds names a screen's own module already worked out."""
+    data = {k: v for k, v in {**(item.after_data or {}), **(review or {})}.items()}
+    shown = {**(shown or {}), **{k: v for k, v in (review or {}).items() if isinstance(v, str) and k not in ('from_date', 'to_date', 'work_date')}}
+    out = []
+    try:
+        extra = [(a, b) for a, b in (EXTRA[item.item_type](db, item, item.after_data or {}) if item.item_type in EXTRA else []) if b not in (None, '')]
+    except (ValueError, LookupError, TypeError, AttributeError):
+        extra = []                               # an old request may point at something since removed; its own fields still show
+    skip = HIDDEN | SAID.get(item.item_type, set())
+    if item.item_type == 'metadata_record' and isinstance(data.get('values'), dict):
+        data = {**{k: v for k, v in data.items() if k != 'values'}, **data['values']}
+    changed = _changes(db, item, shown)
+    if changed is not None:
+        return [{'label': a, 'value': b} for a, b in changed + extra]
+    for key, value in data.items():
+        if key in skip or key.startswith('_'):
+            continue
+        if key == 'custom' and isinstance(value, dict):
+            out += [(label(k), str(v)) for k, v in value.items() if v not in (None, '')]
+            continue
+        words = value_words(db, key, value, shown)
+        if words not in (None, '') and not (key == 'rounding_paise' and value == 0) and not (key in ('no_supplier', 'no_vendor') and value is False):
+            out.append((label(key), words))
+    seen, tidy = set(), []
+    for pair in (out + extra if item.item_type in ('people_leave_request', 'sales_invoice') else extra + out):
+        if pair[0] not in seen or pair[0] in ('On the bank statement', 'In the books'):
+            seen.add(pair[0])
+            tidy.append(pair)
+    return [{'label': a, 'value': b} for a, b in tidy]
+
+
+CHANGES = {'update_task': 'Task', 'update_project': 'Project', 'update_client': 'Party', 'update_vendor': 'Party'}
+
+
+def _changes(db: Session, item, shown):
+    """An edit reads as what changes: the old value and the new one. Fields that stay the same are left out."""
+    if item.item_type not in CHANGES or not isinstance(item.before_data, dict):
+        return None
+    before, after = item.before_data, item.after_data or {}
+    name = record_name(db, CHANGES[item.item_type], after.get('id')) or before.get('title') or before.get('name')
+    kind = {'update_task': 'Task', 'update_project': 'Project', 'update_client': 'Client', 'update_vendor': 'Supplier'}[item.item_type]
+    out = [(kind, str(name))] if name else []
+    if item.item_type == 'update_task' and after.get('project'):
+        out.append(('Project', value_words(db, 'project', after['project'], shown) or str(after['project'])))
+    for key, value in after.items():
+        if key == 'project' and item.item_type == 'update_task' and not before.get('project'):
+            continue        # which project the task is in, said above; it is not a change
+        if key in HIDDEN or key == 'id' or before.get(key) == value or (value in (None, '', [], {}) and before.get(key) in (None, '', [], {})):
+            continue
+        if key == 'custom' and isinstance(value, dict):
+            old = before.get('custom') or {}
+            out += [(label(k), f'{old.get(k) or "empty"} → {v or "empty"}') for k, v in value.items() if old.get(k) != v]
+            continue
+        old, new = value_words(db, key, before.get(key), {}), value_words(db, key, value, shown)
+        if key in before or new is not None:
+            if old != new:
+                out.append((label(key), f'{old or "empty"} → {new or "empty"}'))
+    return out
+
+
+# ------------------------------------------------------------------ one line for a whole request
+
+MAIN = ('Client', 'Supplier', 'Paid to', 'New supplier', 'Person', 'Team lead', 'Name', 'Company', 'Task', 'Title', 'Holiday', 'Setting', 'Month', 'Bank account',
+        'Record', 'On the bank statement')
+NUMBER = ('Quote number', 'Invoice number', 'Order number', 'Credit note number', 'Reference')
+MONEY = ('Total', 'Amount', 'Budget', 'Salary a month', 'Amount before GST')
+
+
+def line_sums(item) -> tuple[int, int]:
+    """The lines of a quote, invoice or bill added up: (value before GST, GST), with the same paise the books will post."""
+    from .direct_bills import bill_line_tax
+    from .number_input import gst_amounts
+    from .quantity import line_value, parse_quantity
+    d, value, tax = item.after_data or {}, 0, 0
+    for x in d['lines']:
+        base = x.get('amount_paise') if type(x.get('amount_paise')) is int else line_value(
+            parse_quantity(x.get('quantity', 1), 'Quantity'), x['rate_paise'], x.get('discount_bps'), x.get('list_rate_paise'))
+        bps = x.get('tax_rate_bps') or 0
+        value += base
+        tax += bill_line_tax(base, bps) if item.item_type == 'finance_direct_bill' else sum(gst_amounts(base, bps, inter=d.get('supply_type') == 'inter'))
+    return value, tax
+
+
+def line_total(item) -> int | None:
+    lines = (item.after_data or {}).get('lines')
+    if item.item_type not in ('sales_quote', 'sales_invoice', 'finance_direct_bill') or not isinstance(lines, list):
+        return None
+    try:
+        total = sum(line_sums(item))
+        if item.item_type == 'sales_invoice':
+            from .sales_invoices import round_nearest_rupee_paise
+            return round_nearest_rupee_paise(total)[0]
+        return total
+    except Exception:
+        return None
+
+
+def headline(db: Session, item, lines: list[dict]) -> str:
+    """'Client quote · Fictional Client · QT/26-27/001 · ₹7,40,000'"""
+    said = {f['label']: f['value'] for f in lines}
+    parts = [ITEM_TITLES.get(item.item_type, 'Change')]
+    main = next((said[k].split(' → ')[-1] for k in MAIN if said.get(k)), None)
+    if main:
+        parts.append(main)
+    number = next((said[k] for k in NUMBER if said.get(k)), None)
+    if number and number != main:
+        parts.append(number)
+    total = line_total(item)
+    money = inr(total) if total else next((said[k] for k in MONEY if said.get(k)), None)
+    if money:
+        parts.append(money)
+    elif said.get('From') and re.match(r'\d', said['From']):
+        parts.append(said['From'] + (f' to {said["To"]}' if said.get('To') and said['To'] != said['From'] else ''))
+    project = said.get('Project')
+    if project and project != main and len(parts) < 5:
+        parts.append(project)
+    return ' · '.join(p[:80] for p in parts)
+
+
+def request_words(db: Session, ticket, items) -> dict:
+    """What a list shows for a request: what it is, who asked, and when. Reads saved facts only."""
+    live = [i for i in items if i.status != 'rejected'] or list(items)
+    if not live:
+        return {'headline': 'New information to sort', 'requested_by': person_name(db, ticket.submitter_id)}
+    first = headline(db, live[0], facts(db, live[0]))
+    more = len(live) - 1
+    return {'headline': first + (f' and {more} more' if more else ''), 'requested_by': person_name(db, ticket.submitter_id)}

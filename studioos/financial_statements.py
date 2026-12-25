@@ -477,9 +477,9 @@ def project_accounting_summary(db: Session, project_id: int) -> dict:
         SalesInvoice.project_id == proj.id, SalesInvoice.journal_id.is_not(None),
     ).order_by(SalesInvoice.id.desc())).all()
     from sqlalchemy import func
-    from .db import SalesReceipt
+    from .db import SalesAdvanceAllocation, SalesReceipt
     from .sales_receipts import _reversed_subq
-    inv_total = inv_owed = received = tds_withheld = 0
+    inv_total = inv_owed = received = tds_withheld = advances_used = 0
     for inv in invs:
         if inv.journal_id in rev_ids:
             continue
@@ -490,6 +490,11 @@ def project_accounting_summary(db: Session, project_id: int) -> dict:
             SalesReceipt.invoice_id == inv.id, ~_reversed_subq(SalesReceipt.journal_id))).one()
         received += int(cash)
         tds_withheld += int(tds)
+        advances_used += int(db.scalar(select(func.coalesce(func.sum(SalesAdvanceAllocation.amount_paise), 0)).where(
+            SalesAdvanceAllocation.invoice_id == inv.id, ~_reversed_subq(SalesAdvanceAllocation.journal_id))) or 0)
+    # What the client really gave: money, TDS paid to the government for us, and advances set against an invoice.
+    # A credit note, a write-off or a rounding lowers what is owed, but no money came, so it is shown on its own.
+    collected = received + tds_withheld + advances_used
 
     # Supplier bills for this project, both kinds the Books bills list shows. A direct bill split across projects counts
     # here only for this project's share of its lines, so two projects never each claim the whole bill.
@@ -527,7 +532,8 @@ def project_accounting_summary(db: Session, project_id: int) -> dict:
         'budget_remaining_paise': position['remaining_paise'],
         'over_budget': position['over_budget'],
         'invoiced_paise': inv_total,
-        'collected_paise': inv_total - inv_owed,      # settled: money received + client TDS + advances + credit notes
+        'collected_paise': collected,                 # money received + client TDS + advances used on invoices
+        'reduced_paise': max(0, inv_total - inv_owed - collected),   # credit notes, write-offs and discounts
         'received_paise': received,                   # money that reached the bank
         'tds_withheld_paise': tds_withheld,
         'receivable_paise': inv_owed,

@@ -13,6 +13,9 @@ const gApi = (path, body) => api(path, body ? {method: 'POST', body: JSON.string
 const gType = key => (state.g.catalog?.types || []).find(t => t.key === key);
 const gTitle = key => gType(key)?.title || (state.g.catalog?.system_types || []).find(s => s.key === key)?.title || key;
 
+// Leave, attendance and time each have one place of record (send_checks.OWN_PLACE); here they can only be read.
+const G_OWN_PLACE = {leave_request: ['People, Leave', 'leave'], attendance_entry: ['People, Attendance', 'attendance'], timesheet_entry: ['My time', 'mytime']};
+
 async function gLoad() {
   state.g.catalog = await gApi('/api/graph/catalog');
   if (!state.g.type && state.g.catalog.types.length) state.g.type = state.g.catalog.types[0].key;
@@ -52,7 +55,7 @@ function gRecordsTableHtml(t, l) {
   if (!l) return '<div class="loading">Loading…</div>';
   if (!l.records.length) return `<p class="muted g-pad">No ${esc(t.title.toLowerCase())} records you can see${state.g.q ? ' match the search' : ''}.</p>`;
   return `<div class="w-table-wrap"><table class="w-table g-table"><thead><tr><th>${esc(t.title)}</th>${l.columns.slice(1).map(x => `<th>${esc(x)}</th>`).join('')}</tr></thead><tbody>${l.records.map(r =>
-    `<tr><td><button class="cx-link" data-g="open" data-id="${Number(r.id)}">${esc(r.label)}</button></td>${r.cells.slice(1).map(x => `<td>${esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    `<tr><td><button class="cx-link" data-g="open" data-id="${Number(r.id)}">${esc(r.label)}</button></td>${r.cells.slice(1).map(x => `<td>${esc(dayText(x))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 
 function gRecordsView() {
@@ -76,10 +79,10 @@ function gRecordsView() {
     `<option value="${Number(p.id)}"${String(p.id) === String(state.g.projectFilter) ? ' selected' : ''}>${esc(p.name)}</option>`
   ).join('');
   return gChips() + `<section class="panel"><div class="panel-head"><div><div class="panel-title">${esc(t.title)}</div><div class="panel-sub">${esc(t.description || '')} <span id="gRecordsCount">${esc(countText)}</span></div></div>
-    <div class="row-actions">${canWrite ? `<button class="btn btn-primary btn-sm" data-g="new">+ New ${esc(t.title.toLowerCase())}</button>` : pill('Read-only')}</div></div>
+    <div class="row-actions">${G_OWN_PLACE[t.key] ? `<span class="muted">Older entries only. New ones are made in ${esc(G_OWN_PLACE[t.key][0])}.</span> <button type="button" class="btn btn-primary btn-sm" data-view="${G_OWN_PLACE[t.key][1]}">Open ${esc(G_OWN_PLACE[t.key][0])}</button>` : canWrite ? `<button class="btn btn-primary btn-sm" data-g="new">+ New ${esc(t.title.toLowerCase())}</button>` : pill('Read-only')}</div></div>
     <div class="g-search wh-filter-bar"><input class="form-input" id="gSearch" placeholder="Search ${esc(t.title.toLowerCase())}…" value="${esc(state.g.q)}" aria-label="Search"><select class="form-input wh-proj-select" id="gProjFilter" aria-label="Filter by project">${projOpts}</select></div>
     <div id="gRecordsBody">${gRecordsTableHtml(t, filteredList)}</div>
-    <p class="muted g-pad">Reviewed by: ${esc(t.approver_roles.join(', '))}. Tip: you can also log one in Ask Sensy, e.g. “${esc(gExample(t))}”.</p></section>`;
+    <p class="muted g-pad">Reviewed by: ${esc(t.approver_roles.map(roleDisplayLabel).join(', '))}. Tip: you can also log one in Ask Sensy, e.g. “${esc(gExample(t))}”.</p></section>`;
 }
 function gChips() { return `<div class="g-chips">${gTypeChips()}</div>`; }
 function gExample(t) {
@@ -92,7 +95,7 @@ function gExample(t) {
 function gValueCell(v) {
   if (v.type === 'reference' && v.raw && v.target === 'system.document') return `<a class="cx-link" href="/api/documents/${Number(v.raw)}/file" download>${esc(v.display || 'Download document')}</a>`;
   if (v.type === 'reference' && v.raw && v.target && !v.target.startsWith('system.')) return `<button class="cx-link" data-g="open" data-id="${Number(v.raw)}">${esc(v.display)}</button>`;
-  return esc(v.display || '—');
+  return esc(v.type === 'date' ? dayText(v.display) || '—' : v.display || '—');
 }
 
 function gRecordView() {

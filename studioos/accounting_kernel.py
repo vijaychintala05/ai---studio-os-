@@ -441,12 +441,12 @@ def _bank_reference_used(db:Session,bank_id:int,reference:str,idem:str|None):
 
 def _inventory_policy(db:Session,entity_id:int):
     policy=db.scalar(select(FinanceInventoryPolicy).where(FinanceInventoryPolicy.entity_id==entity_id))
-    if not policy:raise ValueError('Admin-approved inventory/GRNI policy is required')
+    if not policy:raise ValueError('Stock tracking is switched off for this company. The owner can switch it on in Stock and purchases, Stock on orders.')
     inv=db.get(GLAccount,default_account(db,entity_id,'inventory') or policy.inventory_account_id)
     grni=db.get(GLAccount,default_account(db,entity_id,'grni') or policy.grni_account_id)
     for account,kind in ((inv,'inventory'),(grni,'grni')):
         if not account or account.entity_id!=entity_id or account.kind!=kind or not account_is_postable(db, account):
-            raise ValueError('Inactive or invalid approved inventory/GRNI account')
+            raise ValueError('The stock accounts for this company are closed or of the wrong kind. Choose them again in Chart of accounts, Default accounts.')
     return policy,inv,grni
 
 
@@ -614,10 +614,14 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
             raise ValueError('Cannot issue more material than received stock')
         return
     if typ=='finance_bank_statement_line':
-        if set(d)-{'description'}!={'bank_id','booking_date','statement_reference','signed_amount_paise','evidence_document_id'}:
+        sent_file='evidence_intake_id' in d
+        if set(d)-{'description','closing_balance_paise'}!={'bank_id','booking_date','statement_reference','signed_amount_paise',
+                'evidence_intake_id' if sent_file else 'evidence_document_id'}:
             raise ValueError('Bank statement line needs bank, date, reference, amount, source document')
         if d.get('description') is not None and (not isinstance(d['description'],str) or len(d['description'])>300):
             raise ValueError('The bank description must be words, up to 300 characters.')
+        if d.get('closing_balance_paise') is not None and type(d['closing_balance_paise']) is not int:
+            raise ValueError('The closing balance must be whole paise.')
         bank=db.get(RegisteredBank,d.get('bank_id')) if type(d.get('bank_id')) is int else None
         if not bank:raise ValueError('Registered company bank required')
         amount=d.get('signed_amount_paise')
@@ -628,9 +632,14 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
                 raise ValueError('The bank booking date must be a real date written as YYYY-MM-DD.')
         except (TypeError,ValueError):raise ValueError('Bank booking date must be YYYY-MM-DD')
         ref=required_text(d['statement_reference'],'Unique bank statement transaction reference')
-        doc=db.get(Document,d.get('evidence_document_id')) if type(d.get('evidence_document_id')) is int else None
-        _statement_evidence_hash(doc) # File must actually exist in the authorized NAS tree.
-        if actor and doc.project_id is not None:
+        if sent_file:
+            from .bank_feed import proof_source
+            proof_source(db,d['evidence_intake_id'],actor)
+            doc=None
+        else:
+            doc=db.get(Document,d.get('evidence_document_id')) if type(d.get('evidence_document_id')) is int else None
+            _statement_evidence_hash(doc) # File must actually exist in the authorized NAS tree.
+        if actor and doc is not None and doc.project_id is not None:
             from .access import require_project_access
             require_project_access(db,actor,doc.project_id)
         if db.scalar(select(FinanceBankStatementLine.id).where(FinanceBankStatementLine.bank_id==bank.id,FinanceBankStatementLine.statement_reference==ref)):
@@ -717,7 +726,7 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
     if typ == 'finance_attach_document':
         from .finance_attachments import validate as att_validate
         return att_validate(db, typ, d, actor)
-    if typ in ('sales_quote', 'sales_accept_quote'):
+    if typ in ('sales_quote', 'sales_accept_quote', 'sales_decline_quote'):
         from .sales_quotes import validate as sq_validate
         return sq_validate(db, typ, d, actor)
     if typ in ('sales_invoice', 'sales_reverse_invoice'):
@@ -801,7 +810,9 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
         return
     if typ=='finance_po':
         base={'entity_id','supplier_id','project_id','po_number','amount_paise'}
-        if not base<=set(d) or set(d)-base-{'lines','receipt_ids'}:raise ValueError('PO needs explicit approved company, supplier, project, number and value')
+        from .purchase_orders import ORDER_DETAIL_FIELDS, check_details
+        if not base<=set(d) or set(d)-base-{'lines','receipt_ids',*ORDER_DETAIL_FIELDS}:raise ValueError('A purchase order needs a company, supplier, project, order number and amount')
+        check_details(d)
         ent=db.get(AccountingEntity,d['entity_id']) if type(d.get('entity_id')) is int else None
         supplier=db.get(Party,d.get('supplier_id')) if type(d.get('supplier_id')) is int else None
         project=db.get(Project,d.get('project_id')) if type(d.get('project_id')) is int else None
@@ -824,7 +835,7 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
                     if not boq or boq.project_id!=project.id:
                         raise ValueError('The BOQ item must be chosen from this project\'s BOQ')
         if db.scalar(select(FinancePurchaseOrder.id).where(FinancePurchaseOrder.entity_id==ent.id,
-                    FinancePurchaseOrder.po_number==d['po_number'])):raise ValueError('Duplicate PO')
+                    FinancePurchaseOrder.po_number==d['po_number'])):raise ValueError(f"Order number {d['po_number']} is already used. Give this order another number.")
         return
     if typ=='finance_bill':
         required = {'po_id','invoice_number','amount_paise'}
@@ -1138,7 +1149,7 @@ def preview(db:Session,typ:str,d:dict,actor=None):
     if typ == 'finance_attach_document':
         from .finance_attachments import preview as att_preview
         return att_preview(db, typ, d, actor)
-    if typ in ('sales_quote', 'sales_accept_quote'):
+    if typ in ('sales_quote', 'sales_accept_quote', 'sales_decline_quote'):
         from .sales_quotes import preview as sq_preview
         return sq_preview(db, typ, d, actor)
     if typ in ('sales_invoice', 'sales_reverse_invoice'):
@@ -1296,7 +1307,7 @@ def apply_item(db:Session,item,actor):
     if typ == 'finance_attach_document':
         from .finance_attachments import apply as att_apply
         return att_apply(db, item, actor)
-    if typ in ('sales_quote', 'sales_accept_quote'):
+    if typ in ('sales_quote', 'sales_accept_quote', 'sales_decline_quote'):
         from .sales_quotes import apply as sq_apply
         return sq_apply(db, item, actor)
     if typ in ('sales_invoice', 'sales_reverse_invoice'):
@@ -1410,11 +1421,16 @@ def apply_item(db:Session,item,actor):
         bank=db.get(RegisteredBank,d['bank_id'])
         _bank_entity_lock(db,bank.entity_id)
         validate_finance_item(db,typ,d)
+        if 'evidence_intake_id' in d:
+            from .bank_feed import keep_proof
+            proof_id,proof_hash=keep_proof(db,item,actor)
+        else:
+            proof_id=d['evidence_document_id'];proof_hash=_statement_evidence_hash(db.get(Document,proof_id))
         obj=FinanceBankStatementLine(bank_id=d['bank_id'],booking_date=d['booking_date'],
             signed_amount_paise=d['signed_amount_paise'],statement_reference=d['statement_reference'],
             description=(d.get('description') or '').strip() or None,
-            evidence_document_id=d['evidence_document_id'],
-            evidence_sha256=_statement_evidence_hash(db.get(Document,d['evidence_document_id'])),
+            evidence_document_id=proof_id,
+            evidence_sha256=proof_hash,
             ticket_id=item.ticket_id)
         db.add(obj);db.flush();rid=obj.id;kind='bank_statement_line'
     elif typ=='finance_reconcile_bank':

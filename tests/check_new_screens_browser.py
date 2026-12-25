@@ -228,7 +228,6 @@ def test_record_type_forms(admin, page):
     send('new-view', lambda: (text('title', 'Large rooms'), pick('filter_field', 'area'), pick('filter_op', 'gte'), text('filter_value', '10')))
     send('new-workflow', lambda: (text('title', 'Check it'), text('message', 'Please check this survey')))
     send('new-document', lambda: (text('title', 'Glare report'), text('request', 'A list of the rooms and their glare')))
-    page.click('[data-u="load-documents"]')
     page.wait_for_selector('[data-u="revise-document"]')
     send('revise-document', lambda: (text('title', 'Glare report two'), text('footer', 'Fictional studio'), page.select_option('#uBuilderForm [name=total]', index=1)))
     docs = admin.get('/api/universal/documents').json()

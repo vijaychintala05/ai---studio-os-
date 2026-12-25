@@ -663,14 +663,14 @@
     },
     {
       "id": 30,
-      "message": "Note the GSTIN for Shree Marble Traders: 29ABCDE1234F1Z5.",
+      "message": "Note the GSTIN for Shree Marble Traders: 29ABCDE1234F1ZW.",
       "expect": {
         "items": [
           {
             "type": "update",
             "target": "vendor Shree Marble Traders",
             "field": "gstin",
-            "after": "29ABCDE1234F1Z5"
+            "after": "29ABCDE1234F1ZW"
           }
         ],
         "ask": [],

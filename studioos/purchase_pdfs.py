@@ -25,7 +25,7 @@ from .db import (
 )
 from .direct_bills import direct_bill_outstanding, po_billed_paise
 from .pdf_branding import bill_payment_history, load_brand
-from .pdf_templates import Look, render_bill, render_po, render_remittance, render_voucher
+from .pdf_templates import Look, pretty_date, render_bill, render_po, render_remittance, render_voucher
 from .po_models import PoLine
 
 
@@ -58,7 +58,12 @@ def render_purchase_order_pdf(db: Session, po_id: int) -> bytes:
     if not rows:
         rows = [{'item': f'Purchase Order {po.po_number}', 'qty': 1, 'unit_rate_paise': po.amount_paise,
                  'line_total_paise': po.amount_paise}]
-    data = {'po_number': po.po_number, 'status': po.status, 'vendor_name': vendor.name if vendor else '',
+    from .purchase_orders import order_details
+    said = order_details(db, [po])[po.id]
+    by = [f"Deliver by {pretty_date(said['delivery_date'])}."] if said.get('delivery_date') else []
+    data = {'deliver_to': said.get('delivery_place', ''), 'order_date': said.get('order_date', ''),
+            'terms': ' '.join([*by, *([said['note']] if said.get('note') else [])]),
+            'po_number': po.po_number, 'status': po.status, 'vendor_name': vendor.name if vendor else '',
             'vendor_address': vendor.billing_address if vendor and vendor.billing_address else '',
             'vendor_gstin': vendor.gstin if vendor and vendor.gstin else '', 'project_name': proj.name if proj else '',
             'amount_paise': po.amount_paise, 'billed_paise': billed, 'remaining_paise': max(0, po.amount_paise - billed),

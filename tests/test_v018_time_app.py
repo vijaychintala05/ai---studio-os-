@@ -162,8 +162,8 @@ def test_timer_drafts_one_entry_and_only_after_approval(admin, team, monkeypatch
     assert stopped.status_code == 200, stopped.text
     assert stopped.json()['minutes'] == 1
     with SessionLocal() as db:
-        assert db.scalars(select(TimeEntry)).all() == []                     # no entry without approval
-    write(admin, 'post', f"/api/tickets/{stopped.json()['ticket_id']}/approve-and-save", {'confirmed': []})
+        entry = db.scalars(select(TimeEntry)).one()     # in the person's own My time, exactly as Add time leaves it
+        assert entry.status == 'draft'                  # and not counted: they still send it, and a manager approves it there
     rows = site.get('/api/time/entries').json()
     assert len(rows) == 1 and rows[0]['status'] == 'draft' and rows[0]['source'] == 'timer'
     assert site.get('/api/time/timer').json()['running'] is False

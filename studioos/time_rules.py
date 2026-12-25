@@ -176,6 +176,25 @@ def _check_log(db, user, *, task_id, activity, work_date, minutes, exclude_id=No
         daily_limit=setting(db, 'time_daily_limit_minutes'), weekly_limit=setting(db, 'time_weekly_limit_minutes'))
 
 
+def check_quick_time(db, item, minutes):
+    """The + 30 min and + 2 hrs buttons keep the same daily and weekly limits as Add time. Quick time still waiting for
+    approval counts too, or pressing the button often enough would pass the limit one request at a time."""
+    from .db import ApprovalTicketItem
+    user = _actor(db, item)
+    day = studio_today()
+    monday, sunday = core.week_bounds(day)
+    waiting = sum(int((row.after_data or {}).get('add_time_minutes') or 0) for row in db.scalars(
+        select(ApprovalTicketItem).join(ApprovalTicket, ApprovalTicket.id == ApprovalTicketItem.ticket_id).where(
+            ApprovalTicketItem.item_type == 'update_task', ApprovalTicketItem.status == 'pending', ApprovalTicketItem.id < item.id,
+            ApprovalTicket.submitter_id == user.id, ApprovalTicket.status.not_in(['committed', 'reversed', 'rejected']))))
+    core.check_new_entry(
+        work_date=day.isoformat(), minutes=minutes, today=day, has_task=True, activity=None,
+        off_weekdays=(), holidays=(), leave_days=(),     # the button logs on the day itself; only the limits apply
+        minutes_that_day=_minutes(db, user.id, day.isoformat(), day.isoformat()) + waiting,
+        minutes_that_week=_minutes(db, user.id, monday.isoformat(), sunday.isoformat()) + waiting,
+        daily_limit=setting(db, 'time_daily_limit_minutes'), weekly_limit=setting(db, 'time_weekly_limit_minutes'))
+
+
 def validate(db, item):
     kind, d = item.item_type, item.after_data
     if kind not in TIME_TYPES:
@@ -425,6 +444,24 @@ def apply(db, item, actor):
 
 def _log(db, item, entry, action, actor, reason=''):
     db.add(TimeEntryLog(entry_id=entry.id, action=action, actor=actor, reason=reason, ticket_id=item.ticket_id))
+
+
+def stop_timers_on(db, task, item, actor):
+    """A finished task takes no more time: a timer still running on it stops, and what it measured goes to that person's
+    My time as a draft. Time over the daily limit is not guessed at; the timer only stops."""
+    from .time_models import TimerRun
+    for run in db.scalars(select(TimerRun).where(TimerRun.task_id == task.id, TimerRun.stopped_at.is_(None), TimerRun.discarded.is_(False))):
+        run.stopped_at = now()
+        started = run.started_at if run.started_at.tzinfo else run.started_at.replace(tzinfo=dt.timezone.utc)
+        minutes = max(1, round((run.stopped_at - started).total_seconds() / 60))
+        day = started.astimezone(studio_zone()).date().isoformat()
+        if _minutes(db, run.user_id, day, day) + minutes > setting(db, 'time_daily_limit_minutes'):
+            continue
+        entry = TimeEntry(user_id=run.user_id, task_id=task.id, activity='', work_date=day, minutes=minutes,
+                          note='Timer stopped when the task was finished', source='timer')
+        db.add(entry)
+        db.flush()
+        _log(db, item, entry, 'logged', actor)
 
 
 def _apply_time_log(db, item, d, actor):

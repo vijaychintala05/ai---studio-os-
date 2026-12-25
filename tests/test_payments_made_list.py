@@ -38,5 +38,5 @@ def test_books_has_a_payments_made_drawer_with_search():
     ux = (STATIC / 'sense_ux.js').read_text()
     assert 'data-sense-new="paid"' in books
     # Payments made is now a full page (moneylists.js); the menu item and the old button both open it.
-    assert "['expenses', 'bills', 'paid', 'contacts'].includes(actionId)" in ux
+    assert "['expenses', 'orders', 'bills', 'paid', 'contacts'].includes(actionId)" in ux
     assert "url: () => '/api/books/payments-made'" in (STATIC / 'moneylists.js').read_text()

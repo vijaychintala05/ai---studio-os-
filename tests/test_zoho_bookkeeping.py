@@ -41,7 +41,7 @@ def _approve_ticket(admin, ticket_id: int):
     return r.json()
 
 
-def _client(admin, name='Fictional Client Studio', gstin='29ABCDE1234F1Z5'):
+def _client(admin, name='Fictional Client Studio', gstin='29ABCDE1234F1ZW'):
     r = write(admin, 'post', '/api/chat', {'message': f'Add client {name}'})
     if r.status_code == 200 and r.json().get('ticket_id'):
         _approve_ticket(admin, r.json()['ticket_id'])
@@ -328,7 +328,8 @@ def test_sales_credit_note_ar_ageing_gstr1_and_indian_bank_csv_brs(admin):
     with SessionLocal() as db:
         bank_id = db.scalar(select(RegisteredBank.id).where(RegisteredBank.entity_id == entity))
     brs = admin.get(f'/api/books/banks/{bank_id}/brs').json()
-    assert brs['reconciled'] is True and brs['difference_paise'] == 0
+    # No statement has come in yet, so there is nothing to call reconciled.
+    assert brs['status'] == 'no_statement' and brs['reconciled'] is False and brs['difference_paise'] == 0
 
 
 def test_zoho_vendor_client_mandatory_fields_pdfs_and_project_accounting(admin):
@@ -350,7 +351,7 @@ def test_zoho_vendor_client_mandatory_fields_pdfs_and_project_accounting(admin):
     # 3. Full Zoho vendor creation succeeds via approval ticket
     good_v = write(admin, 'post', '/api/books/vendors', {
         'name': 'Fictional Stone Co', 'gst_treatment': 'registered_regular',
-        'gstin': '29ABCDE1234F1Z5', 'pan': 'ABCDE1234F', 'phone': '9876543210',
+        'gstin': '29ABCDE1234F1ZW', 'pan': 'ABCDE1234F', 'phone': '9876543210',
         'email': 'billing@fictionalstone.example', 'payment_terms_days': 45,
         'default_tds_section': '194C', 'billing_address': '42 Fictional Road, Bengaluru',
         'bank_ifsc': 'HDFC0001234', 'bank_masked_number': 'XXXX4321', 'trade': 'Stone',

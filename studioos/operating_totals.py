@@ -43,6 +43,13 @@ def staff_time_totals(db, project_id=None, *, company_id=None, date_from=None, d
     return {pid: int(total or 0) for pid, total in db.execute(query)}
 
 
+def _not_rounding():
+    """The few paise that round an invoice to whole rupees are not something the studio spent. They stay in the ledger and in
+    profit and loss, but a project with no spending must not read "Spent so far -0.01"."""
+    from .sales_invoices import ROUNDING_NAMES
+    return ~((GLAccount.code == 'ROUNDING_OFF') | func.lower(func.trim(GLAccount.name)).in_(ROUNDING_NAMES))
+
+
 def _posted_expenses(*columns):
     return (select(*columns).select_from(GLLine)
             .join(GLJournal, GLJournal.id == GLLine.journal_id)
@@ -60,7 +67,7 @@ def monthly_expense_totals(db, today):
     period = func.substr(day, 1, 7)
     # Group by the labelled expression so PostgreSQL reuses the SELECT parameters.
     query = (_posted_expenses(GLJournal.entity_id, period.label('expense_month'), func.sum(_NET_DEBIT))
-             .where(day >= months[0] + '-01', day <= today.isoformat())
+             .where(day >= months[0] + '-01', day <= today.isoformat(), _not_rounding())
              .group_by(GLJournal.entity_id, 'expense_month'))
     totals = {(entity, month): int(value) for entity, month, value in db.execute(query)}
     return months, totals
@@ -73,7 +80,7 @@ def company_expense_totals(db):
 
 
 def _posted_expense_totals(db, project_id):
-    query = _posted_expenses(GLLine.project_id, func.sum(_NET_DEBIT)).group_by(GLLine.project_id)
+    query = _posted_expenses(GLLine.project_id, func.sum(_NET_DEBIT)).where(_not_rounding()).group_by(GLLine.project_id)
     if project_id is not None:
         query = query.where(GLLine.project_id == project_id)
     totals = {pid: int(total) for pid, total in db.execute(query)}

@@ -149,8 +149,9 @@ replies['/api/books/bank-feed/51/import-csv'] = {ticket_id: 79, imported_count: 
   state.bf.docs = await api('/api/documents');
   const before = bfImportHtml();
   state.bf.csv = {name: 'fictional.csv', text: 'date,reference,amount\n2026-11-05,FICTIONAL-UTR-003,-10.00\n', rows: 1,
-    headers: ['date', 'reference', 'amount'], columns: {date: 'date', reference: 'reference', amount: 'amount'}};
+    base64: 'ZmljdGlvbmFs', requestId: 'fictional-request', headers: ['date', 'reference', 'amount'], columns: {date: 'date', reference: 'reference', amount: 'amount'}};
   const ready = bfImportHtml();
+  state.bf.evidenceId = '6';                  // a proof chosen from Documents, in place of the statement file itself
   await bfDraftImport();
   console.log(JSON.stringify({before, ready, sent: calls.find(c => c[0].endsWith('/import-csv')), note: calls.filter(c => c[0] === 'notify').pop()}));
 })();
@@ -193,7 +194,7 @@ def test_bank_feed_is_wired_into_the_page_and_menus():
     order = re.findall(r'<script src="/static/([^"]+)"', html)
     assert order.index('books.js') < order.index('bankfeed.js') < order.index('shell.js')
     nav = (STATIC / 'nav.js').read_text(encoding='utf-8')
-    assert "{view: 'bankfeed', label: 'Banking and controls', need: 'books'" in nav
+    assert "{view: 'bankfeed', label: 'Bank feed', need: 'books'" in nav
     assert "'bankfeed'" in (STATIC / 'interaction.js').read_text(encoding='utf-8')
 
 

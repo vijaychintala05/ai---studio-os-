@@ -17,7 +17,7 @@ from .books_extras import bank_rule_stopped
 from .chart_rules import account_is_postable, bank_mask
 from .db import (AccountingEntity, FinanceBankReconciliation, FinanceBankRule,
                  FinanceBankStatementLine, FinanceBankUnreconcile, FinanceReversal,
-                 GLAccount, GLJournal, GLLine, Party, Project, RegisteredBank)
+                 Document, GLAccount, GLJournal, GLLine, Party, Project, RegisteredBank)
 
 from .bank_matching import BANK_MATCH_FIELDS, BANK_MATCH_TYPES
 from .amount_text import AmountError, paise_from_digits
@@ -131,6 +131,8 @@ CSV_COLUMNS = {
     'amount_paise': ('signed_amount_paise',),
     'debit': ('debit', 'withdrawal', 'withdrawal amt.', 'withdrawal amount', 'withdrawals', 'debit amount', 'dr'),
     'credit': ('credit', 'deposit', 'deposit amt.', 'deposit amount', 'deposits', 'credit amount', 'cr'),
+    # The bank's own running balance: the only outside check on what the lines add up to.
+    'balance': ('balance', 'closing balance', 'running balance', 'available balance', 'balance amount'),
 }
 
 
@@ -226,11 +228,79 @@ def parse_bank_csv(csv_text: str, columns: dict | None = None) -> list[dict]:
         if not amount:
             raise ValueError(f'Row {row_num}: amount cannot be zero.')
         reference = reference or f'CSV-{iso_date}-{row_num}'
+        try:
+            balance = _parse_rupees_to_paise(pick(row, 'balance')) if pick(row, 'balance') else None
+        except ValueError:
+            balance = None          # a balance the file writes oddly never stops the lines themselves
         rows.append({'booking_date': iso_date, 'statement_reference': reference[:120], 'signed_amount_paise': amount,
-                     **({'narration': words[:300]} if (words := pick(row, 'description')) else {})})
+                     **({'narration': words[:300]} if (words := pick(row, 'description')) else {}),
+                     **({'balance_paise': balance} if balance is not None else {})})
     if not rows:
         raise ValueError('No statement rows found in CSV.')
     return rows
+
+
+def closing_row(rows: list[dict]) -> dict | None:
+    """The line that carries the statement's closing balance. Banks print the newest line first or last; the dates say
+    which, and for a one-day statement the balances themselves do."""
+    if not rows or any('balance_paise' not in r for r in rows):
+        return None
+    first, last = rows[0], rows[-1]
+    if first['booking_date'] != last['booking_date']:
+        return last if first['booking_date'] < last['booking_date'] else first
+    if len(rows) == 1 or rows[1]['balance_paise'] - rows[0]['balance_paise'] == rows[1]['signed_amount_paise']:
+        return last
+    return first
+
+
+def bank_closing_balance(db: Session, bank_id: int, as_of: str | None = None) -> tuple[str, int] | None:
+    """(date, paise) of the newest closing balance an approved statement gave for this bank, on or before ``as_of``."""
+    from .db import ApprovalTicketItem
+    found = None
+    for d in db.scalars(select(ApprovalTicketItem.after_data).where(
+            ApprovalTicketItem.item_type == 'finance_bank_statement_line', ApprovalTicketItem.status == 'approved')
+            .order_by(ApprovalTicketItem.id)):
+        if not isinstance(d, dict) or d.get('bank_id') != bank_id or type(d.get('closing_balance_paise')) is not int:
+            continue
+        day = d.get('booking_date') or ''
+        if (not as_of or day <= as_of) and (found is None or day >= found[0]):
+            found = (day, d['closing_balance_paise'])
+    return found
+
+
+def statement_proof(db: Session, user, document_id, intake_id) -> dict:
+    """Which file proves this statement: one already kept in Documents, or the file sent with the import. A sent file is
+    kept in Documents when the import is approved, so a person who may import never needs a way into Documents first."""
+    if document_id:
+        return {'evidence_document_id': document_id}
+    source = proof_source(db, intake_id, user)
+    kept = db.scalar(select(Document).where(Document.relative_path == 'intake/' + source.sha256))
+    return {'evidence_document_id': kept.id} if kept else {'evidence_intake_id': source.id}
+
+
+def proof_source(db: Session, intake_id, actor=None):
+    from .db import IntakeItem
+    from .intake_documents import verified_source
+    from .intake_wiring import visible
+    source = db.get(IntakeItem, intake_id) if type(intake_id) is int else None
+    if not source or (actor is not None and not visible(db, actor, source)):
+        raise ValueError('Choose the statement file again.')
+    if not source.filename.lower().endswith(('.csv', '.pdf', '.xlsx')):
+        raise ValueError('The proof must be the bank statement as a PDF, CSV or Excel file.')
+    verified_source(source)
+    return source
+
+
+def keep_proof(db: Session, item, actor) -> tuple[int, str]:
+    """(document id, sha256) for a line whose proof came with the import. The first line keeps the file, the rest reuse it."""
+    from .intake_wiring import keep_verified_file
+    source = proof_source(db, item.after_data['evidence_intake_id'])
+    kept = db.scalar(select(Document).where(Document.relative_path == 'intake/' + source.sha256))
+    if kept is None:
+        kept = keep_verified_file(db, item, source, None, source.filename, actor)
+        kept.doc_type = source.filename.lower().rsplit('.', 1)[-1]
+        db.flush()
+    return kept.id, source.sha256
 
 
 def bank_reconciliation_statement(db: Session, bank_id: int, as_of: str | None = None) -> dict:
@@ -299,13 +369,16 @@ def bank_reconciliation_statement(db: Session, bank_id: int, as_of: str | None =
         select(FinanceBankStatementLine).where(FinanceBankStatementLine.bank_id == bank.id)
         .order_by(FinanceBankStatementLine.booking_date, FinanceBankStatementLine.id)
     ).all() if s.id not in _excluded]
-    stmt_balance = 0
+    # Lines added up say nothing about money already in the account, so the bank's own closing balance wins when known.
+    closing = bank_closing_balance(db, bank.id, as_of)
+    stmt_balance = closing[1] if closing else 0
     unrecorded_credits = []
     unrecorded_debits = []
     for st in stmt_rows:
         if as_of and st.booking_date > as_of:
             continue
-        stmt_balance += st.signed_amount_paise
+        if closing is None or st.booking_date > closing[0]:
+            stmt_balance += st.signed_amount_paise
         if st.id not in reconciled_stmt_ids:
             item = {'statement_line_id': st.id, 'date': st.booking_date,
                     'reference': st.statement_reference, 'amount_paise': abs(st.signed_amount_paise)}
@@ -320,10 +393,16 @@ def bank_reconciliation_statement(db: Session, bank_id: int, as_of: str | None =
     ur_dr_tot = sum(x['amount_paise'] for x in unrecorded_debits)
     adjusted_book = book_balance + ur_cr_tot - ur_dr_tot
     adjusted_bank = stmt_balance + uc_dep_tot - uc_pay_tot
+    left = len(unrecorded_credits) + len(unrecorded_debits)
+    status = 'no_statement' if not stmt_rows else 'difference' if adjusted_book != adjusted_bank else \
+        'lines_left' if left else 'reconciled'
     return {
         'bank_id': bank.id,
         'bank_name': bank.display_name,
         'as_of': as_of,
+        'status': status,
+        'lines_left': left,
+        'bank_closing': {'date': closing[0], 'balance_paise': closing[1]} if closing else None,
         'book_balance_paise': book_balance,
         'statement_balance_paise': stmt_balance,
         'uncleared_deposits_paise': uc_dep_tot,
@@ -333,7 +412,8 @@ def bank_reconciliation_statement(db: Session, bank_id: int, as_of: str | None =
         'adjusted_book_balance_paise': adjusted_book,
         'adjusted_bank_balance_paise': adjusted_bank,
         'difference_paise': adjusted_book - adjusted_bank,
-        'reconciled': adjusted_book == adjusted_bank,
+        # The two sides always agree when no statement has come in, and unmatched lines sit on both; neither is a match.
+        'reconciled': status == 'reconciled',
         'uncleared_deposits': uncleared_deposits,
         'uncleared_payments': uncleared_payments,
         'unrecorded_bank_credits': unrecorded_credits,

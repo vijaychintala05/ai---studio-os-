@@ -430,6 +430,7 @@ document.addEventListener('click', async e => {
       if (!reason) return;
       const r = await nwApi('/api/work/propose', {kind: 'work_task_delete', data: {task_id: Number(b.dataset.id), reason}});
       notify(`Change request #${r.ticket_id} sent for approval. The task moves to the recycle bin after approval.`);
+      if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(r.ticket_id, 'Removal ready to check');
       await refresh();
       return;
     } else if (b.dataset.nw === 'restore') {

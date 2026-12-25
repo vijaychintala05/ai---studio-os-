@@ -4,7 +4,9 @@
    suggestions for improving the chart. Installing a standard opens a ticket in the chat;
    nothing here writes. Loaded after app.js, chat.js, waiting.js, connectors.js, universal.js. */
 
-Object.assign(state, {coa: null, coaEntity: null, coaLedger: null, coaLedgerFrom: '', coaLedgerTo: '', coaNature: 'all', coaShowAll: true, coaShowUnused: true, coaFormOpen: false, coaFilter: '', coaSearch: '', coaError: null, coaLoading: false});
+// On a phone the list starts with the accounts that hold something; the tick brings the rest.
+const uiPhone = () => typeof window !== 'undefined' && Boolean(window.matchMedia?.('(max-width: 740px)').matches);
+Object.assign(state, {coa: null, coaEntity: null, coaLedger: null, coaLedgerFrom: '', coaLedgerTo: '', coaNature: 'all', coaShowAll: !uiPhone(), coaShowUnused: !uiPhone(), coaFormOpen: false, coaFilter: '', coaSearch: '', coaError: null, coaLoading: false});
 
 const coaMoney = paiseText;
 
@@ -179,7 +181,7 @@ function coaEntriesHtml(entries) {
   const card = e => {
     const action = e.reversed ? pill('Reversed', 'critical')
       : canReverse ? `<button type="button" class="btn btn-secondary btn-sm" data-action="coa-reverse-entry" data-id="${Number(e.id)}" data-ref="${esc(e.narration)}">Reverse</button>` : '';
-    return `<article class="w-card"><div class="w-head"><strong>${esc(e.narration)}</strong> ${action} <small class="muted">${esc(e.date)} · ticket #${Number(e.ticket_id)}</small></div><table class="cx-journal"><tbody>${(e.lines || []).map(l => `<tr><td class="cx-j-side">${esc(l.side)}</td><td>${esc(l.account)}</td><td class="cx-j-amt">${coaMoney(l.amount_paise)}</td></tr>`).join('')}</tbody></table></article>`;
+    return `<article class="w-card"><div class="w-head"><strong>${esc(e.narration)}</strong> ${action} <small class="muted">${esc(dayText(e.date))} · ticket #${Number(e.ticket_id)}</small></div><table class="cx-journal"><tbody>${(e.lines || []).map(l => `<tr><td class="cx-j-side">${esc(l.side)}</td><td>${esc(l.account)}</td><td class="cx-j-amt">${coaMoney(l.amount_paise)}</td></tr>`).join('')}</tbody></table></article>`;
   };
   return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Entries typed in the chat</div><div class="panel-sub">Newest first. A wrong entry is reversed, never deleted.</div></div></div><div class="panel-body w-list">${entries.slice(0, 30).map(card).join('')}</div></section>`;
 }

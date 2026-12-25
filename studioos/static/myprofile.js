@@ -25,7 +25,8 @@
     const [section, body] = panel('My profile', 'Your name, photo and details.');
     const note = el('p'); note.setAttribute('role', 'status');
     const photo = el('img', 'profile-photo'); photo.alt = 'Your photo'; photo.width = 96; photo.height = 96; photo.hidden = !me.photo; if (me.photo) photo.src = me.photo;
-    const pick = el('input'); pick.type = 'file'; pick.accept = 'image/jpeg,image/png'; pick.setAttribute('aria-label', 'Choose a photo');
+    const photoBox = el('div', 'field'); const photoLabel = el('label', '', me.photo ? 'Change your photo' : 'Add your photo');
+    const pick = el('input', 'form-input'); pick.type = 'file'; pick.id = 'mp-photo'; pick.accept = 'image/jpeg,image/png'; photoLabel.htmlFor = pick.id; photoBox.append(photoLabel, pick);
     pick.addEventListener('change', async () => {
       if (!pick.files[0]) return;
       try {
@@ -43,7 +44,7 @@
       const data = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value]));
       api('/api/me/profile', {method: 'PUT', body: JSON.stringify(data)}).then(saved => { state.user.display_name = saved.display_name; updateIdentity(); note.textContent = 'Saved.'; }).catch(e => { note.textContent = e.message; });
     });
-    body.append(el('p', 'muted', 'Signed in as ' + me.username + (me.email ? ', ' + me.email : '')), photo, pick, form, note);
+    body.append(el('p', 'muted', 'Signed in as ' + me.username + (me.email ? ', ' + me.email : '')), photo, photoBox, form, note);
     slot.appendChild(section);
   }
   async function invites(slot) {
@@ -51,26 +52,53 @@
     let waiting; try { waiting = await api('/api/invitations'); } catch (e) { return; }
     const [section, body] = panel('Invite by email', 'They get a link and make their own account.');
     const note = el('p'); note.setAttribute('role', 'status');
+    // The link is kept as a fingerprint only, so it can be shown just once. It stays here with a Copy button until the next one is made.
+    const shown = el('div', 'invite-link'); shown.hidden = true;
+    const showLink = (who, d) => {
+      note.textContent = d.sent ? 'Invitation emailed to ' + who + '. You can also send the link yourself.' : 'Copy this link and send it to ' + who + '. It works once, for 7 days.';
+      const link = el('input', 'form-input'); link.readOnly = true; link.value = d.link; link.setAttribute('aria-label', 'Invitation link for ' + who);
+      const copy = el('button', 'btn btn-primary', 'Copy link'); copy.type = 'button';
+      copy.addEventListener('click', async () => {
+        link.select();
+        try { await navigator.clipboard.writeText(d.link); copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy link'; }, 2000); }
+        catch (e) { note.textContent = 'The link is selected. Copy it from the box.'; }
+      });
+      shown.replaceChildren(link, copy); shown.hidden = false;
+    };
+    const ask = (who, address, as) => api('/api/invitations', {method: 'POST', body: JSON.stringify({name: who, email: address, role: as})});
     const form = el('form', 'form-grid');
     const name = field(form, 'Their name', 'invite_name', ''); const email = field(form, 'Their email', 'invite_email', '', 'email');
     const wrap = el('div', 'field'); const label = el('label', '', 'Role'); const role = el('select', 'form-input'); role.id = 'mp-role'; label.htmlFor = role.id;
-    for (const r of ['viewer', 'site_engineer', 'architect', 'accounts', 'manager']) { const o = el('option', '', r.replace('_', ' ')); o.value = r; role.appendChild(o); }
+    for (const r of ['viewer', 'site_engineer', 'architect', 'accounts', 'manager']) { const o = el('option', '', roleDisplayLabel(r)); o.value = r; role.appendChild(o); }
     wrap.append(label, role); form.appendChild(wrap);
     const send = el('button', 'btn btn-primary', 'Send invitation'); send.type = 'submit'; form.appendChild(send);
     name.required = true; email.required = true;
     form.addEventListener('submit', event => {
       event.preventDefault(); event.stopPropagation();
-      api('/api/invitations', {method: 'POST', body: JSON.stringify({name: name.value, email: email.value, role: role.value})})
-        .then(d => { note.textContent = d.sent ? 'Invitation emailed.' : 'Email is not set up, so send them this link yourself: ' + d.link; form.reset(); })
+      const who = name.value;
+      ask(who, email.value, role.value)
+        .then(async d => { showLink(who, d); form.reset(); list(await api('/api/invitations')); })
         .catch(e => { note.textContent = e.message; });
     });
-    body.append(form, note);
-    for (const item of waiting) {
-      const row = el('p', '', 'Waiting: ' + item.name + ' (' + item.email + ') ');
+    const rows = el('div', 'invite-waiting');
+    // The form is folded on a phone, where the list of people below it is what most visits are for.
+    const fold = el('details', 'invite-fold'); fold.open = !window.matchMedia('(max-width: 740px)').matches;
+    fold.append(el('summary', 'btn btn-secondary', 'Invite someone'), form);
+    body.append(fold, note, shown, rows);
+    const list = items => {
+    rows.replaceChildren();
+    if (items.length) rows.appendChild(el('h3', 'w-sub', 'Waiting for them to join'));
+    for (const item of items) {
+      const row = el('div', 'invite-row'); row.appendChild(el('span', '', item.name + ' (' + item.email + ')'));
+      const again = el('button', 'btn btn-secondary btn-sm', 'Make a new link'); again.type = 'button';
+      again.addEventListener('click', () => { again.disabled = true; ask(item.name, item.email, item.role).then(async d => { showLink(item.name, d); list(await api('/api/invitations')); }).catch(e => { note.textContent = e.message; again.disabled = false; }); });
+      row.appendChild(again);
       const cancel = el('button', 'btn btn-secondary btn-sm', 'Cancel'); cancel.type = 'button';
       cancel.addEventListener('click', () => api('/api/invitations/' + Number(item.id), {method: 'DELETE'}).then(() => row.remove()).catch(e => { note.textContent = e.message; }));
-      row.appendChild(cancel); body.appendChild(row);
+      row.appendChild(cancel); rows.appendChild(row);
     }
+    };
+    list(waiting);
     slot.appendChild(section);
   }
   // Photos beside assignee names: any element marked data-person, and the assignee box while a task is being made.

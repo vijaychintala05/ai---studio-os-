@@ -89,7 +89,10 @@ def test_a_failed_load_is_said_once_with_the_reason():
 
 @pytest.mark.parametrize('script', ['period.js', 'attachments.js', 'findetail.js', 'monthend.js'])
 def test_an_empty_books_screen_offers_the_next_step(script):
-    assert "{label: 'Open Accounting & setup', view: 'ledger'}" in read(script)
+    # One function says it for every money screen: set up the company, or that the set-up is waiting for approval.
+    assert 'companyFirst(' in read(script) or 'companyNeeded(' in read(script)
+    helper = next(x for x in read('app.js').splitlines() if x.startswith('function companyFirst('))
+    assert "label='Open Accounting & setup'" in helper and "'ledger'" in helper
 
 
 def test_small_design_points():

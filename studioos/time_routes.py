@@ -234,7 +234,8 @@ def timer_discard(user: User = Depends(current_user), db: Session = Depends(get_
 
 @router.post('/timer/stop')
 def timer_stop(user: User = Depends(permit('admin', 'manager', 'architect', 'site_engineer')), db: Session = Depends(get_db)):
-    """Stopping drafts a time entry ticket from the elapsed time. Nothing is recorded until it is approved."""
+    """Stopping adds the measured time to the person's own My time, exactly as Add time does: they send it with the rest of
+    the day and a manager approves it there. It used to make a separate change request that only the owner could approve."""
     t = _running(db, user)
     if not t:
         raise HTTPException(400, 'No timer is running')
@@ -243,9 +244,9 @@ def timer_stop(user: User = Depends(permit('admin', 'manager', 'architect', 'sit
     work_date = started_utc.replace(tzinfo=dt.timezone.utc).astimezone(studio_zone()).date().isoformat()
     data = {'work_date': work_date, 'minutes': minutes, 'source': 'timer'}
     data.update({'task_id': t.task_id} if t.task_id else {'activity': t.activity})
-    from .main import _manual_draft
+    from .main import _manual_draft, _maybe_direct_save
     try:
-        draft = _manual_draft(db, user, 'time_log', data)
+        draft = _maybe_direct_save(db, user, 'time_log', _manual_draft(db, user, 'time_log', data), direct_save=True, note='Saved in one step')
     except ValueError as e:
         # The timer keeps running, so say how to get out: a timer left on overnight can never be saved as it is.
         raise HTTPException(400, f'{str(e).rstrip(".")}. Discard the timer under My time, then add the time by hand.')

@@ -84,7 +84,7 @@ PROJECT_BUDGET_FIELDS = {
 
 _CONTROLS_KEY = 'project_financial_controls'
 DEFAULT_CONTROLS = {
-    'budget_from_invoice_only': True,
+    'budget_from_invoice_only': False,
     'payments_require_invoice': False,      # owner can switch ON to also block unlinked advances
     'remind_no_project_budget': True,
     'default_margin_bps': 2000,             # 20.00%
@@ -274,7 +274,7 @@ def no_budget_reminder(db: Session, project_id: int | None) -> str | None:
         return None
     return (
         f'Reminder: No approved budget is set for {proj.name} yet. '
-        f'This cost will be tracked and included automatically once a budget is derived from an approved invoice.'
+        f'This cost will be tracked and included automatically once a budget is set.'
     )
 
 
@@ -301,6 +301,32 @@ def _reversed_journal_ids(db: Session, journal_ids: list[int]) -> set[int]:
     ).all())
 
 
+def job_value_of(db: Session, inv: SalesInvoice) -> tuple[int, str | None]:
+    """What the whole job is worth before GST. An invoice for one stage of a quote bills only a part, so the quote it
+    came from says what the job is worth. The second value is that quote's number, or None when the invoice stands alone."""
+    from .db import SalesQuote
+
+    pretax = int(inv.subtotal_paise or 0) or int(inv.total_paise or 0)
+    quote = db.get(SalesQuote, inv.quote_id) if inv.quote_id else None
+    if quote is not None and int(quote.subtotal_paise or 0) > pretax:
+        return int(quote.subtotal_paise), quote.quote_number
+    return pretax, None
+
+
+def eligible_project_quotes(db: Session, project_id: int) -> list[dict]:
+    """The newest version of every quote for this project: a budget can start from a quote before anything is billed."""
+    from .db import SalesQuote, SalesQuoteAcceptance
+
+    newest: dict[tuple[int, str], SalesQuote] = {}
+    for quote in db.scalars(select(SalesQuote).where(SalesQuote.project_id == project_id).order_by(SalesQuote.version)):
+        newest[(quote.entity_id, quote.quote_number)] = quote
+    accepted = set(db.scalars(select(SalesQuoteAcceptance.quote_id).where(
+        SalesQuoteAcceptance.quote_id.in_([q.id for q in newest.values()])))) if newest else set()
+    return [{'id': q.id, 'quote_number': q.quote_number, 'quote_date': q.quote_date,
+             'subtotal_paise': int(q.subtotal_paise), 'accepted': q.id in accepted}
+            for q in sorted(newest.values(), key=lambda q: (q.id not in accepted, -q.id))]
+
+
 def eligible_project_invoices(db: Session, project_id: int) -> list[dict]:
     """Posted, unreversed client sales invoices for this project that can derive a project budget."""
     rows = db.scalars(
@@ -315,7 +341,10 @@ def eligible_project_invoices(db: Session, project_id: int) -> list[dict]:
             continue
         pretax = int(inv.subtotal_paise or 0) or int(inv.total_paise or 0)
         tax = int(inv.cgst_paise or 0) + int(inv.sgst_paise or 0) + int(inv.igst_paise or 0)
+        job, quote_number = job_value_of(db, inv)
         out.append({
+            'job_value_paise': job,
+            'part_of_quote': quote_number,
             'id': inv.id,
             'invoice_number': inv.invoice_number,
             'invoice_date': inv.invoice_date,
@@ -356,7 +385,7 @@ def validate_budget_from_invoice(db: Session, data: dict) -> dict:
     if basis == 'full_invoice':
         margin_bps = 0
 
-    pretax_paise = int(inv.subtotal_paise or 0) or int(inv.total_paise or 0)
+    pretax_paise, quote_number = job_value_of(db, inv)
     if pretax_paise <= 0:
         raise ValueError('Invoice value must be positive to derive a budget.')
     derived_paise = (pretax_paise * (10000 - margin_bps) + 5000) // 10000
@@ -374,7 +403,8 @@ def validate_budget_from_invoice(db: Session, data: dict) -> dict:
         'margin_bps': margin_bps,
         'pretax_paise': pretax_paise,
         'derived_paise': derived_paise,
-        'reason': reason or f'Derived from invoice {inv.invoice_number}',
+        'reason': reason or (f'Worked out from quote {quote_number}, which invoice {inv.invoice_number} bills in part'
+                             if quote_number else f'Derived from invoice {inv.invoice_number}'),
     }
 
 
@@ -400,8 +430,10 @@ def apply_budget_from_invoice(db: Session, item, actor: str) -> dict:
     proj.budget_paise = new_amt
     proj.budget_status = 'revised' if prev is not None else 'approved'
     proj.budget_source_invoice_id = inv.id
-    if proj.contract_value_paise is None or proj.contract_status != 'finalised':
+    if proj.contract_value_paise is None or (proj.contract_status != 'finalised'
+                                             and clean['pretax_paise'] >= proj.contract_value_paise):
         # Contract value is before GST, the same basis as every cost and the Books profit; GST is owed to the government.
+        # An invoice never lowers a value already on the project: one bill can be only a part of the job.
         proj.contract_value_paise = clean['pretax_paise']
         proj.contract_status = 'finalised'
     db.flush()
@@ -429,7 +461,7 @@ def pending_setup_items(project: Project) -> list[dict]:
     if project.contract_value_paise is None or (project.contract_status or 'not_decided') == 'not_decided':
         items.append({'key': 'contract', 'label': 'Finalise client contract value', 'action': 'edit-project'})
     if effective_budget_paise(project) is None:
-        items.append({'key': 'budget', 'label': 'Derive internal budget from approved invoice', 'action': 'derive-budget'})
+        items.append({'key': 'budget', 'label': 'Set the spending budget', 'action': 'derive-budget'})
     if not (project.end_date or '').strip():
         items.append({'key': 'end_date', 'label': 'Set target completion date', 'action': 'edit-project'})
     return items

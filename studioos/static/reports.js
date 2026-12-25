@@ -493,7 +493,7 @@ function rpTaxToolsView() {
       `</div><p class="muted">${esc(tp.place_of_supply.rule)}${tp.itc ? ' · ' + esc(tp.itc.reason) : ''}</p></div>`
     : '';
 
-  const recRows = (state.rp.recurring || []).map(r => `<tr><td><strong>${esc(r.title)}</strong></td><td>${esc(rpEventLabel(r.entry_kind))}</td><td>${esc(r.cadence)}</td><td>${esc(rpDay(r.next_run_date))}</td>` +
+  const recRows = (state.rp.recurring || []).map(r => `<tr><td><strong>${esc(r.title)}</strong></td><td>${esc({direct_bill: 'Supplier bill', sales_invoice: 'Client invoice', manual_journal: 'Journal entry', expense: 'Expense'}[r.entry_kind] || rpEventLabel(r.entry_kind))}</td><td>${esc({monthly: 'Every month', quarterly: 'Every 3 months', yearly: 'Every year'}[r.cadence] || r.cadence)}</td><td>${esc(rpDay(r.next_run_date))}</td>` +
     `<td><div class="money-row-actions">${r.due === false ? `<span class="muted">Due on ${esc(rpDay(r.next_run_date))}</span>` : `<button type="button" class="btn btn-secondary btn-sm" data-rp="gen-rec" data-id="${Number(r.id)}">Generate Draft</button>`}` +
     `<button type="button" class="btn btn-secondary btn-sm" data-rp="stop-rec" data-id="${Number(r.id)}" data-title="${esc(r.title)}">Stop</button></div></td></tr>`).join('');
 
@@ -511,7 +511,7 @@ function rpTaxToolsView() {
     rpFoldOpen('Company GST and TDS details', 'Set once; changes go for approval.') +
     `<form id="rpTaxSettingForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
     `<label class="g-field"><span>Company</span><select name="entity_id" class="form-input" required>${compOpts}</select></label>` +
-    `<label class="g-field"><span>GSTIN</span><input name="gstin" class="form-input" maxlength="15" placeholder="29ABCDE1234F1Z5" value="${esc(activeCompany?.gstin || '')}"></label>` +
+    `<label class="g-field"><span>GSTIN</span><input name="gstin" class="form-input" maxlength="15" placeholder="29ABCDE1234F1ZW" value="${esc(activeCompany?.gstin || '')}"></label>` +
     `<label class="g-field"><span>State</span><select name="state_code" class="form-input" required>${rpStateOptions(defaultState)}</select></label>` +
     `<label class="g-field"><span>Do you deduct TDS?</span><select name="tds_active" class="form-input"><option value="false"${!activeCompany?.tds_deductor_active ? ' selected' : ''}>No (under threshold)</option><option value="true"${activeCompany?.tds_deductor_active ? ' selected' : ''}>Yes</option></select></label>` +
     `</div><div class="section-gap"><button type="submit" class="btn btn-primary">Send settings for approval</button></div></form></div></details>` +
@@ -649,6 +649,7 @@ document.addEventListener('click', async e => {
         evidence: 'Budget removed from the budget report', data: {entity_id: Number(state.rp.entityId),
           account_id: Number(clearBudget.dataset.rpClearBudget), year_month: month, reason}})});
       notify(`Budget removal sent for approval (change request #${res.ticket_id}).`);
+      if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Budget removal ready to check');
     } catch (err) { notify(err.message, true); clearBudget.disabled = false; }
     return;
   }
@@ -686,6 +687,7 @@ document.addEventListener('click', async e => {
       const res = await api('/api/universal/proposals', {method: 'POST', body: JSON.stringify({kind: 'finance_stop_recurring_entry',
         data: {recurring_entry_id: Number(stopRec.dataset.id), reason: String(reason).trim()}, evidence: 'Stop a recurring template from Tax and recurring'})});
       notify(`Stop sent for approval as change request #${res.ticket_id}. The template keeps running until it is approved.`);
+      if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Stop ready to check');
     } catch (err) {
       notify(err.message, true);
       if (stopRec.isConnected) stopRec.disabled = false;
@@ -792,6 +794,7 @@ document.addEventListener('submit', async e => {
         }),
       });
       notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Recurring template #${res.ticket_id} sent for approval.`);
+      if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Repeating entry ready to check');
       state.rp.opts = null;
       await rpInit();
       render();
@@ -848,6 +851,7 @@ document.addEventListener('submit', async e => {
       });
       ts.dataset.requestKey = formRequestKey();
       notify('Tax settings sent for approval. They are not saved yet. Find them in Inbox → Waiting.');
+      if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Tax settings ready to check');
     } catch (err) {
       notify(err.message, true);
     } finally {
@@ -873,6 +877,7 @@ document.addEventListener('submit', async e => {
       });
       bf.dataset.requestKey = formRequestKey();
       notify('Monthly budget sent for approval. It is not saved yet. Find it in Inbox → Waiting.');
+      if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Monthly budget ready to check');
     } catch (err) {
       notify(err.message, true);
     } finally {

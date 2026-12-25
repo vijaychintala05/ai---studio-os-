@@ -13,7 +13,17 @@ function toJson(text, what) {
 }
 
 const toArea = (label, name, rows = 6) => `<label class="g-field"><span>${esc(label)}</span><textarea class="form-input" name="${name}" rows="${rows}" required></textarea></label>`;
-const toShow = key => state.gk.ui[key] === undefined ? '' : `<pre class="gk-result">${esc(JSON.stringify(state.gk.ui[key], null, 2))}</pre>`;
+/* What came back, in words first. The full answer is one press away for whoever writes the definitions. */
+function toSummary(r) {
+  if (!r || typeof r !== 'object') return '';
+  const problems = [...(r.errors || []), ...(r.blockers || [])].map(x => typeof x === 'string' ? x : x.message || JSON.stringify(x));
+  if (problems.length) return `<p class="notice warn">${esc(problems.length === 1 ? 'One thing to fix: ' : `${problems.length} things to fix: `)}${esc(problems.join('; '))}</p>`;
+  const rows = Array.isArray(r.rows) ? r.rows : Array.isArray(r.shown?.rows) ? r.shown.rows : null;
+  const notes = (r.warnings || []).map(x => `<p class="muted">${esc(String(x))}</p>`).join('');
+  return `<p class="notice good">${esc(rows ? `It works. It shows ${rows.length} ${rows.length === 1 ? 'row' : 'rows'}.` : r.summary || 'No problems found.')}</p>${notes}`;
+}
+const toShow = key => state.gk.ui[key] === undefined ? '' : toSummary(state.gk.ui[key]) + `<details class="tech-details"><summary>The full answer</summary><pre class="gk-result">${esc(JSON.stringify(state.gk.ui[key], null, 2))}</pre></details>`;
+const toCode = (words, html) => `<details class="section-gap"><summary>${esc(words)}</summary>${html}</details>`;
 
 function toViews() {
   const ui = state.gk.ui;
@@ -34,9 +44,13 @@ function toViews() {
   const allowed = primitives && primitives.primitives
     ? `<p class="muted">You can build: ${esc(primitives.primitives.join(', '))}. Field kinds: ${esc(primitives.field_kinds.join(', '))}. Colours: ${esc(primitives.colour_tokens.join(', '))}.</p>`
     : gkWait(primitives);
-  const check = gkForm('validate', toArea('View definition (JSON)', 'spec'), 'Check this view') + toShow('toValid') +
+  const check = gkForm('validate', toArea('View definition', 'spec'), 'Check this view') + toShow('toValid') +
     (ui.toValid && ui.toValid.valid ? gkButton('proposeView', 'Draft this new view for approval', '', true) : '');
-  return gkPanel('View history', 'Older versions of saved views.', history) + gkPanel('Check a view', 'Nothing is saved while checking.', allowed + check);
+  const roles = [['', 'Me'], ['manager', 'Manager'], ['architect', 'Architect'], ['site_engineer', 'Site engineer'], ['accounts', 'Accounts'], ['viewer', 'Viewer']];
+  const tryIt = Array.isArray(views) && views.length ? gkForm('tryView', gkSelect('Saved view', 'key', views.map(v => [v.key, v.name || v.key]), ui.toView) +
+    gkSelect('See it as', 'as_role', roles, ui.toRole || ''), 'Try it') + toShow('toTried') : '<p class="muted">No saved view yet. Make one in Work, Views.</p>';
+  return gkPanel('Try a view', 'See whether a view works, and what another role would see in it. Nothing is saved.', tryIt) +
+    gkPanel('View history', 'Older versions of saved views.', history) + gkPanel('For someone who writes definitions', 'Nothing is saved while checking.', toCode('Paste a view definition', allowed + check));
 }
 
 function toOthers() {
@@ -58,12 +72,32 @@ function toOthers() {
 }
 
 function toLayouts() { return gkPanel('Record layouts', 'A suggestion changes nothing until it is proposed and approved.', toOthers()); }
-const toReportPanel = () => gkPanel('Try a report', 'Runs on the records you may see. Nothing is saved.', gkForm('report', toArea('Report definition (JSON)', 'definition'), 'Preview report') + toShow('toReport'));
-const toChangePanel = () => gkPanel('Try a record type change', 'See what would change before proposing it.', gkForm('restructure', toArea('Change (JSON)', 'change'), 'Preview change') + toShow('toRestructure'));
-const toWorkflowPanel = () => gkPanel('Try a workflow', 'Walk sample steps through a workflow. Nothing is saved.', gkForm('dryrun', toArea('Workflow definition (JSON)', 'definition') +
-    toArea('Sample steps (JSON list)', 'path', 3), 'Walk the steps') + toShow('toDry')) +
-  gkPanel('Workflow next steps and history', '', gkForm('available', gkInput('Workflow key', 'key', 'required maxlength="80"') + gkInput('Current status', 'status', 'required maxlength="60"'), 'Show allowed next steps') + toShow('toNext') +
-    gkForm('history', gkInput('Workflow key', 'key', 'required maxlength="80"') + gkInput('Record number', 'target', 'required inputmode="numeric"'), 'Show history') + toShow('toHistory'));
+function toReportPick() {
+  const list = gkGet('to:reports', () => api('/api/graph/reports')), rows = Array.isArray(list) ? list : list?.reports;
+  if (!Array.isArray(rows)) return gkWait(list);
+  return rows.length ? gkForm('tryReport', gkSelect('Saved report', 'key', rows.map(r => [r.key, r.title || r.name || r.key]), rows[0].key), 'Run it') + toShow('toRan') : '<p class="muted">No saved report yet.</p>';
+}
+const toReportPanel = () => gkPanel('Try a report', 'Runs on the records you may see. Nothing is saved.', toReportPick() + toCode('Paste a report definition', gkForm('report', toArea('Report definition', 'definition'), 'Preview report') + toShow('toReport')));
+const toChangePanel = () => gkPanel('Try a record type change', 'See what would change before proposing it.', '<p>Choose the change from lists in Edit a record type. It shows everything it touches before you ask for it.</p><button type="button" class="btn btn-primary" data-view="restructure">Edit a record type</button>' + toCode('Paste a change definition', gkForm('restructure', toArea('Change', 'change'), 'Preview change') + toShow('toRestructure')));
+const toWorkflowPanel = () => {
+  const flows = gkGet('to:flows', () => api('/api/work/workflows'));
+  let pick = gkWait(flows);
+  if (Array.isArray(flows)) {
+    const flow = flows.find(f => f.key === state.gk.ui.toFlow) || flows[0];
+    const steps = flow ? (flow.definition?.steps || flow.definition?.statuses || []).map(s => typeof s === 'string' ? [s, s.replaceAll('_', ' ')] : [s.key || s.name, s.title || s.label || s.name || s.key]) : [];
+    const which = flow ? gkSelect('Workflow', 'key', flows.map(f => [f.key, f.name || f.key]), flow.key, 'data-gk-change="flow"') : '';
+    pick = !flow ? '<p class="muted">No workflow is in use yet.</p>' : gkForm('available', which + (steps.length ? gkSelect('A task is now at', 'status', steps, steps[0][0]) : gkInput('A task is now at', 'status', 'required maxlength="60"')), 'Show what can happen next') + toNextWords() +
+      gkForm('history', which + gkInput('Task number', 'target', 'required inputmode="numeric"'), 'Show its history') + toShow('toHistory');
+  }
+  return gkPanel('Try a workflow', 'See which step can follow which. Nothing is saved.', pick) +
+    gkPanel('For someone who writes definitions', '', toCode('Walk sample steps through a definition', gkForm('dryrun', toArea('Workflow definition', 'definition') + toArea('Sample steps', 'path', 3), 'Walk the steps') + toShow('toDry')));
+};
+function toNextWords() {
+  const next = state.gk.ui.toNext;
+  if (!next) return '';
+  const steps = (next.transitions || []).map(t => t.title || t.label || t.name || t.key || t.to);
+  return `<p>${steps.length ? 'You could move it on with: <strong>' + steps.map(s => esc(String(s).replaceAll('_', ' '))).join(', ') + '</strong>.' : 'Nothing can follow this step for your role.'}</p>`;
+}
 
 const toView_ = () => head('Try before proposing', 'Check definitions without changing anything.') + gkSections('toSection', [
   ['views', 'Views', toViews], ['layouts', 'Layouts', toLayouts], ['reports', 'Reports', toReportPanel],
@@ -74,6 +108,7 @@ gkScreen('tryout', {
   title: 'Try before proposing', roles: ['admin'], view: toView_,
   change: {
     view: el => { state.gk.ui.toView = el.value; state.gk.ui.toVersion = undefined; },
+    flow: el => { state.gk.ui.toFlow = el.value; state.gk.ui.toNext = undefined; },
     type: el => { state.gk.ui.toType = el.value; state.gk.ui.toSuggested = undefined; },
   },
   click: {
@@ -82,6 +117,12 @@ gkScreen('tryout', {
     proposeView: async () => { await gkDraft('/api/viewspecs/propose', {kind: 'view_create', data: {spec: state.gk.ui.toSpec, scope: 'user'}}, 'View drafted'); },
   },
   submit: {
+    tryView: async form => {
+      const v = gkValues(form), saved = await api(`/api/viewspecs/${encodeURIComponent(v.key)}`);
+      Object.assign(state.gk.ui, {toView: v.key, toRole: v.as_role});
+      state.gk.ui.toTried = await toPost('/api/viewspecs/preview', {spec: saved.spec, as_role: v.as_role || null});
+    },
+    tryReport: async form => { state.gk.ui.toRan = await api(`/api/graph/reports/${encodeURIComponent(gkValues(form).key)}/run`); },
     validate: async form => { state.gk.ui.toSpec = toJson(gkValues(form).spec, 'view definition'); state.gk.ui.toValid = await toPost('/api/viewspecs/validate', {spec: state.gk.ui.toSpec}); },
     report: async form => { state.gk.ui.toReport = await toPost('/api/graph/reports/preview', {definition: toJson(gkValues(form).definition, 'report definition')}); },
     restructure: async form => { state.gk.ui.toRestructure = await toPost('/api/restructure/preview', {change: toJson(gkValues(form).change, 'change')}); },

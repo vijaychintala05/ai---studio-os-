@@ -81,7 +81,7 @@ PROJECT_OPERATIONS = {
     'drawing_pin': _project_task('Drawing pin', 'Measure from the top left of this revision', [
         ('original_pin', 'Original pin', 'hidden'), ('revision_id', 'Drawing revision', 'drawing'), ('document_id', 'Tagged file', 'hidden'), ('page', 'Page (starts at 1)', 'number'),
         ('issue', 'Link snag or question', 'delivery'), ('x', 'From left (%)', 'number'), ('y', 'From top (%)', 'number')]),
-    'scope_change': _project_task('Scope change', 'Internal review only · no change to Books', [
+    'scope_change': _project_task('Scope change', 'What the client asked for. Add its price on the project page after saving', [
         ('reason', 'Requested change', 'textarea'), ('impact', 'Schedule impact (days, signed)', 'number'),
         ('reference', 'Quote or instruction reference', 'text')]),
     'handover': _project_task('Handover check', 'A check does not close the project', [
@@ -1253,6 +1253,7 @@ def serialize_task_detail(db: Session, user: User, task: Task) -> dict | None:
         ) or 0
     )
     creator = db.get(User, task.created_by_id) if task.created_by_id else None
+    from .activity_words import task_history
     audit_entries = db.scalars(
         select(Audit)
         .where(Audit.entity_type == 'task', Audit.entity_id == task.id)
@@ -1300,16 +1301,7 @@ def serialize_task_detail(db: Session, user: User, task: Task) -> dict | None:
             'variance_days': variance_days,
             'effort_variance_minutes': effort_variance,
         },
-        'audit_history': [
-            {
-                'id': a.id,
-                'action': a.action,
-                'description': a.description,
-                'actor': a.actor,
-                'created_at': a.created_at.isoformat() if a.created_at else '',
-            }
-            for a in audit_entries
-        ],
+        'audit_history': task_history(db, audit_entries),
     })
     base.update(room=task.room or '', trade=task.trade or '')
     if task.workflow_id:

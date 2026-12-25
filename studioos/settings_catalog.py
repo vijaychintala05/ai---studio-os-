@@ -63,6 +63,8 @@ class Setting:
     request: dict = field(default_factory=dict)   # REQUEST: {'url', 'kind', 'key'}
     unit: str = ''
     note: str = ''                     # one plain line shown under the value (for example what else must be on)
+    words: str = ''                    # other words people type to find it
+    place: tuple = ()                  # SCREEN: (the screen's own tab key, tab) or ('#', element id) to open it at the right spot
 
     @property
     def store_key(self) -> str:
@@ -170,7 +172,7 @@ SETTINGS: tuple[Setting, ...] = (
        'registered supplier.', kind='money', edit=PANEL, config_key='expense_no_vendor_limit_paise', default=200_000,
        low=0, high=10 ** 11),
     _s('doc_prefix_quote', 'money', 'Quote number prefix', 'Used for the next quote number StudioOS suggests, for example '
-       'QT/2026-27/001.', kind='text', edit=PANEL, default='QT', pattern=_PREFIX),
+       'QT/26-27/001.', kind='text', edit=PANEL, default='QT', pattern=_PREFIX),
     _s('doc_prefix_invoice', 'money', 'Invoice number prefix', 'Used for the next invoice number StudioOS suggests.',
        kind='text', edit=PANEL, default='INV', pattern=_PREFIX),
     _s('doc_prefix_credit_note', 'money', 'Credit note number prefix', 'Used for the next credit note number StudioOS suggests.',
@@ -179,16 +181,24 @@ SETTINGS: tuple[Setting, ...] = (
        edit=REQUEST, config_key='budget_breach_mode', default='warn', choices=(('warn', 'Warn only'), ('block', 'Stop the entry')),
        request={'url': '/api/budgets/propose', 'kind': 'budget_setting', 'key': 'budget_breach_mode'}),
     _s('approval_limits', 'money', 'Manager approval limits', 'How much a Manager may approve per entry and per month.',
-       edit=SCREEN, view='team'),
-    _s('approval_rules', 'money', 'Who approves what', 'Approval rules for change requests.', edit=SCREEN, view='approvalrules'),
-    _s('tax_settings', 'money', 'GST and TDS settings', 'Registration, rates and thresholds.', edit=SCREEN, view='taxtools'),
-    _s('tax_rules', 'money', 'Tax rules', 'Rates and sections used to work out tax.', edit=SCREEN, view='taxrules'),
+       edit=SCREEN, view='team', place=('#', 'approvalLimitPanel'), words='spending limit manager'),
+    _s('approval_rules', 'money', 'Who approves what', 'Approval rules for change requests.', edit=SCREEN, view='approvalrules', words='permission who can approve'),
+    _s('tax_settings', 'money', 'GST and TDS settings', 'Registration, rates and thresholds.', edit=SCREEN, view='taxtools', words='gst state company registration gstin tds'),
+    _s('tax_rules', 'money', 'Tax rules', 'Rates and sections used to work out tax.', edit=SCREEN, view='taxrules', words='gst rate slab tds section'),
     _s('purchase_path', 'money', 'Purchase path', 'Whether purchases go through orders and goods receipts.', edit=SCREEN,
-       view='findetail'),
+       view='findetail', place=('fdSection', 'path'), words='purchase order bill typed entries'),
+    _s('company', 'money', 'Company and bank accounts', 'The company\'s name, its GST state and its bank accounts.', edit=SCREEN,
+       view='ledger', words='company name set up bank account gst state new company'),
+    _s('gst_state', 'money', 'Company GST state', 'The state the company is registered in. It decides CGST and SGST, or IGST.', edit=SCREEN,
+       view='taxtools', words='gst state code place of supply gstin'),
+    _s('rounding', 'money', 'Rounding on invoices', 'Invoices are rounded to the whole rupee, and the difference goes to one account.', edit=SCREEN,
+       view='chart', words='rounding round off whole rupee paise default accounts'),
+    _s('stock_tracking', 'money', 'Stock tracking', 'Switch on to record goods received, stock held and materials sent to site.', edit=SCREEN,
+       view='findetail', place=('fdSection', 'stock'), words='stock inventory goods received grn material warehouse'),
     _s('bank_rules', 'money', 'Bank matching rules', 'How bank lines are matched and sorted.', edit=SCREEN, view='bankfeed'),
-    _s('period_close', 'money', 'Locked months', 'Which months are closed for changes.', edit=SCREEN, view='periodclose'),
+    _s('period_close', 'money', 'Locked months', 'Which months are closed for changes.', edit=SCREEN, view='periodclose', place=('pcSection', 'locks'), words='close lock month year'),
     _s('pdf_look', 'money', 'Document look', 'Logo, colour and layouts of invoices, bills and statements.', edit=SCREEN,
-       view='pdflook'),
+       view='pdflook', words='logo letterhead colour address company name template'),
 
     # ---- Projects and tasks
     _s('project_controls', 'work', 'Project money controls and codes', 'Budget rules, default margin and the project code '
@@ -509,9 +519,9 @@ def display(spec: Setting, v) -> str:
 def describe(spec: Setting, db=None) -> dict:
     """One setting as the All settings screen shows it. Secrets show only whether they are set."""
     out = {'key': spec.key, 'group': spec.group, 'label': spec.label, 'help': spec.help, 'kind': spec.kind,
-           'edit': spec.edit, 'note': spec.note, 'unit': spec.unit, 'env': spec.env or None}   # the name, never its value
+           'edit': spec.edit, 'note': spec.note, 'words': spec.words, 'unit': spec.unit, 'env': spec.env or None}   # the name, never its value
     if spec.edit == SCREEN:
-        return {**out, 'view': spec.view}
+        return {**out, 'view': spec.view, 'place': list(spec.place)}
     if spec.secret:
         is_set = bool((os.getenv(spec.env) or '').strip()) if spec.env else False
         return {**out, 'secret': True, 'source': 'server' if is_set else 'default',

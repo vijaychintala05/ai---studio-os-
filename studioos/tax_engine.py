@@ -27,6 +27,25 @@ RCM_RATES_BPS = {
 }
 
 
+_GSTIN_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+
+
+def gstin_check_letter(gstin: str) -> str:
+    """The 15th character of a GSTIN is worked out from the first 14, so one mistyped character shows at once."""
+    total = 0
+    for place, char in enumerate(gstin[:14]):
+        value = _GSTIN_CHARS.index(char) * (2 if place % 2 else 1)
+        total += value // 36 + value % 36
+    return _GSTIN_CHARS[(36 - total % 36) % 36]
+
+
+def check_gstin(gstin: str) -> None:
+    """Refuse a GSTIN whose shape is right but whose last character does not fit the rest."""
+    if gstin_check_letter(gstin) != gstin[14]:
+        raise ValueError(f'GSTIN {gstin} has a mistake in it: its last character does not match the rest. '
+                         'Copy it again from the GST certificate.')
+
+
 def resolve_place_of_supply(firm_state_code: str, counterparty_state_code: str,
                             site_state_code: str | None = None, sac_hsn: str = '') -> dict:
     """IGST Sec 12(3): Immovable-property services (interior design / works contract) use site state."""
@@ -81,16 +100,11 @@ def compute_gst_line(taxable_paise: int, gst_rate_bps: int, supply_type: str) ->
     """Compute exact integer-paise CGST/SGST or IGST on a taxable base."""
     if taxable_paise < 0 or not (0 <= gst_rate_bps <= 2800):
         raise ValueError('Taxable base must be non-negative and GST rate between 0% and 28%.')
-    tax_paise = (taxable_paise * gst_rate_bps + 5000) // 10000
-    if supply_type == 'intra':
-        cgst = tax_paise // 2
-        sgst = tax_paise - cgst
-        igst = 0
-    elif supply_type == 'inter':
-        cgst = sgst = 0
-        igst = tax_paise
-    else:
+    if supply_type not in ('intra', 'inter'):
         raise ValueError('supply_type must be intra or inter.')
+    from .number_input import gst_amounts
+    cgst, sgst, igst = gst_amounts(taxable_paise, gst_rate_bps, inter=supply_type == 'inter')
+    tax_paise = cgst + sgst + igst
     return {'taxable_paise': taxable_paise, 'cgst_paise': cgst, 'sgst_paise': sgst,
             'igst_paise': igst, 'total_tax_paise': tax_paise}
 
@@ -252,6 +266,14 @@ def validate_setting(db: Session, typ: str, d: dict, actor=None) -> dict:
     gstin = str(d.get('gstin') or '').strip().upper()
     if gstin and len(gstin) != 15:
         raise ValueError('GSTIN must be 15 characters when provided.')
+    if gstin:
+        saved = db.scalar(select(FinanceTaxSetting.gstin).where(FinanceTaxSetting.entity_id == ent_id)
+                          .order_by(FinanceTaxSetting.id.desc()).limit(1))
+        if gstin != str(saved or '').strip().upper():      # a number already saved can stay; only a new one is checked
+            from .tickets import GSTIN_PATTERN
+            if not re.fullmatch(GSTIN_PATTERN, gstin):
+                raise ValueError('Enter the GSTIN as it is on the GST certificate (for example 29ABCDE1234F1ZW).')
+            check_gstin(gstin)
     if gstin and gstin[:2] != state_code:
         # The GSTIN starts with the state it is registered in. The state code decides CGST+SGST or IGST on every bill
         # and invoice, so the two must name the same state, as they must for a client or supplier.

@@ -623,7 +623,7 @@ def _members_out(db,project_id):
     users={u.id:u for u in db.scalars(select(User)).all()}
     return {'project_id':project_id,'members':[{'user_id':m.user_id,'username':users[m.user_id].username,
              'display_name':users[m.user_id].display_name,'role':users[m.user_id].role} for m in rows if m.user_id in users],
-            'note':'Admin, manager and accounts roles see every project without being listed here.'}
+            'note':'The owner, managers and accounts see every project without being listed here.'}
 
 
 @router.get('/api/projects/{project_id}/members')

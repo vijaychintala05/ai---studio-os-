@@ -75,9 +75,10 @@ function projectRegister(d, key) {
   const open = t => `<button type="button" class="pp-back" data-ops-task="${Number(t.id)}">${esc(t.title)} · ${esc(t.workflow_step || statusWords(t.status))}</button>`;
   const bar = n => `<progress max="${n.total}" value="${n.done}" aria-hidden="true"></progress>`;
   if (key === 'progress') {
-    return `<div class="ops-grid pp-progress">${['rooms','trades'].map(group =>
+    const add = deliveryWriteAllowed(d) ? `<section class="panel panel-body" id="ppAreaAdd"><div class="panel-title">Add a room or trade</div><p class="muted">Add each room and each trade once. Tasks, snags and reports can then be put under them.</p>${deliveryAreaForm()}</section>` : '';
+    return add + `<div class="ops-grid pp-progress">${['rooms','trades'].map(group =>
         `<section class="panel panel-body"><h3>${group === 'rooms' ? 'Rooms & areas' : 'Trades'}</h3>${Object.entries(tasks.completion[group]).map(([name, n]) =>
-          `<details><summary><span>${esc(name)} · ${n.done}/${n.total}</span>${bar(n)}</summary>${tasks.all_items.filter(t => (t[group.slice(0,-1)] || 'Unclassified') === name && t.status !== 'cancelled').map(open).join('<br>')}</details>`).join('') || '<p class="muted">Add a project task to start tracking progress.</p>'}</section>`).join('')}</div>
+          `<details><summary><span>${esc(name === 'Unclassified' ? (group === 'rooms' ? 'No room yet' : 'No trade yet') : name)} · ${n.done}/${n.total}</span>${bar(n)}</summary>${tasks.all_items.filter(t => (t[group.slice(0,-1)] || 'Unclassified') === name && t.status !== 'cancelled').map(open).join('<br>')}</details>`).join('') || '<p class="muted">Add a task to this project to see progress here.</p>'}</section>`).join('')}</div>
           <p class="muted">Done tasks out of all tasks, leaving out cancelled ones.</p>
           ${tasks.quantities.length ? `<section class="panel panel-body"><h3>Installed quantities</h3>
             ${tasks.quantities.map(q => `<p>${esc(q.unit)} · ${wmQty(q.completed)} of ${wmQty(q.planned)}</p>`).join('')}</section>` : ''}
@@ -86,7 +87,7 @@ function projectRegister(d, key) {
   const rows = tasks.register.filter(t => t.task_type === key);
   const notes = {
     handover: `Readiness check · ${tasks.open} open tasks${d.data.snags ? ' · ' + d.data.snags.open + ' open snags' : ''}. Completing a check does not close this project.`,
-    scope_change: 'Internal proposals only. Contract value, budget and Books stay unchanged.',
+    scope_change: 'Write what the client asked for, add its price, then add it to the contract value once they agree.',
     selection: 'Use Files & Portal to share options and collect a client decision. Task completion records internal work only.',
     drawing_pin: 'Page and position are measured from the top left of the selected revision.',
     service_case: 'Internal service history. Confirm coverage with the supplier before making a commitment.',

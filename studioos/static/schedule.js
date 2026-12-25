@@ -2,7 +2,7 @@
    planned against actual) and the weekly workload. Every sum and rule comes from the server (schedule_core.py);
    this file only draws it. Nothing is saved except through a change request that a person approves. */
 state.sc = {plan: null, source: null, loading: false, error: '', zoom: '', baseline: 0, perf: null, perfOpen: false, dialog: null};
-state.wl = {data: null, loading: false, error: '', open: null, weeks: 6};
+state.wl = {data: null, loading: false, error: '', open: null, weeks: typeof window !== 'undefined' && window.matchMedia?.('(max-width: 740px)').matches ? 1 : 6};
 
 const SC_ROW = 44, SC_HEAD = 44, SC_ZOOMS = [['day', 'Days', 26], ['week', 'Weeks', 11], ['month', 'Months', 4]];
 const SC_LINKS = [['finish_to_start', 'Starts after the first one finishes'], ['start_to_start', 'Starts after the first one starts'],
@@ -53,9 +53,12 @@ function scPanel(d) {
 function scFacts(p) {
   const f = p.finish, critical = p.tasks.filter(t => t.critical && !t.closed).length;
   const tile = (label, value, note, tone = '') => `<div class="sense-kpi"><div class="sense-kpi-label">${label}</div><div class="sense-kpi-val sc-date ${tone}">${esc(value)}</div><div class="sense-kpi-sub">${esc(note)}</div></div>`;
+  // Unfinished work with dates that have passed: no honest finish date until those dates are set again.
+  const behind = p.tasks.filter(t => t.late).length, unsure = behind && f.expected && f.expected <= p.today;
   const slip = f.planned && f.expected ? Math.round(scDay(f.expected) - scDay(f.planned)) : 0;
   return `<div class="sense-kpi-grid sc-facts">` +
     tile('Planned finish', f.planned ? dayText(f.planned) : 'Not set', p.project.end_date ? 'Project finish date ' + dayText(p.project.end_date) : 'No finish date on the project') +
+    unsure ? tile('Expected finish', 'Needs new dates', `${scPlural(behind, 'unfinished task')} ${behind === 1 ? 'has a date that has' : 'have dates that have'} passed`, 'sc-bad') :
     tile('Expected finish', f.expected ? dayText(f.expected) : 'All done', f.late_days ? `${scPlural(f.late_days, 'working day')} past the project’s finish date` : slip > 0 ? `${scPlural(slip, 'day')} later than planned` : 'As planned', f.late_days || slip > 0 ? 'sc-bad' : 'sc-ok') +
     tile('Critical tasks', String(critical), 'A day lost here moves the finish') +
     (f.baseline ? tile('Baseline finish', dayText(f.baseline), (p.baselines.find(b => b.id === p.baseline_id) || {}).label || 'Baseline') : '') + `</div>`;
@@ -513,7 +516,7 @@ function wlView() {
   if (!r.people.length) return empty('▤', 'Nobody to show yet', 'People who work on projects appear here.');
   const cell = (person, w, i) => {
     const pct = w.capacity ? Math.round(100 * w.planned / w.capacity) : w.planned ? 999 : 0, open = wl.open?.person === person.id && wl.open.week === i;
-    const tone = pct > 100 ? 'wl-over' : pct >= 80 ? 'wl-full' : 'wl-ok', words = !w.capacity ? (w.planned ? 'Away, but has work' : 'Away') : pct > 100 ? 'Too much' : pct >= 80 ? 'Full' : pct ? 'Has room' : 'Free';
+    const tone = ['over', 'away_work'].includes(w.load) ? 'wl-over' : ['full', 'unknown'].includes(w.load) ? 'wl-full' : 'wl-ok', words = w.words;
     return `<td><button type="button" class="wl-cell ${tone}" data-wl="cell" data-person="${Number(person.id)}" data-week="${i}" aria-expanded="${open}" aria-label="${esc(`${person.name}, week of ${dayText(w.week)}: ${scHours(w.planned)} planned of ${scHours(w.capacity)}. ${words}`)}">` +
       `<svg viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect class="sc-share-bg" width="100" height="6"/><rect class="wl-fill" width="${Math.min(100, pct)}" height="6"/></svg><span>${scHours(w.planned)}</span><small>${words}</small></button></td>`;
   };
@@ -522,7 +525,7 @@ function wlView() {
   const rows = r.people.map(person => `<tr><th scope="row"><strong>${esc(person.name)}</strong><div class="muted">${scPlural(person.open_tasks, 'open task')}</div><div class="wl-extra">${extra(person)}</div></th>${person.weeks.map((w, i) => cell(person, w, i)).join('')}</tr>` +
     (wl.open?.person === person.id ? `<tr class="wl-open"><td colspan="${r.weeks.length + 1}">${wlTasks(r, person)}</td></tr>` : '')).join('');
   return `<section class="panel section-gap wl-panel"><div class="panel-head"><div><div class="panel-title">Weekly workload</div><div class="panel-sub">Estimated hours of open tasks, spread over their working days, against the hours each person can work. Leave and holidays are taken off.</div></div>` +
-    `<label class="sc-pick"><span>Show</span><select class="form-input" data-wl-weeks>${scOptions([[4, '4 weeks'], [6, '6 weeks'], [12, '12 weeks']], wl.weeks)}</select></label></div>` +
+    `<label class="sc-pick"><span>Show</span><select class="form-input" data-wl-weeks>${scOptions([[1, 'This week'], [4, '4 weeks'], [6, '6 weeks'], [12, '12 weeks']], wl.weeks)}</select></label></div>` +
     `<div class="panel-body"><div class="w-table-wrap wl-wrap"><table class="w-table wl-table"><thead><tr><th>Person</th>${r.weeks.map(w => `<th>${esc(dayText(w).replace(/ \d{4}$/, ''))}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div></div></section>` +
     (r.unassigned_count ? `<details class="panel sc-more"><summary>${scPlural(r.unassigned_count, 'task')} with nobody assigned</summary><div class="panel-body sc-list">${r.unassigned.map(t => wlTask(r, t)).join('')}</div></details>` : '');
 }

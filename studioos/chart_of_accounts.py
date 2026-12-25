@@ -1283,7 +1283,10 @@ def _defaults_for_report(db: Session, entity_id: int) -> list[dict]:
     out = []
     for purpose in DEFAULT_GL_KINDS:
         aid = default_account(db, entity_id, purpose)
+        fits = aid in rows and rows[aid]['kind'] == DEFAULT_GL_KINDS[purpose]
+        aid = aid if fits else None              # an account of another kind could never be saved here, so it is not offered as the answer
         out.append({'purpose': purpose, 'label': ACCOUNT_PURPOSES[purpose][0], 'account_id': aid, 'account_name': rows[aid]['name'] if aid in rows else '',
+                    'choices': [r['id'] for r in rows.values() if not r['is_group'] and r['active'] and r['kind'] == DEFAULT_GL_KINDS[purpose]],
                     'applies_to': 'entries made from now on'})
     return out
 

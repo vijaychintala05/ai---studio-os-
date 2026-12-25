@@ -121,12 +121,17 @@ def _task_belongs_to_user(task: Task, user: User, names_ci: set[str]) -> tuple[b
     return False, False
 
 
-def _plain_summary(summary: str | None, fallback: str) -> str:
-    """A request's summary without the form data stored with it, worded like the Change requests screen."""
-    text = str(summary or '').strip()
-    if text.startswith('Typed form reviewed as a draft'):
-        return 'Submitted from a form'
-    return re.sub(r'\s*\{"[\s\S]*$', '', text).strip()[:90] or fallback
+def _headlines(db: Session):
+    """What each request is about, in one line, read once per screen."""
+    from .approval_facts import request_words
+    made: dict[int, str] = {}
+
+    def words(ticket) -> str:
+        if ticket.id not in made:
+            rows = db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id == ticket.id).order_by(ApprovalTicketItem.id)).all()
+            made[ticket.id] = request_words(db, ticket, rows)['headline'][:140]
+        return made[ticket.id]
+    return words
 
 
 def collect_work_items(
@@ -148,6 +153,7 @@ def collect_work_items(
     }
 
     items: list[dict[str, Any]] = []
+    about = _headlines(db)
     closed_yesterday = 0
     yesterday = today - dt.timedelta(days=1)
 
@@ -370,10 +376,10 @@ def collect_work_items(
             paise = int(ad.get('amount_paise') or ad.get('total_paise') or 0)
             amt_txt = core.format_inr_paise(paise) if paise else ''
             can_decide = (user.role == 'admin') or (tk.submitter_id != user.id)
-            title_part = str(ad.get('note') or ad.get('title') or _plain_summary(tk.summary, t_item.item_type)).strip()[:90]
+            title_part = about(tk)
             items.append(core.make_work_item(
                 item_id=f'money_ticket:{tk.id}',
-                title=f"Money approval #{tk.id}: {title_part}",
+                title=title_part,
                 work_type='money_approval',
                 expected_outcome='Approve or return the Books entry' if can_decide else 'Approved by another approver',
                 project_id=int(pid) if pid is not None else None,
@@ -414,14 +420,16 @@ def collect_work_items(
                 )
                 .order_by(ApprovalTicket.id)
             ).all()
+            from .tickets import waiting_for
+            mine_to_decide = {t.id for t in waiting_for(db, user)}
             for tk in approver_tickets:
-                if tk.id in seen_ticket_ids:
-                    continue
+                if tk.id in seen_ticket_ids or tk.id not in mine_to_decide:
+                    continue             # a request this person may not approve, or sent themselves, is not waiting for them
                 seen_ticket_ids.add(tk.id)
                 submitter = users_by_id.get(tk.submitter_id, '')
                 items.append(core.make_work_item(
                     item_id=f'ticket:{tk.id}',
-                    title=f"Change request #{tk.id}: {_plain_summary(tk.summary, 'waiting for a decision')}",
+                    title=about(tk),
                     work_type='approval',
                     expected_outcome='Approve or return the change request',
                     project_id=None,
@@ -470,7 +478,7 @@ def collect_work_items(
         if tk.status == 'committed':
             items.append(core.make_work_item(
                 item_id=f'ticket:{tk.id}',
-                title=f"Change request #{tk.id}: {_plain_summary(tk.summary, 'Saved change request')}",
+                title=about(tk),
                 work_type='approval',
                 expected_outcome='Saved',
                 project_id=None,
@@ -495,12 +503,13 @@ def collect_work_items(
             continue
 
         statuses = own_item_statuses.get(tk.id, set())
-        if 'rejected' in statuses:
+        if statuses & {'rejected', 'returned'}:
+            back = 'returned' in statuses
             items.append(core.make_work_item(
                 item_id=f'ticket:{tk.id}',
-                title=f"Change request #{tk.id}: {_plain_summary(tk.summary, 'needs revision')}",
+                title=about(tk),
                 work_type='approval',
-                expected_outcome='Fix rejected item and resubmit',
+                expected_outcome='Fix it and send it again' if back else 'Rejected',
                 project_id=None,
                 project_name='Studio',
                 responsible_person=user_label,
@@ -508,7 +517,7 @@ def collect_work_items(
                 priority='high',
                 due_date='',
                 status='open',
-                next_action='Fix and resubmit',
+                next_action='Fix and send again' if back else 'Read why it was rejected',
                 today=today,
                 source={
                     'entity_type': 'ticket',
@@ -517,14 +526,14 @@ def collect_work_items(
                     'screen': 'tickets',
                     'tab': '',
                 },
-                impact='An item was rejected and needs your update',
+                impact='Sent back to you for a fix' if back else 'Rejected',
                 updated_at=_iso(tk.created_at),
-                is_fix_and_resubmit=True,
+                is_fix_and_resubmit=back,
             ))
         elif 'pending' in statuses:
             items.append(core.make_work_item(
                 item_id=f'ticket:{tk.id}',
-                title=f"Change request #{tk.id}: {_plain_summary(tk.summary, 'waiting for approval')}",
+                title=about(tk),
                 work_type='approval',
                 expected_outcome='Approved by an approver',
                 project_id=None,
@@ -536,7 +545,7 @@ def collect_work_items(
                 status='waiting',
                 next_action='Wait for approval',
                 today=today,
-                waiting_on='Approver',
+                waiting_on='an approver',
                 source={
                     'entity_type': 'ticket',
                     'entity_id': tk.id,
@@ -649,7 +658,7 @@ def collect_work_items(
             hrs = round((te.minutes or 0) / 60, 2)
             items.append(core.make_work_item(
                 item_id=f'timesheet:{te.id}',
-                title=f"Timesheet: {who} ({hrs} h on {te.work_date})",
+                title=f"Timesheet: {who} ({hrs:g} h on {te.work_date.day} {te.work_date:%b %Y})",
                 work_type='timesheet_approval',
                 expected_outcome='Approve or return the timesheet entry',
                 project_id=proj_id,
@@ -1033,14 +1042,6 @@ def get_my_work_item(
         .order_by(Audit.id.desc())
         .limit(20)
     ).all()
-    history = [
-        {
-            'id': a.id,
-            'actor': a.actor,
-            'action': a.action,
-            'description': a.description,
-            'created_at': _iso(a.created_at),
-        }
-        for a in history_rows
-    ]
+    from .activity_words import task_history
+    history = task_history(db, history_rows)
     return {'item': found, 'attachments': attachments, 'history': history}

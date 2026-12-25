@@ -526,8 +526,10 @@ def check_fix(db, item, d):
         raise ValueError('Attendance can be fixed only for today or a day before it')
     if (today - day).days > FIX_DAYS_BACK:
         raise ValueError(f'Attendance can be fixed for the last {FIX_DAYS_BACK} days only')
-    if d.get('status') not in FIX_STATUSES:
-        raise ValueError('Mark the day as present, present half the day, or absent')
+    typed = str(d.get('status') or '').strip().casefold()
+    d['status'] = next((key for key, words in FIX_STATUSES.items() if typed in (key, words.casefold())), typed)   # the words work as well as the choice
+    if d['status'] not in FIX_STATUSES:
+        raise ValueError('Mark the day as Present, Present half the day, or Absent')
     core.check_text(d.get('note') or '', 'A note saying what happened', 3, 300)
     iso = day.isoformat()
     if not day_weights(db, day, day, _state(db, who.id), who.id).get(iso):
@@ -648,21 +650,24 @@ def requests_for(db, viewer):
     to_decide, mine = [], []
     for item, ticket in waiting(db):
         d = item.after_data
+        back = item.status == 'returned'         # sent back: it waits for the person who asked, not for a decision
         row = {'kind': 'leave', 'ticket_id': ticket.id, 'item_id': item.id, 'user_id': d.get('user_id'),
                'name': names.get(d.get('user_id'), ''), 'leave_type': d.get('leave_type'), 'from_date': d.get('from_date'),
-               'to_date': d.get('to_date'), 'half_day': d.get('half_day'), 'reason': d.get('reason') or '', 'status': 'waiting'}
+               'to_date': d.get('to_date'), 'half_day': d.get('half_day'), 'reason': d.get('reason') or '', 'status': 'returned' if back else 'waiting',
+               'note': item.review_note or '' if back else ''}
         if d.get('user_id') == viewer.id or ticket.submitter_id == viewer.id:
             mine.append(row)
-        elif viewer.role in ADMIN_ONLY or may_approve(db, viewer.role, item, viewer.id):
+        elif not back and (viewer.role in ADMIN_ONLY or may_approve(db, viewer.role, item, viewer.id)):
             to_decide.append(row)
     for item, ticket in waiting_fixes(db):
         d = item.after_data
+        back = item.status == 'returned'
         row = {'kind': 'attendance', 'ticket_id': ticket.id, 'item_id': item.id, 'user_id': d.get('user_id'),
                'name': names.get(d.get('user_id'), ''), 'date': d.get('date'), 'fix': FIX_STATUSES.get(d.get('status'), ''),
-               'reason': d.get('note') or '', 'status': 'waiting'}
+               'reason': d.get('note') or '', 'status': 'returned' if back else 'waiting', 'note': item.review_note or '' if back else ''}
         if d.get('user_id') == viewer.id or ticket.submitter_id == viewer.id:
             mine.append(row)
-        elif viewer.role in ADMIN_ONLY or may_approve(db, viewer.role, item, viewer.id):
+        elif not back and (viewer.role in ADMIN_ONLY or may_approve(db, viewer.role, item, viewer.id)):
             to_decide.append(row)
     from .work_mgmt_models import LeaveRequest
     for r in db.scalars(select(LeaveRequest).where(LeaveRequest.user_id == viewer.id).order_by(LeaveRequest.from_date.desc(),

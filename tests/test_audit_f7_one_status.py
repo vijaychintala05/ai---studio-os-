@@ -6,7 +6,7 @@ from .test_v0100_one_graph import add_user, client_for
 def _my_requests(client):
     home = client.get('/api/home').json()
     widget = next(w for w in home['widgets'] if w['key'] == 'my_requests')
-    return {int(r['label'].split('#')[1].split(':')[0]): r for r in widget['rows'] if r['label'].startswith('Change request #')}
+    return {r['ticket_id']: r for r in widget['rows'] if r.get('ticket_id')}
 
 
 def _submit(client, title):

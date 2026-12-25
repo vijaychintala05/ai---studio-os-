@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from . import form_field_defs   # the one field registry
 from .accounting_kernel import BILL_DATE_FIELDS, PAYMENT_DATE_FIELDS
+from .purchase_orders import ORDER_DETAIL_FIELDS
 from .direct_bills import DIRECT_BILL_FIELDS, DIRECT_BILL_TYPES, display_values as direct_bill_display
 from .transfers_journals import TRANSFER_JOURNAL_FIELDS, TRANSFER_JOURNAL_TYPES, display_values as tj_display
 from .bank_feed import BANK_FEED_FIELDS, BANK_FEED_TYPES
@@ -142,7 +143,7 @@ ALLOWED_FIELDS={
  'finance_correct_expense':CORRECTION_FIELDS,
  'finance_reimburse_staff':PAYMENT_FIELDS,
  'finance_reverse_staff_payment':{'payment_id','reason'},
- 'finance_po':{'entity_id','supplier_id','project_id','po_number','amount_paise','lines','receipt_ids'},
+ 'finance_po':{'entity_id','supplier_id','project_id','po_number','amount_paise','lines','receipt_ids',*ORDER_DETAIL_FIELDS},
  'finance_bill':{'po_id','invoice_number','amount_paise',*BILL_DATE_FIELDS},
  'finance_payment':{'bill_id','bank_id','paid_through_id','amount_paise','payment_reference','idempotency_key','receipt_ids',*PAYMENT_DATE_FIELDS},
  'finance_reverse_payment':{'payment_id','cash_payment_id','reason'},
@@ -157,7 +158,7 @@ ALLOWED_FIELDS={
  'finance_goods_receipt':{'po_id','quantity','unit_cost_paise','receipt_reference','idempotency_key'},
  'finance_inventory_bill':{'po_id','invoice_number','amount_paise',*BILL_DATE_FIELDS},
  'finance_material_issue':{'po_id','quantity','issue_reference','idempotency_key'},
- 'finance_bank_statement_line':{'bank_id','booking_date','statement_reference','description','signed_amount_paise','evidence_document_id'},
+ 'finance_bank_statement_line':{'bank_id','booking_date','statement_reference','description','signed_amount_paise','evidence_document_id','evidence_intake_id','closing_balance_paise'},
  'finance_reconcile_bank':{'statement_line_id','journal_id'}}
 ALLOWED_FIELDS.update(CHART_FIELDS)   # chart item fields: owned by chart_of_accounts.py
 ALLOWED_FIELDS.update(WORK_FIELDS)
@@ -378,6 +379,32 @@ def get_ticket(db:Session,session_id:str,user_id:int):
     ticket=db.scalar(select(ApprovalTicket).where(ApprovalTicket.session_id==session_id))
     if ticket and ticket.submitter_id!=user_id:raise ValueError('Conversation belongs to another user')
     return ticket
+
+def _shown(key, value):
+    from .money_format import inr
+    from .task_panel import TASK_STATUSES
+    if value in (None, ''):return 'empty'
+    if key.endswith('_paise') and type(value) is int:return inr(value)
+    return dict(TASK_STATUSES).get(value, str(value)[:80]) if key == 'status' else str(value)[:80]
+
+
+def changed_fields(before, after) -> set:
+    """The fields a request really changes. A form often sends every box, and the ones left alone must neither clash with
+    someone else's newer change nor put the old value back."""
+    return {k for k in after if k != 'id' and (k not in before or before[k] != after[k])}
+
+
+def _refuse_if_overtaken(before, after, latest):
+    """Two people changed the same thing: say what it is now, so the approver can decide. Other boxes changing is fine."""
+    clash = [k for k in sorted(changed_fields(before, after)) if k in before
+             and latest.get(k) != before[k] and latest.get(k) != after[k]]
+    if clash:
+        from .chat_ux import FIELD_LABELS
+        what = '; '.join(f'{FIELD_LABELS.get(k, k.replace("_", " ").capitalize())} was {_shown(k, before[k])} and is now '
+                         f'{_shown(k, latest.get(k))}, and this request would make it {_shown(k, after[k])}' for k in clash[:3])
+        raise ValueError(f'Someone else changed this after the request was sent: {what}. Reject this request, '
+                         'and send the change again if it is still wanted.')
+
 
 def snapshot_for_edit(db,kind,data):
     id_=data.get('id')
@@ -749,8 +776,8 @@ def validate_item(db:Session,item):
         if not item.before_data or type(d.get('id')) is not int:
             raise ValueError('Verified original record reference is required')
         latest=snapshot_for_edit(db,kind,d)
-        if latest is None or any(latest.get(k)!=v for k,v in item.before_data.items()):
-            raise ValueError('Record changed since ticket proposal; refresh the before/after diff')
+        if latest is None:raise ValueError('This record was deleted after the request was sent. Reject this request.')
+        _refuse_if_overtaken(item.before_data,d,latest)
         if kind=='update_task':
             from .work_rules import check_task_update
             check_task_update(db,d)   # v0.17: a hard dependency that is still open blocks closing
@@ -808,7 +835,10 @@ def validate_item(db:Session,item):
         if gst_t in ('registered_regular','registered_composition') and not gstin:
             raise ValueError('GSTIN is mandatory for GST-registered suppliers and clients')
         if gstin and not _re.fullmatch(GSTIN_PATTERN, gstin):
-            raise ValueError('Enter a valid 15-character Indian GSTIN (for example 29ABCDE1234F1Z5)')
+            raise ValueError('Enter a valid 15-character Indian GSTIN (for example 29ABCDE1234F1ZW)')
+        if gstin and gstin != str(unchanged.get('gstin') or '').strip().upper():
+            from .tax_engine import check_gstin
+            check_gstin(gstin)
         pan = str(d.get('pan') or '').strip().upper()
         if pan and not _re.fullmatch(r'[A-Z]{5}[0-9]{4}[A-Z]', pan):
             raise ValueError('Enter a valid 10-character PAN (for example ABCDE1234F)')
@@ -873,6 +903,9 @@ def validate_item(db:Session,item):
                 if 'title' in d and (not isinstance(d.get('title'),str) or len(d['title'].strip())<2):
                     raise ValueError('Task title required')
                 task_panel.validate_task_data(db, d, is_update=True, existing_task=existing)
+                if d.get('add_time_minutes') and item.status=='pending':
+                    from .time_rules import check_quick_time
+                    check_quick_time(db, item, d['add_time_minutes'])
                 _review_done_first(d, existing)
             if d.get('progress') is not None and (type(d['progress']) is not int or not 0<=d['progress']<=100):raise ValueError('Invalid progress')
         elif kind=='site_update':
@@ -1002,6 +1035,10 @@ def apply_item(db:Session,item,actor):
     from .agent_runtime import schema_review
     validate_item(db,item)
     d=item.after_data;typ=item.item_type
+    if typ.startswith('update_') and item.before_data:
+        # A box the person left alone stays as it is now, even if someone else changed it after this was sent.
+        moved=changed_fields(item.before_data,d)|{'id','project','amount_paise'}
+        d={k:v for k,v in d.items() if k in moved}
     if typ=='create_project':
         client = client_record(db, d['client_id']) if d.get('client_id') is not None else None
         details = {'start_date': '', **form_fields.details(d, form_fields.PROJECT_FIELDS)}
@@ -1164,6 +1201,8 @@ def apply_item(db:Session,item,actor):
         obj.updated_at = now()
         if obj.status in CLOSED_TASK_STATUSES and obj.completed_at is None:
             obj.completed_at = now()
+            from .time_rules import stop_timers_on
+            stop_timers_on(db, obj, item, actor)
         if obj.status == 'done':
             obj.progress = 100   # one truth: a done task is 100% on every screen, whichever screen marked it done
         add_mins = d.get('add_time_minutes')
@@ -1285,12 +1324,14 @@ def review_details(db, item):
             if isinstance(line, dict) else {} for line in data['lines']
         ]
     if kind in ('sales_quote', 'sales_invoice') and data.get('lines'):
-        from .quantity import line_amount, parse_quantity
+        from .quantity import line_value, parse_quantity
         from .sales_invoices import round_nearest_rupee_paise
 
         try:
-            bases = [line_amount(parse_quantity(row['quantity'], 'Quantity'), row['rate_paise']) for row in data['lines']]
-            tax = sum((amount * row['tax_rate_bps'] + 5000) // 10000
+            bases = [line_value(parse_quantity(row['quantity'], 'Quantity'), row['rate_paise'],
+                                row.get('discount_bps'), row.get('list_rate_paise')) for row in data['lines']]
+            from .number_input import gst_amounts
+            tax = sum(sum(gst_amounts(amount, row['tax_rate_bps'], inter=data.get('supply_type') == 'inter'))
                       for amount, row in zip(bases, data['lines'], strict=True))
             total = sum(bases) + tax
             fields.update(subtotal_paise=sum(bases), tax_paise=tax)
@@ -1364,12 +1405,14 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
             note = payee_note(db, item.after_data or {}, item.field_evidence)
             if note:
                 out_flags.append(note)
-            return out_flags
+            from .send_checks import questions
+            return list(dict.fromkeys([*out_flags, *questions(db, item.item_type, item.after_data or {}, skip_item_id=item.id)]))
         if ticket.status not in ('committed','reversed') and item.status!='rejected' and item.item_type=='sales_invoice':
             from .sales_invoices import quote_acceptance_note
-            note = quote_acceptance_note(db, item.after_data or {})
-            if note:
-                return [*(item.flags or []), note]
+            from .sales_invoices import opens_accounts_note
+            notes = [n for n in (quote_acceptance_note(db, item.after_data or {}), opens_accounts_note(db, item.after_data or {})) if n]
+            if notes:
+                return [*(item.flags or []), *notes]
         if ticket.status not in ('committed','reversed') and item.status!='rejected' and item.item_type=='finance_text_entry':
             from .finance_review import merged
             try:return merged(db,item)
@@ -1474,7 +1517,14 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
                 if row is not None and getattr(row, 'name', None):
                     values[field] = row.name
         return {'display_values': values} if values else {}
+    from . import approval_facts
+    shown = {i.id: display_values(i) for i in items}
+    reviews = {i.id: review_details(db, i) for i in items}
+    said = {i.id: approval_facts.facts(db, i, shown[i.id].get('display_values'), reviews[i.id].get('review_details')) for i in items}
+    live = [i for i in items if i.status != 'rejected'] or items
     out={'id':ticket.id,'session_id':ticket.session_id,'submitter_id':ticket.submitter_id,
+         'requested_by':approval_facts.person_name(db, ticket.submitter_id),
+         'headline':(approval_facts.headline(db, live[0], said[live[0].id]) + (f' and {len(live) - 1} more' if len(live) > 1 else '')) if live else 'New information to sort',
          'summary':ticket.summary,'status':ticket.status,'created_at':ticket.created_at.isoformat(),
          'reversed_at':ticket.reversed_at.isoformat() if ticket.reversed_at else None,
          'items':[{'id':i.id,'title':{'time_submit': 'Submit time entry', 'leave_cancel': 'Cancel leave'}.get(i.item_type, ITEM_TITLES.get(i.item_type,'Proposed change')),'item_type':i.item_type,'status':i.status,'before':i.before_data,
@@ -1482,8 +1532,9 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
                    'field_evidence':{**({'name':{'marker':'missing','source_words':None}} if i.item_type=='create_project' and not i.after_data.get('name') else {}),
                                      **({'location':{'marker':'missing','source_words':None}} if i.item_type=='create_project' and not i.after_data.get('location') else {}),
                                      **(i.field_evidence or {})}, 'source_message_id':i.source_message_id,
-                   **display_values(i),
-                   **review_details(db, i),
+                   **shown[i.id],
+                   **reviews[i.id],
+                   'facts':said[i.id],
                    **for_ticket_item(db, ticket, i),
                    'decided_by':i.decided_by,'note':i.review_note,'review_fingerprint':review_fingerprint(i)} for i in items]}
     out['committed_through_message_id']=ticket.committed_through_message_id
@@ -1564,6 +1615,31 @@ def _locked_cost(db: Session, cost_id):
 
 
 SUPERSEDED_REVIEW_NOTE = 'Replaced by a newer submission for review.'
+WITHDRAWN_NOTE = 'Taken back by the person who sent it.'
+
+
+def can_decide(db: Session, user, ticket, items) -> bool:
+    """Is this request waiting for this person's own decision? Counting a request somebody may not approve, or their own,
+    under "Approvals waiting" sent managers looking for work that was never theirs."""
+    if ticket.status in ('committed', 'reversed'):
+        return False
+    if user.role != 'admin' and ticket.submitter_id == user.id:
+        return False
+    return any(i.status == 'pending' and can_review(db, user.role, i.item_type, i, user_id=user.id) for i in items)
+
+
+def waiting_for(db: Session, user) -> list:
+    """Every request waiting for this person's decision, oldest first."""
+    pending = select(ApprovalTicketItem.id).where(ApprovalTicketItem.ticket_id == ApprovalTicket.id,
+                                                  ApprovalTicketItem.status == 'pending').exists()
+    rows = db.scalars(visible_ticket_query(user).where(ApprovalTicket.status.notin_(('committed', 'reversed')), pending)
+                      .order_by(ApprovalTicket.id)).all()
+    if user.role == 'admin' or not rows:
+        return list(rows)
+    items = {}
+    for i in db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id.in_([t.id for t in rows]))):
+        items.setdefault(i.ticket_id, []).append(i)
+    return [t for t in rows if can_decide(db, user, t, items.get(t.id, []))]
 
 
 def ticket_outcome(ticket, items):
@@ -1575,12 +1651,26 @@ def ticket_outcome(ticket, items):
     if ticket.status != 'reversed' and items:
         if all(item.status == 'rejected' and (item.review_note or '') == SUPERSEDED_REVIEW_NOTE for item in items):
             return 'replaced'
+        if all(item.status == 'rejected' for item in items) and any((item.review_note or '') == WITHDRAWN_NOTE for item in items):
+            return 'withdrawn'
         if all(item.status == 'rejected' for item in items):
             return 'rejected'
         if ticket.status not in ('committed',) and any(item.status == 'returned' for item in items) \
                 and not any(item.status == 'pending' for item in items):
             return 'returned'
     return ticket.status
+
+
+def waiting_task_status(db, task_id: int, status: str):
+    """The request already waiting to move this task to this status, if there is one: pressing twice opens the same one."""
+    rows = db.scalars(select(ApprovalTicketItem).join(ApprovalTicket, ApprovalTicket.id == ApprovalTicketItem.ticket_id).where(
+        ApprovalTicketItem.item_type == 'update_task', ApprovalTicketItem.status == 'pending',
+        ApprovalTicket.status.not_in(['committed', 'reversed', 'rejected'])).order_by(ApprovalTicketItem.id)).all()
+    for row in rows:
+        data = row.after_data or {}
+        if data.get('id') == task_id and data.get('status') == status and (row.before_data or {}).get('status') != status:
+            return row
+    return None
 
 
 def waiting_task_completions(db) -> dict:

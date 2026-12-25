@@ -257,7 +257,7 @@ def test_the_item_list_change_button_says_it_sends_for_approval():
 def test_a_quote_line_with_a_discount_shows_the_rate_it_saves():
     sales = (STATIC / 'sales.js').read_text(encoding='utf-8')
     preview = sales[sales.index('function salesPreview'):sales.index("if (['quote', 'revise', 'invoice'].includes(type)) {\n      const site")]
-    assert 'Rate after discount' in preview and '(saved as the rate)' in preview
+    assert 'Rate after discount' in preview and '(rounded)' in preview
 
 
 # ------------------------------------------------------------------ 3. found by the fourth walk (run 9)

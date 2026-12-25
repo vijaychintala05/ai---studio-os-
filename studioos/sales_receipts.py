@@ -160,6 +160,9 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
                 raise ValueError(f'TDS of ₹{(tds_before + tds) / 100:,.2f} on invoice {inv.invoice_number} would be more than its '
                                  f'₹{inv.subtotal_paise / 100:,.2f} value before GST. Clients deduct TDS on the value before GST; '
                                  'check the TDS amount.')
+        if tds > amt:
+            raise ValueError(f'TDS of {inr(tds)} is more than the {inr(amt)} received. TDS is a small part the client keeps '
+                             'back, so check the two amounts.')
         owed = invoice_outstanding(db, inv.id)
         if amt + tds > owed:
             if owed == 0:

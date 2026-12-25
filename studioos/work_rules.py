@@ -680,6 +680,9 @@ def _apply_transition(db, d, actor, item):
             t.workflow_step = to
             t.status = 'done' if closed else 'in_progress'
             t.completed_at = now() if closed else None
+            if closed:
+                from .time_rules import stop_timers_on
+                stop_timers_on(db, t, item, actor)
             t.updated_at = now()
             t.revision_no += 1
             t.progress = 100 if closed else 0

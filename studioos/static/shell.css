@@ -34,14 +34,13 @@
   .theme-switch { margin-right: 0; }
 }
 
-/* The round menu button above the bar, and the list that opens upward from it. Phones only. */
+/* The screens of the area you are in: a button in its own row above the screen, and the list it opens. Phones only. */
 .sub-fab,.sub-pop{display:none}
 @media (max-width:599px){
-  .sub-fab{display:grid;place-items:center;position:fixed;right:12px;bottom:calc(68px + env(safe-area-inset-bottom,0px));z-index:59;width:52px;height:52px;padding:0;border:0;border-radius:var(--radius-pill,999px);
-    background:var(--action);color:var(--action-ink);box-shadow:0 6px 20px var(--workspace-shadow);cursor:pointer;transition:opacity .2s ease}
-  .sub-fab.faded{opacity:.2}
-  .sub-fab:focus-visible{opacity:1;outline:calc(var(--line-width,1px) + 1px) solid var(--action);outline-offset:2px}
-  .sub-pop{display:flex;flex-direction:column;gap:2px;position:fixed;right:12px;bottom:calc(128px + env(safe-area-inset-bottom,0px));z-index:59;width:min(280px,calc(100vw - 24px));max-height:min(420px,calc(100dvh - 210px));
+  .sub-fab{display:flex;align-items:center;gap:var(--space-2,8px);align-self:flex-start;min-height:44px;margin:var(--space-2,8px) 12px 0;padding:0 var(--space-3,12px);border:var(--line-width,1px) solid var(--edge);border-radius:var(--radius-control,8px);
+    background:var(--card);color:var(--ink);font:inherit;font-weight:600;cursor:pointer}
+  .sub-fab:focus-visible{outline:calc(var(--line-width,1px) + 1px) solid var(--action);outline-offset:2px}
+  .sub-pop{display:flex;flex-direction:column;gap:2px;position:fixed;right:12px;bottom:calc(72px + env(safe-area-inset-bottom,0px));z-index:59;width:min(280px,calc(100vw - 24px));max-height:min(480px,calc(100dvh - 190px));
     overflow-y:auto;overscroll-behavior:contain;padding:var(--space-2,8px);background:var(--card);color:var(--ink);border:var(--line-width,1px) solid var(--edge);border-radius:var(--radius-card,12px);box-shadow:0 10px 36px var(--workspace-shadow)}
   .sub-fab[hidden],.sub-pop[hidden]{display:none}
   .sub-title{padding:var(--space-2,8px) var(--space-3,12px);color:var(--muted);font-size:var(--fs-caption,12px)}
@@ -51,9 +50,10 @@
   .sub-group summary{font-weight:600}
   .sub-group .sub-item{width:100%;padding-left:var(--space-6,24px)}
   .sub-group{flex:none}
-  body.has-sub-menu .content{padding-bottom:84px}              /* the last row can always be scrolled clear of the button */
+  body.has-sub-menu .content{padding-top:var(--space-3,12px)}
   body.chat-mode .sub-fab,body.chat-mode .sub-pop,body.modal-open .sub-fab,body.modal-open .sub-pop{display:none}
   body:has(dialog[open]) .sub-fab,body:has(.sense-drawer.open) .sub-fab,body:has(#senseDrawer.open) .sub-fab{display:none}
 }
-@media (prefers-reduced-motion:reduce){.sub-fab{transition:none}}
 @media print{.sub-fab,.sub-pop{display:none!important}}
+
+.flow-return{margin-bottom:var(--space-3,12px)}

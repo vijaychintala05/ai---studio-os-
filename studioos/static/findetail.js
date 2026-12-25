@@ -63,7 +63,7 @@ function fdView() {
   const title = 'Stock and purchases';
   const companies = gkGet('fd:companies', async () => (await api('/api/books/home')).companies);
   if (!Array.isArray(companies)) return head(title) + gkWait(companies);
-  if (!companies.length) return head(title) + '<section class="panel section-gap"><div class="panel-body">' + empty('₹', 'Set up your company first', 'Then this screen fills in.', {label: 'Open Accounting & setup', view: 'ledger'}) + '</div></section>';
+  if (!companies.length) return head(title) + '<section class="panel section-gap"><div class="panel-body">' + companyFirst() + '</div></section>';
   const ui = state.gk.ui;
   if (!companies.some(c => c.entity_id === ui.fdEntity)) ui.fdEntity = companies[0].entity_id;
   const pick = `<div class="g-form">${gkSelect('Company', 'company', companies.map(c => [c.entity_id, c.name]), ui.fdEntity, 'data-gk-change="company"')}</div>`;
@@ -86,7 +86,7 @@ function fdBills() {
     const b = gkGet(`fd:bill:${ui.fdBill}`, () => api(`/api/finance-ledger/bills/${Number(ui.fdBill)}`));
     detail = b && b.bill_id
       ? `<div class="money-subcard"><div class="money-toolbar"><h3 class="money-subcard-title">Supplier bill #${Number(b.bill_id)}</h3>${gkButton('close-bill', 'Close')}</div>` +
-        gkTable(['Bill', 'Value'], [['Bill date', esc(b.bill_date || 'Not recorded')], ['Due', esc(b.due_date || 'Not recorded')],
+        gkTable(['Bill', 'Value'], [['Bill date', esc(b.bill_date ? dayText(b.bill_date) : 'Not recorded')], ['Due', esc(b.due_date ? dayText(b.due_date) : 'Not recorded')],
         ['Amount', esc(gkRs(b.amount_paise))], ['Still owed', esc(gkRs(b.outstanding_paise))], ['Purchase order', `#${Number(b.po_id)}`],
         ['Posted in the books as', `journal ${Number(b.posted_journal_id)}`]], '') +
         `<p class="muted">Its documents are under Money → Attachments (supplier bill #${Number(b.bill_id)}).</p></div>`
@@ -113,12 +113,15 @@ function fdStock() {
     else {
       body += gkTable(['Received', 'Quantity', 'Value'], s.receipts.map(r => ['Received', Number(r.quantity), esc(gkRs(r.value_paise))])
         .concat(s.issues.map(i => ['Issued to site', Number(i.quantity), esc(gkRs(i.value_paise))])), 'Nothing received on this order yet.');
+      if (s.stock_tracking === false) body += `<div class="notice warn" id="fdStockOff"><strong>Stock tracking is switched off for this company.</strong> <span>Goods received, stock invoices and issues to site need it. ` +
+        `${isAdmin() ? 'Switch it on below.' : 'Ask the owner to switch it on here.'} Without it, enter what you buy as a supplier bill.</span></div>`;
+      else {
       body += `<div class="money-subcard"><h3 class="money-subcard-title">1. Receive goods (GRN)</h3>` +
         gkForm('grn', gkInput('Quantity received', 'quantity', 'required inputmode="numeric"') + gkInput('Cost of one (₹)', 'unit', 'required inputmode="decimal"') +
         gkInput('Delivery note number', 'reference', 'required maxlength="120"'), 'Draft goods receipt') + '</div>';
       body += `<div class="money-subcard"><h3 class="money-subcard-title">2. Record supplier stock invoice</h3>` +
         (ui.fdInvoiceErrors?.[fdInvoiceScope(ui)] ? `<p class="muted" id="fdInvoiceError" role="alert">${esc(ui.fdInvoiceErrors[fdInvoiceScope(ui)])}</p>` : '') +
-        `<p class="muted">All three fields are required. Payment terms are whole days from invoice date to due date; use 0 when due on the invoice date.</p>` +
+        `<p class="muted">Fill in every box. Payment terms are whole days from invoice date to due date; use 0 when due on the invoice date.</p>` +
         (() => {
           const scope = fdInvoiceScope(ui);
           const draft = ui.fdInvoiceDrafts?.[scope] || {};
@@ -131,9 +134,10 @@ function fdStock() {
         })() + '</div>';
       body += `<div class="money-subcard"><h3 class="money-subcard-title">3. Issue material to site</h3>` +
         gkForm('issue', gkInput('Quantity issued to site', 'quantity', 'required inputmode="numeric"') + gkInput('Issue slip number', 'reference', 'required maxlength="120"'), 'Draft material issue') + '</div>';
+      }
     }
   }
-  const enable = isAdmin() ? `<div class="money-subcard"><h3 class="money-subcard-title">Enable stock tracking</h3>` +
+  const enable = isAdmin() ? `<div class="money-subcard"><h3 class="money-subcard-title">Switch stock tracking on</h3><p class="muted">Do this once for the company. It needs an account for stock you hold, and one for goods that came before their bill.</p>` +
     gkForm('enable', gkInput('Stock account code', 'inventory_code', 'required maxlength="20" placeholder="1400"') +
     gkInput('Goods-received-not-billed account code', 'grni_code', 'required maxlength="20" placeholder="2200"'), 'Draft: turn stock tracking on') + '</div>' : '';
   return gkPanel('Stock on purchase orders', 'Receive goods, record the invoice, issue material to site.', body + enable);
@@ -247,7 +251,7 @@ function claimsView() {
       `<div class="sense-kpi-grid"><div class="sense-kpi"><div class="sense-kpi-label">Owed to you (approved)</div><div class="sense-kpi-val">${esc(gkRs(c.owed_paise))}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Pending approval</div><div class="sense-kpi-val">${count()}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Paid back (recent)</div><div class="sense-kpi-val">${count()}</div></div></div>` +
-      gkPanel('Approved — awaiting payout', '', gkTable(['Date', 'What for', 'Amount'], c.claims.map(x => [esc(x.date), esc(x.note || ''), esc(gkRs(x.amount_paise))]), 'Nothing is owed to you right now.')) +
+      gkPanel('Approved — awaiting payout', '', gkTable(['Date', 'What for', 'Amount'], c.claims.map(x => [esc(dayText(x.date)), esc(x.note || ''), esc(gkRs(x.amount_paise))]), 'Nothing is owed to you right now.')) +
       gkPanel('Claim history', '', historyState);
   }
   const pending = h.pending || [];
@@ -261,10 +265,10 @@ function claimsView() {
     `<div class="sense-kpi"><div class="sense-kpi-label">Pending approval</div><div class="sense-kpi-val">${esc(gkRs(pendingTotal))}</div></div>` +
     `<div class="sense-kpi"><div class="sense-kpi-label">Paid back (recent)</div><div class="sense-kpi-val">${esc(gkRs(paidTotal))}</div></div>` +
     `</div>` +
-    gkPanel('Approved — awaiting payout', '', gkTable(['Date', 'What for', 'Amount'], c.claims.map(x => [esc(x.date), esc(x.note || ''), esc(gkRs(x.amount_paise))]), 'Nothing is owed to you right now.')) +
-    gkPanel('Pending approval', '', gkTable(['Date', 'What for', 'Amount', 'Status'], pending.map(x => [esc(x.date), esc(x.note || ''), esc(gkRs(x.amount_paise)), pill('Pending #' + Number(x.ticket_id), 'warn')]), 'No claims waiting for approval.')) +
-    (rejected.length ? gkPanel('Returned / rejected', '', gkTable(['Date', 'What for', 'Amount', 'Reviewer note'], rejected.map(x => [esc(x.date), esc(x.note || ''), esc(gkRs(x.amount_paise)), esc(x.reason || 'No note provided')]), '')) : '') +
-    gkPanel('Paid history', '', gkTable(['Expense date', 'Paid on', 'What for', 'Amount'], paid.map(x => [esc(x.date), esc(x.payment_date || ''), esc(x.note || ''), esc(gkRs(x.amount_paise))]), 'No reimbursements paid yet.'));
+    gkPanel('Approved — awaiting payout', '', gkTable(['Date', 'What for', 'Amount'], c.claims.map(x => [esc(dayText(x.date)), esc(x.note || ''), esc(gkRs(x.amount_paise))]), 'Nothing is owed to you right now.')) +
+    gkPanel('Pending approval', '', gkTable(['Date', 'What for', 'Amount', 'Status'], pending.map(x => [esc(dayText(x.date)), esc(x.note || ''), esc(gkRs(x.amount_paise)), pill('Pending #' + Number(x.ticket_id), 'warn')]), 'No claims waiting for approval.')) +
+    (rejected.length ? gkPanel('Returned / rejected', '', gkTable(['Date', 'What for', 'Amount', 'Reviewer note'], rejected.map(x => [esc(dayText(x.date)), esc(x.note || ''), esc(gkRs(x.amount_paise)), esc(x.reason || 'No note provided')]), '')) : '') +
+    gkPanel('Paid history', '', gkTable(['Expense date', 'Paid on', 'What for', 'Amount'], paid.map(x => [esc(dayText(x.date)), esc(x.payment_date ? dayText(x.payment_date) : ""), esc(x.note || ''), esc(gkRs(x.amount_paise))]), 'No reimbursements paid yet.'));
 }
 
 gkScreen('myclaims', {title: 'My claims', view: claimsView,

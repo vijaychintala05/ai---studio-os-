@@ -16,7 +16,7 @@ _SCREENS = {
     'receipts': ('Receipts and retainers', MONEY_READ_ROLES),
     'reports': ('Reports and tax', BOOKS_ROLES),
     'settings': ('AI settings', ADMIN_ONLY),
-    'admintools': ('Admin tools', ADMIN_ONLY),
+    'admintools': ('Checks and jobs', ADMIN_ONLY),
 }
 
 _BY_SCREEN = {

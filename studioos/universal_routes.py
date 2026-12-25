@@ -92,6 +92,7 @@ class Proposal(BaseModel):
 
 
 def _proposal(db,user,body):
+    from . import send_checks
     from .tickets import add_proposal, validate_item, UNIVERSAL_TYPES, FINANCE_TYPES, RETIRED_TRACKER_KINDS
     if user.role=='viewer':raise HTTPException(403,'Viewers cannot propose writes')
     if body.kind in RETIRED_TRACKER_KINDS:
@@ -156,9 +157,11 @@ def _proposal(db,user,body):
     try:
         ticket,item=add_proposal(db,session,body.kind,body.data,message.id,provider='rules')
         validate_item(db,item)
+        send_checks.check_item(db,item)
+    except send_checks.CheckFirst:
+        db.rollback();raise
     except (ValueError,TypeError,OverflowError,DataError) as ex:
         db.rollback();raise HTTPException(422,_plain_error(ex))
-    item.flags=list(dict.fromkeys((item.flags or [])+['Backend verification at final commit; proposal only; Admin must approve']))
     add_audit(db,'propose_universal_action','approval_ticket',ticket.id,
               f'Created {body.kind} proposal; untrusted text retained as source evidence',actor=user.username)
     db.commit()
@@ -808,7 +811,9 @@ def inventory_stock(po_id:int,user:User=Depends(current_user),db:Session=Depends
     receipts=db.scalars(select(FinanceGoodsReceipt).where(FinanceGoodsReceipt.po_id==po_id).order_by(FinanceGoodsReceipt.id)).all()
     issues=db.scalars(select(FinanceMaterialIssue).where(FinanceMaterialIssue.po_id==po_id).order_by(FinanceMaterialIssue.id)).all()
     stock=f._stock(db,po_id)
-    return {'po_id':po_id,'project_id':po.project_id,'currency':'INR',**stock,
+    from .db import FinanceInventoryPolicy
+    tracking=db.scalar(select(FinanceInventoryPolicy.id).where(FinanceInventoryPolicy.entity_id==po.entity_id)) is not None
+    return {'po_id':po_id,'stock_tracking':tracking,'project_id':po.project_id,'currency':'INR',**stock,
         'valuation':'Fixed exact paise per unit per PO; no mixed costs, tax, returns or FX',
         'receipts':[{'id':r.id,'quantity':r.quantity,'unit_cost_paise':r.unit_cost_paise,
                      'value_paise':r.total_paise,'journal_id':r.journal_id,'ticket_id':r.ticket_id} for r in receipts],

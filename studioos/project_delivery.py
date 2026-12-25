@@ -1,4 +1,6 @@
 """Directory, evidence links and project delivery summaries. Mutations use approved work tickets."""
+import re
+
 from sqlalchemy import select
 
 from .db import FlexibleRecord, Project, SiteReport, Task
@@ -203,6 +205,22 @@ def save_version(db, item, values):
     return 'project_delivery_version', row.id
 
 
+def scope_in_contract(db, pid):
+    """Which priced scope changes were already sent to raise this project's contract value: 'task:version' -> waiting or added.
+    The request says so in its first words (project_delivery.js writes them); a refused one can be sent again."""
+    from .db import ApprovalTicket, ApprovalTicketItem
+    out = {}
+    for summary, status, item_status, after in db.execute(select(
+            ApprovalTicket.summary, ApprovalTicket.status, ApprovalTicketItem.status, ApprovalTicketItem.after_data).join(
+            ApprovalTicketItem, ApprovalTicketItem.ticket_id == ApprovalTicket.id).where(
+            ApprovalTicketItem.item_type == 'update_project', ApprovalTicket.summary.like('Scope change #%')).order_by(ApprovalTicket.id)):
+        found = re.match(r'Scope change #(\d+) price (\d+)', summary or '')
+        if not found or (after or {}).get('id') != pid or status in ('reversed', 'rejected', 'withdrawn') or item_status == 'rejected':
+            continue
+        out[f'{found[1]}:{found[2]}'] = 'added' if status == 'committed' else 'waiting'
+    return out
+
+
 def enrich_delivery(db, pid, role, result):
     from .work_models import ProjectDeliveryVersion as V
     from .roles import CLIENT_LINK_ROLES
@@ -210,6 +228,7 @@ def enrich_delivery(db, pid, role, result):
     if 'money' in data:
         data['money']['variations'] = [dict(version=v.version, **v.snapshot) for v in db.scalars(
             select(V).where(V.project_id == pid, V.kind == 'variation').order_by(V.id.desc()))]
+        data['money']['scope_in_contract'] = scope_in_contract(db, pid)
     if role in CLIENT_LINK_ROLES and 'tasks' in data:
         from .project_rules import describe
         describe(db,pid,data['tasks'])

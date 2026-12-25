@@ -84,7 +84,7 @@ def test_stock_drafts_use_the_ledger_field_names():
     assert 'must equal' in got['mismatch'] and 'whole number' in got['fractional'] and 'whole number' in got['negative']
     assert got['mismatchCalls'] == 1
     assert got['retainedMismatch'] == {'invoice': 'INV-15', 'amount': '1752.50', 'bill_date': '2026-12-10', 'due_date': '2026-12-25', 'terms': '14'}
-    assert 'All three fields are required' in got['html'] and 'use 0' in got['html'].lower()
+    assert 'Fill in every box' in got['html'] and 'use 0' in got['html'].lower()
     assert 'name="bill_date"' in got['html'] and 'type="date"' in got['html']
     assert 'name="due_date"' in got['html'] and 'type="date"' in got['html']
     assert 'name="terms"' in got['html']

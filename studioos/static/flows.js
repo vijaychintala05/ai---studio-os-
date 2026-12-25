@@ -53,8 +53,9 @@ function flowLoad() {
 }
 const flowViews = saved => navEntriesFor(navRole(), navMenu()).map(entry => entry.view).concat(
   navCanOpen('projects') && state.projects.some(project => project.id === saved?.pid) ? ['project'] : [],
-  navCanOpen('books') ? ['expenses', 'bills', 'paid', 'contacts'] : [],
-  navCanOpen('books') && Number(saved?.pid) ? ['party'] : []
+  navCanOpen('books') ? ['expenses', 'orders', 'bills', 'paid', 'contacts'] : [],
+  navCanOpen('books') && Number(saved?.pid) ? ['party'] : [],
+  (navCanOpen('people') || navCanOpen('team')) && Number(saved?.pid) ? ['person'] : []
 );
 
 // Where a screen is open at: a project, a contact, one expense, or a page of the sales register.
@@ -62,13 +63,15 @@ function flowPlace(view) {
   if (view === 'project') return state.pp.id || null;
   if (view === 'party') return state.bk?.partyId || null;
   if (view === 'expenses') return state.ml?.lists.expenses?.open || null;
+  if (view === 'person') return state.gk?.ui.personId || null;
   return view === 'sales' ? state.sales?.tab || null : null;
 }
 function flowGoTo(entry) {
   if (entry.v === 'project') { ppSelect(entry.pid); state.pp.tab = entry.projectTab || 'overview'; }
   if (entry.v === 'party') Object.assign(state.bk, {partyId: Number(entry.pid), party: null, loading: null});
   if (entry.v === 'expenses') mlState('expenses').open = Number(entry.pid) || null;
-  if (entry.v === 'sales' && ['quotes', 'invoices', 'credits'].includes(entry.pid) && state.sales) state.sales.tab = entry.pid;
+  if (entry.v === 'sales' && ['quotes', 'invoices', 'credits'].includes(entry.pid) && typeof salesBook === 'function') salesBook().tab = entry.pid;
+  if (entry.v === 'person') state.gk.ui.personId = Number(entry.pid) || null;
 }
 // The web address of a screen, so it can be bookmarked or sent to a colleague: #/expenses/84. It says where, never what is there.
 const flowAddress = entry => '#/' + entry.v + (entry.pid ? '/' + encodeURIComponent(entry.pid) : '');
@@ -86,7 +89,7 @@ function flowNote() {
 const _flowSwitch = switchView;
 switchView = function (v) {
   const fromOverlay = !state.ov && Boolean(history.state?.ov);
-  if (state.user && !state.flow.pop && (state.view !== v || fromOverlay || (['project', 'party'].includes(v) && history.state?.pid !== flowPlace(v)))) {
+  if (state.user && !state.flow.pop && (state.view !== v || fromOverlay || (['project', 'party', 'person'].includes(v) && history.state?.pid !== flowPlace(v)))) {
     const entry = flowEntry(v);
     try {
       if (!fromOverlay && history.state) history.replaceState({...history.state, y: window.scrollY}, '');     // where you were, for Back
@@ -99,6 +102,14 @@ switchView = function (v) {
 };
 window.addEventListener('popstate', e => {
   if (state.ov || state.flow.ovPop) { state.flow.ovPop = false; return; }       // that Back closed an overlay
+  // An open box closes first and the page behind it stays, the way Back works on a phone. A box with typing in it asks, as Escape does.
+  const box = [...document.querySelectorAll('dialog[open]')].at(-1);
+  if (box && state.user) {
+    const now = flowEntry(state.view);
+    try { history.pushState(now, '', flowAddress(now)); } catch (err) { /* history blocked */ }
+    if (box.dispatchEvent(new Event('cancel', {cancelable: true})) && box.isConnected && box.open) box.close();
+    return;
+  }
   const entry = e.state || (state.user && flowFromAddress(location.hash));      // no state: somebody typed or pasted an address
   if (state.user && entry && (!e.state || entry.owner === state.user.username) && flowViews(entry).includes(entry.v)) {
     state.flow.pop = true;
@@ -106,6 +117,42 @@ window.addEventListener('popstate', e => {
     try { flowBack(entry.y, _flowSwitch(entry.v)); flowSave(); } finally { state.flow.pop = false; }
   } else if (state.user && entry && !e.state) flowRefused(entry);
 });
+/* Some jobs open a screen that belongs to another part of StudioOS: a setting kept in Money, a project's drawings. A line at the
+   top of that screen leads back to where the person came from, until they go somewhere else. */
+let flowReturn = null;       // {label, view, go}
+function flowReturnTo(label, view, go) { flowReturn = {label, view, go, session: state.session}; }
+const _flowReturnSwitch = switchView;
+switchView = function (v) {
+  if (flowReturn && flowReturn.view !== v) flowReturn = null;
+  if (state.view === 'project' && v !== 'project' && flowFromPage && !flowReturn && state.pp.id) {
+    const id = state.pp.id, tab = state.pp.tab, name = state.pp.data?.project?.name || 'the project';
+    flowReturnTo(name, v, () => openProject(id, tab));
+  }
+  return _flowReturnSwitch(v);
+};
+let flowFromPage = false;    // the last press was inside the page itself, not on a menu
+document.addEventListener('click', e => {
+  flowFromPage = Boolean(e.target.closest?.('#mainContent'));
+  const item = e.target.closest?.('#sectionTabs [data-view], #subMenu [data-view]');
+  if (item && document.getElementById('sectionTabs')?.parentElement?.dataset.workspace === 'settings' &&
+      NAV_SECTIONS.find(x => x.id === 'money').tabs.some(t => t.view === item.dataset.view)) {
+    flowReturnTo('Settings', item.dataset.view, () => switchView('allsettings'));
+  }
+  if (e.target.closest?.('[data-flow-return]') && flowReturn) { const go = flowReturn.go; flowReturn = null; go(); }
+}, true);
+// Money screens draw their own content once their figures arrive, so the line is put back whenever the page is drawn again.
+let flowReturnWatch = null;
+function flowReturnLine() {
+  const main = document.getElementById('mainContent');
+  if (!main) return;
+  if (!flowReturnWatch && typeof MutationObserver === 'function') {
+    flowReturnWatch = new MutationObserver(flowReturnLine);
+    flowReturnWatch.observe(main, {childList: true});
+  }
+  if (!flowReturn || flowReturn.session !== state.session || flowReturn.view !== state.view || main.querySelector('[data-flow-return]')) return;
+  main.insertAdjacentHTML('afterbegin', `<div class="flow-return"><button type="button" class="btn btn-secondary btn-sm" data-flow-return>← Back to ${esc(flowReturn.label)}</button></div>`);
+}
+onAfterRender(flowReturnLine);
 function flowBack(y, loading) {
   if (!y) return;
   window.scrollTo(0, y);
@@ -113,7 +160,7 @@ function flowBack(y, loading) {
 }
 // Somebody followed a link to a screen their role does not have: say so, rather than quietly showing another one.
 function flowRefused(asked) {
-  const known = navEntriesFor('admin', undefined).map(x => x.view).concat(['expenses', 'bills', 'paid', 'contacts']);
+  const known = navEntriesFor('admin', undefined).map(x => x.view).concat(['expenses', 'orders', 'bills', 'paid', 'contacts']);
   if (known.includes(asked.v) && !flowViews(asked).includes(asked.v)) notify('You don’t have access to this screen.', true);
 }
 
@@ -200,8 +247,16 @@ function flowFire(held) {
   t.click();
   t.remove();
 }
+// An approval still in its 10 seconds is written down in this browser, so a reload or a closed page never loses it.
+const FLOW_KEPT = 'studioos-approval-held';
+function flowKeep(held) {
+  try {
+    if (held) localStorage.setItem(FLOW_KEPT, JSON.stringify({user: state.user?.username, dataset: held.dataset, label: held.label, at: Date.now()}));
+    else localStorage.removeItem(FLOW_KEPT);
+  } catch (_) { /* no storage: the page still asks before it closes */ }
+}
 function flowClearHold() {
-  if (flowHold) { clearInterval(flowHold.timer); flowHold = null; }
+  if (flowHold) { clearInterval(flowHold.timer); flowHold = null; flowKeep(null); }
   const bar = document.getElementById('undoBar');
   if (bar) bar.hidden = true;
 }
@@ -210,12 +265,41 @@ function flowApproveHeld() {
   flowClearHold();
   if (held && held.session === state.session) flowFire(held);
 }
+function flowStartHold(held, words = 'Approval pending') {
+  const bar = flowBar();
+  bar.hidden = false;
+  bar.innerHTML = `<span role="status">${esc(words)}: ${esc(held.label)}.</span><span aria-hidden="true" class="flow-countdown"></span><button type="button" class="btn btn-secondary btn-sm" data-flow="undo">Undo</button><button type="button" class="btn btn-primary btn-sm" data-flow="approve-now">Approve now</button>`;
+  const countdown = bar.querySelector('[aria-hidden]');
+  const paint = () => { countdown.textContent = `${held.left} s`; };
+  flowHold = held;
+  flowKeep(held);
+  if (held.wait) return;       // left over from an earlier visit: the person decides, no countdown
+  paint();
+  held.timer = setInterval(() => {
+    held.left -= 1;
+    if (held.left <= 0) flowApproveHeld();
+    else paint();
+  }, 1000);
+}
+// The page was reloaded or closed inside the 10 seconds: carry the same approval on.
+let flowResumed = false;
+function flowResume() {
+  if (flowResumed || !state.user || state.mustSetup2fa || !Array.isArray(state.tickets)) return;
+  flowResumed = true;
+  let kept = null;
+  try { kept = JSON.parse(localStorage.getItem(FLOW_KEPT) || 'null'); } catch (_) { /* nothing kept */ }
+  if (!kept || flowHold) return;
+  if (kept.user !== state.user.username || Date.now() - kept.at > 86400000) { flowKeep(null); return; }
+  const wait = Date.now() - kept.at > 60000;
+  flowStartHold({dataset: kept.dataset, label: kept.label, left: FLOW_UNDO_SECONDS, session: state.session, wait},
+    wait ? 'You approved this before the page closed. It is not saved yet' : 'Approval pending');
+}
+if (typeof onAfterRender === 'function') onAfterRender(flowResume);
 function flowApprovalLabel(b) {
   const a = b.dataset.action, id = b.dataset.id;
   if (['approve-save-change', 'commit-ticket', 'cx-approve'].includes(a) && id) {
     const t = (state.ticketDetail && String(state.ticketDetail.id) === String(id)) ? state.ticketDetail : (state.tickets || []).find(x => String(x.id) === String(id));
-    const sum = t && typeof changeRequestSummary === 'function' ? changeRequestSummary(t.summary).slice(0, 50) : '';
-    return `Change request #${id}${sum ? ' · ' + sum : ''}`;
+    return t ? requestTitle(t).slice(0, 90) : `Request #${id}`;
   }
   if (a === 'approve-ticket-item' && id) return `Item #${id}`;
   if (a === 'approve-cost' && id) return `Cost #${id}`;
@@ -239,19 +323,8 @@ document.addEventListener('click', e => {
       const id = Number(b.dataset.id);
       held.dataset.confirmed = JSON.stringify([...document.querySelectorAll(`input[name="cx-confirm"][data-ticket="${id}"]:checked`)].map(input => input.value));
     }
-    const label = flowApprovalLabel(b);
-    const bar = flowBar();
-    bar.hidden = false;
-    bar.innerHTML = `<span role="status">Approval pending: ${esc(label)}.</span><span aria-hidden="true" class="flow-countdown"></span><button type="button" class="btn btn-secondary btn-sm" data-flow="undo">Undo</button><button type="button" class="btn btn-primary btn-sm" data-flow="approve-now">Approve now</button>`;
-    const countdown = bar.querySelector('[aria-hidden]');
-    const paint = () => { countdown.textContent = `${held.left} s`; };
-    paint();
-    held.timer = setInterval(() => {
-      held.left -= 1;
-      if (held.left <= 0) flowApproveHeld();
-      else paint();
-    }, 1000);
-    flowHold = held;
+    held.label = flowApprovalLabel(b);
+    flowStartHold(held);
     return;
   }
   const f = e.target.closest('[data-flow]');
@@ -280,6 +353,9 @@ document.addEventListener('click', e => {
   }
 }, true);
 window.addEventListener('beforeunload', e => { if (flowHold) { e.preventDefault(); e.returnValue = ''; } });
+// Leaving the page: the approval stays written down and carries on when the page opens again.
+window.addEventListener('pagehide', () => { if (flowHold) { clearInterval(flowHold.timer); flowHold = null; } });
+window.addEventListener('pageshow', e => { if (e.persisted) { flowResumed = false; flowResume(); } });
 document.addEventListener('visibilitychange', () => { if (document.hidden && flowHold) flowApproveHeld(); });
 
 // long-press on Capture opens New --------------------------------------------------------------------------

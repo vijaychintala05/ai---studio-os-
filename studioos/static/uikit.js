@@ -67,7 +67,9 @@ function uiToastLayout() {
     const behind = order.length - 1 - i;
     t.dataset.behind = behind < UI_TOAST.visible ? String(behind) : 'hidden';
   });
-  box.classList.toggle('has-stack', order.length > 1);
+  // An error and good news together are listed one above the other: the error never hides what just worked.
+  const mixed = order.some(t => t.classList.contains('error')) && order.some(t => !t.classList.contains('error'));
+  box.classList.toggle('has-stack', order.length > 1 && !mixed);
 }
 function uiToastClock(node, start) {
   const t = uiToastTimers.get(node);
@@ -93,6 +95,10 @@ function uiToastLeave(node) {
   setTimeout(() => { node.remove(); uiToastLayout(); }, uiReducedMotion() ? 0 : UI_TOAST.leave);
   uiToastLayout();
 }
+// Opening another screen puts away the errors of the one you left. Called by switchView.
+function uiToastLeaveErrors() {
+  uiToastBox()?.querySelectorAll('.toast.error:not(.is-leaving)').forEach(node => { if (Date.now() - Number(node.dataset.at || 0) > 1500) uiToastLeave(node); });
+}
 // Called by notify() in app.js with the finished message node.
 function uiToastAdd(node) {
   const box = uiToastBox();
@@ -102,6 +108,7 @@ function uiToastAdd(node) {
     && other.textContent === node.textContent && other.dataset.pendingTicket === node.dataset.pendingTicket);
   if (same) same.remove();
   box.appendChild(node);
+  node.dataset.at = String(Date.now());
   uiToastTimers.set(node, {timer: 0, left: node.querySelector('.toast-action') ? UI_TOAST.life * 2 : UI_TOAST.life, started: 0});   // a message with a button stays longer
   uiToastLayout();
   uiToastClock(node, true);

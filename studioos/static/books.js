@@ -216,7 +216,7 @@ function bkHomeView() {
     `<button type="button" class="btn btn-secondary btn-sm" data-sense-new="entries"${off}>Past journals &amp; moves</button>` +
     `</div></details></div>` +
     (ap === 'vendor' ? bkVendorFormHtml() : ap === 'bill' ? bkBillFormHtml() : ap === 'due' ? bkBillsDueHtml() : ap === 'transfer' ? bkTransferFormHtml() : ap === 'journal' ? bkManualJournalFormHtml() : '');
-  return head('Books', projectId ? 'The project table shows the selected project. The company summary covers all projects.' : 'What is owed, what is in the bank, and which months are closed.') + addBillBtn + (cards || empty('₹', 'Set up your company first', 'Set up a company and chart of accounts in Accounting and setup.') + '<div class="section-gap"><button type="button" class="btn btn-primary" data-view="ledger">Open Accounting &amp; setup</button></div>') + bkCompanyProjects(scoped(h.projects_without_company), 'Projects waiting for a company') + `<p class="muted">${esc(h.note)}</p>`;
+  return head('Books', projectId ? 'The project table shows the selected project. The company summary covers all projects.' : 'What is owed, what is in the bank, and which months are closed.') + addBillBtn + (cards || companyFirst()) + bkCompanyProjects(scoped(h.projects_without_company), 'Projects waiting for a company') + `<p class="muted">${esc(h.note)}</p>`;
 }
 
 function bkCreditBalanceHtml(owed, credit) {
@@ -378,9 +378,9 @@ function partyFields(kind) {
     {name: 'name', label: supplier ? 'Supplier name *' : 'Client name *', attrs: ' required minlength="2" maxlength="200"',
      placeholder: supplier ? 'e.g. Sri Ram Traders' : 'e.g. Meera & Rohan Residence'},
     {name: 'gst_treatment', label: 'GST treatment *', type: 'gst'},
-    {name: 'gstin', label: 'GSTIN (mandatory if registered)', attrs: ' maxlength="15" data-party-format pattern="[0-9]{2}[A-Za-z]{5}[0-9]{4}[A-Za-z][1-9A-Za-z][Zz][0-9A-Za-z]" title="Enter a 15-character GSTIN such as 29ABCDE1234F1Z5."', placeholder: '29ABCDE1234F1Z5'},
+    {name: 'gstin', label: 'GSTIN (mandatory if registered)', attrs: ' maxlength="15" data-party-format pattern="[0-9]{2}[A-Za-z]{5}[0-9]{4}[A-Za-z][1-9A-Za-z][Zz][0-9A-Za-z]" title="Enter a 15-character GSTIN such as 29ABCDE1234F1ZW."', placeholder: '29ABCDE1234F1ZW'},
     {name: 'pan', label: 'PAN', attrs: ' maxlength="10" data-party-format pattern="[A-Za-z]{5}[0-9]{4}[A-Za-z]" title="Enter five letters, four digits and one letter, like ABCDE1234F."', placeholder: 'ABCDE1234F'},
-    {name: 'state_code', label: 'State code (2-digit)', attrs: ' maxlength="2" inputmode="numeric" data-party-format pattern="[0-9]{2}" title="Enter the two-digit GST state code, for example 29."', placeholder: '29'},
+    {name: 'state_code', label: 'State', type: 'state'},
     {name: 'phone', label: 'Phone (10 digits)', attrs: ' maxlength="10" inputmode="numeric" data-party-format pattern="[6-9][0-9]{9}" title="Enter a 10-digit Indian phone number starting with 6, 7, 8 or 9."', placeholder: '9876543210'},
     {name: 'email', label: 'Email', attrs: ' type="email" maxlength="120"', placeholder: supplier ? 'accounts@vendor.example' : 'client@example.com'},
     {name: 'trade', label: 'Trade / category', attrs: ' maxlength="120"', placeholder: supplier ? 'Tiles, Carpentry, Electrical' : 'e.g. Hospitality'},
@@ -394,6 +394,12 @@ function partyFields(kind) {
   ];
 }
 
+// The first two digits of a GSTIN are the state: fill it in unless somebody chose another one.
+document.addEventListener('input', event => {
+  if (event.target.name !== 'gstin' || !event.target.form) return;
+  const box = event.target.form.elements.state_code, code = event.target.value.slice(0, 2);
+  if (box?.tagName === 'SELECT' && (!box.value || box.dataset.fromGstin) && [...box.options].some(o => o.value === code)) { box.value = code; box.dataset.fromGstin = '1'; }
+});
 // Chrome may omit the pattern hint from its validation bubble.
 document.addEventListener('input', event => {
   const field = event.target;
@@ -413,6 +419,13 @@ function partyControlHtml(kind, f, saved, editing = false, id = '') {
     const chosen = saved || (unset ? '' : 'unregistered');
     return `<select name="gst_treatment" class="form-input"${idAttr}${unset ? '' : ' required'}>${unset ? '<option value="" selected>Not set</option>' : ''}${options.map(([key, label]) =>
       `<option value="${esc(key)}"${key === chosen ? ' selected' : ''}>${esc(label)}</option>`).join('')}</select>`;
+  }
+  if (f.type === 'state') {
+    const known = typeof SALES_STATES === 'undefined' ? {} : SALES_STATES;      // one list of states, kept in sales.js
+    const states = Object.entries(known).sort((a, b) => a[1].localeCompare(b[1])), code = String(saved || '');
+    if (code && !known[code]) states.unshift([code, 'Code']);
+    return `<select name="state_code" class="form-input"${idAttr}><option value="">Not set</option>${states.map(([key, label]) =>
+      `<option value="${esc(key)}"${key === code ? ' selected' : ''}>${esc(label)} (${esc(key)})</option>`).join('')}</select>`;
   }
   if (f.type === 'tds') {
     const opts = typeof tdsSectionOptions === 'function' ? tdsSectionOptions(String(saved), false) : '<option value="">None</option>';
@@ -482,6 +495,18 @@ function bkWaitingProjects(projects) {
   return '<optgroup label="Choose a company on the project first">' +
     waiting.map(p => `<option value="" disabled>${esc(p.name)} (no company yet)</option>`).join('') + '</optgroup>';
 }
+
+// A company that enters purchases another way refuses supplier bills. Say so before anybody fills the form, not after.
+function bkBillPathNotice(opts, entityId) {
+  const why = (opts.companies.find(c => Number(c.id) === Number(entityId)) || {}).bills_refused;
+  return `<div class="notice warn" data-bk-path-notice role="status"${why ? '' : ' hidden'}><span>${esc(why || '')}</span></div>`;
+}
+document.addEventListener('change', event => {
+  const form = event.target.form;
+  if (event.target.name !== 'entity_id' || form?.id !== 'bkBillForm' || !state.bk.billOpts) return;
+  const box = document.querySelector('[data-bk-path-notice]');
+  if (box) box.outerHTML = bkBillPathNotice(state.bk.billOpts, event.target.value);
+});
 
 function bkBillLineRow(opts, entityId, projectLinked = false) {
   const accs = (opts.accounts || []).filter(a => Number(a.entity_id) === Number(entityId));
@@ -587,7 +612,7 @@ function bkBillFormHtml() {
   const today = opts.today || '';
   const due = bkAddDays(today, 30);
   if (state.bk.billCopy && !state.bk.billCopy.applied) setTimeout(bkApplyBillCopy, 0);
-  return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">New supplier bill</div><div class="panel-sub">Enter a supplier's bill with its GST and TDS. Pick a purchase order to bill part of it. Sends a draft for approval.</div></div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">` +
+  return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">New supplier bill</div><div class="panel-sub">Enter a supplier's bill with its GST and TDS. Pick a purchase order to bill part of it. Sends a draft for approval.</div></div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">` + bkBillPathNotice(opts, entId) +
     `<form id="bkBillForm" data-request-key="${esc(formRequestKey())}"><fieldset class="form-section"><legend>Who it is from</legend><div class="form-section-body">` +
     `<label class="g-field"><span>Company *</span><select name="entity_id" class="form-input" required>${compOpts}</select><small class="muted" data-bk-company-source hidden>From the project</small></label>` +
     `<label class="g-field"><span>Supplier *</span><select name="supplier_id" class="form-input" required>${vendOpts}</select></label>` +
@@ -603,12 +628,12 @@ function bkBillFormHtml() {
     `<label class="g-field"><span>Supply type</span><select name="supply_type" class="form-input"><option value="intra">Intra-state (CGST + SGST)</option><option value="inter">Inter-state (IGST)</option></select></label>` +
     `<label class="g-field"><span>Reverse charge (optional)</span><select name="rcm_kind" class="form-input"><option value="">Not under reverse charge</option><option value="gta_unregistered">Goods transport agency (5%)</option><option value="legal_advocate">Legal services from an advocate (18%)</option><option value="import_of_services">Import of services (18%)</option><option value="commercial_rent_unreg">Commercial rent from an unregistered landlord (18%)</option></select><small class="muted" id="bkGstNote"></small></label>` +
     `<label class="g-field"><span>TDS section (optional)</span><select name="tds_section" class="form-input">${tdsSectionOptions('', true)}</select></label>` +
-    `<label class="g-field"><span>TDS deducted (₹)</span><input name="tds_amount" class="form-input" inputmode="decimal" value="0.00"></label>` +
-    `</div></fieldset><fieldset class="form-section"><legend>Extras</legend><div class="form-section-body">` +
-    `<label class="g-field"><span>Attachment (optional)</span><select name="attachment_id" class="form-input">${docOpts}</select></label>` +
+    `<label class="g-field"><span>TDS deducted (₹)</span><input name="tds_amount" class="form-input" inputmode="decimal" value="0.00"><small class="muted" data-tds-note role="status" hidden></small></label>` +
+    `</div></fieldset><fieldset class="form-section"><legend>Note</legend><div class="form-section-body">` +
     `<label class="g-field"><span>Note (optional)</span><input name="note" class="form-input" maxlength="500" placeholder="Reference or delivery note"></label>` +
-    `</div></fieldset><div class="field files-field"><label for="bkBillFiles">Photos or PDF of the bill (optional)</label><input type="file" class="form-input" id="bkBillFiles" data-upload-files accept="image/jpeg,image/png,application/pdf" multiple>` +
-    `<div class="file-previews" aria-live="polite">${typeof filePreviewsHtml === 'function' ? filePreviewsHtml() : ''}</div><small class="muted">Up to 5 photos (JPG or PNG) or PDFs, 8 MB each.</small></div>` +
+    `</div></fieldset><div class="field files-field"><label for="bkBillFiles">Add the bill: photos or PDF (optional)</label><input type="file" class="form-input" id="bkBillFiles" data-upload-files accept="image/jpeg,image/png,application/pdf" multiple>` +
+    `<div class="file-previews" aria-live="polite">${typeof filePreviewsHtml === 'function' ? filePreviewsHtml() : ''}</div><small class="muted">Up to 5 photos (JPG or PNG) or PDFs, 8 MB each.</small>` +
+    (opts.documents.length ? `<label class="g-field"><span>Or choose a file that is already in StudioOS</span><select name="attachment_id" class="form-input">${docOpts}</select></label>` : '<input type="hidden" name="attachment_id" value="">') + `</div>` +
     `<div class="w-sub">Bill lines</div><div id="bkBillLines">${bkBillLineRow(opts, entId)}</div>` +
     `<details class="bk-new-item"><summary>Item not on the list? Add it</summary><div class="g-form">` +
     bkItemFieldsHtml(opts.units, {}, 'new_item_') +
@@ -654,16 +679,26 @@ function bkSyncBillCompany(form, options) {
 /* TDS on a supplier bill is worked out by the server (tax_engine.compute_tds, the same rules as the tax calculator):
    1% for an individual or HUF and 2% for others under 194C, the yearly thresholds, and 20% when the supplier has no PAN.
    The amount stays editable; the server still checks it is not more than the bill value before GST. */
+// Why the TDS is what it is, in words under the box: a zero with no reason looked like a mistake.
+function bkTdsNote(form, text) {
+  const note = form.querySelector('[data-tds-note]');
+  if (note) { note.textContent = text; note.hidden = !text; }
+}
+
 async function bkAutoCalcTds(form) {
   if (!form || !form.tds_section || !form.tds_amount) return;
   const sec = form.tds_section.value;
-  if (!sec) { form.tds_amount.value = '0.00'; form.tds_amount.title = ''; bkUpdateBillTotal(form); return; }
+  bkTdsNote(form, '');
+  if (!sec) { form.tds_amount.value = '0.00'; bkUpdateBillTotal(form); return; }
   let taxable = 0;
   for (const row of form.querySelectorAll('.bk-bill-line')) {
     taxable += bkParsePaise(row.querySelector('[name="line_amount"]')?.value);
   }
   const entity = Number(form.entity_id?.value || 0), supplier = Number(form.supplier_id?.value || 0);
-  if (!entity || !supplier || !(taxable > 0)) return;   // nothing to work out yet; the amount is left as typed
+  if (!entity || !supplier || !(taxable > 0)) {   // nothing to work out yet; the amount is left as typed
+    bkTdsNote(form, supplier ? 'Enter the bill amount and StudioOS works out the TDS.' : 'Choose the supplier and StudioOS works out the TDS.');
+    return;
+  }
   const ask = ++bkAutoCalcTds.seq;
   try {
     const q = new URLSearchParams({entity_id: entity, supplier_id: supplier, section: sec, taxable_paise: taxable,
@@ -671,7 +706,7 @@ async function bkAutoCalcTds(form) {
     const r = await api('/api/books/tds-suggest?' + q.toString());
     if (ask !== bkAutoCalcTds.seq) return;              // a newer change already asked
     form.tds_amount.value = (Number(r.tds_paise || 0) / 100).toFixed(2);
-    form.tds_amount.title = r.reason || '';
+    bkTdsNote(form, `${r.tds_paise ? '' : 'No TDS on this bill. '}${r.plain_reason || ''}`);
     bkUpdateBillTotal(form);
   } catch (err) {
     notify(err.message || 'Could not work out the TDS. Type the amount.', true);
@@ -765,7 +800,10 @@ document.addEventListener('change', e => {
   const sel = e.target;
   if (!sel || sel.tagName !== 'SELECT' || !['paid_through_id', 'deposit_account_id'].includes(sel.name)) return;
   const ref = sel.form?.elements?.payment_reference || sel.form?.elements?.reference;
-  if (ref && !ref.value.trim() && /\bcash\b/i.test(sel.selectedOptions?.[0]?.textContent || '')) ref.value = 'Cash';
+  if (!ref) return;
+  const cash = /\bcash\b/i.test(sel.selectedOptions?.[0]?.textContent || '');
+  if (cash && !ref.value.trim()) { ref.value = 'Cash'; ref.dataset.filledCash = '1'; }
+  else if (!cash && ref.dataset.filledCash && ref.value === 'Cash') { ref.value = ''; delete ref.dataset.filledCash; }   // paid from a bank after all
 });
 
 function bkTransferFormHtml() {
@@ -1071,6 +1109,7 @@ document.addEventListener('submit', async e => {
     const res = await bkProposeExpenseChange('finance_correct_expense', data);
     state.bk.expenseEditId = null;
     notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Ticket #${res.ticket_id} sent for approval.`);
+    if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Expense ready to check');
     bkRedrawExpenses();
   } catch (err) {
     notify(err.message, true);
@@ -1355,6 +1394,7 @@ document.addEventListener('click', e => {
       try {
         const res = await bkProposeSupplierRefundUndo(undo.dataset.id, String(reason).trim());
         notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Undo #${res.ticket_id} sent for approval.`);
+        if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Undo ready to check');
       } catch (err) {
         notify(err.message, true);
         undo.disabled = false;
@@ -1461,7 +1501,7 @@ function bkPartyView() {
       x.billed_paise ? `Billed ${bkRs(x.billed_paise)}` : ''].filter(Boolean).join(' · ') : '';
     return `<li><button type="button" class="cx-link" data-project-open="${Number(x.id)}">${esc(x.name)}</button> ${roles}${amounts ? `<div class="muted">${esc(amounts)}</div>` : ''}</li>`;
   }).join('');
-  const backBar = `<div class="money-toolbar"><div class="money-toolbar-group"><button type="button" class="btn btn-secondary btn-sm" data-bk="back-books">← Back to Books</button></div>` +
+  const backBar = `<div class="money-toolbar"><div class="money-toolbar-group"><button type="button" class="btn btn-secondary btn-sm" data-bk="back-contacts">← Back to Contacts</button></div>` +
     (d.amounts && p.kind !== 'client' ? `<div class="money-toolbar-group"><button type="button" class="btn btn-primary btn-sm" data-bk="party-add-bill" data-vendor="${Number(p.id)}">+ Add bill</button>` +
       `<button type="button" class="btn btn-secondary btn-sm" data-bk="open-vendor-credit" data-vendor="${Number(p.id)}">Supplier credit</button>` +
       (hasOpenBills ? `<button type="button" class="btn btn-accent btn-sm" data-bk="party-pay-bills" data-vendor="${Number(p.id)}" data-vendor-name="${esc(p.name)}">Pay open bills (${openBillCount})</button>` : '') + `</div>` : '') +
@@ -1497,7 +1537,8 @@ function bkPartyView() {
       bkSupplierRefundPanel(d) +
       bkSupplierRefunds(d) +
       '</div></section>' +
-      `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Payments</div></div><div class="panel-body">${pays ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference</th><th class="num">Amount</th><th>Bank</th><th>Actions</th></tr></thead><tbody>${pays}</tbody></table></div>` : '<p class="muted">No payments.</p>'}</div></section>`
+      `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Payments</div></div><div class="panel-body">${pays ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference</th><th class="num">Amount</th><th>Bank</th><th>Actions</th></tr></thead><tbody>${pays}</tbody></table></div>` : '<p class="muted">No payments.</p>'}</div></section>` +
+      bkPartyOrders(d)
     : '';
   return head(p.name, [p.kind, p.trade, p.phone].filter(Boolean).join(' · ')) + backBar +
     `<section class="panel"><div class="panel-head"><div class="panel-title">Contact</div>${bkMayEditParty() && !state.bk.partyEdit ? '<button type="button" class="btn btn-secondary btn-sm" data-bk="party-edit">Edit details</button>' : ''}</div><div class="panel-body">${state.bk.partyEdit ? bkPartyEditForm(p) : `<dl class="money-meta-grid">${metaItems}</dl>`}</div></section>` +
@@ -1525,6 +1566,14 @@ function bkSupplierAccount(acc) {
 }
 
 // Edit a client's or supplier's details (BOOKS_PROJECTS_GAPS A7). The change is a draft until a person approves it.
+/* The supplier's purchase orders, newest first: each opens its PDF. */
+function bkPartyOrders(d) {
+  const rows = [...(d.orders || [])].reverse().map(o => `<tr><td><a class="link-btn" href="/api/books/purchase-orders/${Number(o.id)}/pdf" target="_blank" rel="noopener">${esc(o.po_number)}</a></td><td>${esc(o.project || '')}</td>` +
+    `<td class="num">${esc(bkRs(o.amount_paise))}</td><td class="num">${esc(bkRs(Math.max(0, o.amount_paise - (o.billed_paise || 0))))}</td></tr>`).join('');
+  return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Purchase orders</div><div class="panel-sub">The last 10. All of them are in Money, Purchase orders.</div></div>` +
+    (state.user?.role === 'admin' ? `<button type="button" class="btn btn-secondary btn-sm" data-bk="party-new-order" data-vendor="${Number(d.party.id)}">New order</button>` : '') + '</div><div class="panel-body">' +
+    (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Order</th><th>Project</th><th class="num">Amount</th><th class="num">Still to bill</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No purchase orders.</p>') + '</div></section>';
+}
 function bkMayEditParty() { return roleIn('MONEY_READ_ROLES'); }
 
 // What the contact page lists: every field the New and Edit forms collect, with the same labels, shown as read.
@@ -1536,7 +1585,8 @@ function bkPartyDetails(p) {
     if ((raw == null || raw === '') && f.name === 'gst_treatment') return [f.label.replace(/\s*\*$/, ''), 'Not set'];
     if (raw == null || raw === '') return null;
     const shown = f.name === 'gst_treatment' ? (gst[raw] || String(raw).replace(/_/g, ' '))
-      : f.name === 'payment_terms_days' ? `${Number(raw)} days` : String(raw);
+      : f.name === 'payment_terms_days' ? `${Number(raw)} days`
+      : f.name === 'state_code' && typeof SALES_STATES !== 'undefined' && SALES_STATES[raw] ? `${SALES_STATES[raw]} (${raw})` : String(raw);
     return [f.label.replace(/\s*\*$/, ''), shown];
   }).filter(Boolean);
 }
@@ -1581,9 +1631,10 @@ document.addEventListener('submit', async e => {
   const button = form.querySelector('button[type="submit"]');
   if (button) button.disabled = true;
   try {
-    await api(`/api/books/parties/${Number(form.dataset.party)}/edit`, {method: 'POST', body: JSON.stringify(body)});
+    const res = await api(`/api/books/parties/${Number(form.dataset.party)}/edit`, {method: 'POST', body: JSON.stringify(body)});
     state.bk.partyEdit = false;
     notify(typeof draftSentMessage === 'function' ? draftSentMessage() : 'Change sent for approval.');
+    if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Change ready to check');
     render();
   } catch (err) {
     notify(err.message, true);
@@ -1658,6 +1709,7 @@ document.addEventListener('click', e => {
         try {
           const res = await bkProposeAdvanceUndo(undoAdvance.dataset.id, undoAdvance.dataset.kind, String(reason).trim());
           notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Undo #${res.ticket_id} sent for approval.`);
+          if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Undo ready to check');
         } catch (err) {
           notify(err.message, true);
           undoAdvance.disabled = false;
@@ -1675,6 +1727,7 @@ document.addEventListener('click', e => {
         try {
           const res = await bkProposeEntryReversal(reverseEntry.dataset.kind, reverseEntry.dataset.id, String(reason).trim());
           notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Reversal #${res.ticket_id} sent for approval.`);
+          if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Reversal ready to check');
         } catch (err) {
           notify(err.message, true);
           reverseEntry.disabled = false;
@@ -1708,6 +1761,7 @@ document.addEventListener('click', e => {
       try {
         const res = await bkProposeExpenseChange('finance_reverse_expense', {expense_id: id, reason: String(reason).trim()});
         notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Ticket #${res.ticket_id} sent for approval.`);
+        if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Request ready to check');
       } catch (err) {
         notify(err.message, true);
         expenseAction.disabled = false;
@@ -1725,6 +1779,7 @@ document.addEventListener('click', e => {
         try {
           const res = await bkProposePaymentReversal(reversePayment.dataset.id, String(reason).trim(), reversePayment.dataset.payKind || 'direct');
           notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Reversal #${res.ticket_id} sent for approval.`);
+          if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(res.ticket_id, 'Reversal ready to check');
         } catch (err) {
           notify(err.message, true);
           reversePayment.disabled = false;
@@ -1740,8 +1795,8 @@ document.addEventListener('click', e => {
     render();
     return;
   }
-  if (e.target.closest('[data-bk="back-books"]')) {
-    switchView('books');
+  if (e.target.closest('[data-bk="back-contacts"]')) {
+    switchView('contacts');
     return;
   }
   const invoices = e.target.closest('[data-bk-invoices]');
@@ -1762,6 +1817,8 @@ document.addEventListener('click', e => {
     switchView('sales');
     return;
   }
+  const partyOrder = e.target.closest('[data-bk="party-new-order"]');
+  if (partyOrder) { openPurchaseOrder({supplier_id: Number(partyOrder.dataset.vendor)}); return; }
   const partyAddBill = e.target.closest('[data-bk="party-add-bill"]');
   if (partyAddBill) {
     state.bk.activePanel = 'bill';
@@ -2019,6 +2076,8 @@ document.addEventListener('change', e => {
   if (e.target.name === 'bill_date') { bkShowGstTreatment(form); return; }
   if (e.target.name === 'line_gst') { bkUpdateBillTotal(form); return; }
   if (e.target.name === 'tds_section') { bkAutoCalcTds(form); return; }
+  // The TDS follows the bill: a section chosen before the amount was typed used to leave it at zero.
+  if (['line_amount', 'line_qty', 'line_rate', 'line_item'].includes(e.target.name) && form.tds_section?.value) { bkAutoCalcTds(form); return; }
   if (e.target.name === 'supplier_id' && state.bk.billOpts) {
     const v = (state.bk.billOpts.vendors || []).find(x => Number(x.id) === Number(form.supplier_id.value));
     if (v?.payment_terms_days != null) {

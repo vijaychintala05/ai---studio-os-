@@ -390,6 +390,7 @@ def _check_period(date_from: str | None, date_to: str | None) -> None:
 @router.get('/parties/{party_id}')
 def party_page(party_id: int, date_from: str | None = None, date_to: str | None = None,
                user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from .direct_bills import po_billed_paise
     if user.role not in CONTACT_ROLES:
         raise HTTPException(404, 'Contact not found')
     _check_period(date_from, date_to)
@@ -528,7 +529,9 @@ def party_page(party_id: int, date_from: str | None = None, date_to: str | None 
                     'refund_accounts': refund_accounts,
                     'unallocated_advance_paise': sum(a['remaining_paise'] for a in unallocated),
                     'owed_paise': sum(r['owed_paise'] for r in rows),
-                    'ageing': ageing(rows), 'orders': [{'id': p.id, 'po_number': p.po_number, 'amount_paise': p.amount_paise} for p in reversed(orders)]})
+                    'ageing': ageing(rows), 'orders': [{'id': p.id, 'po_number': p.po_number, 'amount_paise': p.amount_paise,
+                                'billed_paise': po_billed_paise(db, p.id), 'project': next((x['name'] for x in projects if x['id'] == p.project_id), '')}
+                               for p in reversed(orders)]})
     return out
 
 
@@ -586,7 +589,11 @@ def bill_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Dep
     allowed = visible_project_ids(db, user)
     from .expense_lines import company_state
     # state_code lets the form pick CGST + SGST or IGST from the supplier's GSTIN, as the server checks.
-    companies = [{'id': e.id, 'name': e.name, 'state_code': company_state(db, e.id)}
+    from .purchase_path import current, refusal
+    def refused(entity_id):
+        path = current(db, entity_id)
+        return refusal(path['path'], path['how'], 'bills')
+    companies = [{'id': e.id, 'name': e.name, 'state_code': company_state(db, e.id), 'bills_refused': refused(e.id)}
                  for e in db.scalars(select(AccountingEntity).order_by(AccountingEntity.id))]
     vendors = [{'id': p.id, 'name': p.name, 'gstin': p.gstin, 'pan': p.pan,
                 'gst_treatment': p.gst_treatment, 'state_code': p.state_code,
@@ -612,7 +619,9 @@ def bill_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Dep
             pos.append({'id': po.id, 'entity_id': po.entity_id, 'supplier_id': po.supplier_id,
                         'po_number': po.po_number, 'amount_paise': po.amount_paise, 'remaining_paise': rem})
     from .item_list import UNITS, items as item_list
-    return {'companies': companies, 'vendors': vendors, 'accounts': accounts,
+    from .purchase_orders import next_number
+    numbers = db.scalars(select(FinancePurchaseOrder.po_number).order_by(FinancePurchaseOrder.id.desc())).all()
+    return {'companies': companies, 'vendors': vendors, 'accounts': accounts, 'next_order_number': next_number(numbers),
             'projects': projects, 'documents': docs, 'purchase_orders': pos, 'items': item_list(db), 'units': list(UNITS),
             'today': _today().isoformat()}
 
@@ -761,6 +770,24 @@ def contacts_list(user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Dep
                           'trade': p.trade or '', 'we_owe_paise': owed['to', p.id], 'owes_us_paise': owed['by', p.id]} for p in rows]}
 
 
+def waiting_bills(db: Session, user) -> list[dict]:
+    """Supplier bills sent for approval and not posted yet, so a bill just entered does not look as if it was lost."""
+    from .direct_bills import bill_line_projects
+    from .send_checks import waiting_items
+    allowed = visible_project_ids(db, user)
+    items = [i for i in waiting_items(db, 'finance_direct_bill') if isinstance(i.after_data, dict)]
+    names = {p.id: p.name for p in db.scalars(select(Party).where(
+        Party.id.in_({i.after_data.get('supplier_id') for i in items} - {None} or {-1})))}
+    out = []
+    for i in items:
+        d = i.after_data
+        if allowed is not None and not (bill_line_projects(d) & set(allowed)):
+            continue
+        out.append({'ticket_id': i.ticket_id, 'invoice_number': d.get('invoice_number') or '',
+                    'supplier_name': names.get(d.get('supplier_id'), '')})
+    return out
+
+
 @router.get('/bills-list')
 def bills_list(user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
     """Every posted supplier bill, paid or not, newest first, with a plain status, like Zoho's Bills list.
@@ -795,7 +822,15 @@ def bills_list(user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depend
     counts = {}
     for x in out:
         counts[x['status']] = counts.get(x['status'], 0) + 1
-    return {'today': today.isoformat(), 'bills': out[:BILLS_PAGE_LIMIT], 'counts': counts, 'total': len(out)}
+    return {'today': today.isoformat(), 'bills': out[:BILLS_PAGE_LIMIT], 'counts': counts, 'total': len(out),
+            'waiting': waiting_bills(db, user)}
+
+
+@router.get('/orders-list')
+def purchase_orders_list(user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+    """Every approved purchase order, newest first, with what is billed and what is still to bill."""
+    from .purchase_orders import orders_list
+    return orders_list(db, user)
 
 
 @router.get('/payments-made')
@@ -1101,8 +1136,9 @@ class BankCsvImportIn(BaseModel):
     sheet: int = Field(default=1, ge=1, le=20)
     preview: bool = False
     evidence_document_id: int | None = Field(default=None, gt=0)
+    evidence_intake_id: int | None = Field(default=None, gt=0)     # the statement file itself, sent with this import
     inspect_only: bool = False
-    columns: dict[str, str] | None = Field(default=None, max_length=7)
+    columns: dict[str, str] | None = Field(default=None, max_length=8)
     request_key: str | None = Field(default=None, max_length=120)
 
 
@@ -1180,7 +1216,7 @@ def import_bank_csv(bank_id: int, v: BankCsvImportIn, user: User = Depends(permi
                 saved = _saved_import_columns(db, bank_id, out['headers'])
                 return {**out, 'saved_columns': saved}
             return {'rows': len(bfmt.parse_other(v.format, payload)), 'headers': [], 'suggested_columns': {}}
-        if not v.preview and not v.evidence_document_id:
+        if not v.preview and not v.evidence_document_id and not v.evidence_intake_id:
             raise ValueError('Choose the proof document for this bank statement.')
         if v.format in ('csv', 'xlsx') and v.columns is None:
             v.columns = _saved_import_columns(db, bank_id, inspect_bank_csv(csv_text)['headers'])   # None = recognise the columns by name
@@ -1196,6 +1232,12 @@ def import_bank_csv(bank_id: int, v: BankCsvImportIn, user: User = Depends(permi
                 'possible duplicate' if (row['booking_date'], row['signed_amount_paise']) in seen else 'new'
             out.append({**row, 'status': status})
         return {'rows': out[:500], 'total': len(out), 'counts': {k: sum(1 for r in out if r['status'] == k) for k in ('new', 'already imported', 'possible duplicate')}}
+    from .bank_feed import closing_row, statement_proof
+    try:
+        proof = statement_proof(db, user, v.evidence_document_id, v.evidence_intake_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    closing = closing_row(parsed)
     existing_refs = set(db.scalars(select(FinanceBankStatementLine.statement_reference).where(
         FinanceBankStatementLine.bank_id == bank_id)).all())
     # Lines from an earlier import that still wait for approval count as imported too. Otherwise both drafts held them
@@ -1219,7 +1261,8 @@ def import_bank_csv(bank_id: int, v: BankCsvImportIn, user: User = Depends(permi
                 'statement_reference': row['statement_reference'],
                 **({'description': row['narration']} if row.get('narration') else {}),
                 'signed_amount_paise': row['signed_amount_paise'],
-                'evidence_document_id': v.evidence_document_id,
+                **({'closing_balance_paise': row['balance_paise']} if row is closing else {}),
+                **proof,
             },
             'evidence': f"CSV bank line {row['statement_reference']} ({row['booking_date']})",
             'confidence': 1.0,
@@ -1670,25 +1713,23 @@ class TaxSettingIn(BaseModel):
     request_key: str | None = Field(default=None, max_length=120)
 
 
-@router.get('/tds-suggest')
-def tds_suggest(entity_id: int, supplier_id: int, section: str, taxable_paise: int = Query(ge=0), bill_date: str = '',
-                user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
-    """The TDS the bill form fills in, worked out by the same rules as the tax calculator (tax_engine.compute_tds):
+def tds_for_bill(db: Session, entity_id: int, supplier_id: int, section: str, taxable_paise: int, bill_date: str = '') -> dict:
+    """The TDS on a supplier bill, worked out by the same rules as the tax calculator (tax_engine.compute_tds):
     the payee type from the supplier's PAN, 20% when there is no PAN, and the threshold counted over the financial
-    year's earlier bills from this supplier under this section. Before this the form used a flat rate of its own."""
+    year's earlier bills from this supplier under this section. Raises ValueError for a bad section or date."""
     from .db import FinanceDirectBill, FinanceDirectBillLine, FinanceReversal, FinanceTaxSetting, GLJournal, Party
     from .tax_engine import TDS_SECTION_CODES, compute_tds, payee_type_from_pan
     from .chart_of_accounts import local_today
     sec = str(section or '').strip().upper()
     if sec not in TDS_SECTION_CODES:
-        raise HTTPException(422, f'Choose a TDS section the app knows: {", ".join(TDS_SECTION_CODES)}.')
+        raise ValueError(f'Choose a TDS section the app knows: {", ".join(TDS_SECTION_CODES)}.')
     supplier = db.get(Party, supplier_id)
     if supplier is None or db.get(AccountingEntity, entity_id) is None:
-        raise HTTPException(404, 'Supplier or company not found.')
+        raise LookupError('Supplier or company not found.')
     try:
         day = date.fromisoformat(bill_date) if bill_date else local_today()
     except ValueError:
-        raise HTTPException(422, 'Bill date must be a real day written as YYYY-MM-DD.') from None
+        raise ValueError('Bill date must be a real day written as YYYY-MM-DD.') from None
     from .chart_of_accounts import fy_start as _fy_start
     fy_start = _fy_start(day)
     setting = db.scalar(select(FinanceTaxSetting).where(FinanceTaxSetting.entity_id == entity_id)
@@ -1703,11 +1744,32 @@ def tds_suggest(entity_id: int, supplier_id: int, section: str, taxable_paise: i
                                FinanceDirectBill.bill_date < day.isoformat())) or 0
     gstin = (supplier.gstin or '').strip().upper()
     pan = (supplier.pan or '').strip().upper() or (gstin[2:12] if len(gstin) == 15 else '')   # a GSTIN holds the PAN
-    result = compute_tds(sec, taxable_paise, tds_deductor_active=bool(setting.tds_deductor_active) if setting else True,
+    deducts = bool(setting.tds_deductor_active) if setting else True
+    result = compute_tds(sec, taxable_paise, tds_deductor_active=deducts,
                          payee_entity_type=payee_type_from_pan(pan), vendor_has_pan=bool(pan),
                          fy_cumulative_paise=int(earlier))
-    result.update(fy_earlier_paise=int(earlier), deductor_setting_saved=setting is not None)
+    if result['tds_paise']:
+        words = f'{result["rate_bps"] / 100:g}% of the value before GST' + (', the higher rate because the supplier has no PAN' if not pan else '') + '.'
+    elif not deducts:
+        words = 'Your tax settings say this company does not deduct TDS.'
+    elif taxable_paise <= 0:
+        words = 'Enter the bill amount first.'
+    else:
+        words = "This supplier's bills so far this year are below the limit where TDS starts."
+    result.update(fy_earlier_paise=int(earlier), deductor_setting_saved=setting is not None, deducts=deducts, plain_reason=words)
     return result
+
+
+@router.get('/tds-suggest')
+def tds_suggest(entity_id: int, supplier_id: int, section: str, taxable_paise: int = Query(ge=0), bill_date: str = '',
+                user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """The TDS the bill form fills in (tds_for_bill). Before this the form used a flat rate of its own."""
+    try:
+        return tds_for_bill(db, entity_id, supplier_id, section, taxable_paise, bill_date)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
 
 
 @router.post('/tax/preview')
@@ -2297,6 +2359,7 @@ def recurring_source_payload(db: Session, kind: str, record_id: int, entity_id: 
 @router.get('/recurring/sources')
 def recurring_sources(entity_id: int, entry_kind: str, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """Saved bills, invoices or journals of one company that a recurring template can copy, newest first."""
+    from .approval_facts import day_words
     if entry_kind not in RECURRING_SOURCES:
         raise HTTPException(422, 'Entry kind must be direct_bill, sales_invoice, manual_journal or expense.')
     model, number_key, date_key, amount_key, word = RECURRING_SOURCES[entry_kind]
@@ -2309,7 +2372,7 @@ def recurring_sources(entity_id: int, entry_kind: str, user: User = Depends(perm
         if _source_hidden(db, r.journal_id, allowed):
             continue
         number = getattr(r, number_key) or f'#{r.id}'
-        out.append({'id': r.id, 'label': f'{word} {number} · {getattr(r, date_key)} · {inr(getattr(r, amount_key), always_decimals=True)}'})
+        out.append({'id': r.id, 'label': f'{word} {number} · {day_words(getattr(r, date_key))} · {inr(getattr(r, amount_key))}'})
     return {'sources': out[:50]}
 
 

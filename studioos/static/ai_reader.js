@@ -61,7 +61,7 @@ function aiView() {
   return head('AI reader', 'How chat messages become draft records. AI only reads; every draft still needs approval.') + `
   <section class="panel"><div class="panel-head"><div><div class="panel-title">Status</div><div class="panel-sub" id="aiStatus">${aiStatusLine(st)}</div></div></div>
     <div class="ai-stats">
-      <div class="ai-stat"><span>This month (${esc(st.month)})</span><strong>$${esc(st.spent_usd)}</strong><small>of $${esc(st.cap_usd)} cap · estimated</small></div>
+      <div class="ai-stat"><span>This month (${esc(dayText(st.month + '-01').replace(/^\d+ /, ''))})</span><strong>$${esc(st.spent_usd)}</strong><small>of $${esc(st.cap_usd)} cap · estimated</small></div>
       <div class="ai-stat"><span>Key on the server</span><strong>${st.key_present ? 'Present' : 'Not set'}</strong><small>${esc(a.view.keys_note)}</small></div>
       <div class="ai-stat"><span>Prices entered</span><strong>${st.priced ? 'Yes' : 'No'}</strong><small>Needed to keep to the cap</small></div>
     </div></section>

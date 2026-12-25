@@ -278,9 +278,9 @@ def _gst_bps(percent):
 
 def _tax(taxable, bps):
     """GST on one line, exactly as Books works it out when the bill is saved."""
-    from .tax_engine import compute_gst_line
+    from .direct_bills import bill_line_tax
 
-    return compute_gst_line(taxable, bps, 'intra')['total_tax_paise']
+    return bill_line_tax(taxable, bps)
 
 
 def _one_rate_from_totals(reading, taxable):

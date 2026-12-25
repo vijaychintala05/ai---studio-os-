@@ -25,7 +25,7 @@ from .test_v098_universal_accounting import propose, save
 from .test_zoho_bookkeeping import _setup_with_chart
 
 needs_node = pytest.mark.skipif(shutil.which('node') is None, reason='node is not installed')
-SUPPLIER_GSTIN = '29AABCF1234F1Z5'      # 'ABC Fictional Suppliers', the fictional supplier the Books tests use
+SUPPLIER_GSTIN = '29AABCF1234F1Z0'      # 'ABC Fictional Suppliers', the fictional supplier the Books tests use
 
 
 def _reply(**over):
@@ -52,7 +52,7 @@ def books(admin, tmp_path, monkeypatch):
     monkeypatch.setenv('STUDIOOS_PROVIDER', 'claude')
     monkeypatch.setattr('studioos.providers.resolve_credentials', lambda provider, db=None: ('fictional-key', 'fictional-model', 'env'))
     entity, _, _ = _setup_with_chart(admin)
-    save(admin, propose(admin, 'finance_tax_setting', {'entity_id': entity, 'gstin': '29ABCDE1234F1Z5', 'state_code': '29'}))
+    save(admin, propose(admin, 'finance_tax_setting', {'entity_id': entity, 'gstin': '29ABCDE1234F1ZW', 'state_code': '29'}))
     laminate = _item(admin, 'Fictional laminate 1mm', 'sheets')
     project = _new_project(admin, 'Fictional Photo Villa', company_id=entity)
     sent = {}
@@ -122,13 +122,13 @@ def test_a_bill_photo_becomes_a_supplier_bill_draft_and_saves_with_its_items_and
 
 
 def test_what_the_photo_does_not_settle_is_asked_not_guessed(admin, books):
-    books['sent']['reply'] = _reply(supplier_name='Fictional Unknown Traders', supplier_gstin='29ZZZZZ9999Z1Z5',
+    books['sent']['reply'] = _reply(supplier_name='Fictional Unknown Traders', supplier_gstin='29ZZZZZ9999Z1Z4',
                                     invoice_number=None, bill_date=None, total=9999.00)
     _, payload = _send_photo(admin, books['project'])
     data = _draft(payload).after_data
     assert data['supplier_id'] is None and data['invoice_number'] is None and data['bill_date'] is None
     asked = ' '.join(payload['questions'])
-    assert 'Fictional Unknown Traders (GSTIN 29ZZZZZ9999Z1Z5)' in asked
+    assert 'Fictional Unknown Traders (GSTIN 29ZZZZZ9999Z1Z4)' in asked
     assert 'invoice number' in asked and 'bill date' in asked and 'bill total says' in asked
     assert 'thing' in payload['reply'] and 'to settle first' in payload['reply']
     evidence = _draft(payload).field_evidence
@@ -195,7 +195,7 @@ def test_the_reply_is_checked_strictly():
     with pytest.raises(bill_photo.NotRead):
         bill_photo.parse_reading(_reply(supplier_name={'ignore': 'rules'}))
     read = bill_photo.parse_reading('```json\n' + _reply(total='4,721.00', bill_date='10/04/2026',
-                                                          supplier_gstin='29 aabcf1234f1z5') + '\n```')
+                                                          supplier_gstin='29 aabcf1234f1z0') + '\n```')
     assert read['total_paise'] == 472_100 and read['bill_date'] is None and read['supplier_gstin'] == SUPPLIER_GSTIN
     assert read['lines'][0]['quantity'] == Decimal('2.5') and read['lines'][0]['unit_rate_paise'] == 120_033
     bad = bill_photo.parse_reading(_reply(supplier_gstin='29AABCF1234'))

@@ -129,7 +129,9 @@ function catCodesPanel(ch) {
 }
 
 function catDefaultsPanel(ch) {
-  const rows = (ch.defaults || []).map(d => `<tr><td>${catEsc(d.label)}<div class="muted">${catEsc(d.applies_to)}</div></td><td><select class="form-input" name="acc_${catEsc(d.purpose)}" data-purpose="${catEsc(d.purpose)}" data-current="${Number(d.account_id || 0)}" aria-label="Account for ${catEsc(d.label)}">${catAccountOptions(ch, false, a => a.active !== false).replace(`value="${Number(d.account_id)}"`, `value="${Number(d.account_id)}" selected`)}</select></td></tr>`).join('');
+  const rows = (ch.defaults || []).map(d => `<tr><td>${catEsc(d.label)}<div class="muted">${catEsc(d.applies_to)}</div></td><td>${(d.choices || []).length
+    ? `<select class="form-input" name="acc_${catEsc(d.purpose)}" data-purpose="${catEsc(d.purpose)}" data-current="${Number(d.account_id || 0)}" aria-label="Account for ${catEsc(d.label)}">${d.account_id ? '' : '<option value="">Not chosen yet</option>'}${catAccountOptions(ch, false, a => d.choices.includes(a.id)).replace(`value="${Number(d.account_id)}"`, `value="${Number(d.account_id)}" selected`)}</select>`
+    : `<span class="muted">No account of this kind yet. ${['inventory', 'grni'].includes(d.purpose) ? 'It is made when stock tracking is switched on.' : 'Add one under New account first.'}</span>`}</td></tr>`).join('');
   return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Default accounts</div><div class="panel-sub">Which account the books use for each job. A change affects entries made from now on, never ones already posted.</div></div><button type="button" class="btn btn-secondary btn-sm" data-action="cat-tool" data-tool="">Close</button></div><div class="panel-body">` +
     `<form id="catDefaultsForm"><div class="w-table-wrap"><table class="w-table"><tbody>${rows}</tbody></table></div><label class="g-field"><span>Why</span><input name="why" class="form-input" maxlength="400"></label><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send changes for approval</button></div></form></div></section>`;
 }

@@ -52,7 +52,7 @@ const NAV_SECTIONS = [
     {view: 'ledger', label: 'Accounting and setup', need: 'finance', words: 'ledger journal entries'},
     {view: 'chart', label: 'Chart of accounts', need: 'finance', parent: 'ledger', words: 'ledger heads'},
     {view: 'activity', label: 'Activity log', need: 'finance', parent: 'ledger', words: 'audit history'},
-    {view: 'bankfeed', label: 'Banking and controls', need: 'books', parent: 'ledger', words: 'bank statement csv import match reconcile reconciliation rules', short: 'Bank feed'},
+    {view: 'bankfeed', label: 'Bank feed', need: 'books', parent: 'ledger', words: 'banking and controls bank statement csv import match reconcile reconciliation rules', short: 'Bank feed'},
     {view: 'monthend', label: 'Month-end checklist', need: 'books', inside: 'bankfeed', words: 'close month end checklist unmatched overdue balance'},
     {view: 'moneyfiles', label: 'Attachments', need: 'books', words: 'receipts proof files bill documents attach', inside: 'bankfeed'},
     {view: 'periodclose', label: 'Period close', need: 'books', words: 'lock month close legal hold gst registration', inside: 'bankfeed'},
@@ -72,10 +72,10 @@ const NAV_SECTIONS = [
     {view: 'restructure', group: 'Records', label: 'Edit a record type', need: 'admin', words: 'rename fields'},
     {view: 'allsettings', group: 'System', label: 'All settings', need: 'admin', words: 'every setting limits switches spending cap chat email address numbering prefix server file history'},
     {view: 'selfcheck', group: 'System', label: 'System check', words: 'health diagnostics'},
-    {view: 'approvalrules', group: 'People', label: 'Rules and working time', need: 'admin', words: 'who approves roles policy', short: 'Approval rules'},
+    {view: 'approvalrules', group: 'People', label: 'Approval rules', need: 'admin', words: 'rules who approves roles policy', short: 'Approval rules'},
     {view: 'worktime', label: 'Working time', need: 'admin', words: 'holidays rates working days limits', inside: 'approvalrules'},
     {view: 'tryout', label: 'Try before proposing', need: 'admin', words: 'preview validate workflow report view layout history', inside: 'admintools'},
-    {view: 'admintools', group: 'System', label: 'Admin tools', need: 'admin', words: 'integrity history jobs rules intake senders correct cost packs', short: 'Checks and jobs'},
+    {view: 'admintools', group: 'System', label: 'Checks and jobs', need: 'admin', words: 'admin tools try before proposing record designer integrity history jobs rules intake senders correct cost packs', short: 'Checks and jobs'},
     {view: 'typetools', label: 'Record designer tools', need: 'admin', words: 'dictionary approved designs capability required fields', inside: 'admintools', short: 'Record designer'},
     {view: 'safety', group: 'System', label: 'Data safety', need: 'admin', words: 'backups restore recovery'},
   ]},
@@ -84,7 +84,7 @@ const NAV_SECTIONS = [
 // The headings of the Settings list, in the order they are shown.
 const NAV_SETTINGS_GROUPS = ['People', 'Work', 'AI', 'Records', 'Documents', 'System'];
 // Screens that have no tab of their own but belong to a section (so the menu still shows where you are).
-const NAV_BELONGS = {party: 'money', expenses: 'money', bills: 'money', paid: 'money', contacts: 'money', project: 'projects', person: 'people'};
+const NAV_BELONGS = {party: 'money', expenses: 'money', bills: 'money', orders: 'money', paid: 'money', contacts: 'money', project: 'projects', person: 'people'};
 // Screens reached from the top bar or the account block, not from a section.
 const NAV_EXTRA = [
   {view: 'assistant', label: 'Ask Sensy', words: 'chat ai question assistant sensy studio'},
@@ -232,6 +232,16 @@ const NAV_WIDE = '(min-width: 1024px)';      // a computer: an area's screens ca
 /* One menu at a time (owner's design): picking an area with several screens opens them in a second panel and the main menu
    shrinks to icons. Pointing at the icons (or tabbing into them) opens the full menu over the page. Closing the panel brings the
    full menu back. Money and Settings already had this panel; it now does the same for every area. */
+const NAV_PANEL_KEY = 'studioos-side-panel';           // whether that second panel is open, kept so a refresh does not turn it into tabs
+function navPanel(on) {
+  if (on === undefined) {
+    if (state.sidePanel === undefined) { try { state.sidePanel = localStorage.getItem(NAV_PANEL_KEY) === 'open'; } catch (e) { state.sidePanel = false; } }
+    return state.sidePanel;
+  }
+  state.sidePanel = on;
+  try { localStorage.setItem(NAV_PANEL_KEY, on ? 'open' : 'closed'); } catch (e) { /* kept for this visit only */ }
+  return on;
+}
 function navWide() { return window.matchMedia(NAV_WIDE).matches; }
 function navSetAutoRail(on) {
   const bar = document.getElementById('sidebar');
@@ -251,7 +261,7 @@ function navSyncRail() {
   const bar = () => document.getElementById('sidebar');
   const peek = on => { clearTimeout(timer); const b = bar(); if (b) b.classList.toggle('peek', on && b.classList.contains('auto-rail')); };
   const wait = (on, ms) => { clearTimeout(timer); timer = setTimeout(() => peek(on), ms); };
-  document.addEventListener('mouseover', e => { if (!shut && e.target.closest?.('#sidebar.auto-rail:not(.peek)') && !e.relatedTarget?.closest?.('#sidebar')) wait(true, 120); });
+  document.addEventListener('mouseover', e => { if (!shut && e.target.closest?.('#sidebar.auto-rail:not(.peek)') && !e.relatedTarget?.closest?.('#sidebar')) wait(true, 450); });      // a pause, so passing over the edge does not cover the menu beside it
   document.addEventListener('mouseout', e => { if (e.target.closest?.('#sidebar') && !e.relatedTarget?.closest?.('#sidebar')) { shut = false; wait(false, 180); } });
   document.addEventListener('focusin', e => { if (e.target.closest?.('#sidebar') && e.target.matches(':focus-visible')) { shut = false; peek(true); } });
   document.addEventListener('focusout', e => { if (e.target.closest?.('#sidebar') && e.relatedTarget && !e.relatedTarget.closest('#sidebar')) peek(false); });
@@ -264,12 +274,12 @@ function navSyncRail() {
 // Clicking an area opens its panel. On the area you are already in, a closed panel only opens: the screen does not change.
 document.addEventListener('click', e => {
   const close = e.target.closest('[data-side-close]');
-  if (close) { state.sidePanel = false; navRefresh(); document.querySelector('#mainNav [aria-current="page"]')?.focus(); return; }
+  if (close) { navPanel(false); navRefresh(); document.querySelector('#mainNav [aria-current="page"]')?.focus(); return; }
   const btn = e.target.closest('#mainNav [data-section]');
   if (!btn || !state.user || !navWide() || btn.dataset.section === 'settings') return;
   const page = document.getElementById('sectionTabs')?.parentElement;
-  const closed = !state.sidePanel || page?.classList.contains('index-closed');
-  state.sidePanel = true;
+  const closed = !navPanel() || page?.classList.contains('index-closed');
+  navPanel(true);
   page?.classList.remove('index-closed');
   if (closed && btn.getAttribute('aria-current') === 'page') { e.preventDefault(); e.stopImmediatePropagation(); navRefresh(); }
 }, true);
@@ -376,10 +386,16 @@ function workspaceGroups(id, section, role, menu) {
     );
     groups.find(g => g.name === 'Purchases')?.tabs.unshift(
       {view:'expenses', label:'Expenses', words:'project costs receipts'},
+      {view:'orders', label:'Purchase orders', words:'po order supplier materials'},
       {view:'bills', label:'All bills', words:'supplier invoice'},
       {action:'due', label:'Bills due & Pay', words:'outstanding payments credits'},
-      {view:'paid', label:'Payments made', words:'supplier'}
+      {view:'paid', label:'Payments made', words:'supplier'},
+      {tool:'items', label:'Item list', words:'materials units names'}
     );
+    groups.find(g => g.name === 'Banking')?.tabs.push({tool:'bank', label:'Bank reconciliation', words:'opening closing balance statement'});
+    groups.find(g => g.name === 'Reports and tax')?.tabs.push({tool:'budgets', label:'Yearly budgets', words:'budget year account'},
+      {tool:'gstr', label:'GSTR-2B check', words:'gst supplier bills input credit'});
+    groups.find(g => g.name === 'Accountant')?.tabs.push({tool:'assets', label:'Fixed assets', words:'depreciation furniture machines'});
   }
   if (id === 'settings') {
     const docs = groups.find(g => g.name === 'Documents');
@@ -403,12 +419,15 @@ function workspaceGroups(id, section, role, menu) {
 function destinationAttrs(t) {
   if (t.pdfSection) return `data-view="pdflook" data-pdf-section="${esc(t.pdfSection)}"`;
   if (t.shortcut) return `data-shortcut="${esc(t.shortcut)}"`;
+  if (t.tool) return `data-book-tool="${esc(t.tool)}"`;
   if (t.action) return `data-sense-new="${esc(t.action)}"`;
   if (t.register && !t.view) return `data-register="${esc(t.register)}"`;
   return `data-view="${esc(t.view)}"${t.register ? ' data-register="quotes"' : ''}${t.tab ? ` data-tab="${esc(t.tab)}"` : ''}`;
 }
 
 function destinationCurrent(t) {
+  if (t.tool) return state.view === 'reports' && state.bm?.page === t.tool;
+  if (t.view === 'reports' && state.view === 'reports' && state.bm?.page) return false;
   if (t.pdfSection) return state.view === t.view && (state.gk.ui.plSection || 'brand') === t.pdfSection;
   if (t.view === 'chart' && state.moneyEntry) return false;   // New expense opens over the chart; it is not the chart
   if (t.view === 'expenses' && state.view === 'chart' && state.moneyEntry) return true;
@@ -474,6 +493,7 @@ function openDirectory(id) {
 
 document.addEventListener('click', event => {
   const target = event.target.closest('#sectionTabs button, .workspace-directory button, #subMenu button');
+  if (target?.dataset.bookTool) { target.closest('dialog')?.close(); openBooksTool(target.dataset.bookTool); return; }
   if (target?.dataset.pdfSection) state.gk.ui.plSection = target.dataset.pdfSection;
   if (target?.dataset.register) {
     const book = salesBook();
@@ -597,7 +617,7 @@ function navRefresh() {
   const indexed = Boolean(sec && ['settings','money'].includes(sec.id) && tabs.length > 1 && state.view !== 'assistant');
   if (strip.parentElement) strip.parentElement.classList.toggle('has-settings-index', indexed);   // Settings lists its screens down the side
   let subStrip = document.getElementById('sectionSubTabs');
-  const side = Boolean(sec && !indexed && state.sidePanel && navWide() && tabs.length > 1 && !['assistant', 'project'].includes(state.view));
+  const side = Boolean(sec && !indexed && navPanel() && navWide() && tabs.length > 1 && !['assistant', 'project'].includes(state.view));
   strip.parentElement.classList.toggle('has-side-panel', side);
   if (!sec || tabs.length < 2 || state.view === 'assistant' || state.view === 'project') {
     strip.hidden = true; strip.innerHTML = '';
@@ -611,8 +631,8 @@ function navRefresh() {
   const tabButton = t => {
     const current = indexed ? destinationCurrent(t) : navTabIsCurrent(t, state.view, state.ntTab, sec);
     const inside = !t.view ? 0 : navTabsFor(sec, role, menu).filter(c => c.parent === t.view || c.inside === t.view).length;   // screens that open from inside this tab
-    const more = inside ? `<span class="tab-more" aria-hidden="true">+${inside}</span>` : '';
-    return `<button type="button" class="section-tab" ${destinationAttrs(t)}${current ? ' aria-current="page"' : ''}${inside ? ` title="${inside} more ${inside === 1 ? 'screen' : 'screens'} inside"` : ''}>${esc(t.label)}${more}${tabCount(t)}</button>`;
+    const more = inside ? `<span class="tab-more" aria-hidden="true">›</span>` : '';
+    return `<button type="button" class="section-tab" ${destinationAttrs(t)}${current ? ' aria-current="page"' : ''}${inside ? ` title="Opens ${inside} more ${inside === 1 ? 'screen' : 'screens'}"` : ''}>${esc(t.label)}${more}${tabCount(t)}</button>`;
   };
   if (indexed) {
     const groups = workspaceGroups(sec.id, sec, role, menu);
@@ -684,7 +704,7 @@ function navPinnedEntries() {
 
 // Every screen that can be pinned: the menu's screens, and the money lists that are pages of their own (moneylists.js).
 function navPinnable() {
-  const lists = navCanOpen('books') ? [['expenses', 'Expenses'], ['bills', 'All bills'], ['paid', 'Payments made'], ['contacts', 'Contacts']] : [];
+  const lists = navCanOpen('books') ? [['expenses', 'Expenses'], ['orders', 'Purchase orders'], ['bills', 'All bills'], ['paid', 'Payments made'], ['contacts', 'Contacts']] : [];
   return navEntriesFor(navRole(), navMenu()).concat(lists.map(([view, label]) => ({view, label})));
 }
 

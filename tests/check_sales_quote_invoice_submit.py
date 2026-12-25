@@ -60,7 +60,7 @@ def test_quote_to_invoice_submit_validation_retry_and_totals(admin, browser, mon
     entity_id, _, _, _, project_id = _setup_company_and_vendor(admin)
     accounts = _setup_sales_accounts(entity_id)
     tax = write(admin, 'post', '/api/books/tax/settings', {
-        'entity_id': entity_id, 'gstin': '29ABCDE1234F1Z5', 'state_code': '29',
+        'entity_id': entity_id, 'gstin': '29ABCDE1234F1ZW', 'state_code': '29',
         'tds_deductor_active': False, 'composition_scheme': False,
     })
     assert tax.status_code == 200, tax.text

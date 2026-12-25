@@ -24,6 +24,7 @@ from . import form_fields
 from . import graph_core as G
 from . import universal_engine as u
 from .access import can_access_project, visible_project_ids, ALL_PROJECT_ROLES
+from .roles import APPROVER_ROLES
 from .db import (RecordType, FlexibleRecord, UniversalRelationshipType, UniversalEdge, UniversalRecordRevision,
                  UniversalMetadataVersion, UniversalWorkflow, UniversalWorkflowNotice, UniversalReport,
                  UniversalPackInstall, UniversalSavedView, UniversalCalculation, User, Task, Project, Party,
@@ -226,7 +227,30 @@ class Resolver:
         rows = self.db.scalars(q.order_by(FlexibleRecord.id).limit(MAX_BASE_ROWS + 1)).all()
         if len(rows) > MAX_BASE_ROWS:
             raise ValueError('Report exceeds the 50,000-record limit; add a filter or a date range')
-        return [self.record_node(r) for r in rows]
+        nodes = [self.record_node(r) for r in rows]
+        return nodes + self._logged_time() if base == 'timesheet_entry' and self.site else nodes
+
+    def _logged_time(self):
+        """Time is kept in My time (time_entries). An hours report that read only the older timesheet records stayed empty
+        while the team logged hours, so it counts both. Staff see their own time; the owner and managers see everyone's."""
+        from decimal import Decimal
+        from .time_models import TimeEntry
+        q = select(TimeEntry, Task).outerjoin(Task, Task.id == TimeEntry.task_id).where(TimeEntry.status.in_(('submitted', 'approved')))
+        if self.user.role not in APPROVER_ROLES:
+            q = q.where(TimeEntry.user_id == self.user.id)
+        for name, op, value in self.pushed.get('timesheet_entry', []):
+            if name == 'work_date' and op in ('eq', 'gte', 'lte', 'gt', 'lt'):
+                col = TimeEntry.work_date
+                q = q.where({'eq': col == str(value), 'gte': col >= str(value), 'lte': col <= str(value),
+                             'gt': col > str(value), 'lt': col < str(value)}[op])
+        out = []
+        for entry, task in self.db.execute(q.order_by(TimeEntry.id).limit(MAX_BASE_ROWS)):
+            pid = task.project_id if task is not None else None
+            out.append({'type': 'timesheet_entry', 'id': -entry.id, 'project_id': pid, 'label': f'Time on {entry.work_date}',
+                        'values': {'employee': entry.user_id, 'work_date': entry.work_date, 'task': entry.task_id,
+                                   'hours': format((Decimal(entry.minutes) / 60).quantize(Decimal('0.01')), 'f'),
+                                   'activity': entry.activity or 'Task work', 'note': entry.note}})
+        return out
 
     def _edges(self, rel_key):
         if rel_key not in self._edges_out:

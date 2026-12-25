@@ -67,21 +67,19 @@ def project_health_row(health, include_blocker=False):
 
 
 def _approval_count(db, user):
-    pending = select(ApprovalTicketItem.id).where(ApprovalTicketItem.ticket_id == ApprovalTicket.id,
-                                                 ApprovalTicketItem.status == 'pending').exists()
-    counted = visible_ticket_query(user).with_only_columns(func.count(), maintain_column_froms=True)
-    return int(db.scalar(counted.where(ApprovalTicket.status.notin_(('committed', 'reversed')), pending)) or 0)
+    from .tickets import waiting_for
+    return len(waiting_for(db, user))
 
 
 # F7: the words and colour a request outcome has on every screen (same as the front end's ticketStatusWords / ticketTone).
 OUTCOME_WORDS = {'committed': 'Saved', 'rejected': 'Rejected', 'replaced': 'Replaced by a newer submission', 'returned': 'Returned for correction',
-                 'reversed': 'Undone'}
-OUTCOME_TONE = {'committed': 'good', 'rejected': 'critical', 'reversed': 'gray', 'replaced': 'gray'}
+                 'reversed': 'Undone', 'withdrawn': 'Taken back'}
+OUTCOME_TONE = {'committed': 'good', 'rejected': 'critical', 'reversed': 'gray', 'replaced': 'gray', 'withdrawn': 'gray'}
 
 
 def _my_requests(db, user):
     """The person's own recent change requests with the outcome each one reached, newest first."""
-    from .chat_ux import ITEM_TITLES
+    from .approval_facts import request_words
 
     cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=14)
     tickets = db.scalars(select(ApprovalTicket).where(ApprovalTicket.submitter_id == user.id, ApprovalTicket.created_at >= cutoff)
@@ -90,11 +88,7 @@ def _my_requests(db, user):
     for t in tickets:
         items = db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id == t.id).order_by(ApprovalTicketItem.id)).all()
         outcome = ticket_outcome(t, items)
-        summary = (t.summary or '').split(' {', 1)[0].splitlines()
-        label = summary[0].strip() if summary else ''
-        if not label or label.startswith('Typed form reviewed as a draft'):
-            label = ITEM_TITLES.get(items[0].item_type, 'Submitted from a form') if items else 'Submitted from a form'
-        rows.append({'label': f"Change request #{t.id}: {label[:60]}", 'ticket_id': t.id, 'status': OUTCOME_WORDS.get(outcome, 'Waiting for approval'),
+        rows.append({'label': request_words(db, t, items)['headline'][:120], 'ticket_id': t.id, 'status': OUTCOME_WORDS.get(outcome, 'Waiting for approval'),
                      'tone': OUTCOME_TONE.get(outcome, 'warn'), 'screen': 'tickets'})
     return _review_decisions(db, user, cutoff) + rows
 
@@ -189,9 +183,19 @@ def build(db, user, today):
             ApprovalTicket.submitter_id == user.id, ApprovalTicketItem.item_type == 'site_update',
             ApprovalTicketItem.status.in_(('pending','approved')),
             ApprovalTicketItem.created_at >= start, ApprovalTicketItem.created_at < start + dt.timedelta(days=1)))
-        waiting = any(allowed is None or item.after_data.get('project') in allowed for item in pending)
-        label = 'Sent' if reports else 'Waiting for approval' if waiting else 'Not sent yet'
-        out['site_report_today'] = lambda: metric('site_report_today', "Today's site report", label, '', 'good' if reports else 'warn', 'site')
+        waiting = {item.after_data.get('project') for item in pending if allowed is None or item.after_data.get('project') in allowed}
+        from .project_budget import is_closed_stage
+        # A report counts for its own site only: two sites need two reports.
+        sites = {p.id: p.name for p in db.scalars(select(Project).where(Project.deleted_at.is_(None)))
+                 if (allowed is None or p.id in allowed) and not is_closed_stage(p.stage)}
+        sent = {r.project_id for r in reports} & set(sites) if sites else {r.project_id for r in reports}
+        left = [name for ident, name in sorted(sites.items(), key=lambda x: x[1].casefold()) if ident not in sent and ident not in waiting]
+        if len(sites) > 1:
+            label = f'Sent for {len(sent)} of {len(sites)} sites'
+            detail = ('Still to send: ' + ', '.join(left[:3]) + (f' and {len(left) - 3} more' if len(left) > 3 else '')) if left else 'The rest wait for approval.' if len(sent) < len(sites) else ''
+        else:
+            label, detail = 'Sent' if sent or reports else 'Waiting for approval' if waiting else 'Not sent yet', ''
+        out['site_report_today'] = lambda: metric('site_report_today', "Today's site report", label, detail, 'good' if len(sent) >= max(1, len(sites)) else 'warn', 'site')
     meet = [d for r in db.scalars(select(FlexibleRecord).where(FlexibleRecord.record_type == 'meeting_note', FlexibleRecord.deleted_at.is_(None))) if (d := (r.data or {})).get('meeting_date') == today.isoformat()] if 'meetings_today' in widgets else []
     out['meetings_today'] = lambda: listing('meetings_today', "Today's meetings and visits", [{'label': f"{d.get('meeting_type') or 'Meeting'}: {str(d.get('decisions') or d.get('attendees') or '')[:60]}"} for d in meet], 'No meetings recorded for today.')
     if user.role in ('admin', 'accounts'):
@@ -227,6 +231,14 @@ def build(db, user, today):
     return out
 
 
+def first_steps(db: Session) -> dict:
+    """What a new studio still has to set up before the other screens have anything to show."""
+    from .db import AccountingEntity
+    return {'company': db.scalar(select(AccountingEntity.id).limit(1)) is not None,
+            'project': db.scalar(select(Project.id).where(Project.deleted_at.is_(None)).limit(1)) is not None,
+            'people': (db.scalar(select(func.count()).select_from(User).where(User.active.is_(True))) or 0) > 1}
+
+
 @router.get('')
 def home(user: User = Depends(current_user), db: Session = Depends(get_db)):
     from .staff_reimbursements import amount_owed
@@ -238,4 +250,8 @@ def home(user: User = Depends(current_user), db: Session = Depends(get_db)):
     owed = amount_owed(db, user.id)
     if owed:
         result['owed_to_you_paise'] = owed
+    if user.role == 'admin':
+        steps = first_steps(db)
+        if not all(steps.values()):
+            result['first_steps'] = steps
     return result

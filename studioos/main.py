@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field, StrictInt, field_validator
 from sqlalchemy import case, select, func, or_, text, delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
+from .activity_words import _plain_audit, _said_of_items, everybody, sender_names
 from .roles import PERSONAL_TASK_ROLES
 from .db import (SessionLocal, init_db, Project, Task, Cost, Payment, SiteReport,
                  Document, Audit, ChatBlockSnapshot, ChatFeedback, ChatFigureSnapshot, ChatRevision, ChatSession, Config, SchemaSuggestion, add_audit,
@@ -95,7 +96,16 @@ app = FastAPI(title="StudioOS - Provider-neutral Architecture Operations", versi
 STATIC = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 from .save_errors import RemoveHiddenNul, plain_answer
+from . import send_checks
 app.add_middleware(RemoveHiddenNul)   # innermost: runs after sign-in checks
+
+
+@app.exception_handler(send_checks.CheckFirst)
+async def _check_first(_request, question):
+    from fastapi.responses import JSONResponse
+    return JSONResponse(status_code=409, content=question.body())
+
+
 app.add_middleware(GZipMiddleware,minimum_size=1000)   # v0.26: faster screens, big responses are compressed
 
 from .new_type_routes import router as new_type_router
@@ -290,6 +300,7 @@ class TaskUpdateIn(BaseModel):
     type_fields: dict[str, str] | None = None
     subtasks: list | None = None
     add_time_minutes: int | None = None
+    seen: dict | None = Field(default=None, max_length=60)   # the values the form opened with, so nobody's newer change is wiped
     custom: dict[str, str] | None = None   # the owner's extra fields: only the ones changed; a blank clears one
     request_key: str | None = Field(default=None, min_length=12, max_length=100)
     direct_save: bool = False
@@ -429,6 +440,7 @@ async def secure_api(request:Request, call_next):
             request.state.authenticated_user=await anyio.to_thread.run_sync(_signed_in_user,request,limiter=SIGN_IN_THREADS)
         except HTTPException as error:
             response=JSONResponse(status_code=error.status_code,content={'detail':error.detail})
+    send_checks.asked.set(request.headers.get(send_checks.CHECKS_HEADER,'')[:40])
     if response is None:
         try:
             response=await call_next(request)
@@ -669,7 +681,8 @@ def _manual_draft(db, user, kind, data, evidence='Typed form reviewed as a draft
         new_client = _draft_new_client_first(db, user, session, data, source.id, 'form', client_details) if kind == 'create_project' else None
         ticket,item=add_proposal(db,session,kind,data,source.id,provider='form')
         validate_item(db,item)
-    except ValueError:
+        send_checks.check_item(db,item)
+    except (ValueError,send_checks.CheckFirst):
         db.rollback();raise
     try:db.commit()
     except IntegrityError:
@@ -797,6 +810,7 @@ def project_budget_options(project_id: int, user: User = Depends(permit(*FINANCE
         'costs': costs,
         'controls': project_budget.get_controls(db),
         'eligible_invoices': project_budget.eligible_project_invoices(db, project_id),
+        'eligible_quotes': project_budget.eligible_project_quotes(db, project_id),
         'revisions': project_budget.budget_revisions_for(db, project_id),
     }
 
@@ -977,6 +991,18 @@ def apply_project_stage_templates(project_id: int, v: ApplyStageTemplatesIn, use
         templates = [t for t in templates if t['id'] in id_set]
     if not templates:
         raise HTTPException(400, f'No task templates found for stage "{stage or "any"}".')
+    # Pressing the button twice used to make every task twice: a task already on the project, or already waiting for
+    # approval, is not made again.
+    on_project = {(x or '').strip().casefold() for x in db.scalars(select(Task.title).where(
+        Task.project_id == project.id, Task.deleted_at.is_(None)))}
+    waiting = {str((i.after_data or {}).get('title') or '').strip().casefold(): i.ticket_id
+               for i in send_checks.waiting_items(db, 'create_task') if (i.after_data or {}).get('project') == project.id}
+    wanted = [t for t in templates if t['title'].strip().casefold() not in on_project | set(waiting)]
+    if not wanted:
+        tickets_waiting = sorted({waiting[t['title'].strip().casefold()] for t in templates if t['title'].strip().casefold() in waiting})
+        raise HTTPException(409, f'The stage tasks are already waiting for approval (change request #{tickets_waiting[0]}).' if tickets_waiting
+                            else 'Every task of this stage is already on the project.')
+    skipped, templates = len(templates) - len(wanted), wanted
     sid = f'manual-tpl-{uuid.uuid4().hex[:16]}'
     session = ChatSession(id=sid, user_id=user.id, pending=None)
     db.add(session); db.flush()
@@ -1005,7 +1031,7 @@ def apply_project_stage_templates(project_id: int, v: ApplyStageTemplatesIn, use
         ticket, item = add_proposal(db, session, 'create_task', data, msg.id, provider='manual')
         items.append(item.id)
     db.commit()
-    return {'ticket_id': ticket.id, 'item_ids': items, 'count': len(items), 'stage': stage}
+    return {'ticket_id': ticket.id, 'item_ids': items, 'count': len(items), 'stage': stage, 'skipped': skipped}
 
 @app.get('/api/tasks/{task_id}/comments')
 def get_task_comments(task_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -1176,6 +1202,28 @@ def post_task(v:TaskIn,user:User=Depends(permit(*PERSONAL_TASK_ROLES)),db:Sessio
         raise
     except ValueError as e: raise HTTPException(400,str(e))
 
+def _refuse_wiping_a_newer_change(db, user, task, seen, patch):
+    """Two people had this task open. The second save says what the first one wrote, and replaces it only on a clear yes."""
+    if not seen:
+        return
+    from .chat_ux import FIELD_LABELS
+    current = task_panel.serialize_task_detail(db, user, task) or {}
+    lines = []
+    for key, was in seen.items():
+        if key not in patch or key not in current or current[key] == was or current[key] == patch[key]:
+            continue
+        if not current[key] and not was:
+            continue
+        now_says = dict(task_panel.TASK_STATUSES).get(current[key], current[key]) if key == 'status' else current[key]
+        shown = f': “{str(now_says)[:200]}”' if isinstance(now_says, (str, int)) and now_says not in ('', None) else ''
+        lines.append(f'{FIELD_LABELS.get(key, key.replace("_", " ").capitalize())} was changed by someone else after you opened this task{shown}. '
+                     'Sending yours replaces it.')
+    if lines:
+        token = send_checks.token_for('update_task', lines)
+        if send_checks.asked.get() != token:
+            raise send_checks.CheckFirst(lines, token)
+
+
 @app.patch('/api/tasks/{task_id}')
 def patch_task(task_id: int, v: TaskUpdateIn, user: User = Depends(permit('admin','manager','architect','site_engineer','accounts')), db: Session = Depends(get_db)):
     t = db.get(Task, task_id)
@@ -1183,9 +1231,10 @@ def patch_task(task_id: int, v: TaskUpdateIn, user: User = Depends(permit('admin
         raise HTTPException(404, 'Task not found')
     if t.project_id is not None and user.role not in ('admin', 'manager', 'architect', 'site_engineer'):
         raise HTTPException(403, 'You do not have permission to edit this project task.')
-    patch = v.model_dump(exclude_unset=True, exclude={'request_key', 'direct_save'})
+    patch = v.model_dump(exclude_unset=True, exclude={'request_key', 'direct_save', 'seen'})
     if not patch:
         raise HTTPException(400, 'No changes provided')
+    _refuse_wiping_a_newer_change(db, user, t, v.seen or {}, patch)
     data = {'id': t.id, 'project': t.project_id, 'title': t.title, **patch}
     try:
         drafted = _manual_draft(db, user, 'update_task', data, request_key=v.request_key)
@@ -1377,6 +1426,11 @@ def transition_task(task_id: int, v: TaskTransitionIn, user: User = Depends(perm
     if t.project_id is not None and user.role not in ('admin', 'manager', 'architect', 'site_engineer'):
         raise HTTPException(403, 'You do not have permission to update this project task.')
     target = v.status
+    if target not in ('in_review', t.status):
+        from .tickets import waiting_task_status
+        same = waiting_task_status(db, t.id, target)
+        if same is not None and not can_review(db, user.role, 'update_task', same, user_id=user.id):
+            return {'ticket_id': same.ticket_id, 'status': target, 'applied': False, 'repeat': True}
     # Moving a task back to Open keeps the progress already made, unless it is a finished task being reopened.
     reopened = t.status in CLOSED_TASK_STATUSES
     progress_map = {'open': 0 if reopened else (t.progress or 0), 'in_progress': max(0 if reopened else (t.progress or 0), 25),
@@ -1403,6 +1457,10 @@ def transition_task(task_id: int, v: TaskTransitionIn, user: User = Depends(perm
             drafted = _manual_draft(db, user, 'update_task', data)
     except ValueError as e:
         raise HTTPException(400, str(e))
+    if target == 'blocked' and (v.note or '').strip() and not drafted.get('repeat'):
+        from . import task_controls
+        task_controls.add_comment(db, t, user, 'Blocked: ' + v.note.strip()[:300])     # what is stopping it, where everybody on the task reads it
+        db.commit()
     ticket_id = drafted.get('ticket_id')
     item_id = drafted.get('item_id')
     item = db.get(ApprovalTicketItem, item_id) if item_id else None
@@ -1505,6 +1563,20 @@ def _site_expense_retry(db, result, submitted_values, supplied_date):
 from .money_routes import costs_router, ReversalIn
 app.include_router(costs_router)
 
+def site_report_extras(db,ids):
+    """Who wrote each report, and its photos. The writer is on the report's own details, or on the request it came from."""
+    from .sitework_models import SitePhoto, SiteReportDetail
+    ids=ids or [-1]
+    names={u.id:u.display_name or u.username for u in db.scalars(select(User))}
+    writers={r:names.get(u,'') for r,u in db.execute(select(TicketRecordLink.entity_id,ApprovalTicket.submitter_id).join(
+        ApprovalTicket,ApprovalTicket.id==TicketRecordLink.ticket_id).where(TicketRecordLink.entity_type=='site_report',TicketRecordLink.entity_id.in_(ids)))}
+    writers.update({r:names.get(u,'') for r,u in db.execute(select(SiteReportDetail.report_id,SiteReportDetail.created_by).where(SiteReportDetail.report_id.in_(ids)))})
+    photos={}
+    for p in db.scalars(select(SitePhoto).where(SitePhoto.owner_kind=='report',SitePhoto.owner_id.in_(ids)).order_by(SitePhoto.id)):
+        photos.setdefault(p.owner_id,[]).append(f'/api/site/photos/{p.id}/file')
+    return writers,photos
+
+
 @app.get('/api/site-reports')
 def get_site_reports(include:int|None=None,user:User=Depends(current_user),db:Session=Depends(get_db)):
     names={p.id:p.name for p in db.scalars(select(Project).where(Project.deleted_at.is_(None))).all()}
@@ -1516,7 +1588,9 @@ def get_site_reports(include:int|None=None,user:User=Depends(current_user),db:Se
         # Search "Quick look" can open an older report than the 50 shown; the same access filter applies to it.
         older=db.scalar(stmt.where(SiteReport.id==include))
         if older is not None: rows.append(older)
-    return [{"id":x.id,"project":names.get(x.project_id,''),"project_id":x.project_id,"report_date":x.report_date or '',"note":x.note,"created_at":x.created_at.isoformat()} for x in rows]
+    writers,photos=site_report_extras(db,[x.id for x in rows])
+    return [{"id":x.id,"project":names.get(x.project_id,''),"project_id":x.project_id,"report_date":x.report_date or '',"note":x.note,"created_at":x.created_at.isoformat(),
+             "by":writers.get(x.id,''),"photos":photos.get(x.id,[])} for x in rows]
 
 @app.post('/api/site-reports')
 def post_site_report(v:SiteIn,user:User=Depends(permit('admin','manager','site_engineer')),db:Session=Depends(get_db)):
@@ -1598,27 +1672,6 @@ def propose_petty_cash_topup(v: PettyCashTopupIn, user: User = Depends(current_u
             raise HTTPException(409, 'This request was already used for a different top-up.')
     return result
 
-def _plain_audit(x):
-    """'Ticket #14, item #14: update_task' read as 'Saved: Task update' (and the owner's self-approval note in plain words)
-    for Home's recent activity; the log itself is unchanged."""
-    from .chat_ux import ITEM_TITLES
-    if x.action=='owner_self_approval':
-        m=re.fullmatch(r'Owner approved their own money entry \(ticket #\d+, ([a-z ]+)\)',x.description or '')
-        kind=m.group(1).replace(' ','_') if m else ''
-        return f'Owner approved their own entry: {ITEM_TITLES[kind]}' if kind in ITEM_TITLES else None
-    m=re.fullmatch(r'Approved ticket #(\d+); ([a-z_]+); journal via deterministic engine',x.description or '')
-    if m:
-        name=ITEM_TITLES.get(m.group(2)) or m.group(2).removeprefix('finance_').replace('_',' ').capitalize()
-        return f'Saved to the books: {name} (request #{m.group(1)})'
-    m=re.fullmatch(r'[Tt]icket #\d+: standard \w+ v\d+ \(sha256 [0-9a-f]+\): (.+)',x.description or '')
-    if m:return f'Chart of accounts installed: {m.group(1)}'
-    m=re.match(r'Created ([a-z_]+) proposal\b',x.description or '')
-    if m:
-        name=ITEM_TITLES.get(m.group(1)) or m.group(1).removeprefix('finance_').replace('_',' ').capitalize()
-        return f'Asked for approval: {name}'
-    m=re.fullmatch(r'Ticket #\d+, item #\d+: ([a-z_]+)',x.description or '') if x.action=='ticket_commit' else None
-    return f'Saved: {ITEM_TITLES[m.group(1)]}' if m and m.group(1) in ITEM_TITLES else None
-
 # Sign-ins and the integrity lines behind each approval. They stay in the log, but they are not what people look for.
 SIGN_IN_ACTIONS=('login','logout','passkey_added','recovery_code_used','change_password','reset_password','forgot_password_reset','portal_sign_in')
 BOOKKEEPING_ACTIONS=('ticket_content_fingerprint','commit_ticket','approve_ticket_item')
@@ -1647,7 +1700,9 @@ def _studio_day_start(day):
 
 def audit_rows(db,query=None,limit=ACTIVITY_PAGE):
     query=query if query is not None else _activity_query()
-    return [{'id':x.id,'action':x.action,'entity_type':x.entity_type,'entity_id':x.entity_id,'description':x.description,'plain':_plain_audit(x),'actor':x.actor,'created_at':x.created_at.isoformat()} for x in db.scalars(query.limit(limit)).all()]
+    rows=db.scalars(query.limit(limit)).all();said=_said_of_items(db,rows)
+    names,inside=sender_names(db,rows),everybody(db)
+    return [{'id':x.id,'action':x.action,'entity_type':x.entity_type,'entity_id':x.entity_id,'description':x.description,'plain':_plain_audit(x,said,inside),'actor':x.actor,'who':names.get(x.actor) or x.actor,'created_at':x.created_at.isoformat()} for x in rows]
 
 @app.get('/api/activity')
 def activity(kind:Literal['all','changes','money','sign_in']='all',actor:str|None=Query(None,max_length=100),q:str|None=Query(None,max_length=80),
@@ -1657,8 +1712,23 @@ def activity(kind:Literal['all','changes','money','sign_in']='all',actor:str|Non
 
 @app.get('/api/activity/people')
 def activity_people(user:User=Depends(permit(*FINANCE_READ)),db:Session=Depends(get_db)):
-    """The names that appear in the log, for its Person filter."""
-    return sorted(x for x in db.scalars(select(Audit.actor).distinct()) if x)
+    """Who appears in the log, for its Person filter: the sign-in name the log keeps, and the person's own name to show."""
+    names=everybody(db)
+    return sorted(({'actor':x,'name':names.get(x,x)} for x in db.scalars(select(Audit.actor).distinct()) if x),key=lambda p:p['name'].casefold())
+
+@app.get('/api/changes')
+def changes(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """One short stamp that changes whenever something is saved, sent, decided or posted. Open screens ask for it often
+    and read their data again only when it has changed, so nobody works from old information. It says nothing else."""
+    import hashlib
+    from .db import Audit, NotificationEvent, TaskComment
+    from .projectchat import ProjectChatMessage
+    newest = [db.scalar(select(func.max(column))) for column in (
+        Audit.id, ApprovalTicketItem.id, ApprovalTicket.id, TicketRecordEvent.id, TaskComment.id, SiteReport.id,
+        NotificationEvent.id, ProjectChatMessage.id)]
+    decided = db.scalar(select(func.max(ApprovalTicketItem.decided_at)))
+    return {'stamp': hashlib.sha256(repr((newest, str(decided))).encode()).hexdigest()[:16]}
+
 
 @app.get('/api/summary')
 def summary(user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -4088,6 +4158,9 @@ def chat_sessions(q:str=Query('',max_length=80),user:User=Depends(current_user),
                    func.coalesce(func.min(case((msg.speaker=='user',msg.id))),func.min(msg.id)).label('first_id'),
                    func.max(msg.id).label('last_id'))
             .join(ChatSession,ChatSession.id==msg.session_id).where(ChatSession.user_id==user.id)
+            # A form keeps its request in a conversation of its own, with no reply in it. Those are in Inbox, not in the chat history.
+            .where(or_(~select(ApprovalTicket.id).where(ApprovalTicket.session_id==msg.session_id).exists(),
+                       msg.session_id.in_(select(ChatMessage.session_id).where(ChatMessage.speaker=='assistant'))))
             .group_by(msg.session_id).subquery())
     first,last=aliased(msg),aliased(msg)
     ticket_items = select(ApprovalTicketItem.id).where(ApprovalTicketItem.ticket_id == ApprovalTicket.id)
@@ -4580,8 +4653,9 @@ def work_queue(user:User=Depends(current_user),db:Session=Depends(get_db)):
     parked_done=('approved_design_only','revoked_design_only','kept','rejected')
     parked=select(func.count()).select_from(NewTypeInbox).where(NewTypeInbox.state.not_in(parked_done))
     if user.role not in ('admin','manager'):parked=parked.where(NewTypeInbox.user_id==user.id)
+    from .tickets import waiting_for
     return {'waiting_tickets':int(db.scalar(visible.where(_waiting_ticket_filter())) or 0),
-            'to_review':count(has('pending')),
+            'to_review':count(has('pending')) if user.role not in ('manager',) else len(waiting_for(db,user)),
             'approved_to_save':count(has('approved'),~has('pending'),~has('returned')),
             'returned_for_correction':count(has('returned')),
             'parked':int(db.scalar(parked) or 0)}
@@ -4842,10 +4916,30 @@ def approve_ticket_item(item_id:int,v:TicketDecisionIn,user:User=Depends(current
 @app.post('/api/tickets/items/{item_id}/reject')
 def reject_ticket_item(item_id:int,v:TicketDecisionIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
     ticket,item=_item_for_review(db,item_id,user)
-    item.status='rejected';item.decided_by=user.id;item.review_note=v.note
+    item.status='rejected';item.decided_by=user.id;item.decided_at=now();item.review_note=v.note
     ticket.status='in_review'
     add_audit(db,'reject_ticket_item','ticket_item',item.id,f'Ticket #{ticket.id}: rejected proposed item',actor=user.username)
     log_decision(db,ticket,user,f'rejected the {item_title(db,item)}'+(f': {v.note.strip()}' if v.note.strip() else ''))
+    db.commit();return ticket_view(db,user,ticket)
+
+@app.post('/api/tickets/{ticket_id}/withdraw')
+def withdraw_ticket(ticket_id:int,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    """The person who sent a request takes it back while nobody has approved it. It stays in the history as taken back."""
+    from .tickets import WITHDRAWN_NOTE
+    _lock_ticket_changes(db)
+    ticket=db.get(ApprovalTicket,ticket_id,with_for_update=True,populate_existing=True)
+    if not ticket or (ticket.submitter_id!=user.id and user.role!='admin'):raise HTTPException(404,'Request not found')
+    if ticket.submitter_id!=user.id:raise HTTPException(403,'Only the person who sent this request can take it back. You can reject it.')
+    if ticket.status in ('committed','reversed'):raise HTTPException(409,'This request is already saved, so it cannot be taken back.')
+    items=db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id==ticket.id)).all()
+    if any(i.status=='approved' for i in items):raise HTTPException(409,'Part of this request is already approved. Ask the approver to reject the rest.')
+    open_items=[i for i in items if i.status in ('pending','returned')]
+    if not open_items:raise HTTPException(409,'This request is already decided.')
+    for item in open_items:
+        item.status='rejected';item.decided_by=user.id;item.review_note=WITHDRAWN_NOTE
+    ticket.status='in_review'
+    add_audit(db,'withdraw_ticket','ticket',ticket.id,f'Request #{ticket.id} taken back by the person who sent it',actor=user.username)
+    log_decision(db,ticket,user,'took this request back')
     db.commit();return ticket_view(db,user,ticket)
 
 @app.post('/api/tickets/items/{item_id}/return')
@@ -4855,7 +4949,7 @@ def return_ticket_item(item_id:int,v:TicketDecisionIn,user:User=Depends(current_
     if item.status!='pending':raise HTTPException(409,'Only an item waiting for approval can be returned')
     if len(v.note.strip())<3:raise HTTPException(400,'Say what needs correcting, so the person knows what to fix')
     if ticket.submitter_id==user.id and user.role!='admin':raise HTTPException(403,'Ask someone else to review your own entry')
-    item.status='returned';item.decided_by=user.id;item.review_note=v.note.strip()
+    item.status='returned';item.decided_by=user.id;item.decided_at=now();item.review_note=v.note.strip()
     ticket.status='in_review'
     add_audit(db,'return_ticket_item','ticket_item',item.id,f'Ticket #{ticket.id}: item returned for correction',actor=user.username)
     log_decision(db,ticket,user,f'returned the {item_title(db,item)} for correction: {v.note.strip()}')

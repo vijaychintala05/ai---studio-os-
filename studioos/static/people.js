@@ -134,7 +134,8 @@ function peWorkload(team, asSummary = false) {
     peKv('Hours logged / available', peHours(total('logged_minutes')) + ' / ' + peHours(total('capacity_minutes'))) +
     peKv('On notice', String(rows.filter(p => p.status === 'on_notice').length)) + '</div>';
   if (asSummary) return summary;
-  return gkPanel('Workload', rows[0]?.work.month || '', summary +
+  return gkPanel('Hours logged', `Time people entered${rows[0]?.work.month ? ' in ' + rows[0].work.month : ' this month'}. The work planned for them is in Weekly workload.`, summary +
+    '<div class="row-actions">' + gkButton('openWorkload', 'Open Weekly workload') + '</div>' +
     gkStackTable(['Name', 'Open tasks', 'Logged', 'Available', 'Remaining', 'Use'], rows.map(p => {
       const w = p.work;
       return [peMember(p), String(w.open_tasks), peHours(w.logged_minutes), peHours(w.capacity_minutes),
@@ -188,7 +189,7 @@ function pePeopleView() {
   const attention = data.people.filter(p => p.login_still_on);
   const options = key => [...new Set(shown.map(p => p[key]).filter(Boolean))].sort().map(v => [v, v]);
   const filter = peFilter('All teams', 'peTeam', teams.map(t => [t.key, t.name]));
-  const tools = '<div class="pe-tools">' + gkButton('openPerson', 'My profile', `data-id="${state.user.id}"`) +
+  const tools = '<div class="pe-tools">' + (isAdmin() ? '<button type="button" class="btn btn-primary" data-action="user">Add person</button>' : '') + gkButton('openPerson', 'My profile', `data-id="${state.user.id}"`) +
     (data.people.some(p => !peCurrent(p)) ? gkButton('leavers', ui.peLeavers ? 'Hide people who left' : 'Show people who left') : '') + '</div>';
   return head('People', `${shown.filter(peCurrent).length} current people · ${teams.length} teams and departments`) + tools +
     (attention.length ? '<div class="pe-alert"><strong>Needs your attention</strong> ' + attention.map(peMember).join(' ') +
@@ -199,7 +200,7 @@ function pePeopleView() {
         '<div id="peRows">' + peRoster(people) + '</div>')],
       ['teams', 'Teams', () => peTeams(data, teams)],
       ['org', 'Org chart', () => gkPanel('Org chart', 'Who reports to whom today.', peOrgChart(shown))],
-      ['workload', 'Workload', () => filter + peWorkload(team)],
+      ['workload', 'Hours logged', () => filter + peWorkload(team)],
       ['attention', 'Needs attention', () => peAttention(data.people)]
     ]);
 }
@@ -260,6 +261,7 @@ gkScreen('people', {
       state.gk.ui.peTeam = el.dataset.team;
       state.gk.ui.peSection = 'directory';
     },
+    openWorkload: () => { state.wm.tab = 'workload'; state.wm.loaded = false; switchView('workmgmt'); },
     reviewLeave: () => { state.gk.ui.peLeaveSection = 'decide'; switchView('leave'); },
     reviewCheckins: () => { state.gk.ui.atSection = 'approve'; switchView('attendance'); },
     month: el => { state.gk.ui.peMonth = el.dataset.month; },
@@ -346,7 +348,7 @@ function pePersonView() {
     d.work_week ? peKv('Own working days', esc(d.work_week)) : '',
     peKv('Status', esc(p.status_label) + (p.last_working_day ? ` <small class="muted">last day ${esc(p.last_working_day)}</small>` : '')),
     peKv('Employee code', esc(p.employee_code)), peKv('Employment type', esc(p.employment_type_label)),
-    peKv(fieldLabel('person', 'joining_date'), esc(p.joining_date)), peKv(fieldLabel('person', 'email'), esc(p.email)), peKv(fieldLabel('person', 'phone'), esc(p.phone)),
+    peKv(fieldLabel('person', 'joining_date'), esc(p.joining_date ? dayText(p.joining_date) : '')), peKv(fieldLabel('person', 'email'), esc(p.email)), peKv(fieldLabel('person', 'phone'), esc(p.phone)),
     d.emergency_contact ? peKv('Emergency contact', esc([d.emergency_contact.name, d.emergency_contact.phone].filter(Boolean).join(', '))) : '',
   ].join('') + `</div>` + (p.login_still_on ? `<p>${pill('Left the firm but can still sign in', 'warn')}</p>` : '');
 
@@ -457,6 +459,14 @@ gkScreen('person', {
 
 /* ------------------------------------------------------------ Work calendar --------------------------- */
 
+// A year without a policy starts from the year before it, so the owner checks it instead of typing it again.
+function peLeaveStart(year, cal) {
+  if (cal.leave_policy) return peLeaveForm(year, cal.leave_policy, cal.monthly_limit, cal.comp_off_expiry_days);
+  const before = gkGet(`pe:cal:${year - 1}`, () => api(`/api/people/calendar?year=${year - 1}`));
+  if (!before) return gkWait(before);
+  if (before.gkError || !before.leave_policy) return peLeaveForm(year, null, cal.monthly_limit, cal.comp_off_expiry_days);
+  return `<div class="notice"><span>Filled in from ${year - 1}. Check it, change what is different, and send it.</span></div>` + peLeaveForm(year, before.leave_policy, before.monthly_limit, before.comp_off_expiry_days);
+}
 function peLeaveForm(year, policy, monthly, expiry) {
   const rows = [...(policy || [])];
   while (rows.length < PE_LEAVE_ROWS) rows.push({name: '', yearly_days: '', carry_forward_max: ''});
@@ -481,7 +491,7 @@ function peCalendarView() {
   const summary = `<div class="g-values">${days}${peKv('Weekly days off', esc(off))}${peKv('Working time a day', esc(peHours(cal.daily_minutes)))}</div>` +
     (cal.is_owner ? `<p class="muted">Weekly days off and working time a day are changed under Settings, Working time.</p>` : '');
   const where = [['', 'Every state'], ...cal.firm_states.map(s => [s.code, s.name])];
-  const holidays = gkStackTable(['Date', 'Holiday', 'Where', 'Length', ''], cal.holidays.map(h => [esc(h.date), esc(h.name),
+  const holidays = gkStackTable(['Date', 'Holiday', 'Where', 'Length', ''], cal.holidays.map(h => [esc(dayText(h.date)), esc(h.name),
     esc(h.state_name || 'Every state'), h.half_day ? 'Half day' : 'Full day',
     cal.can_edit_holidays ? gkButton('unholiday', 'Remove', `data-id="${Number(h.id)}"`) : '']), `No holidays in ${year} yet.`) +
     (cal.can_edit_holidays ? gkForm('holiday', gkInput('Date', 'date', 'required', 'date') + gkInput('Name', 'name', 'required maxlength="120"') +
@@ -496,7 +506,7 @@ function peCalendarView() {
     : `<p class="muted">${cal.is_owner ? `Not set for ${year}. Until it is, the cost per productive hour takes no paid leave off.` : `The owner has not set the leave policy for ${year} yet.`}</p>`) +
     (policy && cal.monthly_limit ? `<p>Up to ${esc(peDays(cal.monthly_limit))} of paid leave a month. Sick leave is outside this limit.</p>` : '') +
     (policy && cal.comp_off_expiry_days ? `<p>Comp-off lapses ${esc(String(Number(cal.comp_off_expiry_days)))} days after the day it is earned.</p>` : '') +
-    (cal.is_owner ? peLeaveForm(year, policy, cal.monthly_limit, cal.comp_off_expiry_days) : '');
+    (cal.is_owner ? peLeaveStart(year, cal) : '');
   return head(title, 'The days the firm works, and the holidays and leave that take time off.') + yearBar + gkSections('peCalSection', [
     ['summary', 'Working days', () => gkPanel(`Working days in ${year}`, 'A half-day holiday counts as half a day.', summary)],
     ['holidays', 'Holidays', () => gkPanel('Holidays', 'A state holiday is a day off only for people who work in that state.', holidays)],
@@ -578,13 +588,14 @@ function peLeaveFields(v, profile, fallbackYear, userId) {
   return gkInput('First day', 'from_date', 'required data-gk-change="leaveDate"', 'date', v.from_date || '') +
     gkInput('Last day', 'to_date', 'required', 'date', v.to_date || '') +
     gkSelect(`Leave type (${year})`, 'leave_type', [['', 'Choose leave type'], ...types.map(t => [t, t])], selected, 'required') +
+    (data?.balances && !data.balances.policy_set ? `<p class="muted">${isAdmin() ? `There is no leave policy for ${year} yet, so only Comp-off and Loss of pay can be chosen. Set it in Work calendar, Leave policy.` : `Only Comp-off and Loss of pay can be chosen, because the owner has not set the leave policy for ${year} yet. Ask the owner to set it, then ask for leave.`}</p>` : '') +
     (data?.leave_types ? '' : gkWait(data) + (data?.gkError ?
       gkButton('retryLeavePolicy', 'Try again', `data-year="${year}"`) : '')) +
     gkSelect('Half day (first and last day the same)', 'half_day', [['', 'Full days'], ['first', 'First half'], ['second', 'Second half']], v.half_day || '') +
     gkInput('Reason (optional)', 'reason', 'maxlength="300"', 'text', v.reason || '');
 }
 const peShiftMonth = (ym, by) => { const [y, m] = ym.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + by, 1)); return d.toISOString().slice(0, 7); };
-const peMonthBar = ym => `<p>${gkButton('month', '← Earlier', `data-month="${peShiftMonth(ym, -1)}"`)} <strong>${esc(ym)}</strong> ${gkButton('month', 'Later →', `data-month="${peShiftMonth(ym, 1)}"`)}</p>`;
+const peMonthBar = ym => `<p>${gkButton('month', '← Earlier', `data-month="${peShiftMonth(ym, -1)}"`)} <strong>${esc(dayText(ym + '-01').replace(/^\d+ /, ''))}</strong> ${gkButton('month', 'Later →', `data-month="${peShiftMonth(ym, 1)}"`)}</p>`;
 const peNum = n => (n === null || n === undefined) ? '' : esc(String(Number(n)));
 
 function peBalances(b) {
@@ -611,19 +622,20 @@ function peAttendance(a) {
   const counts = a.counts || {};
   const summary = ['present', 'waiting', 'half_day', 'leave', 'half_leave', 'absent', 'no_time', 'off_worked'].filter(k => counts[k])
     .map(k => `${PE_STATUS[k][0]}: ${peDays(counts[k])}`).join(' · ');
-  return (summary ? `<p>${esc(summary)}</p>` : '') + gkStackTable(['Date', 'Day', 'Status', 'Time'], (a.days || []).filter(x => x.status !== 'future').map(x => [
-    esc(dayText(x.date)), esc(x.weekday), (PE_STATUS[x.status] || ['', ''])[0] ? pill(x.label || PE_STATUS[x.status][0], PE_STATUS[x.status][1]) : '',
-    x.minutes ? esc(peHours(x.minutes)) : '']), 'No days yet this month.');
+  // One short line a day, on a phone too, newest first: the day, how it counts, and the time logged.
+  const rows = (a.days || []).filter(x => x.status !== 'future' && x.date <= localTodayIso()).reverse().map(x => `<li><span class="pe-day-date">${esc(String(x.weekday || '').slice(0, 3))} ${esc(dayText(x.date).replace(/ \d{4}$/, ''))}</span>` +
+    `<span>${(PE_STATUS[x.status] || ['', ''])[0] ? pill(x.label || PE_STATUS[x.status][0], PE_STATUS[x.status][1]) : ''}</span><span class="pe-day-time">${x.minutes ? esc(peHours(x.minutes)) : ''}</span></li>`).join('');
+  return (summary ? `<p>${esc(summary)}</p>` : '') + (rows ? `<ol class="pe-day-list">${rows}</ol>` : '<p class="muted">No days yet this month.</p>');
 }
 
 function peFixForm(d) {
   if (!d || !(d.self || d.can_decide)) return '';
   const statuses = Object.entries(d.fix_statuses || {});
   const draft = peFields('fix', d.person.id);
-  return `<h3 class="panel-sub">Fix a day</h3><p class="muted">For a working day the time log gets wrong, like a site day with no time logged. A manager or the owner approves it.</p>` +
+  return `<details class="pe-fix"${Object.keys(draft).length ? ' open' : ''}><summary class="btn btn-secondary">Fix a day</summary><p class="muted">For a working day the time log gets wrong, like a site day with no time logged. A manager or the owner approves it.</p>` +
     gkForm('fix', gkInput('Day', 'date', 'required', 'date', draft.date || '') +
       gkSelect('It was', 'status', statuses, draft.status || statuses[0]?.[0] || '') +
-      gkInput('What happened', 'note', 'required maxlength="300"', 'text', draft.note || ''), 'Ask for a fix', `data-id="${Number(d.person.id)}"`);
+      gkInput('What happened', 'note', 'required maxlength="300"', 'text', draft.note || ''), 'Ask for a fix', `data-id="${Number(d.person.id)}"`) + '</details>';
 }
 
 async function peSendFix(form) {
@@ -650,7 +662,7 @@ function peLeavePanels(id, isOwner) {
     gkInput('Why', 'note', 'required maxlength="300"'), `Draft balance change for ${year}`, `data-id="${Number(id)}" data-year="${year}"`) : '';
   return gkPanel(`Leave in ${year}`, 'Worked out from the leave policy, leave carried in, comp-off earned and approved leave.', peBalances(d.balances) + adjust) +
     gkPanel('Attendance', 'Each day of the month from the work calendar, approved leave, logged time and approved fixes.',
-      peMonthBar(month) + peAttendance(d.attendance) + peFixForm(d));
+      peMonthBar(month) + peFixForm(d) + peAttendance(d.attendance));
 }
 
 /* A leave request still waiting for a decision can be changed by the person who asked: the same fields as Ask for leave. */
@@ -681,15 +693,16 @@ function peLeaveView() {
     askBusy ? 'Sending…' : 'Ask for leave', askBusy ? 'aria-busy="true"' : '') : gkWait(mine);
   const myRequests = reqs && !reqs.gkError ? gkStackTable(['Request', 'From', 'To', 'Status', ''], (reqs.mine || []).map(r => [
     esc(peRequestWhat(r)), esc(dayText(r.kind === 'attendance' ? r.date : r.from_date)), esc(r.kind === 'attendance' ? '' : dayText(r.to_date)),
-    pill(r.status === 'waiting' ? 'Waiting for a decision' : r.status === 'approved' ? 'Approved' : r.status === 'cancelled' ? 'Cancelled' : r.status,
-      r.status === 'approved' ? 'good' : r.status === 'waiting' ? 'warn' : ''),
+    pill(r.status === 'waiting' ? 'Waiting for a decision' : r.status === 'returned' ? 'Sent back to you for a fix' : r.status === 'approved' ? 'Approved' : r.status === 'cancelled' ? 'Cancelled' : r.status,
+      r.status === 'approved' ? 'good' : ['waiting', 'returned'].includes(r.status) ? 'warn' : '') + (r.note ? `<div class="muted">${esc(r.note)}</div>` : ''),
     r.status === 'approved' && r.leave_id && r.to_date >= today ? gkButton('cancelLeave', 'Cancel', `data-id="${Number(r.leave_id)}" data-start="${esc(r.from_date)}" data-end="${esc(r.to_date)}" data-half="${esc(r.half_day||'')}"`)
-      : r.status === 'waiting' && r.kind === 'leave' && r.item_id ? gkButton('changeLeave', 'Change', `data-id="${Number(r.item_id)}"`) : '']),
+      : r.status === 'returned' ? gkButton('review', 'Open and fix', `data-id="${Number(r.ticket_id)}"`) + ' ' + peTakeBack(r)
+      : r.status === 'waiting' && r.item_id ? (r.kind === 'leave' ? gkButton('changeLeave', 'Change', `data-id="${Number(r.item_id)}"`) + ' ' : '') + peTakeBack(r) : '']),
     'You have not asked for leave yet.') + peLeaveChangeForm(reqs, mine) : gkWait(reqs);
   const claims = reqs && !reqs.gkError ? reqs.claims || {} : {};
   const claimRows = [...(claims.approved || []).map(c => [c, 'Approved, awaiting payout']), ...(claims.pending || []).map(c => [c, 'Waiting for approval']), ...(claims.rejected || []).map(c => [c, 'Sent back']),
     ...(claims.paid || []).map(c => [c, 'Paid'])];
-  const claimList = gkStackTable(['Date', 'Amount', 'Note', 'Status'], claimRows.map(([c, s]) => [esc(c.date), esc(gkRs(c.amount_paise)), esc(c.note), esc(s)]),
+  const claimList = gkStackTable(['Date', 'Amount', 'Note', 'Status'], claimRows.map(([c, s]) => [esc(dayText(c.date)), esc(gkRs(c.amount_paise)), esc(c.note), esc(s)]),
     'No staff expense claims.') + `<p><button type="button" class="cx-link" data-view="myclaims">Open My claims</button></p>`;
   const toDecide = reqs && !reqs.gkError && reqs.can_decide ? gkStackTable(['Name', 'Request', 'From', 'To', 'Reason', ''], (reqs.to_decide || []).map(r => [
     peOpen(r.user_id, r.name), esc(peRequestWhat(r)), esc(dayText(r.kind === 'attendance' ? r.date : r.from_date)), esc(r.kind === 'attendance' ? '' : dayText(r.to_date)),
@@ -709,12 +722,15 @@ function peLeaveView() {
   ]);
 }
 
+const peTakeBack = r => gkButton('takeBack', 'Take back', `data-id="${Number(r.ticket_id)}"`);
+
 gkScreen('leave', {
   title: 'Leave', roles: ['admin', 'manager', 'architect', 'site_engineer', 'accounts'], view: peLeaveView,
   click: {
     openPerson: el => peOpenPerson(el.dataset.id),
     month: el => { state.gk.ui.peMonth = el.dataset.month; },
     review: el => senseOfferImmediateReview(Number(el.dataset.id), 'Request'),
+    takeBack: async el => { if (await requestTakeBack(el.dataset.id)) gkForget('pe:'); },
     retryLeavePolicy: el => gkForget(`pe:policy:${Number(state.user?.id)}:${Number(el.dataset.year)}`),
     changeLeave: el => { state.gk.ui.peChangeLeave = Number(el.dataset.id); },
     closeChangeLeave: () => {

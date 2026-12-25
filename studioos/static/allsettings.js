@@ -14,8 +14,8 @@ const AS_SOURCE = {saved: 'Saved here', server: 'Server file', default: 'Default
 function asMatches(setting, query) {
   const q = String(query || '').trim().toLowerCase();
   if (!q) return true;
-  return [setting.label, setting.help, setting.note, setting.shown, setting.key.replace(/_/g, ' ')]
-    .some(t => String(t || '').toLowerCase().includes(q));
+  const text = [setting.label, setting.help, setting.note, setting.shown, setting.words, setting.key.replace(/_/g, ' ')].join(' ').toLowerCase();
+  return q.split(/\s+/).every(word => text.includes(word));      // every typed word, in any order
 }
 
 /* What the person typed, ready to send. Money is typed in rupees and saved in paise. Returns {value} or {error}. */
@@ -62,7 +62,7 @@ function asNow(s) {
 
 function asChange(s) {
   const name = esc(s.label);
-  if (s.edit === 'screen') return `<button type="button" class="btn btn-secondary btn-sm" data-view="${esc(s.view)}" aria-label="Open the screen for ${name}">Open screen</button>`;
+  if (s.edit === 'screen') return `<button type="button" class="btn btn-secondary btn-sm" data-gk-click="as-open" data-key="${esc(s.key)}" aria-label="Open the screen for ${name}">Open screen</button>`;
   if (s.edit === 'server') {
     const where = s.env ? ` as <code>${esc(s.env)}</code>` : '';
     return `<span class="muted">${s.secret ? 'Kept on the server' : 'Set in the server file'}${where}</span>`;
@@ -106,7 +106,7 @@ function asHistoryHtml() {
     </details>`;
   };
   return gkPanel('Changes', 'Newest first. Restoring guidance writes a new entry.',
-    gkStackTable(['When', 'Who', 'What'], rows.map(r => [esc(r.when ? new Date(r.when).toLocaleString() : ''), esc(r.who), summary(r)]), 'No setting has been changed yet.'));
+    gkStackTable(['When', 'Who', 'What'], rows.map(r => [esc(r.when ? time(r.when) : ''), esc(r.who), summary(r)]), 'No setting has been changed yet.'));
 }
 
 function asView() {
@@ -127,6 +127,25 @@ function asView() {
   }
   return head(title, sub) + `<section class="settings-search">${find}${counts}</section>` + body;
 }
+
+// Opens the screen that owns a setting at the right tab, with a way back here.
+function asOpenScreen(el) {
+  const s = asSpec(el.dataset.key);
+  if (!s) return;
+  const [where, at] = s.place || [];
+  if (where === '#') state.gk.ui.asScrollTo = at;
+  else if (where) state.gk.ui[where] = at;
+  flowReturnTo('Settings', s.view, () => switchView('allsettings'));
+  switchView(s.view);
+}
+if (typeof onAfterRender === 'function') onAfterRender(() => {
+  const id = state.gk?.ui.asScrollTo, spot = id && document.getElementById(id);
+  if (!spot) return;
+  delete state.gk.ui.asScrollTo;
+  spot.setAttribute('tabindex', '-1');
+  spot.focus({preventScroll: true});
+  spot.scrollIntoView({block: 'start'});
+});
 
 function asSpec(key) {
   const data = state.gk.data['as:all']?.value;
@@ -178,7 +197,7 @@ async function asRequest(form) {
 
 gkScreen('allsettings', {
   title: 'All settings', roles: ['admin'], view: asView,
-  click: {'as-reset': asReset, 'as-restore-guidance': asRestoreGuidance, 'as-clear': () => { state.gk.ui.asQuery = ''; }},
+  click: {'as-open': asOpenScreen, 'as-reset': asReset, 'as-restore-guidance': asRestoreGuidance, 'as-clear': () => { state.gk.ui.asQuery = ''; }},
   change: {},
   submit: {'as-save': asSave, 'as-request': asRequest, 'as-find': form => { state.gk.ui.asQuery = String(form.elements.q.value || '').trim(); }},
 });

@@ -466,6 +466,8 @@ async function mwOpenDetail(itemId) {
   }
   const numId = Number(rawId);
   if (!Number.isFinite(numId)) return;
+  // A task has one panel, the same one the Tasks list and the project page open: everything about it, with its buttons.
+  if (kind === 'task') { await openTaskDetailDrawer(numId); return; }
   openSenseDrawer('Work item', 'Loading details…', '<div class="loading">Loading…</div>', '', 'mywork');
   const generation = SENSE_DRAWER.generation;
   const initialView = state.view;

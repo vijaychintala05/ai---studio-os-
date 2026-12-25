@@ -14,7 +14,7 @@ from tests.test_v018_time_app import staff
 
 def _setup_sales_accounts(entity_id):
     with SessionLocal() as db:
-        client = Party(kind='client', name='Fictional Residency Client', phone='9876500002', gstin='29ABCDE9999F1Z2')
+        client = Party(kind='client', name='Fictional Residency Client', phone='9876500002', gstin='29ABCDE9999F1ZS')
         ar = GLAccount(entity_id=entity_id, code='1100', name='Accounts Receivable', kind='asset', active=True, posting_allowed=True)
         rev = GLAccount(entity_id=entity_id, code='4000', name='Design Fees', kind='income', active=True, posting_allowed=True)
         cgst = GLAccount(entity_id=entity_id, code='2101', name='Output CGST', kind='liability', active=True, posting_allowed=True)

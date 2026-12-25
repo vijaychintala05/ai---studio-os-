@@ -118,7 +118,7 @@ def test_itemised_intrastate_gst_posts_balanced_and_reverses_cleanly(admin, gst_
 def test_itemised_interstate_inclusive_gst_uses_igst(admin, gst_books):
     entity, project, acc1, acc2 = gst_books
     with SessionLocal() as db:   # a supplier registered in Maharashtra (27), so its GST is IGST
-        mh = Party(kind='vendor', name='Fictional Pune Lighting', gstin='27AABCP1234F1Z5')
+        mh = Party(kind='vendor', name='Fictional Pune Lighting', gstin='27AABCP1234F1ZU')
         db.add(mh)
         db.commit()
         mh_id = mh.id

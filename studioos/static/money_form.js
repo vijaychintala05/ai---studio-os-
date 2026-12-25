@@ -99,7 +99,7 @@ function zohoExpenseView(m, v, r) {
       `<button type="button" class="icon-btn zx-item-remove" data-zx="remove-item" data-i="${i}" aria-label="Remove line ${i + 1}"${items.length < 2 ? ' disabled' : ''}>✕</button></div>`).join('') +
     `</div><div class="zx-itemactions"><button type="button" class="zx-link" data-zx="add-item"${items.length >= 10 ? ' disabled' : ''}>+ Add another line</button>` +
     `<button type="button" class="zx-link" data-zx="single">Back to a single account</button></div>`;
-  const chip = (name, label, icon, control, o = {}) => fieldChip({id: 'zx-' + name, label: esc(label), icon, control, kind: o.kind || 'select', prefix: o.prefix});
+  const chip = (name, label, icon, control, o = {}) => fieldChip({id: 'zx-' + name, label: esc(label), icon, control, kind: o.kind || 'select', prefix: true});      // every box keeps its name beside what was chosen
   const text = (name, label, value, attrs) => `<input class="form-input" id="zx-${name}" name="${name}" value="${esc(value || '')}" placeholder="${esc(label)}" ${attrs}>`;
   const note = html => `<p class="fc-note">${html}</p>`;
   const lead = itemised ? '' : `<label class="sr-only" for="zx-amount">Amount (₹)</label><div class="fc-name fc-amount"><span class="fc-rupee" aria-hidden="true">₹</span>` +
@@ -110,7 +110,7 @@ function zohoExpenseView(m, v, r) {
     itemised ? '' : chip('expense_account_id', 'Expense Account', 'books',
       `<select class="form-input" id="zx-expense_account_id" name="expense_account_id" required>${groupedAccountOpts(v.expense_account_id, 'Select an account')}</select>`),
     !itemised && r.categories?.length ? chip('category_id', 'Category', 'books', select('category_id', r.categories.map(c => [c.id, c.name]), v.category_id, false, 'Choose an account manually')) : '',
-    chip('vendor_id', 'Supplier', 'me', select('vendor_id', [...r.parties.map(x => [x.id, x.name]), ['none', 'No supplier']], v.vendor_id, true, 'Select a supplier')),
+    chip('vendor_id', 'Supplier', 'me', select('vendor_id', [['none', 'No supplier (bus, tea, a shop without a bill)'], ...r.parties.map(x => [x.id, x.name])], v.vendor_id, true, 'Select a supplier')),
     v.vendor_id === 'none' ? chip('no_vendor_name', 'Who was paid?', 'me', text('no_vendor_name', 'Who was paid?', v.no_vendor_name, 'maxlength="120" required'), {kind: 'text'}) : '',
     chip('paid_through_id', 'Paid Through', 'payment',
       select('paid_through_id', [...r.paid_through.map(x => [x.id, x.name]), ['personal', 'I paid for this myself']], v.paid_through_id, true, 'Select an account'), {prefix: true}),
@@ -123,7 +123,7 @@ function zohoExpenseView(m, v, r) {
     itemised ? '' : chip('km', 'Kilometres', 'scope', text('km', 'Or kilometres', v.km, 'inputmode="decimal" autocomplete="off" aria-label="Kilometres travelled"'), {kind: 'text'}),
     itemised ? '' : chip('km_rate', '₹ per km', 'scope', text('km_rate', '× ₹ per km', v.km_rate, 'inputmode="decimal" autocomplete="off" aria-label="Rate per kilometre in rupees"'), {kind: 'text'}),
   ].join('');
-  const posHint = !gst.company_state ? 'Set the company\u2019s GST state in Tax &amp; Recurring first, so StudioOS knows CGST + SGST or IGST.'
+  const posHint = !gst.company_state ? ZX_STATE_MISSING
     : figures && !figures.intra ? (gst.inter_ready ? 'Another state: IGST is claimed.' : 'Ask Accounts to set up the Input IGST account first.')
     : (gst.intra_ready ? 'Your own state: CGST and SGST are claimed.' : 'Ask Accounts to set up the Input CGST and Input SGST accounts first.');
   const options = `<div class="zx-options">` +
@@ -394,6 +394,7 @@ document.addEventListener('input',e=>{
 
 
 /* Zoho Books "Itemize": split one expense across several expense accounts, each with its own amount and GST rate. */
+const ZX_STATE_MISSING = 'Set your company\u2019s GST state first, so the right GST is claimed. <button type="button" class="zx-link" data-view="taxtools">Set the GST state</button>';
 function zxGst() { return (state.moneyEntry.options.recipes.find(x => x.key === 'expense') || {}).gst || {company_state: zxCompanyState()}; }
 function zxRefreshTotals(form) {
   const gst = zxGst();
@@ -402,8 +403,8 @@ function zxRefreshTotals(form) {
   if (box) box.innerHTML = zxTotalsHtml(f);
   const posHint = form.querySelector('[data-zx-pos-hint]');
   if (posHint && f) {
-    posHint.textContent = !gst.company_state ? 'Set the company\u2019s GST state in Tax and recurring first, so StudioOS knows CGST + SGST or IGST.'
-      : !f.intra
+    if (!gst.company_state) posHint.innerHTML = ZX_STATE_MISSING;
+    else posHint.textContent = !f.intra
       ? (gst.inter_ready ? 'Another state: IGST is claimed.' : 'Ask Accounts to set up the Input IGST account first.')
       : (gst.intra_ready ? 'Your own state: CGST and SGST are claimed.' : 'Ask Accounts to set up the Input CGST and Input SGST accounts first.');
   }
@@ -415,6 +416,7 @@ document.addEventListener('click', async e => {
   const action = b.dataset.zx;
   if (action === 'itemize') {
     m.items = [{account: v.expense_account_id || '', desc: '', amount: v.amount || '', tax: v.tax_bps || '0'}, {account: '', desc: '', amount: '', tax: v.tax_bps || '0'}];
+    m.single = {...v};               // travel details and the rest of the single-line form, for Back to a single account
     v.itemize = '1';
     render();
     document.querySelector('#moneyEntryForm [data-i="0"] [data-k="account"]')?.focus();
@@ -437,7 +439,8 @@ document.addEventListener('click', async e => {
     }
     const first = (m.items || [])[0] || {};
     v.expense_account_id = first.account || ''; v.amount = first.amount || ''; v.tax_bps = first.tax || '0';
-    delete v.itemize; m.items = null;
+    for (const [key, was] of Object.entries(m.single || {})) if (!(key in v)) v[key] = was;      // kilometres, rate and category come back
+    delete v.itemize; m.items = null; m.single = null;
     render();
     document.querySelector('#zx-expense_account_id')?.focus();
     return;

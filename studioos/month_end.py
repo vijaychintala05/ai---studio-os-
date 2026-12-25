@@ -10,7 +10,7 @@ from datetime import date
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .bookkeeping_share import _rs
+from .money_format import inr as _rs
 from .db import (
     AccountingEntity, ApprovalTicket, ApprovalTicketItem, ClosedAccountingPeriod, FinanceBankReconciliation, FinanceBankStatementLine,
     FinanceBankUnreconcile, FinanceDirectBill, FinanceRecurringEntry, FinanceReversal, RegisteredBank, SalesInvoice,
@@ -51,8 +51,17 @@ def month_checklist(db: Session, entity_id: int, year_month: str, today: str) ->
                                                                       FinanceBankStatementLine.booking_date <= end)):
             if line.id not in matched:
                 unmatched += 1
-    items.append({'key': 'bank_lines', 'label': 'Bank statement lines not matched to the books',
-                  'status': 'attention' if unmatched else 'ok', 'detail': f'{unmatched} to match.' if unmatched else 'All matched.', 'view': 'bankfeed'})
+    # The same count Period close shows, so the two screens cannot disagree about whether the bank is done.
+    from .books_routes import unmatched_payment_totals
+    loose_payments = unmatched_payment_totals(db, entity_id)['count']
+    has_statement = db.scalar(select(FinanceBankStatementLine.id).where(FinanceBankStatementLine.bank_id.in_([b.id for b in banks]),
+                                                                        FinanceBankStatementLine.booking_date <= end).limit(1)) is not None
+    words = [f'{unmatched} statement line{"" if unmatched == 1 else "s"} to match' if unmatched else '',
+             f'{loose_payments} payment{"" if loose_payments == 1 else "s"} in the books not matched to the bank' if loose_payments else '',
+             'no bank statement has been imported' if banks and not has_statement else '']
+    said = '; '.join(w for w in words if w)
+    items.append({'key': 'bank_lines', 'label': 'Bank matched to the books', 'status': 'attention' if said else 'ok',
+                  'detail': said[:1].upper() + said[1:] + '.' if said else 'Everything is matched.', 'view': 'bankfeed'})
 
     late_inv, late_total = 0, 0
     for inv in db.scalars(select(SalesInvoice).where(SalesInvoice.entity_id == entity_id, SalesInvoice.due_date < today)):
@@ -92,7 +101,7 @@ def month_checklist(db: Session, entity_id: int, year_month: str, today: str) ->
                                                               ~recurring_entry_stopped())).all()
     due_templates = sum(1 for t in templates if due_period(db, t) <= end)   # a period already drafted is not due again
     items.append({'key': 'recurring_due', 'label': 'Recurring entries due this month', 'status': 'attention' if due_templates else 'ok',
-                  'detail': f'{due_templates} template(s) due; each makes a draft for approval.' if due_templates else 'None due.', 'view': 'books'})
+                  'detail': f"{due_templates} repeating {'entry is' if due_templates == 1 else 'entries are'} due; each makes a draft for approval." if due_templates else 'None due.', 'view': 'books'})
 
     # Projects and Cash (BOOKS_PROJECTS_GAPS): spending with no project, and loose cash left on a project.
     from .db import Project
@@ -101,7 +110,7 @@ def month_checklist(db: Session, entity_id: int, year_month: str, today: str) ->
     untagged = spending_without_project(db, entity_id, date_to=end)
     items.append({'key': 'spending_without_project', 'label': 'Bank and cash spending with no project',
                   'status': 'attention' if untagged['count'] else 'ok',
-                  'detail': (f"{untagged['count']} payment line(s), {_rs(untagged['total_paise'])}. Office costs can stay without a "
+                  'detail': (f"{untagged['count']} payment line{'' if untagged['count'] == 1 else 's'}, {_rs(untagged['total_paise'])}. Office costs can stay without a "
                              'project; check the rest.') if untagged['count'] else 'Every bank and cash expense names a project.',
                   'view': 'ledger'})
     loose = []
@@ -121,7 +130,8 @@ def month_checklist(db: Session, entity_id: int, year_month: str, today: str) ->
 
     closed = db.scalar(select(ClosedAccountingPeriod.id).where(ClosedAccountingPeriod.entity_id == entity_id,
                                                               ClosedAccountingPeriod.year_month == year_month)) is not None
-    items.append({'key': 'month_locked', 'label': f'{year_month} closed', 'status': 'info',
-                  'detail': 'This month is closed.' if closed else 'This month is still open. Closing is a separate approved step.', 'view': 'ledger'})
+    from .approval_facts import month_words
+    items.append({'key': 'month_locked', 'label': f'{month_words(year_month)} is {"closed" if closed else "still open"}', 'status': 'info',
+                  'detail': 'Nothing more can be entered in it.' if closed else 'Close it once the lines above are done. The owner approves that.', 'view': 'periodclose'})
     return {'entity_id': entity_id, 'year_month': year_month, 'items': items,
             'attention': sum(1 for i in items if i['status'] == 'attention')}

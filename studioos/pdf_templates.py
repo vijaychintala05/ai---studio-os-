@@ -176,24 +176,24 @@ def sample_data(doc_type: str) -> dict:
                  {'description': 'Site review', 'sac_hsn': '998321', 'quantity': 2, 'rate_paise': 7500 * r, 'taxable_paise': 15000 * r,
                   'cgst_paise': 1350 * r, 'sgst_paise': 1350 * r, 'igst_paise': 0, 'line_total_paise': 17700 * r}]
         return {'invoice_number': 'INV-024', 'invoice_date': back, 'due_date': soon, 'place_of_supply': 'Karnataka (29)',
-                'client_name': 'Birch House Studio', 'client_gstin': '29PQRSX1234L1Z2', 'subtotal_paise': 45000 * r, 'cgst_paise': 4050 * r,
+                'client_name': 'Birch House Studio', 'client_gstin': '29PQRSX1234L1ZG', 'subtotal_paise': 45000 * r, 'cgst_paise': 4050 * r,
                 'sgst_paise': 4050 * r, 'igst_paise': 0, 'rounding_paise': 0, 'total_paise': 53100 * r, 'owed_paise': 31100 * r, 'lines': lines,
                 'note': 'Thank you for your business.'}
     if doc_type == 'supplier_bill':
         return {'invoice_number': 'SB-042', 'bill_date': back, 'due_date': soon, 'payment_terms_days': 30, 'supply_type': 'intra',
-                'vendor_name': 'Alder Millworks', 'vendor_gstin': '29LMNOP5678Q1Z4', 'vendor_pan': 'LMNOP5678Q', 'po_number': 'PO-007',
+                'vendor_name': 'Alder Millworks', 'vendor_gstin': '29LMNOP5678Q1ZE', 'vendor_pan': 'LMNOP5678Q', 'po_number': 'PO-007',
                 'taxable_paise': 40000 * r, 'cgst_paise': 3600 * r, 'sgst_paise': 3600 * r, 'igst_paise': 0, 'tds_paise': 400 * r, 'tds_section': '194C',
                 'amount_paise': 46800 * r, 'owed_paise': 26800 * r, 'journal_id': 184, 'ticket_id': 212, 'po_total_paise': 80000 * r, 'po_billed_before_paise': 0,
                 'lines': [{'account': '5100 Materials', 'project': 'Birch House', 'description': 'Oak planks', 'amount_paise': 30000 * r, 'tax_paise': 5400 * r},
                           {'account': '5110 Hardware', 'project': 'Birch House', 'description': 'Fittings', 'amount_paise': 10000 * r, 'tax_paise': 1800 * r}]}
     if doc_type == 'purchase_order':
         return {'po_number': 'PO-007', 'status': 'approved', 'vendor_name': 'Alder Millworks', 'vendor_address': '7 Timber Lane, Bengaluru',
-                'vendor_gstin': '29LMNOP5678Q1Z4', 'project_name': 'Birch House', 'amount_paise': 80000 * r, 'billed_paise': 40000 * r,
+                'vendor_gstin': '29LMNOP5678Q1ZE', 'project_name': 'Birch House', 'amount_paise': 80000 * r, 'billed_paise': 40000 * r,
                 'remaining_paise': 40000 * r, 'ticket_id': 209,
                 'lines': [{'item': 'Oak planks', 'description': 'Quarter-sawn oak, 38 mm thick', 'qty': 24, 'unit_rate_paise': 2500 * r, 'line_total_paise': 60000 * r},
                           {'item': 'Edge trim', 'description': 'Natural oak finish', 'qty': 20, 'unit_rate_paise': 1000 * r, 'line_total_paise': 20000 * r}]}
     if doc_type == 'payment_voucher':
-        return {'reference': 'TXN-1001', 'vendor_name': 'Alder Millworks', 'vendor_gstin': '29LMNOP5678Q1Z4', 'amount_paise': 20000 * r,
+        return {'reference': 'TXN-1001', 'vendor_name': 'Alder Millworks', 'vendor_gstin': '29LMNOP5678Q1ZE', 'amount_paise': 20000 * r,
                 'payment_date': '2026-04-10', 'paid_through': 'Sample Bank', 'invoice_number': 'SB-042', 'bill_total_paise': 46800 * r,
                 'bill_balance_paise': 26800 * r, 'journal_id': 218, 'ticket_id': 244}
     if doc_type == 'remittance_advice':
@@ -201,29 +201,29 @@ def sample_data(doc_type: str) -> dict:
                 'paid_through': 'Sample Bank', 'invoice_number': 'AM/2026/118', 'bill_date': '2026-04-03', 'bill_total_paise': 46800 * r,
                 'bill_balance_paise': 26800 * r}
     if doc_type == 'vendor_statement':
-        return {'as_of': '2026-04-30', 'party': {'name': 'Alder Millworks', 'kind': 'vendor', 'gstin': '29LMNOP5678Q1Z4', 'pan': 'LMNOP5678Q', 'phone': '9000000000'},
+        return {'as_of': '2026-04-30', 'party': {'name': 'Alder Millworks', 'kind': 'vendor', 'gstin': '29LMNOP5678Q1ZE', 'pan': 'LMNOP5678Q', 'phone': '9000000000'},
                 'owed_paise': 41800 * r, 'unallocated_advance_paise': 0,
                 'ageing': {'not_due': 26800 * r, 'current': 15000 * r, 'days_31_60': 0, 'days_61_90': 0, 'over_90': 0},
                 'bills': [{'invoice_number': 'SB-042', 'bill_date': '2026-04-03', 'due_date': '2026-05-03', 'amount_paise': 46800 * r, 'paid_paise': 20000 * r, 'owed_paise': 26800 * r},
                           {'invoice_number': 'SB-019', 'bill_date': '2026-03-12', 'due_date': '2026-04-11', 'amount_paise': 15000 * r, 'paid_paise': 0, 'owed_paise': 15000 * r}],
                 'payments': [{'reference': 'TXN-1001', 'payment_date': '2026-04-10', 'kind': 'bank', 'amount_paise': 20000 * r}]}
     if doc_type == 'payment_receipt':
-        return {'reference': 'REC-051', 'client_name': 'Birch House Studio', 'client_gstin': '29PQRSX1234L1Z2', 'amount_paise': 20000 * r, 'tds_paise': 2000 * r,
+        return {'reference': 'REC-051', 'client_name': 'Birch House Studio', 'client_gstin': '29PQRSX1234L1ZG', 'amount_paise': 20000 * r, 'tds_paise': 2000 * r,
                 'receipt_date': '2026-04-10', 'deposit_account': 'Sample Bank', 'invoice_number': 'INV-024', 'invoice_total_paise': 53100 * r,
                 'invoice_balance_paise': 31100 * r}
     if doc_type == 'credit_note':
-        return {'note_number': 'CN-003', 'note_date': '2026-04-12', 'client_name': 'Birch House Studio', 'client_gstin': '29PQRSX1234L1Z2',
+        return {'note_number': 'CN-003', 'note_date': '2026-04-12', 'client_name': 'Birch House Studio', 'client_gstin': '29PQRSX1234L1ZG',
                 'invoice_number': 'INV-024', 'invoice_date': '2026-04-08', 'reason': 'The client removed the additional site review from the agreed scope.',
                 'taxable_paise': 5000 * r, 'tax_paise': 900 * r, 'total_paise': 5900 * r, 'invoice_total_paise': 53100 * r,
                 'balance_before_paise': 31100 * r, 'balance_after_paise': 25200 * r, 'journal_id': 221, 'ticket_id': 247}
     if doc_type == 'quote':
         return {'quote_number': 'Q-012', 'version': 2, 'quote_date': '2026-04-02', 'valid_until': '2026-04-30', 'client_name': 'Birch House Studio',
-                'client_gstin': '29PQRSX1234L1Z2', 'project_name': 'Birch House', 'subtotal_paise': 50000 * r, 'tax_paise': 9000 * r, 'total_paise': 59000 * r,
+                'client_gstin': '29PQRSX1234L1ZG', 'project_name': 'Birch House', 'subtotal_paise': 50000 * r, 'tax_paise': 9000 * r, 'total_paise': 59000 * r,
                 'accepted': False, 'note': 'Concept drawings for Birch House and two coordination visits to review the design on site.',
                 'lines': [{'description': 'Concept design', 'sac_hsn': '998321', 'quantity': 1, 'rate_paise': 30000 * r, 'line_total_paise': 35400 * r},
                           {'description': 'Site coordination', 'sac_hsn': '998321', 'quantity': 2, 'rate_paise': 10000 * r, 'line_total_paise': 23600 * r}]}
     if doc_type == 'client_statement':
-        return {'as_of': '2026-04-30', 'client': {'name': 'Birch House Studio', 'gstin': '29PQRSX1234L1Z2'}, 'receivable_paise': 48800 * r,
+        return {'as_of': '2026-04-30', 'client': {'name': 'Birch House Studio', 'gstin': '29PQRSX1234L1ZG'}, 'receivable_paise': 48800 * r,
                 'unallocated_advance_paise': 5000 * r,
                 'invoices': [{'invoice_number': 'INV-024', 'invoice_date': '2026-04-08', 'due_date': '2026-04-22', 'total_paise': 53100 * r, 'owed_paise': 31100 * r},
                              {'invoice_number': 'INV-028', 'invoice_date': '2026-04-18', 'due_date': '2026-05-02', 'total_paise': 17700 * r, 'owed_paise': 17700 * r}],
@@ -243,7 +243,7 @@ def sample_pdf(doc_type: str, brand: dict, *, with_payments: bool = False, desig
     `design` ('a'/'b') and `style` ('standard'/'compact') try a choice before it is saved."""
     if doc_type not in _RENDERERS:
         raise ValueError('Unknown document type.')
-    look = Look(brand, 'Northline Design Studio', '29ABCDE1234F1Z5', doc_type, design=design,
+    look = Look(brand, 'Northline Design Studio', '29ABCDE1234F1ZW', doc_type, design=design,
                 compact=None if style is None else style == 'compact')
     data = sample_data(doc_type)
     kind = _RENDERERS[doc_type]

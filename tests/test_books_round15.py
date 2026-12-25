@@ -75,7 +75,7 @@ def test_a_credit_note_in_another_receivable_account_cannot_be_applied(admin, re
 
 # Contacts: GSTIN, state code and PAN -----------------------------------------------------------------------------------
 
-GSTIN = '29ABCDE1234F1Z5'
+GSTIN = '29ABCDE1234F1ZW'
 
 
 def _vendor(admin, **data):

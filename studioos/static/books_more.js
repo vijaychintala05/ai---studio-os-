@@ -397,8 +397,33 @@ const _bmReportsView = rpReportsView;
 rpReportsView = function () {
   const html = _bmReportsView();
   if (!state.rp.opts || !state.rp.entityId) return html;
+  if (state.bm.page && BM_PAGES[state.bm.page]) return bmToolPage();
   return html + bmToolbar() + bmToolPanel();
 };
+// The tools the Money menu opens on their own page. The same panels stay under Reports, where they always were.
+const BM_PAGES = {items: ['Item list', 'One name and one unit for each material you buy.'], assets: ['Fixed assets', 'What the firm owns, and its value going down each month.'],
+  budgets: ['Yearly budgets', 'A budget for the year on one account.'], bank: ['Bank reconciliation', 'Check that the bank and the books agree.'],
+  gstr: ['GSTR-2B check', 'Compare your supplier bills with the GST portal’s file.']};
+function bmToolPage() {
+  const [title, sub] = BM_PAGES[state.bm.page], companies = state.rp.opts.companies;
+  return head(title, sub) + (companies.length > 1 ? '<section class="panel section-gap"><div class="panel-body"><div class="g-form"><label class="field"><span>Company</span><select id="rpCompany" class="form-input">' +
+    companies.map(c => `<option value="${Number(c.id)}"${c.id === state.rp.entityId ? ' selected' : ''}>${bmEsc(c.name)}</option>`).join('') + '</select></label></div></div></section>' : '') + bmToolPanel();
+}
+async function openBooksTool(tool) {
+  if (!BM_PAGES[tool]) return;
+  Object.assign(state.bm, {tool, page: tool, result: null, query: null, gstr: null});
+  if (state.view === 'reports') render(); else switchView('reports');
+  try {
+    await rpInit();
+    for (let i = 0; !state.rp.opts && state.rp.loading && i < 100; i += 1) await new Promise(done => setTimeout(done, 100));   // the page is loading them already
+    if (!state.rp.opts) return;
+    await bmLoad(tool);
+    if (state.view === 'reports' && state.bm.page === tool) render();
+  } catch (err) { notify(err.message, true); }
+}
+document.addEventListener('click', e => {
+  if (e.target.closest?.('[data-view="reports"]') && state.bm.page) Object.assign(state.bm, {page: null, tool: null});
+}, true);
 if (typeof RP_VIEWS !== 'undefined' && RP_VIEWS.reports) RP_VIEWS.reports[1] = rpReportsView;
 
 function bmTicket(r, text) {

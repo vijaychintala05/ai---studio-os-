@@ -61,6 +61,6 @@ def test_reverse_charge_and_composition_refuse_wrong_input(admin):
     taxed = {'amount_paise': 118_000, 'lines': [{'account_id': acct, 'description': 'x', 'amount_paise': 100_000, 'tax_rate_bps': 1800}]}
     r = _bill(admin, entity, vid, acct, rcm_kind='gta_unregistered', **taxed)
     assert r.status_code == 422 and 'reverse charge' in r.text.lower()
-    comp = _vendor('Fictional Composition Dealer', gstin='29ABCDE1234F1Z5', treatment='composition')
+    comp = _vendor('Fictional Composition Dealer', gstin='29ABCDE1234F1ZW', treatment='composition')
     r = _bill(admin, entity, comp, acct, inv='FICT-C-1', **taxed)
     assert r.status_code == 422 and 'composition' in r.text.lower(), r.text
