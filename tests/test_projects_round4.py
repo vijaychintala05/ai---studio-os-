@@ -231,11 +231,10 @@ def test_recent_activity_says_when_and_the_status_filter_covers_every_state():
 PP = _js('projectpanel.js')
 
 
-def test_the_project_preview_shows_the_contract_value_in_rupees():
-    script = HELPERS + '\n' + _fn(PP, 'function ppRupees', '\n}\n') + '\n}\n' + \
-        'console.log(JSON.stringify([ppRupees("25,00,000"), ppRupees("2500000"), ppRupees("about 25 lakh"), ppRupees("")]));'
-    assert json.loads(_node(script)) == ['₹25,00,000', '₹25,00,000', 'about 25 lakh', '']
-    assert 'esc(ppRupees(d.contract_value)' in PP
+def test_the_project_form_is_its_own_preview():
+    # The compact form shows every choice on one line, so the separate preview (and its rupee wording) is gone.
+    assert 'toggle-preview' not in PP and 'ppRupees(' not in PP
+    assert 'aria-label="Contract value (₹)"' in PP
 
 
 def test_the_budget_drawer_shows_the_budget_the_choice_gives():

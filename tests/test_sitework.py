@@ -1,4 +1,4 @@
-"""Site work on the server: off until switched on, a snag is fixed by one person and checked by another, checklists keep the version they
+"""Site work on the server: on unless a manager switches it off, a snag is fixed by one person and checked by another, checklists keep the version they
 were done with, a report keeps its separate fields, nothing is saved twice, and people see only their own projects. Fictional data."""
 import pytest
 from sqlalchemy import func, select
@@ -56,14 +56,15 @@ def report_snag(site, **more):
     return ok(save(site['sup'], 'snag', {'project_id': site['pid'], 'title': 'Shutter gap', 'severity': 'High', **more}))
 
 
-def test_every_project_starts_switched_off_and_only_a_manager_switches_it(site):
+def test_every_project_starts_switched_on_and_only_a_manager_switches_it(site):
     sup, admin = site['sup'], site['admin']
+    assert home(admin, site['other'])['project']['on'] is True          # nobody ever touched the switch here
+    ok(save(admin, 'snag', {'project_id': site['other'], 'title': 'Fictional first-day snag', 'place': 'Hall'}))
     ok(save(admin, 'setting', {'project_id': site['pid'], 'enabled': False}))
     assert home(sup, site['pid'])['project'] == {'id': site['pid'], 'name': 'Juniper Villa Site', 'on': False}
     assert save(sup, 'snag', {'project_id': site['pid'], 'title': 'Gap'}).status_code == 422
     assert photo(sup, site['pid'], 'snag', 1, owner_id=1).status_code == 409
     assert save(sup, 'setting', {'project_id': site['pid'], 'enabled': True}).status_code == 403
-    assert home(admin, site['other'])['project']['on'] is False
 
 
 def test_a_snag_is_fixed_by_one_person_and_checked_by_another(site):

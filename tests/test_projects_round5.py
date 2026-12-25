@@ -125,7 +125,7 @@ TP = _js('taskpanel.js')
 
 
 def _tp(expr):
-    script = '\n'.join([_fn(TP, 'const TP_REVIEW_RULE_WORDS', 'function tpRenderPreview'), f'console.log(JSON.stringify({expr}));'])
+    script = '\n'.join([_fn(TP, 'const TP_REVIEW_RULE_WORDS', 'function tpRenderPanel'), f'console.log(JSON.stringify({expr}));'])
     return json.loads(_node(script))
 
 
@@ -139,10 +139,10 @@ def test_the_task_drawer_reads_in_plain_words_and_hours():
     assert "tpStageWords(t.review_stage || 'internal_pending')" in drawer
 
 
-def test_the_reviewer_list_and_task_preview_read_as_words():
+def test_the_reviewer_list_and_task_dates_read_as_words():
     assert 'TP_ROLE_LABELS[p.role]' in _fn(TP, 'function tpRenderReviewSection', '\n}\n')
-    preview = _fn(TP, 'function tpRenderPreview', '\n}\n')
-    assert 'dayText(d.start_date)' in preview and 'dayText(d.due_date)' in preview
+    assert 'tpRenderPreview' not in TP              # the compact form is its own preview: each chip reads as words
+    assert 'return dayText(iso);' in _fn(_js('compactform.js'), 'function fcDateWords', '\n}\n')
 
 
 def test_quick_time_log_is_not_offered_on_finished_tasks_and_says_where_the_time_went():

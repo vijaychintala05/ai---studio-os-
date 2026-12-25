@@ -404,7 +404,7 @@ def _work_saved(rec, kind, rid):
 def _work_spec(type_, sid, tab, kind, form_id, change_name, value):
     scope = '#wmEditForm'
     return dict(type=type_, id=sid,
-                create=lambda r: (r.view('workmgmt'), r.call('(tab) => { state.wm.tab = tab; state.wm.addDrawing = true; render(); }', tab),
+                create=lambda r: (r.view('workmgmt'), r.call('([tab, id]) => { state.wm.tab = tab; render(); wmOpenNew(Object.keys(WM_NEW).find(k => WM_NEW[k].id === id)); }', [tab, form_id]),
                                   f'view workmgmt (switchView), tab "{tab}"')[2],
                 create_scope=f'#{form_id}', edit=lambda r, i: _work(r, tab, kind, i), edit_scope=scope,
                 saved=lambda r, i: _work_saved(r, kind, i),
@@ -505,6 +505,7 @@ CHANGE_ALL_JS = r"""(scope) => {
   const form = document.querySelector(scope); const out = [];
   if (!form) return out;
   for (const d of form.querySelectorAll('details')) d.open = true;
+  for (const b of form.querySelectorAll('[data-fc-add][aria-pressed="false"]')) b.click();   // the Add detail tray
   // Left alone: secrets and ids, and choices that the server rightly ties to other facts (GST treatment needs a
   // GSTIN, a project's client is fixed once quoted, the account picker reloads the form).
   const skip = /gstin|^pan$|ifsc|password|username|^why$|reason|effective_from|csrf|masked|account_number|^code$|number$|^account_id$|^gst_treatment$|^state_code$|^client_id$|^customer_id$|^send_for_revision$|^no_vendor_name$|^billable$/i;

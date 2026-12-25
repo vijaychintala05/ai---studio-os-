@@ -179,10 +179,13 @@ def test_the_older_g_field_wrapper_looks_like_the_shared_field_row():
 
 
 def test_registry_fields_are_not_drawn_by_hand_with_g_field():
-    """A project, task or person field in the quick-add form is a fieldRow, so its label and required star come from the registry."""
+    """Quick add draws no project field itself: it shows the New project form, whose fields are fieldRow or fieldControl, so its label and required star come from the registry."""
     quick = (STATIC / 'quickadd.js').read_text(encoding='utf-8')
-    for key in ('name', 'project_type', 'location'):
-        assert f"fieldRow('project', '{key}'" in quick, key
+    panel = (STATIC / 'projectpanel.js').read_text(encoding='utf-8')
+    assert "fieldRow('project'" not in quick and 'ppMountIn(fieldsHost)' in quick and "formMarkup('user')" in quick
+    assert "fieldControl('project', 'name'" in panel
+    for key in ('project_type', 'location'):
+        assert f"fieldRow('project', '{key}'" in panel, key
     assert "fieldLabel('project', 'name'))} *" not in quick       # no hand-typed star
 
 
@@ -198,6 +201,8 @@ def test_g_field_does_not_spread():
     assert over == {}, over
 
 
-def test_quick_add_project_type_still_starts_on_a_real_type():
+def test_quick_add_uses_the_real_project_form_and_starts_on_a_real_type():
     quick = (STATIC / 'quickadd.js').read_text(encoding='utf-8')
-    assert "options: ptypes, blank: false" in quick     # no empty first choice: the first server type is the default
+    assert 'ppMountIn(' in quick and 'ptypes' not in quick     # one New project form, not a shorter copy
+    panel = (STATIC / 'projectpanel.js').read_text(encoding='utf-8')
+    assert "options: ptypes, blank: false" in panel     # no empty first choice: the first server type is the default

@@ -83,5 +83,3 @@
 }
 
 /* drawings: the add form opens from its own heading */
-.wm-add>summary{display:list-item;cursor:pointer;font-weight:600;min-height:44px}
-.wm-add:not([open])>summary{padding-bottom:17px}

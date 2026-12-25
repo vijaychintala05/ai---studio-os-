@@ -63,9 +63,18 @@ def saves_directly(kind, data, role) -> bool:
     return allowed_role(kind, data, role) and (kind != 'sitework_drawing_use' or role in APPROVER_ROLES)
 
 
+def snags_ready(db) -> bool:
+    """Whether the firm has the Work pack's issue record, which every snag is saved as."""
+    rt = db.get(RecordType, SNAG)
+    return bool(rt and rt.status == 'active')
+
+
 def enabled(db, project_id) -> bool:
-    row = db.get(SiteSetting, project_id) if type(project_id) is int else None
-    return bool(row and row.enabled)
+    """On unless a manager switched it off for this project."""
+    if type(project_id) is not int:
+        return False
+    row = db.get(SiteSetting, project_id)
+    return row is None or bool(row.enabled)
 
 
 # ---------------------------------------------------------------- small checks

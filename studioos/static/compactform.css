@@ -1,0 +1,260 @@
+/* The compact New task and New project forms (fields.js draws them, compactform.js runs them).
+   A chip with a dashed edge is still open, the way a drawing dashes what is not decided; choosing makes the line solid.
+   The control inside a chip is 44px tall for touch while the chip itself stays small. Colours come from tokens.css. */
+
+/* ---- the dialog: only as tall as what it holds, and it grows downwards */
+dialog.modal:has(.fc) { width: min(720px, calc(100vw - 32px)); }
+@media (min-width: 600px) { dialog.modal:has(.fc) { margin-top: min(14vh, 140px); max-height: 80vh; } dialog.modal:has(.fc) form { max-height: 80vh; } }
+dialog.modal:has(.fc) .modal-head { margin-bottom: 0; }
+dialog.modal:has(.fc) .modal-head h3 { font-size: var(--fs-small); line-height: var(--lh-small); font-weight: 600; color: var(--muted); }
+dialog.modal:has(.fc) .modal-actions { margin-top: 0; padding-block: var(--space-2) 0; background: none; border-top: 1px solid var(--line); }
+dialog.modal:has(.fc) :is(#closeModal, [data-fc-shut].icon-btn) { border-color: transparent; background: none; }
+dialog.modal:has(.fc) :is(#closeModal, [data-fc-shut].icon-btn):hover { background: var(--subtle); }
+dialog.modal:has(.fc) :is(#modalFields, .fc-fields) { max-height: none; min-height: 0; flex: 0 1 auto; margin-inline: -4px; padding: 0 4px; scrollbar-width: thin; }
+
+.fc { display: flex; flex-direction: column; gap: 0; }
+
+/* ---- title and description: written on the form, not in boxes */
+.fc .fc-title.form-input, .fc .fc-brief.form-input { border: 0; background: transparent; box-shadow: none; padding: 6px 0; border-radius: 0; min-height: 0; }
+.fc-name { display: flex; align-items: center; cursor: text; }
+.fc-name > .req-star { flex: none; font-size: 20px; line-height: 28px; margin-left: 4px; }
+.fc-name textarea.fc-title.form-input { resize: none; max-height: 172px; overflow-y: auto; }
+.fc-name:has(textarea) { align-items: flex-start; }
+.fc-name:has(textarea) > .req-star { padding-top: 6px; }
+.fc-amount { gap: 6px; }
+.fc-amount > .fc-rupee { font-size: 20px; line-height: 28px; font-weight: 600; color: var(--muted); }
+.fc-amount > .fc-title { font-variant-numeric: tabular-nums; }
+.fc-name:has(:focus-visible) { box-shadow: inset 0 -2px 0 var(--ok); }
+.fc .fc-name > .fc-title:focus-visible { box-shadow: none !important; }
+@supports (field-sizing: content) { .fc .fc-name > .fc-title.form-input { width: auto; max-width: calc(100% - 14px); field-sizing: content; } }
+.fc .fc-title.form-input { font-size: 20px; line-height: 28px; font-weight: 600; min-height: 44px; }
+.fc .fc-brief.form-input { font-size: var(--fs-body); line-height: var(--lh-small); resize: none; field-sizing: content; min-height: 34px; max-height: 176px; }
+.fc .fc-title.form-input:focus, .fc .fc-brief.form-input:focus { box-shadow: none; outline: 0; }
+.fc .fc-title:focus-visible, .fc .fc-brief:focus-visible { box-shadow: inset 0 -2px 0 var(--ok) !important; }
+.fc ::placeholder { color: var(--muted); opacity: 1; }
+
+/* ---- chips */
+.fc-chips { display: flex; flex-wrap: wrap; gap: 10px 6px; padding: 10px 0 8px; }
+.fchip { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 34px; max-width: 100%; min-width: 0; box-sizing: border-box;
+  padding: 0 11px 0 9px; border: 1px dashed var(--sense-stone); border-radius: var(--radius-control); color: var(--muted); background: transparent;
+  font-size: var(--fs-small); line-height: 20px; transition: background-color .15s, border-color .15s, color .15s; }
+.fchip[hidden] { display: none; }
+.fchip.is-set { border-style: solid; background: var(--subtle); color: var(--ink); }
+.fchip:hover { border-color: var(--ink); color: var(--ink); }
+.fchip:focus-within { border-color: var(--ok); }
+.fchip:has(:focus-visible) { outline: 2px solid var(--ok); outline-offset: 1px; }
+.fchip.is-off { opacity: .7; }
+.fchip-icon { display: grid; flex: none; color: inherit; pointer-events: none; }
+.fc .fchip .fchip-name { margin: 0; font-size: inherit; font-weight: 400; color: inherit; white-space: nowrap; }
+.fchip.is-set .fchip-name { color: var(--muted); }
+.fchip.is-set:not([data-prefix]) .fchip-name, .fchip[data-chip="text"] .fchip-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.fchip-value { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.fchip-value:empty { display: none; }
+/* a field that must be filled in keeps its star, empty or not */
+.fchip:has(:required)::after { content: "*"; margin-left: -3px; font-weight: 600; color: var(--bad); }
+.fchip .req-star { display: none; }
+.fchip-unit { display: none; }
+.fchip.is-set .fchip-unit { display: inline; }
+.fchip-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--tone, var(--sense-stone)); flex: none; }
+.fchip:is(.tp-tone-open, .tp-tone-in_progress, .tp-tone-in_review, .tp-tone-blocked, .tp-tone-done, .tp-tone-critical, .tp-tone-high, .tp-tone-medium, .tp-tone-low,
+  .tk-due-over, .tk-due-today, .tk-due-soon) { border: 1px solid transparent; }
+/* stage, priority and due date wear the same fill and words as on a board card (tokens.css: --stage-*, --prio-*, --due-*) */
+.fchip.tp-tone-open { background: var(--stage-open-bg); color: var(--stage-open); }
+.fchip.tp-tone-in_progress { background: var(--stage-in_progress-bg); color: var(--stage-in_progress); }
+.fchip.tp-tone-in_review { background: var(--stage-in_review-bg); color: var(--stage-in_review); }
+.fchip.tp-tone-blocked { background: var(--stage-blocked-bg); color: var(--stage-blocked); }
+.fchip.tp-tone-done { background: var(--stage-done-bg); color: var(--stage-done); }
+.fchip.tp-tone-critical { background: var(--prio-critical-bg); color: var(--prio-critical); }
+.fchip.tp-tone-high { background: var(--prio-high-bg); color: var(--prio-high); }
+.fchip.tp-tone-medium { background: var(--prio-medium-bg); color: var(--prio-medium); }
+.fchip.tp-tone-low { background: var(--prio-low-bg); color: var(--prio-low); }
+.fchip.tk-due-over { background: var(--due-over-bg); color: var(--due-over); }
+.fchip.tk-due-today { background: var(--due-today-bg); color: var(--due-today); }
+.fchip.tk-due-soon { background: var(--due-soon-bg); color: var(--due-soon); }
+.fchip:is(.tk-due-over, .tk-due-today, .tk-due-soon) .fchip-name { color: inherit; }
+.fchip:is([class*="tp-tone-"], .tk-due-over, .tk-due-today, .tk-due-soon):hover { border-color: currentColor; }
+.fchip .tk-bars { width: 13px; height: 13px; }
+
+/* the cross that empties a chip: over the control, only when there is something to take away */
+.fchip-x, .fc-close { position: relative; flex: none; display: grid; place-items: center; padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer; border-radius: 6px; }
+.fchip-x { z-index: 1; width: 20px; height: 20px; margin-right: -5px; opacity: .65; }
+.fchip-x::after { content: ""; position: absolute; inset: -12px -6px; }
+.fchip-x::before, .fc-close::before { content: ""; width: 10px; height: 10px; background: currentColor;
+  clip-path: polygon(0 12%, 12% 0, 50% 38%, 88% 0, 100% 12%, 62% 50%, 100% 88%, 88% 100%, 50% 62%, 12% 100%, 0 88%, 38% 50%); }
+.fchip-x:hover, .fchip-x:focus-visible { opacity: 1; }
+.fchip:not(.is-set, [data-fc-detail]) .fchip-x, .fchip.is-off .fchip-x, .fchip:has(:required) .fchip-x { display: none; }
+.fchip-x:focus-visible, .fc-close:focus-visible, .fc-row-sum:focus-visible { outline: 2px solid var(--ok); outline-offset: 1px; }
+
+/* the real control lies over the chip, taller than it, so the whole chip answers a finger */
+.fc .fchip[data-chip="select"] > select.form-input, .fc .fchip[data-chip="date"] > input.form-input { position: absolute; inset: -6px 0 auto; width: 100%; min-width: 0; min-inline-size: 0; height: 44px; min-height: 0;
+  margin: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+.fchip[data-chip="date"] > input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; cursor: pointer; }
+.fc .fchip.is-typing > input.form-input { opacity: 1; inset: 0 auto auto 0; width: max-content; min-width: 100%; height: 32px; padding: 0 8px; background: var(--card); color: var(--ink); border-radius: inherit; z-index: 1; }
+.fchip.is-typing > input::-webkit-calendar-picker-indicator { position: static; width: 16px; height: 16px; }
+.fc .fchip[data-chip="text"] > input.form-input { width: 128px; height: 44px; min-height: 0; margin: -6px 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; outline: 0;
+  color: var(--ink); font-size: var(--fs-small); font-weight: 400; }
+.fc .fchip[data-chip="text"].is-set > input.form-input { font-weight: 600; }
+@supports (field-sizing: content) { .fc .fchip[data-chip="text"] > input.form-input { field-sizing: content; width: auto; min-width: 60px; max-width: 220px; } }
+.fc .fchip[data-chip="text"] > input[type="number"] { min-width: 24px; appearance: textfield; }
+.fc .fchip[data-chip="text"] > input::-webkit-inner-spin-button { appearance: none; margin: 0; }
+.fchip[data-chip="text"] > input::-webkit-calendar-picker-indicator { display: none !important; }
+
+/* the list a chip opens. Phones keep their own full-size picker. */
+@supports (appearance: base-select) { @media (hover: hover) and (pointer: fine) {
+  .fc .fchip > select, .fc .fchip > select::picker(select) { appearance: base-select; }
+  .fc .fchip > select::picker-icon { display: none; }
+  .fc .fchip > select::picker(select) { margin: 6px 0 0; padding: 5px; width: max-content; min-width: 180px; max-width: 340px; max-height: 300px; border: 1px solid var(--edge); border-radius: 12px;
+    background: var(--card); color: var(--ink); box-shadow: 0 12px 32px var(--workspace-shadow); opacity: 0; transform: translateY(-4px) scale(.98); transform-origin: top left;
+    transition: opacity .14s, transform .18s var(--ease-snappy), overlay .18s allow-discrete, display .18s allow-discrete; }
+  .fc .fchip > select:open::picker(select) { opacity: 1; transform: none; }
+  @starting-style { .fc .fchip > select:open::picker(select) { opacity: 0; transform: translateY(-4px) scale(.98); } }
+  .fc .fchip option { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 36px; padding: 0 10px; border-radius: 8px; font-size: var(--fs-small); font-weight: 400; background: transparent; color: var(--ink); }
+  .fc .fchip option:hover, .fc .fchip option:focus-visible { background: var(--subtle); outline: 0; }
+  .fc .fchip option:checked { font-weight: 600; }
+  .fc .fchip option::checkmark { order: 1; color: var(--ok); }
+  .fc .fchip option.fc-dot { justify-content: flex-start; gap: 9px; }
+  .fc .fchip option.fc-dot::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--tone); }
+  .fc .fchip option.fc-dot::checkmark { margin-left: auto; }
+  .fc .fchip option[data-quickadd], .fc .fchip option[data-qa] { margin-top: 4px; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; font-weight: 600; }
+} }
+
+/* ---- details that unfold */
+.fc-fold { display: grid; grid-template-rows: 0fr; visibility: hidden; opacity: 0; transition: grid-template-rows .22s var(--ease-snappy), opacity .16s, visibility 0s .22s; }
+.fc-fold.is-open { grid-template-rows: 1fr; visibility: visible; opacity: 1; transition-delay: 0s; }
+.fc-fold-in { overflow: hidden; overflow: clip; min-height: 0; margin-inline: -3px; padding-inline: 3px; }
+.fc-row { display: grid; grid-template-columns: 116px minmax(0, 1fr) 32px; gap: 4px 12px; padding: 7px 0; border-top: 1px solid var(--line); }
+.fc-row-name { padding-top: 8px; font-size: var(--fs-small); line-height: 20px; font-weight: 600; color: var(--ink); }
+.fc-row-body { display: grid; gap: 6px; min-width: 0; align-content: start; }
+.fc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 10px; }
+.fc-close { width: 32px; height: 36px; color: var(--muted); }
+.fc-close::after { content: ""; position: absolute; inset: -4px -6px; }
+.fc-close:hover { background: var(--subtle); color: var(--ink); }
+/* a detail that holds something folds instead: an arrow, and what it holds in one line */
+.fc-fold[data-used] .fc-close::before { width: 7px; height: 7px; margin-top: 4px; clip-path: none; background: none; border: solid currentColor; border-width: 1.75px 0 0 1.75px; transform: rotate(45deg); transition: transform .18s var(--ease-snappy); }
+.fc-fold.is-folded .fc-close::before { width: 7px; height: 7px; margin-top: -4px; clip-path: none; background: none; border: solid currentColor; border-width: 1.75px 0 0 1.75px; transform: rotate(225deg); }
+.fc-row-sum { display: none; min-height: 36px; padding: 0; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-small); text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fc-row-sum:hover { color: var(--ink); }
+.is-folded .fc-row-body { display: none; }
+.is-folded .fc-row-sum { display: block; animation: fc-in .16s var(--ease-snappy); }
+.fc-type { padding: 8px 0 10px; border-top: 1px solid var(--line); }
+
+/* ---- lines in a list: a subtask, a dependency, a milestone */
+.fc .fc-item { display: flex; align-items: center; justify-content: flex-start; gap: 6px 8px; min-height: 38px; }
+.fc .fc-item + .fc-item { border-top: 1px solid var(--line); }
+.fc-item-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fc-item .tk, .fc-item .tp-status-pill, .fc-item > .muted { flex: none; }
+.fc .fc-item .fc-item-text.form-input { flex: 1 1 140px; min-width: 0; padding-inline: 4px; border-color: transparent; background: transparent; }
+.fc .fc-item .fc-item-text.form-input:hover { background: var(--subtle); }
+.fc .fc-item .fc-item-text.form-input:focus { border-color: var(--ok); background: var(--card); }
+.fc-item .fchip { height: 28px; padding-inline: 7px; font-size: var(--fs-caption); max-width: 150px; }
+.fc-item .fchip-icon .icon { width: 14px; height: 14px; }
+.fc .fc-item .fchip[data-chip="select"] > select.form-input, .fc .fc-item .fchip[data-chip="date"] > input.form-input { inset-block-start: -9px; }
+.fc .fc-item .fc-item-kind.form-input { flex: none; width: auto; max-width: 170px; height: 32px; padding-block: 2px; border-color: transparent; background: var(--subtle); }
+.fc .tp-list-row .tp-chip-x { position: relative; flex: none; display: grid; place-items: center; align-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 0; line-height: 0; }
+.fc .tp-list-row .tp-chip-x::before { content: ""; width: 10px; height: 10px; background: currentColor;
+  clip-path: polygon(0 12%, 12% 0, 50% 38%, 88% 0, 100% 12%, 62% 50%, 100% 88%, 88% 100%, 50% 62%, 12% 100%, 0 88%, 38% 50%); }
+.fc .tp-list-row .tp-chip-x:hover { background: var(--subtle); color: var(--ink); }
+.fc .tp-list-row .tp-chip-x::after { content: ""; position: absolute; inset: -8px -6px; }
+.fc-step { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 50%; background: var(--stage-open-bg); color: var(--stage-open); font-size: var(--fs-caption); font-weight: 600; }
+.fc .field { gap: 3px; min-width: 0; }
+.fc .field label { margin: 0; font-size: var(--fs-caption); line-height: var(--lh-caption); font-weight: 600; color: var(--ink); }
+.fc .form-input:not(.fc-title, .fc-brief, .fchip > *) { min-height: 36px; padding: 6px 10px; font-size: var(--fs-small); background: var(--card); border: 1px solid var(--sense-stone); border-radius: 8px; }
+@media (min-width: 600px) { .fc :is(input:not([type="checkbox"]), select).form-input:not(.fc-title, .fchip > *) { height: 38px; min-height: 0; } }
+.fc .tp-list-items { display: grid; gap: 2px; }
+.fc .tp-list-row { padding: 2px 0; border: 0; border-radius: 0; background: transparent; }
+.fc .tp-inline-add { display: flex; gap: 6px; margin: 0; }
+.fc .tp-inline-add > .form-input { flex: 1 1 0; min-width: 0; }
+.fc .tp-inline-add > .btn { flex: none; min-height: 36px; }
+.fc .tp-hint { margin: 0; font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--muted); }
+.fc-check { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; font-size: var(--fs-small); }
+
+/* ---- the bar under the form: add a detail, and the switches */
+.fc-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0 16px; min-height: 44px; border-top: 1px solid var(--line); }
+.fc-bar > .tp-hint { flex: 1 1 240px; padding-block: 6px; }
+.fc-switches, .fc-adds { display: flex; flex-wrap: wrap; gap: 0 18px; }
+.fc-add.fc-quick { color: var(--muted); font-weight: 400; }
+.fc-add.fc-quick:hover, .fc-add.fc-quick[aria-pressed="true"] { color: var(--ink); }
+.fc-add.fc-quick[aria-pressed="true"] { font-weight: 600; }
+.fc-add, .fc-switch, .fc-pick { display: inline-flex; align-items: center; gap: 7px; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: var(--fs-small); cursor: pointer; }
+.fc-add, .fc-switch { min-height: 44px; padding: 0; }
+.fc-add { font-weight: 600; }
+.fc-add[data-fc-tray] > .icon { transition: transform .2s var(--ease-snappy); }
+.fc-add[aria-expanded="true"] > .icon { transform: rotate(45deg); }
+.fc-add:focus-visible, .fc-switch:focus-visible, .fc-pick:focus-visible { outline: 2px solid var(--ok); outline-offset: -2px; border-radius: 8px; }
+.fc-switch:disabled { cursor: not-allowed; opacity: .6; }
+.fc-track { position: relative; flex: none; width: 32px; height: 18px; border-radius: 9px; background: var(--sense-stone); transition: background-color .16s; }
+.fc-track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--card); transition: transform .18s var(--ease-snappy); }
+.fc-switch[aria-checked="true"] .fc-track { background: var(--ok); }
+.fc-switch[aria-checked="true"] .fc-track::after { transform: translateX(14px); }
+.fc-tray-in { display: flex; flex-wrap: wrap; gap: 2px 4px; padding: 2px 0 8px; }
+.fc-pick { min-height: 36px; padding: 0 10px 0 8px; border-radius: 8px; color: var(--muted); }
+.fc-pick:hover { background: var(--subtle); color: var(--ink); }
+.fc-pick[aria-pressed="true"] { background: var(--ok-bg); color: var(--ink); }
+
+@keyframes fc-in { from { opacity: 0; transform: translateY(-4px); } }
+
+/* ---- new project */
+.fc .pp-choice-row { gap: 4px; }
+.fc .pp-choice-btn { min-height: 36px; padding: 0 12px; font-size: var(--fs-small); }
+
+@media (max-width: 599px) {
+  dialog.modal:has(.fc) { width: 100vw; }
+  .fc .form-input:not(.fc-title, .fc-brief) { font-size: 16px; }   /* smaller text makes iPhones zoom the page */
+  .fc .form-input:not(.fc-title, .fc-brief, .fchip > *), .fc .pp-choice-btn, .fc-pick, .fc-check, .fc .tp-inline-add > .btn { min-height: 44px; }
+  .fc-row { grid-template-columns: minmax(0, 1fr) 44px; }
+  .fc-row-name { padding-block: 8px; }
+  .fc-row > .fc-close { grid-area: 1 / 2; }
+  .fc-row > :is(.fc-row-body, .fc-row-sum) { grid-column: 1 / -1; }
+  .fc .fc-item { flex-wrap: wrap; padding-block: 4px; }
+  .fc .fc-item .fc-item-text.form-input, .fc-item-name { flex-basis: calc(100% - 60px); }
+  .fc-item .fchip, .fc-item .tk { order: 3; }
+  .fc-item:has(.fchip) > .tp-chip-x { order: 2; }
+  .fc .fc-item .fc-item-kind.form-input { order: 3; height: 36px; min-height: 0; }
+  .fc .tp-inline-add { flex-wrap: wrap; }
+  .fc .tp-inline-add > .form-input { flex-basis: 40%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fc *, .fc *::after, .fc select::picker(select) { transition: none !important; animation: none !important; }
+}
+
+/* ---- "Add new …" from a picker: the item's own form over this one */
+.qa-dialog { width: min(600px, calc(100vw - 32px)); max-height: 88vh; }
+.qa-dialog .modal-head { margin-bottom: var(--space-2); }
+.qa-dialog .qa-fields { flex: 0 1 auto; min-height: 0; overflow-y: auto; margin-inline: -4px; padding: 4px; scrollbar-width: thin; }
+.qa-dialog .qa-fields[inert] { opacity: .6; }
+.qa-note { margin: var(--space-2) 0; font-size: var(--fs-small); line-height: var(--lh-small); color: var(--muted); }
+.qa-note:empty { display: none; }
+.qa-note.is-wrong { color: var(--bad); font-weight: 600; }
+.qa-more { margin-top: var(--space-3); }
+.qa-more > summary { display: flex; align-items: center; gap: 8px; width: max-content; min-height: 44px; font-size: var(--fs-small); font-weight: 600; cursor: pointer; list-style: none; }
+.qa-more > summary::-webkit-details-marker { display: none; }
+.qa-more > summary::before { content: ""; width: 6px; height: 6px; margin: 0 4px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .18s var(--ease-snappy); }
+.qa-more[open] > summary::before { transform: rotate(45deg); }
+.qa-dialog .modal-actions { margin-top: 0; padding-block: var(--space-2) 0; background: none; border-top: 1px solid var(--line); }
+.qa-dialog .modal-head .icon-btn { border-color: transparent; background: none; }
+.qa-dialog .modal-head .icon-btn:hover { background: var(--subtle); }
+@media (prefers-reduced-motion: reduce) { .qa-more > summary::before { transition: none; } }
+
+/* ---- a tick box drawn as a switch, for a form that sends itself */
+.fc-switch:has(input) { position: relative; }
+.fc-switch > input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.fc-switch:has(input:checked) .fc-track { background: var(--ok); }
+.fc-switch:has(input:checked) .fc-track::after { transform: translateX(14px); }
+.fc-switch:has(:focus-visible) { outline: 2px solid var(--ok); outline-offset: -2px; border-radius: 8px; }
+.fc-part { display: grid; gap: 8px 10px; padding: 8px 0 10px; border-top: 1px solid var(--line); }
+.fc-part[hidden], .fc .field[hidden] { display: none; }
+.fc-part > p, .fc-note { margin: 0; font-size: var(--fs-small); line-height: var(--lh-small); color: var(--muted); }
+.fc input[type="file"].form-input { padding: 4px; color: var(--muted); }
+.fc input[type="file"]::file-selector-button { min-height: 28px; margin-right: 10px; padding: 0 12px; border: 1px solid var(--sense-stone); border-radius: 7px; background: var(--subtle); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
+@media (max-width: 599px) { .fc input[type="file"]::file-selector-button { min-height: 36px; } }
+
+/* ---- the site sheet: the same form, with the roomier buttons a site phone needs */
+.sw-sheet:has(.fc) { width: min(640px, 100vw); background: var(--card); }
+.sw-sheet:has(.fc) .sw-sheet-body { gap: 0; padding-block: var(--space-2); }
+.sw-sheet .fc .fc-title.form-input { font-size: 20px; min-height: 44px; }
+.sw-sheet .fc .fchip > .form-input { min-height: 44px; }
+.sw-sheet .fc .sw-photos { padding: 8px 0 10px; border-top: 1px solid var(--line); }
+.fc-name .amount-echo { display: none; }   /* the amount is already written large, with its rupee sign */
+#entryDialog:not(.tp-dialog):not(.pp-dialog):has(.fc) { width: min(680px, calc(100vw - 32px)); }
+@media (max-width: 599px) { #entryDialog:not(.tp-dialog):not(.pp-dialog):has(.fc) { width: 100vw; } }
+.fc-chips-more { display: contents; }

@@ -13,6 +13,7 @@ const SENSE_NEW = [
   {group: 'Work', items: [
     {id: 'task-new', title: 'Task', roles: 'STAFF_WRITE_ROLES', words: 'to do job'},
     {id: 'site-report', title: 'Site report', roles: 'SITE_UPDATE_ROLES', words: 'daily update progress log'},
+    {id: 'snag-new', title: 'Site snag', roles: 'WORK_ROLES', words: 'defect punch list problem fix issue site'},
     {id: 'expense-new', title: 'Site expense', roles: 'SITE_EXPENSE_ROLES', words: 'receipt cost cash'},
     {id: 'project-new', title: 'Project', roles: 'PROJECT_MANAGE_ROLES', words: 'job site studio'},
     {id: 'time-new', title: 'Time entry', roles: 'TIME_LOG_ROLES', view: 'mytime', words: 'hours timesheet log'},
@@ -184,6 +185,7 @@ async function senseOpenAction(actionId) {
   if (item?.sales) { salesStartNew(item.sales); return; }
   if (actionId === 'time-new' || actionId === 'leave-new') { switchView(item.view); return; }
   if (actionId === 'order-new') { await openPurchaseOrder(); return; }
+  if (actionId === 'snag-new') { await swSnagNew(projectId); return; }
   const entryType = {'task-new': 'task', 'project-new': 'project', 'site-report': 'site', 'expense-new': 'siteexpense', 'person-new': 'user'}[actionId];
   if (entryType) {
     await modal(entryType, projectId ? {projectId} : {});
