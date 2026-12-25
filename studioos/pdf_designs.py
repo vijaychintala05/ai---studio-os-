@@ -14,7 +14,7 @@ from .pdf_kit import (A5, CW, INK, LINE, MARGIN, MUTED, PAST_DUE, PAST_DUE_TINT,
                       Label, Rule, box, build_pdf, columns, field, grid, gap, keep, kv_list, mix, P, sign_right, signature, totals)
 from .pdf_templates import document_status, num, pretty_date, rs
 from datetime import date as _date
-from .quantity import line_amount, parse_quantity, qty_text
+from .quantity import line_value, parse_quantity, qty_text
 from .upi import upi_link
 
 
@@ -113,7 +113,9 @@ def _acceptance(look):
 
 
 def _bank_line(look):
-    return [P(look.bank, look, 'Helvetica', 9, MUTED)] if look.bank else []
+    if look.bank:
+        return [P(look.bank, look, 'Helvetica', 9, MUTED)]
+    return [] if look.upi_id or look.pay_link else [P('Ask us for our bank details before you pay.', look, 'Helvetica', 9, MUTED)]
 
 
 def _pay_online(d, look, owed):
@@ -667,22 +669,33 @@ def _qty(ln) -> str:
 def _quote_lines(d):
     out = []
     for ln in d.get('lines') or []:
-        taxable = line_amount(_milli(ln), ln['rate_paise'])
+        taxable = ln.get('taxable_paise') or line_value(_milli(ln), ln['rate_paise'], ln.get('discount_bps'), ln.get('list_rate_paise'))
         out.append((ln, taxable, max(0, ln['line_total_paise'] - taxable)))
     return out
+
+
+def _quote_rate(ln) -> str:
+    """The rate the client pays and, where one was given, the discount it came from, so nothing on the line is hidden."""
+    if ln.get('discount_bps') and ln.get('list_rate_paise'):
+        return f"{_qty(ln)} x Rs. {num(ln['list_rate_paise'])}, less {ln['discount_bps'] / 100:g}%"
+    return f"{_qty(ln)} x Rs. {num(ln['rate_paise'])}"
+
+
+def _quote_gst(ln) -> str:
+    return f"GST {ln['tax_rate_bps'] / 100:g}%" if ln.get('tax_rate_bps') is not None else ''
 
 
 def _quote_a(d, look):
     onc = look.on_colour
     band = _band(look, [BrandHeader(look, 'outline', dark=look.on_colour == WHITE, width=CW), gap(30), P('Service quotation', look, 'Helvetica-Bold', 28, onc, leading=32), gap(10),
-                        columns([[P(f"{d.get('project_name') or '-'}  /  {d['quote_number']} Rev {d['version']}", look, size=12, color=onc)],
+                        columns([[P(f"{d['project_name'] + '  /  ' if d.get('project_name') else ''}{d['quote_number']} Rev {d['version']}", look, size=12, color=onc)],
                                  [P(f"VALID UNTIL {pretty_date(d['valid_until']).upper()}", look, 'Helvetica-Bold', 9.5, onc, 2)]], [CW * 0.6, CW * 0.4])], 156)
     story = [band, gap(34), Label(f"Prepared for  {d.get('client_name') or '-'}", look.text), gap(3),
              P(f"{'GSTIN ' + d['client_gstin'] + '   /   ' if d.get('client_gstin') else ''}Quote date {pretty_date(d['quote_date'])}", look, size=8.5, color=MUTED), gap(6),
              *([Badge('ACCEPTED'), gap(6)] if d.get('accepted') else []), gap(8)]
     items = _quote_lines(d)
     for i, (ln, taxable, gst) in enumerate(items, 1):
-        sub = f"{_qty(ln)} x Rs. {num(ln['rate_paise'])}" + (f"   /   SAC {ln['sac_hsn']}" if ln.get('sac_hsn') else '')
+        sub = '   /   '.join(x for x in (_quote_rate(ln), _quote_gst(ln), f"SAC {ln['sac_hsn']}" if ln.get('sac_hsn') else '') if x)
         row = Table([[P(f'{i:02d}', look, 'Courier-Bold', 24, look.text), [P(ln['description'], look, 'Helvetica-Bold', 13), P(sub, look, size=9, color=MUTED)],
                       P(num(taxable), look, 'Helvetica-Bold', 14, look.text, 2)]], colWidths=[66, CW - 206, 124])
         row.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, -1), look.t1), ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'), ('LEFTPADDING', (0, 0), (0, 0), 16),
@@ -708,7 +721,7 @@ def _quote_b(d, look):
              P(f"Prepared for {d.get('client_name') or '-'}   /   Valid until {pretty_date(d['valid_until'])}", look, size=9.5, color=MUTED), gap(6),
              *([Badge('ACCEPTED'), gap(6)] if d.get('accepted') else []), gap(20),
              Label('Scope of work', look.text), gap(6), P(d['note'], look, 'Times-Roman', 16, INK, leading=22), gap(8), Rule(look.colour, 0.9, space=4), gap(10)]
-    rows = [(ln['description'], num(taxable)) for ln, taxable, _ in _quote_lines(d)] + [('GST', num(d['tax_paise']))]
+    rows = [(f"{ln['description']}   ({', '.join(x for x in (_quote_rate(ln), _quote_gst(ln)) if x)})", num(taxable)) for ln, taxable, _ in _quote_lines(d)] + [('GST', num(d['tax_paise']))]
     story += [kv_list(rows, look, CW), gap(4), Rule(look.colour, 0.9, space=4), gap(10),
               columns([[Label('Total quotation', look.text)], [P(rs(d['total_paise']), look, 'Times-Roman', 26, look.text, 2, leading=30)]], [CW * 0.4, CW * 0.6]),
               *_total_in_words(d['total_paise'], look), gap(20), keep([_acceptance(look)])]

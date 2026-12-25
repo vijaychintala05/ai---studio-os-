@@ -362,6 +362,7 @@
   "GET /api/books/payments/{payment_id}/remittance.pdf",
   "GET /api/books/projects/{project_id}/accounting",
   "GET /api/sales/options",
+  "GET /api/sales/next-numbers",
   "GET /api/sales/summary",
   "GET /api/sales/quotes",
   "POST /api/sales/quotes",
@@ -710,7 +711,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 635,
+ "route_count": 636,
  "routes": [
   {
    "dependencies": [],
@@ -5917,6 +5918,19 @@
     "GET"
    ],
    "path": "/api/sales/invoices/{invoice_id}/pdf",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "sales_next_numbers",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/sales/next-numbers",
    "status_code": null
   },
   {

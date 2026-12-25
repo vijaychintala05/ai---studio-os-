@@ -95,7 +95,16 @@ app = FastAPI(title="StudioOS - Provider-neutral Architecture Operations", versi
 STATIC = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 from .save_errors import RemoveHiddenNul, plain_answer
+from . import send_checks
 app.add_middleware(RemoveHiddenNul)   # innermost: runs after sign-in checks
+
+
+@app.exception_handler(send_checks.CheckFirst)
+async def _check_first(_request, question):
+    from fastapi.responses import JSONResponse
+    return JSONResponse(status_code=409, content=question.body())
+
+
 app.add_middleware(GZipMiddleware,minimum_size=1000)   # v0.26: faster screens, big responses are compressed
 
 from .new_type_routes import router as new_type_router
@@ -290,6 +299,7 @@ class TaskUpdateIn(BaseModel):
     type_fields: dict[str, str] | None = None
     subtasks: list | None = None
     add_time_minutes: int | None = None
+    seen: dict | None = Field(default=None, max_length=60)   # the values the form opened with, so nobody's newer change is wiped
     custom: dict[str, str] | None = None   # the owner's extra fields: only the ones changed; a blank clears one
     request_key: str | None = Field(default=None, min_length=12, max_length=100)
     direct_save: bool = False
@@ -429,6 +439,7 @@ async def secure_api(request:Request, call_next):
             request.state.authenticated_user=await anyio.to_thread.run_sync(_signed_in_user,request,limiter=SIGN_IN_THREADS)
         except HTTPException as error:
             response=JSONResponse(status_code=error.status_code,content={'detail':error.detail})
+    send_checks.asked.set(request.headers.get(send_checks.CHECKS_HEADER,'')[:40])
     if response is None:
         try:
             response=await call_next(request)
@@ -669,7 +680,11 @@ def _manual_draft(db, user, kind, data, evidence='Typed form reviewed as a draft
         new_client = _draft_new_client_first(db, user, session, data, source.id, 'form', client_details) if kind == 'create_project' else None
         ticket,item=add_proposal(db,session,kind,data,source.id,provider='form')
         validate_item(db,item)
-    except ValueError:
+        send_checks.refuse_repeat(db,kind,item.after_data,skip_item_id=item.id)
+        questions=send_checks.questions(db,kind,item.after_data,skip_item_id=item.id)
+        send_checks.ask(kind,questions)
+        if questions:item.flags=list(dict.fromkeys([*(item.flags or []),*questions]))   # the approver reads the same words
+    except (ValueError,send_checks.CheckFirst):
         db.rollback();raise
     try:db.commit()
     except IntegrityError:
@@ -797,6 +812,7 @@ def project_budget_options(project_id: int, user: User = Depends(permit(*FINANCE
         'costs': costs,
         'controls': project_budget.get_controls(db),
         'eligible_invoices': project_budget.eligible_project_invoices(db, project_id),
+        'eligible_quotes': project_budget.eligible_project_quotes(db, project_id),
         'revisions': project_budget.budget_revisions_for(db, project_id),
     }
 
@@ -977,6 +993,18 @@ def apply_project_stage_templates(project_id: int, v: ApplyStageTemplatesIn, use
         templates = [t for t in templates if t['id'] in id_set]
     if not templates:
         raise HTTPException(400, f'No task templates found for stage "{stage or "any"}".')
+    # Pressing the button twice used to make every task twice: a task already on the project, or already waiting for
+    # approval, is not made again.
+    on_project = {(x or '').strip().casefold() for x in db.scalars(select(Task.title).where(
+        Task.project_id == project.id, Task.deleted_at.is_(None)))}
+    waiting = {str((i.after_data or {}).get('title') or '').strip().casefold(): i.ticket_id
+               for i in send_checks.waiting_items(db, 'create_task') if (i.after_data or {}).get('project') == project.id}
+    wanted = [t for t in templates if t['title'].strip().casefold() not in on_project | set(waiting)]
+    if not wanted:
+        tickets_waiting = sorted({waiting[t['title'].strip().casefold()] for t in templates if t['title'].strip().casefold() in waiting})
+        raise HTTPException(409, f'The stage tasks are already waiting for approval (change request #{tickets_waiting[0]}).' if tickets_waiting
+                            else 'Every task of this stage is already on the project.')
+    skipped, templates = len(templates) - len(wanted), wanted
     sid = f'manual-tpl-{uuid.uuid4().hex[:16]}'
     session = ChatSession(id=sid, user_id=user.id, pending=None)
     db.add(session); db.flush()
@@ -1005,7 +1033,7 @@ def apply_project_stage_templates(project_id: int, v: ApplyStageTemplatesIn, use
         ticket, item = add_proposal(db, session, 'create_task', data, msg.id, provider='manual')
         items.append(item.id)
     db.commit()
-    return {'ticket_id': ticket.id, 'item_ids': items, 'count': len(items), 'stage': stage}
+    return {'ticket_id': ticket.id, 'item_ids': items, 'count': len(items), 'stage': stage, 'skipped': skipped}
 
 @app.get('/api/tasks/{task_id}/comments')
 def get_task_comments(task_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -1176,6 +1204,28 @@ def post_task(v:TaskIn,user:User=Depends(permit(*PERSONAL_TASK_ROLES)),db:Sessio
         raise
     except ValueError as e: raise HTTPException(400,str(e))
 
+def _refuse_wiping_a_newer_change(db, user, task, seen, patch):
+    """Two people had this task open. The second save says what the first one wrote, and replaces it only on a clear yes."""
+    if not seen:
+        return
+    from .chat_ux import FIELD_LABELS
+    current = task_panel.serialize_task_detail(db, user, task) or {}
+    lines = []
+    for key, was in seen.items():
+        if key not in patch or key not in current or current[key] == was or current[key] == patch[key]:
+            continue
+        if not current[key] and not was:
+            continue
+        now_says = dict(task_panel.TASK_STATUSES).get(current[key], current[key]) if key == 'status' else current[key]
+        shown = f': “{str(now_says)[:200]}”' if isinstance(now_says, (str, int)) and now_says not in ('', None) else ''
+        lines.append(f'{FIELD_LABELS.get(key, key.replace("_", " ").capitalize())} was changed by someone else after you opened this task{shown}. '
+                     'Sending yours replaces it.')
+    if lines:
+        token = send_checks.token_for('update_task', lines)
+        if send_checks.asked.get() != token:
+            raise send_checks.CheckFirst(lines, token)
+
+
 @app.patch('/api/tasks/{task_id}')
 def patch_task(task_id: int, v: TaskUpdateIn, user: User = Depends(permit('admin','manager','architect','site_engineer','accounts')), db: Session = Depends(get_db)):
     t = db.get(Task, task_id)
@@ -1183,9 +1233,10 @@ def patch_task(task_id: int, v: TaskUpdateIn, user: User = Depends(permit('admin
         raise HTTPException(404, 'Task not found')
     if t.project_id is not None and user.role not in ('admin', 'manager', 'architect', 'site_engineer'):
         raise HTTPException(403, 'You do not have permission to edit this project task.')
-    patch = v.model_dump(exclude_unset=True, exclude={'request_key', 'direct_save'})
+    patch = v.model_dump(exclude_unset=True, exclude={'request_key', 'direct_save', 'seen'})
     if not patch:
         raise HTTPException(400, 'No changes provided')
+    _refuse_wiping_a_newer_change(db, user, t, v.seen or {}, patch)
     data = {'id': t.id, 'project': t.project_id, 'title': t.title, **patch}
     try:
         drafted = _manual_draft(db, user, 'update_task', data, request_key=v.request_key)
@@ -1377,6 +1428,11 @@ def transition_task(task_id: int, v: TaskTransitionIn, user: User = Depends(perm
     if t.project_id is not None and user.role not in ('admin', 'manager', 'architect', 'site_engineer'):
         raise HTTPException(403, 'You do not have permission to update this project task.')
     target = v.status
+    if target not in ('in_review', t.status):
+        from .tickets import waiting_task_status
+        same = waiting_task_status(db, t.id, target)
+        if same is not None and not can_review(db, user.role, 'update_task', same, user_id=user.id):
+            return {'ticket_id': same.ticket_id, 'status': target, 'applied': False, 'repeat': True}
     # Moving a task back to Open keeps the progress already made, unless it is a finished task being reopened.
     reopened = t.status in CLOSED_TASK_STATUSES
     progress_map = {'open': 0 if reopened else (t.progress or 0), 'in_progress': max(0 if reopened else (t.progress or 0), 25),

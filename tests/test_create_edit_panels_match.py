@@ -63,7 +63,7 @@ def _party_script():
 
 
 SUPPLIER = {'id': 7, 'kind': 'vendor', 'name': 'Fictional Asahad Interiors', 'phone': '9876543210',
-            'email': 'asahad@example.test', 'gst_treatment': 'registered_regular', 'gstin': '29ABCDE1234F1Z5',
+            'email': 'asahad@example.test', 'gst_treatment': 'registered_regular', 'gstin': '29ABCDE1234F1ZW',
             'pan': 'ABCDE1234F', 'state_code': '29', 'trade': 'False ceiling', 'payment_terms_days': 15,
             'default_tds_section': '194C', 'billing_address': 'Fictional Street, Bengaluru',
             'bank_ifsc': 'HDFC0001234', 'bank_masked_number': 'XXXX4321'}

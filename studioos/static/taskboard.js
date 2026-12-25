@@ -115,7 +115,7 @@ async function tpMoveTask(id, nextStatus, from) {
       moved = true;
       notify(`Task moved to ${tpStatusWord(nextStatus)}.`);
     } else {
-      notify(`Change request #${res.ticket_id} sent for approval. Track it in Inbox under Change requests.`);
+      notify(res.repeat ? `This is already waiting for approval (change request #${res.ticket_id}).` : `Change request #${res.ticket_id} sent for approval. Track it in Inbox under Change requests.`);
     }
   } catch (err) {
     notify(err.message, true);

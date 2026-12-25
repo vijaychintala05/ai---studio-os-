@@ -128,7 +128,7 @@ function ppSection(key, d) {
       ? `<div class="pp-reminder-banner"><strong>No spending budget yet.</strong> Expenses and purchase orders are still recorded. They count against the budget once you set it from an approved client invoice.</div>`
       : '';
     const deriveBtn = canDerive
-      ? `<div class="row-actions section-gap"><button type="button" class="btn btn-primary btn-sm" data-pp-derive-budget="${Number(state.pp.id)}">${undecided ? 'Set budget from approved invoice' : 'Revise budget from invoice'}</button></div>`
+      ? `<div class="row-actions section-gap"><button type="button" class="btn btn-primary btn-sm" data-pp-derive-budget="${Number(state.pp.id)}">${undecided ? 'Set the budget' : 'Change the budget'}</button></div>`
       : '';
     const revs = (d.budget_revisions || []).length
       ? `<div class="section-gap"><div class="w-sub">Approved spending budget revision history</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th>Previous</th><th>Approved spending budget</th><th>Reason</th><th>Approved by</th></tr></thead><tbody>${d.budget_revisions.map(r => `<tr><td><strong>${esc(r.invoice_number)}</strong></td><td>${r.previous_budget_paise != null ? esc(ppRs(r.previous_budget_paise)) : 'Not decided'}</td><td><strong>${esc(ppRs(r.new_budget_paise))}</strong></td><td>${esc(r.reason || '—')}</td><td>${esc(r.approved_by || '—')}</td></tr>`).join('')}</tbody></table></div></div>`
@@ -148,7 +148,7 @@ function ppSection(key, d) {
     const kpis = `<section class="pp-ledger"><h3>Orders, bills and invoices</h3><div class="sense-kpi-grid">` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Ordered from suppliers (POs)</div><div class="sense-kpi-val">${esc(ppRs(acc.po_committed_paise))}</div><div class="sense-kpi-sub">Not yet billed ${esc(ppRs(acc.po_remaining_paise))}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Supplier bills</div><div class="sense-kpi-val">${esc(ppRs(acc.bills_total_paise))}</div><div class="sense-kpi-sub">Owed ${esc(ppRs(acc.bills_owed_paise))}</div></div>` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Invoiced to the client</div><div class="sense-kpi-val">${esc(ppRs(acc.invoiced_paise))}</div><div class="sense-kpi-sub">Collected ${esc(ppRs(acc.collected_paise))}${acc.tds_withheld_paise ? ` (received ${esc(ppRs(acc.received_paise))} + TDS ${esc(ppRs(acc.tds_withheld_paise))})` : ''}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Invoiced to the client</div><div class="sense-kpi-val">${esc(ppRs(acc.invoiced_paise))}</div><div class="sense-kpi-sub">Collected ${esc(ppRs(acc.collected_paise))}${acc.tds_withheld_paise ? ` (received ${esc(ppRs(acc.received_paise))} + TDS ${esc(ppRs(acc.tds_withheld_paise))})` : ''}${acc.reduced_paise ? ` · credit notes and write-offs ${esc(ppRs(acc.reduced_paise))}` : ''}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Net profit in Books (invoiced less costs)</div><div class="sense-kpi-val ${netTone}">${esc(ppRs(acc.pnl.net_profit_paise))}</div><div class="sense-kpi-sub">Gross ${esc(ppRs(acc.pnl.gross_profit_paise))} · staff time ${esc(ppRs(acc.staff_time_paise || 0))}</div></div>` +
       `</div></section>`;
     // Projects and Cash (BOOKS_PROJECTS_GAPS): what came in, what went out, and what is still loose on this project.
@@ -236,7 +236,7 @@ function ppSetup(d) {
   const button = (label, attrs) => `<button type="button" class="btn btn-secondary btn-sm" ${attrs}>${esc(label)}</button>`;
   const row = (title, meta, action) => `<li><span class="pp-todo" aria-hidden="true"></span><strong>${esc(title)}</strong><span class="sr-only">${esc(meta)}</span>${action}</li>`;
   (d.project?.pending_setup || []).forEach(item => rows.push(row(item.label, 'Pending project setup', canManage
-    ? (item.action === 'derive-budget' ? button('Set from invoice', `data-pp-derive-budget="${Number(d.project.id)}"`) : button('Update', 'data-pp="edit-details"')) : '')));
+    ? (item.action === 'derive-budget' ? button('Set budget', `data-pp-derive-budget="${Number(d.project.id)}"`) : button('Update', 'data-pp="edit-details"')) : '')));
   return rows.length ? `<ul class="pp-setup">${rows.join('')}</ul>` : '';
 }
 
@@ -260,7 +260,7 @@ function ppOverviewPanel(d, blocker) {
     line('Approved spending budget', money.budget_undecided ? 'Not decided' : esc(ppRs(money.approved_budget_paise ?? money.budget_paise))) +
     line('Spent so far', esc(ppRs(money.cost_to_date_paise))) +
     line('Ordered, not yet billed', esc(ppRs(money.committed_paise || 0))) +
-    (acc ? line('Invoiced to client', esc(ppRs(acc.invoiced_paise))) + line('Collected', esc(ppRs(acc.collected_paise))) + (acc.tds_withheld_paise ? line('Received in bank', esc(ppRs(acc.received_paise))) + line('TDS withheld by clients', esc(ppRs(acc.tds_withheld_paise))) : '') : '') +
+    (acc ? line('Invoiced to client', esc(ppRs(acc.invoiced_paise))) + line('Collected', esc(ppRs(acc.collected_paise))) + (acc.reduced_paise ? line('Credit notes and write-offs', esc(ppRs(acc.reduced_paise))) : '') + (acc.tds_withheld_paise ? line('Received in bank', esc(ppRs(acc.received_paise))) + line('TDS withheld by clients', esc(ppRs(acc.tds_withheld_paise))) : '') : '') +
     '</dl>', more('Accounting', 'money')) : '';
   const sitePanel = d.data?.site ? panel('Latest from site', report
     ? `<ol class="pp-diary"><li>${ppDiaryDate(report.date)}<p>${esc(report.note)}</p></li></ol>` : '<p class="muted">No site report yet.</p>', more('Site and snags', 'site')) : '';

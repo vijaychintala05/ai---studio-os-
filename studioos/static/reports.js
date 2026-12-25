@@ -511,7 +511,7 @@ function rpTaxToolsView() {
     rpFoldOpen('Company GST and TDS details', 'Set once; changes go for approval.') +
     `<form id="rpTaxSettingForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
     `<label class="g-field"><span>Company</span><select name="entity_id" class="form-input" required>${compOpts}</select></label>` +
-    `<label class="g-field"><span>GSTIN</span><input name="gstin" class="form-input" maxlength="15" placeholder="29ABCDE1234F1Z5" value="${esc(activeCompany?.gstin || '')}"></label>` +
+    `<label class="g-field"><span>GSTIN</span><input name="gstin" class="form-input" maxlength="15" placeholder="29ABCDE1234F1ZW" value="${esc(activeCompany?.gstin || '')}"></label>` +
     `<label class="g-field"><span>State</span><select name="state_code" class="form-input" required>${rpStateOptions(defaultState)}</select></label>` +
     `<label class="g-field"><span>Do you deduct TDS?</span><select name="tds_active" class="form-input"><option value="false"${!activeCompany?.tds_deductor_active ? ' selected' : ''}>No (under threshold)</option><option value="true"${activeCompany?.tds_deductor_active ? ' selected' : ''}>Yes</option></select></label>` +
     `</div><div class="section-gap"><button type="submit" class="btn btn-primary">Send settings for approval</button></div></form></div></details>` +

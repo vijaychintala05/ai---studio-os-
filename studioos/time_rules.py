@@ -176,6 +176,25 @@ def _check_log(db, user, *, task_id, activity, work_date, minutes, exclude_id=No
         daily_limit=setting(db, 'time_daily_limit_minutes'), weekly_limit=setting(db, 'time_weekly_limit_minutes'))
 
 
+def check_quick_time(db, item, minutes):
+    """The + 30 min and + 2 hrs buttons keep the same daily and weekly limits as Add time. Quick time still waiting for
+    approval counts too, or pressing the button often enough would pass the limit one request at a time."""
+    from .db import ApprovalTicketItem
+    user = _actor(db, item)
+    day = studio_today()
+    monday, sunday = core.week_bounds(day)
+    waiting = sum(int((row.after_data or {}).get('add_time_minutes') or 0) for row in db.scalars(
+        select(ApprovalTicketItem).join(ApprovalTicket, ApprovalTicket.id == ApprovalTicketItem.ticket_id).where(
+            ApprovalTicketItem.item_type == 'update_task', ApprovalTicketItem.status == 'pending', ApprovalTicketItem.id < item.id,
+            ApprovalTicket.submitter_id == user.id, ApprovalTicket.status.not_in(['committed', 'reversed', 'rejected']))))
+    core.check_new_entry(
+        work_date=day.isoformat(), minutes=minutes, today=day, has_task=True, activity=None,
+        off_weekdays=(), holidays=(), leave_days=(),     # the button logs on the day itself; only the limits apply
+        minutes_that_day=_minutes(db, user.id, day.isoformat(), day.isoformat()) + waiting,
+        minutes_that_week=_minutes(db, user.id, monday.isoformat(), sunday.isoformat()) + waiting,
+        daily_limit=setting(db, 'time_daily_limit_minutes'), weekly_limit=setting(db, 'time_weekly_limit_minutes'))
+
+
 def validate(db, item):
     kind, d = item.item_type, item.after_data
     if kind not in TIME_TYPES:

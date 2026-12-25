@@ -42,7 +42,7 @@ def test_f09_phones_and_emails_are_hidden_from_outside_ai():
     text = r['content'][0]['text'] + json.dumps(r['structuredContent'])
     assert '9876543210' not in text and '9123456789' not in text and 'ravi@example.com' not in text
     assert '[phone hidden]' in text and '[email hidden]' in text
-    assert P.redact({'amount': 12500, 'gstin': '29ABCDE1234F1Z5'}) == {'amount': 12500, 'gstin': '29ABCDE1234F1Z5'}
+    assert P.redact({'amount': 12500, 'gstin': '29ABCDE1234F1ZW'}) == {'amount': 12500, 'gstin': '29ABCDE1234F1ZW'}
 
 
 def test_f22_the_whole_answer_is_bounded():

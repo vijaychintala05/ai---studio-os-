@@ -65,7 +65,7 @@ def test_worked_examples_a_b_c_and_indian_tax_rules(admin):
 def test_tax_settings_approval_and_outsider_guard(admin):
     entity_id, _, _, _, _ = _setup_company_and_vendor(admin)
     r = write(admin, 'post', '/api/books/tax/settings', {
-        'entity_id': entity_id, 'gstin': '29ABCDE1234F1Z5', 'state_code': '29',
+        'entity_id': entity_id, 'gstin': '29ABCDE1234F1ZW', 'state_code': '29',
         'tds_deductor_active': False, 'composition_scheme': False,
     })
     assert r.status_code == 200, r.text

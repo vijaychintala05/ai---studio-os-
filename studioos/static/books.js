@@ -378,7 +378,7 @@ function partyFields(kind) {
     {name: 'name', label: supplier ? 'Supplier name *' : 'Client name *', attrs: ' required minlength="2" maxlength="200"',
      placeholder: supplier ? 'e.g. Sri Ram Traders' : 'e.g. Meera & Rohan Residence'},
     {name: 'gst_treatment', label: 'GST treatment *', type: 'gst'},
-    {name: 'gstin', label: 'GSTIN (mandatory if registered)', attrs: ' maxlength="15" data-party-format pattern="[0-9]{2}[A-Za-z]{5}[0-9]{4}[A-Za-z][1-9A-Za-z][Zz][0-9A-Za-z]" title="Enter a 15-character GSTIN such as 29ABCDE1234F1Z5."', placeholder: '29ABCDE1234F1Z5'},
+    {name: 'gstin', label: 'GSTIN (mandatory if registered)', attrs: ' maxlength="15" data-party-format pattern="[0-9]{2}[A-Za-z]{5}[0-9]{4}[A-Za-z][1-9A-Za-z][Zz][0-9A-Za-z]" title="Enter a 15-character GSTIN such as 29ABCDE1234F1ZW."', placeholder: '29ABCDE1234F1ZW'},
     {name: 'pan', label: 'PAN', attrs: ' maxlength="10" data-party-format pattern="[A-Za-z]{5}[0-9]{4}[A-Za-z]" title="Enter five letters, four digits and one letter, like ABCDE1234F."', placeholder: 'ABCDE1234F'},
     {name: 'state_code', label: 'State code (2-digit)', attrs: ' maxlength="2" inputmode="numeric" data-party-format pattern="[0-9]{2}" title="Enter the two-digit GST state code, for example 29."', placeholder: '29'},
     {name: 'phone', label: 'Phone (10 digits)', attrs: ' maxlength="10" inputmode="numeric" data-party-format pattern="[6-9][0-9]{9}" title="Enter a 10-digit Indian phone number starting with 6, 7, 8 or 9."', placeholder: '9876543210'},
@@ -603,7 +603,7 @@ function bkBillFormHtml() {
     `<label class="g-field"><span>Supply type</span><select name="supply_type" class="form-input"><option value="intra">Intra-state (CGST + SGST)</option><option value="inter">Inter-state (IGST)</option></select></label>` +
     `<label class="g-field"><span>Reverse charge (optional)</span><select name="rcm_kind" class="form-input"><option value="">Not under reverse charge</option><option value="gta_unregistered">Goods transport agency (5%)</option><option value="legal_advocate">Legal services from an advocate (18%)</option><option value="import_of_services">Import of services (18%)</option><option value="commercial_rent_unreg">Commercial rent from an unregistered landlord (18%)</option></select><small class="muted" id="bkGstNote"></small></label>` +
     `<label class="g-field"><span>TDS section (optional)</span><select name="tds_section" class="form-input">${tdsSectionOptions('', true)}</select></label>` +
-    `<label class="g-field"><span>TDS deducted (₹)</span><input name="tds_amount" class="form-input" inputmode="decimal" value="0.00"></label>` +
+    `<label class="g-field"><span>TDS deducted (₹)</span><input name="tds_amount" class="form-input" inputmode="decimal" value="0.00"><small class="muted" data-tds-note role="status" hidden></small></label>` +
     `</div></fieldset><fieldset class="form-section"><legend>Extras</legend><div class="form-section-body">` +
     `<label class="g-field"><span>Attachment (optional)</span><select name="attachment_id" class="form-input">${docOpts}</select></label>` +
     `<label class="g-field"><span>Note (optional)</span><input name="note" class="form-input" maxlength="500" placeholder="Reference or delivery note"></label>` +
@@ -654,16 +654,26 @@ function bkSyncBillCompany(form, options) {
 /* TDS on a supplier bill is worked out by the server (tax_engine.compute_tds, the same rules as the tax calculator):
    1% for an individual or HUF and 2% for others under 194C, the yearly thresholds, and 20% when the supplier has no PAN.
    The amount stays editable; the server still checks it is not more than the bill value before GST. */
+// Why the TDS is what it is, in words under the box: a zero with no reason looked like a mistake.
+function bkTdsNote(form, text) {
+  const note = form.querySelector('[data-tds-note]');
+  if (note) { note.textContent = text; note.hidden = !text; }
+}
+
 async function bkAutoCalcTds(form) {
   if (!form || !form.tds_section || !form.tds_amount) return;
   const sec = form.tds_section.value;
-  if (!sec) { form.tds_amount.value = '0.00'; form.tds_amount.title = ''; bkUpdateBillTotal(form); return; }
+  bkTdsNote(form, '');
+  if (!sec) { form.tds_amount.value = '0.00'; bkUpdateBillTotal(form); return; }
   let taxable = 0;
   for (const row of form.querySelectorAll('.bk-bill-line')) {
     taxable += bkParsePaise(row.querySelector('[name="line_amount"]')?.value);
   }
   const entity = Number(form.entity_id?.value || 0), supplier = Number(form.supplier_id?.value || 0);
-  if (!entity || !supplier || !(taxable > 0)) return;   // nothing to work out yet; the amount is left as typed
+  if (!entity || !supplier || !(taxable > 0)) {   // nothing to work out yet; the amount is left as typed
+    bkTdsNote(form, supplier ? 'Enter the bill amount and StudioOS works out the TDS.' : 'Choose the supplier and StudioOS works out the TDS.');
+    return;
+  }
   const ask = ++bkAutoCalcTds.seq;
   try {
     const q = new URLSearchParams({entity_id: entity, supplier_id: supplier, section: sec, taxable_paise: taxable,
@@ -671,7 +681,7 @@ async function bkAutoCalcTds(form) {
     const r = await api('/api/books/tds-suggest?' + q.toString());
     if (ask !== bkAutoCalcTds.seq) return;              // a newer change already asked
     form.tds_amount.value = (Number(r.tds_paise || 0) / 100).toFixed(2);
-    form.tds_amount.title = r.reason || '';
+    bkTdsNote(form, `${r.tds_paise ? '' : 'No TDS on this bill. '}${r.plain_reason || ''}`);
     bkUpdateBillTotal(form);
   } catch (err) {
     notify(err.message || 'Could not work out the TDS. Type the amount.', true);
@@ -2019,6 +2029,8 @@ document.addEventListener('change', e => {
   if (e.target.name === 'bill_date') { bkShowGstTreatment(form); return; }
   if (e.target.name === 'line_gst') { bkUpdateBillTotal(form); return; }
   if (e.target.name === 'tds_section') { bkAutoCalcTds(form); return; }
+  // The TDS follows the bill: a section chosen before the amount was typed used to leave it at zero.
+  if (['line_amount', 'line_qty', 'line_rate', 'line_item'].includes(e.target.name) && form.tds_section?.value) { bkAutoCalcTds(form); return; }
   if (e.target.name === 'supplier_id' && state.bk.billOpts) {
     const v = (state.bk.billOpts.vendors || []).find(x => Number(x.id) === Number(form.supplier_id.value));
     if (v?.payment_terms_days != null) {

@@ -152,6 +152,9 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         if db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == inv.journal_id)):
             raise ValueError(f'Invoice {inv.invoice_number} has been reversed, so nothing is owed on it. '
                              'Record money for a new invoice, or as a client retainer.')
+        if tds > amt:
+            raise ValueError(f'TDS of {inr(tds)} is more than the {inr(amt)} received. TDS is a small part the client keeps '
+                             'back, so check the two amounts.')
         if tds > 0:
             # The client deducts TDS on the invoice value before GST, so all TDS on one invoice stays within it.
             tds_before = db.scalar(select(func.coalesce(func.sum(SalesReceipt.tds_paise), 0)).where(

@@ -379,6 +379,32 @@ def get_ticket(db:Session,session_id:str,user_id:int):
     if ticket and ticket.submitter_id!=user_id:raise ValueError('Conversation belongs to another user')
     return ticket
 
+def _shown(key, value):
+    from .money_format import inr
+    from .task_panel import TASK_STATUSES
+    if value in (None, ''):return 'empty'
+    if key.endswith('_paise') and type(value) is int:return inr(value)
+    return dict(TASK_STATUSES).get(value, str(value)[:80]) if key == 'status' else str(value)[:80]
+
+
+def changed_fields(before, after) -> set:
+    """The fields a request really changes. A form often sends every box, and the ones left alone must neither clash with
+    someone else's newer change nor put the old value back."""
+    return {k for k in after if k != 'id' and (k not in before or before[k] != after[k])}
+
+
+def _refuse_if_overtaken(before, after, latest):
+    """Two people changed the same thing: say what it is now, so the approver can decide. Other boxes changing is fine."""
+    clash = [k for k in sorted(changed_fields(before, after)) if k in before
+             and latest.get(k) != before[k] and latest.get(k) != after[k]]
+    if clash:
+        from .chat_ux import FIELD_LABELS
+        what = '; '.join(f'{FIELD_LABELS.get(k, k.replace("_", " ").capitalize())} was {_shown(k, before[k])} and is now '
+                         f'{_shown(k, latest.get(k))}, and this request would make it {_shown(k, after[k])}' for k in clash[:3])
+        raise ValueError(f'Someone else changed this after the request was sent: {what}. Reject this request, '
+                         'and send the change again if it is still wanted.')
+
+
 def snapshot_for_edit(db,kind,data):
     id_=data.get('id')
     model={'update_project':Project,'update_task':Task,'update_cost':Cost,
@@ -749,8 +775,8 @@ def validate_item(db:Session,item):
         if not item.before_data or type(d.get('id')) is not int:
             raise ValueError('Verified original record reference is required')
         latest=snapshot_for_edit(db,kind,d)
-        if latest is None or any(latest.get(k)!=v for k,v in item.before_data.items()):
-            raise ValueError('Record changed since ticket proposal; refresh the before/after diff')
+        if latest is None:raise ValueError('This record was deleted after the request was sent. Reject this request.')
+        _refuse_if_overtaken(item.before_data,d,latest)
         if kind=='update_task':
             from .work_rules import check_task_update
             check_task_update(db,d)   # v0.17: a hard dependency that is still open blocks closing
@@ -808,7 +834,10 @@ def validate_item(db:Session,item):
         if gst_t in ('registered_regular','registered_composition') and not gstin:
             raise ValueError('GSTIN is mandatory for GST-registered suppliers and clients')
         if gstin and not _re.fullmatch(GSTIN_PATTERN, gstin):
-            raise ValueError('Enter a valid 15-character Indian GSTIN (for example 29ABCDE1234F1Z5)')
+            raise ValueError('Enter a valid 15-character Indian GSTIN (for example 29ABCDE1234F1ZW)')
+        if gstin and gstin != str(unchanged.get('gstin') or '').strip().upper():
+            from .tax_engine import check_gstin
+            check_gstin(gstin)
         pan = str(d.get('pan') or '').strip().upper()
         if pan and not _re.fullmatch(r'[A-Z]{5}[0-9]{4}[A-Z]', pan):
             raise ValueError('Enter a valid 10-character PAN (for example ABCDE1234F)')
@@ -873,6 +902,9 @@ def validate_item(db:Session,item):
                 if 'title' in d and (not isinstance(d.get('title'),str) or len(d['title'].strip())<2):
                     raise ValueError('Task title required')
                 task_panel.validate_task_data(db, d, is_update=True, existing_task=existing)
+                if d.get('add_time_minutes') and item.status=='pending':
+                    from .time_rules import check_quick_time
+                    check_quick_time(db, item, d['add_time_minutes'])
                 _review_done_first(d, existing)
             if d.get('progress') is not None and (type(d['progress']) is not int or not 0<=d['progress']<=100):raise ValueError('Invalid progress')
         elif kind=='site_update':
@@ -1002,6 +1034,10 @@ def apply_item(db:Session,item,actor):
     from .agent_runtime import schema_review
     validate_item(db,item)
     d=item.after_data;typ=item.item_type
+    if typ.startswith('update_') and item.before_data:
+        # A box the person left alone stays as it is now, even if someone else changed it after this was sent.
+        moved=changed_fields(item.before_data,d)|{'id','project','amount_paise'}
+        d={k:v for k,v in d.items() if k in moved}
     if typ=='create_project':
         client = client_record(db, d['client_id']) if d.get('client_id') is not None else None
         details = {'start_date': '', **form_fields.details(d, form_fields.PROJECT_FIELDS)}
@@ -1285,12 +1321,14 @@ def review_details(db, item):
             if isinstance(line, dict) else {} for line in data['lines']
         ]
     if kind in ('sales_quote', 'sales_invoice') and data.get('lines'):
-        from .quantity import line_amount, parse_quantity
+        from .quantity import line_value, parse_quantity
         from .sales_invoices import round_nearest_rupee_paise
 
         try:
-            bases = [line_amount(parse_quantity(row['quantity'], 'Quantity'), row['rate_paise']) for row in data['lines']]
-            tax = sum((amount * row['tax_rate_bps'] + 5000) // 10000
+            bases = [line_value(parse_quantity(row['quantity'], 'Quantity'), row['rate_paise'],
+                                row.get('discount_bps'), row.get('list_rate_paise')) for row in data['lines']]
+            from .number_input import gst_amounts
+            tax = sum(sum(gst_amounts(amount, row['tax_rate_bps'], inter=data.get('supply_type') == 'inter'))
                       for amount, row in zip(bases, data['lines'], strict=True))
             total = sum(bases) + tax
             fields.update(subtotal_paise=sum(bases), tax_paise=tax)
@@ -1364,12 +1402,14 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
             note = payee_note(db, item.after_data or {}, item.field_evidence)
             if note:
                 out_flags.append(note)
-            return out_flags
+            from .send_checks import questions
+            return list(dict.fromkeys([*out_flags, *questions(db, item.item_type, item.after_data or {}, skip_item_id=item.id)]))
         if ticket.status not in ('committed','reversed') and item.status!='rejected' and item.item_type=='sales_invoice':
             from .sales_invoices import quote_acceptance_note
-            note = quote_acceptance_note(db, item.after_data or {})
-            if note:
-                return [*(item.flags or []), note]
+            from .sales_invoices import opens_accounts_note
+            notes = [n for n in (quote_acceptance_note(db, item.after_data or {}), opens_accounts_note(db, item.after_data or {})) if n]
+            if notes:
+                return [*(item.flags or []), *notes]
         if ticket.status not in ('committed','reversed') and item.status!='rejected' and item.item_type=='finance_text_entry':
             from .finance_review import merged
             try:return merged(db,item)
@@ -1581,6 +1621,18 @@ def ticket_outcome(ticket, items):
                 and not any(item.status == 'pending' for item in items):
             return 'returned'
     return ticket.status
+
+
+def waiting_task_status(db, task_id: int, status: str):
+    """The request already waiting to move this task to this status, if there is one: pressing twice opens the same one."""
+    rows = db.scalars(select(ApprovalTicketItem).join(ApprovalTicket, ApprovalTicket.id == ApprovalTicketItem.ticket_id).where(
+        ApprovalTicketItem.item_type == 'update_task', ApprovalTicketItem.status == 'pending',
+        ApprovalTicket.status.not_in(['committed', 'reversed', 'rejected'])).order_by(ApprovalTicketItem.id)).all()
+    for row in rows:
+        data = row.after_data or {}
+        if data.get('id') == task_id and data.get('status') == status and (row.before_data or {}).get('status') != status:
+            return row
+    return None
 
 
 def waiting_task_completions(db) -> dict:

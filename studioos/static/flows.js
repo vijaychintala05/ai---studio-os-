@@ -200,8 +200,16 @@ function flowFire(held) {
   t.click();
   t.remove();
 }
+// An approval still in its 10 seconds is written down in this browser, so a reload or a closed page never loses it.
+const FLOW_KEPT = 'studioos-approval-held';
+function flowKeep(held) {
+  try {
+    if (held) localStorage.setItem(FLOW_KEPT, JSON.stringify({user: state.user?.username, dataset: held.dataset, label: held.label, at: Date.now()}));
+    else localStorage.removeItem(FLOW_KEPT);
+  } catch (_) { /* no storage: the page still asks before it closes */ }
+}
 function flowClearHold() {
-  if (flowHold) { clearInterval(flowHold.timer); flowHold = null; }
+  if (flowHold) { clearInterval(flowHold.timer); flowHold = null; flowKeep(null); }
   const bar = document.getElementById('undoBar');
   if (bar) bar.hidden = true;
 }
@@ -210,6 +218,36 @@ function flowApproveHeld() {
   flowClearHold();
   if (held && held.session === state.session) flowFire(held);
 }
+function flowStartHold(held, words = 'Approval pending') {
+  const bar = flowBar();
+  bar.hidden = false;
+  bar.innerHTML = `<span role="status">${esc(words)}: ${esc(held.label)}.</span><span aria-hidden="true" class="flow-countdown"></span><button type="button" class="btn btn-secondary btn-sm" data-flow="undo">Undo</button><button type="button" class="btn btn-primary btn-sm" data-flow="approve-now">Approve now</button>`;
+  const countdown = bar.querySelector('[aria-hidden]');
+  const paint = () => { countdown.textContent = `${held.left} s`; };
+  flowHold = held;
+  flowKeep(held);
+  if (held.wait) return;       // left over from an earlier visit: the person decides, no countdown
+  paint();
+  held.timer = setInterval(() => {
+    held.left -= 1;
+    if (held.left <= 0) flowApproveHeld();
+    else paint();
+  }, 1000);
+}
+// The page was reloaded or closed inside the 10 seconds: carry the same approval on.
+let flowResumed = false;
+function flowResume() {
+  if (flowResumed || !state.user || state.mustSetup2fa || !Array.isArray(state.tickets)) return;
+  flowResumed = true;
+  let kept = null;
+  try { kept = JSON.parse(localStorage.getItem(FLOW_KEPT) || 'null'); } catch (_) { /* nothing kept */ }
+  if (!kept || flowHold) return;
+  if (kept.user !== state.user.username || Date.now() - kept.at > 86400000) { flowKeep(null); return; }
+  const wait = Date.now() - kept.at > 60000;
+  flowStartHold({dataset: kept.dataset, label: kept.label, left: FLOW_UNDO_SECONDS, session: state.session, wait},
+    wait ? 'You approved this before the page closed. It is not saved yet' : 'Approval pending');
+}
+if (typeof onAfterRender === 'function') onAfterRender(flowResume);
 function flowApprovalLabel(b) {
   const a = b.dataset.action, id = b.dataset.id;
   if (['approve-save-change', 'commit-ticket', 'cx-approve'].includes(a) && id) {
@@ -239,19 +277,8 @@ document.addEventListener('click', e => {
       const id = Number(b.dataset.id);
       held.dataset.confirmed = JSON.stringify([...document.querySelectorAll(`input[name="cx-confirm"][data-ticket="${id}"]:checked`)].map(input => input.value));
     }
-    const label = flowApprovalLabel(b);
-    const bar = flowBar();
-    bar.hidden = false;
-    bar.innerHTML = `<span role="status">Approval pending: ${esc(label)}.</span><span aria-hidden="true" class="flow-countdown"></span><button type="button" class="btn btn-secondary btn-sm" data-flow="undo">Undo</button><button type="button" class="btn btn-primary btn-sm" data-flow="approve-now">Approve now</button>`;
-    const countdown = bar.querySelector('[aria-hidden]');
-    const paint = () => { countdown.textContent = `${held.left} s`; };
-    paint();
-    held.timer = setInterval(() => {
-      held.left -= 1;
-      if (held.left <= 0) flowApproveHeld();
-      else paint();
-    }, 1000);
-    flowHold = held;
+    held.label = flowApprovalLabel(b);
+    flowStartHold(held);
     return;
   }
   const f = e.target.closest('[data-flow]');
@@ -280,6 +307,9 @@ document.addEventListener('click', e => {
   }
 }, true);
 window.addEventListener('beforeunload', e => { if (flowHold) { e.preventDefault(); e.returnValue = ''; } });
+// Leaving the page: the approval stays written down and carries on when the page opens again.
+window.addEventListener('pagehide', () => { if (flowHold) { clearInterval(flowHold.timer); flowHold = null; } });
+window.addEventListener('pageshow', e => { if (e.persisted) { flowResumed = false; flowResume(); } });
 document.addEventListener('visibilitychange', () => { if (document.hidden && flowHold) flowApproveHeld(); });
 
 // long-press on Capture opens New --------------------------------------------------------------------------

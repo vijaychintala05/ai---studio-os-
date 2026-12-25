@@ -124,7 +124,7 @@ def test_a_bill_from_another_state_carries_igst(admin):
     with SessionLocal() as db:
         for code, name in (('INPUT_CGST', 'Input CGST'), ('INPUT_SGST', 'Input SGST'), ('INPUT_IGST', 'Input IGST')):
             db.add(GLAccount(entity_id=entity_id, code=code, name=name, kind='input_tax', active=True, posting_allowed=True))
-        mh = Party(kind='vendor', name='Fictional Mumbai Hardware', gstin='27AABCM1234F1Z5')
+        mh = Party(kind='vendor', name='Fictional Mumbai Hardware', gstin='27AABCM1234F1ZX')
         db.add(mh)
         db.commit()
         mh_id = mh.id
@@ -147,7 +147,7 @@ def test_an_expense_from_another_state_uses_that_state_as_place_of_supply(admin)
     with SessionLocal() as db:
         for code, name in (('INPUT_CGST', 'Input CGST'), ('INPUT_SGST', 'Input SGST'), ('INPUT_IGST', 'Input IGST')):
             db.add(GLAccount(entity_id=entity_id, code=code, name=name, kind='input_tax', active=True, posting_allowed=True))
-        mh = Party(kind='vendor', name='Fictional Mumbai Hardware', gstin='27AABCM1234F1Z5')
+        mh = Party(kind='vendor', name='Fictional Mumbai Hardware', gstin='27AABCM1234F1ZX')
         db.add(mh)
         db.commit()
         mh_id = mh.id

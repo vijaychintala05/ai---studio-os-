@@ -38,7 +38,7 @@ def project(c):
 def vendor(c):
     # Fixture for a fictional supplier; the existing app's vendor entry route is unchanged.
     with SessionLocal() as db:
-        p=Party(kind='vendor',name='ABC Fictional Suppliers',gstin='29AABCF1234F1Z5')  # registered, so its bills can carry GST
+        p=Party(kind='vendor',name='ABC Fictional Suppliers',gstin='29AABCF1234F1Z0')  # registered, so its bills can carry GST
         db.add(p);db.commit();return p.id
 
 

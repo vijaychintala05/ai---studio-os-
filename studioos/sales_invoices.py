@@ -11,8 +11,8 @@ from io import BytesIO
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .number_input import whole_number
-from .quantity import line_amount, parse_quantity, whole_part
+from .number_input import gst_amounts, whole_number
+from .quantity import line_value, parse_quantity, whole_part
 from .project_links import project_client, project_for_company
 from .chart_rules import account_is_postable
 from .validators import day_or_none
@@ -75,6 +75,66 @@ def _posting_acc(db: Session, ent_id: int, acc_id: int | None, label: str) -> GL
     if not acc or acc.entity_id != ent_id or not account_is_postable(db, acc):
         raise ValueError(f'Choose an active posting account for {label}.')
     return acc
+
+
+ROUNDING_NAMES = ('rounding off', 'round off', 'rounding', 'rounding account', 'rounded off')
+
+
+def _client_account(db: Session, ent_id: int, client) -> int | None:
+    """The account this client's invoices go to: their own one, or the company's one receivables account. None when the
+    company has neither yet; approving the invoice then opens the client's account."""
+    from .chart_of_accounts import chart_rows
+    rows = [r for r in chart_rows(db, ent_id).values() if r['postable']]
+    own = [r['id'] for r in rows if r['kind'] == 'debtor' and r['party_id'] == client.id]
+    if len(own) == 1:
+        return own[0]
+    shared = sorted((str(r.get('code') or ''), r['id']) for r in rows if not r['party_id']
+                    and (r.get('account_type') == 'accounts_receivable' or r['kind'] == 'debtor'))
+    return shared[0][1] if shared else None
+
+
+def _rounding_account(db: Session, ent_id: int) -> int | None:
+    for acc in db.scalars(select(GLAccount).where(GLAccount.entity_id == ent_id, GLAccount.kind.in_(('expense', 'income')),
+                                                  GLAccount.active.is_(True)).order_by(GLAccount.id)):
+        if (acc.code == 'ROUNDING_OFF' or acc.name.strip().casefold() in ROUNDING_NAMES) and account_is_postable(db, acc):
+            return acc.id
+    return None
+
+
+def _open_account(db: Session, item, actor, payload: dict) -> GLAccount:
+    """Open one account as part of approving this invoice, by the same rules and with the same record as opening it by hand."""
+    from types import SimpleNamespace
+    from . import chart_of_accounts as coa
+    made = db.info.get('finance_created')
+    kept = dict(made) if made else {}
+    coa.validate(db, 'finance_open_account', payload, item.ticket_id)
+    result = coa.apply(db, SimpleNamespace(id=item.id, ticket_id=item.ticket_id, item_type='finance_open_account',
+                                           after_data=payload), getattr(actor, 'username', actor))
+    db.info['finance_created'] = kept
+    return db.get(GLAccount, result['id'])
+
+
+def _open_client_account(db: Session, item, actor, ent_id: int, client) -> int:
+    from .chart_of_accounts import _same_name, chart_rows
+    from .db import GLAccountProfile
+    name = client.name.strip()[:160]
+    if _same_name(chart_rows(db, ent_id), name):
+        name = f'{name} (client)'
+    account = _open_account(db, item, actor, {'entity_id': ent_id, 'name': name, 'account_type': 'accounts_receivable'})
+    profile = db.scalar(select(GLAccountProfile).where(GLAccountProfile.account_id == account.id))
+    if profile is not None and profile.party_id is None:
+        profile.party_id = client.id
+        db.flush()
+    return account.id
+
+
+def opens_accounts_note(db: Session, data: dict) -> str | None:
+    """The line a reviewer sees when approving this invoice also opens an account in Books."""
+    from .db import Party
+    ent_id, client = data.get('entity_id'), db.get(Party, data['client_id']) if type(data.get('client_id')) is int else None
+    if type(ent_id) is not int or client is None or data.get('ar_account_id') or _client_account(db, ent_id, client):
+        return None
+    return f'Approving this invoice also opens an account for {client.name} in Books.'
 
 
 def quote_billing(db: Session, quote_ids) -> dict[int, dict]:
@@ -176,11 +236,13 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
                              + ('in this company\'s own state, so charge CGST and SGST (supply type intra).'
                                 if code.group(1) == home else
                                 'in another state, so charge IGST (supply type inter).'))
-        ar_acc = _posting_acc(db, ent_id, d.get('ar_account_id'), 'Accounts Receivable')
+        ar_id = d.get('ar_account_id') or _client_account(db, ent_id, client)
+        ar_acc = _posting_acc(db, ent_id, ar_id, 'Accounts Receivable') if ar_id else None   # None: opened on approval
 
         raw_lines = d.get('lines') or []
         if not isinstance(raw_lines, list) or not raw_lines:
             raise ValueError('Add at least one invoice line.')
+        from .sales_quotes import line_discount
         lines = []
         subtotal = cgst_tot = sgst_tot = igst_tot = 0
         for idx, ln in enumerate(raw_lines, start=1):
@@ -198,17 +260,14 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
                 raise ValueError(f'Line {idx}: quantity and rate must be positive.')
             from .tax_engine import check_gst_rate
             check_gst_rate(bps, f'Line {idx}: GST rate')   # the one rate list, as bills and expenses use
-            taxable = line_amount(milli, rate)
+            disc, list_rate = line_discount(ln, rate, idx)
+            taxable = line_value(milli, rate, disc, list_rate)
+            if disc:      # the invoice keeps the rate after discount, so its words say what was taken off
+                words = f' ({disc / 100:g}% off {inr(list_rate, always_decimals=True)})'
+                desc = desc[:250 - len(words)] + words
             if taxable <= 0:
                 raise ValueError(f'Line {idx}: quantity times rate comes to less than one paisa.')
-            tax_amt = (taxable * bps + 5000) // 10000
-            if supply_type == 'intra':
-                cgst = tax_amt // 2
-                sgst = tax_amt - cgst
-                igst = 0
-            else:
-                cgst = sgst = 0
-                igst = tax_amt
+            cgst, sgst, igst = gst_amounts(taxable, bps, inter=supply_type != 'intra')
             subtotal += taxable
             cgst_tot += cgst
             sgst_tot += sgst
@@ -244,7 +303,9 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         cgst_acc_id = _gst_acc(_posting_acc(db, ent_id, d.get('cgst_account_id'), 'Output CGST'), 'output', 'Output CGST').id if cgst_tot > 0 else None
         sgst_acc_id = _gst_acc(_posting_acc(db, ent_id, d.get('sgst_account_id'), 'Output SGST'), 'output', 'Output SGST').id if sgst_tot > 0 else None
         igst_acc_id = _gst_acc(_posting_acc(db, ent_id, d.get('igst_account_id'), 'Output IGST'), 'output', 'Output IGST').id if igst_tot > 0 else None
-        round_acc_id = _posting_acc(db, ent_id, d.get('rounding_account_id'), 'Rounding Off').id if rounding_paise != 0 else None
+        round_acc_id = None
+        if rounding_paise != 0 and (given := d.get('rounding_account_id') or _rounding_account(db, ent_id)):
+            round_acc_id = _posting_acc(db, ent_id, given, 'Rounding Off').id   # else opened on approval
 
         from .retention import check as check_retention
         check_retention(d, total_paise, due_date)
@@ -254,7 +315,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             'entity_id': ent_id, 'client_id': client.id, 'project_id': proj_id, 'quote_id': quote_id,
             'invoice_number': inv_no, 'invoice_date': inv_date, 'due_date': due_date,
             'place_of_supply': place_of_supply, 'supply_type': supply_type,
-            'ar_account_id': ar_acc.id, 'cgst_account_id': cgst_acc_id,
+            'ar_account_id': ar_acc.id if ar_acc else None, 'cgst_account_id': cgst_acc_id,
             'sgst_account_id': sgst_acc_id, 'igst_account_id': igst_acc_id,
             'rounding_account_id': round_acc_id,
             'lines': lines, 'subtotal_paise': subtotal, 'cgst_paise': cgst_tot,
@@ -314,6 +375,13 @@ def apply(db: Session, item, actor) -> dict:
     if typ == 'sales_invoice':
         from .project_links import adopt_client
         adopt_client(db, clean['project_id'], clean['client_id'], getattr(actor, 'username', actor))
+        if clean['ar_account_id'] is None:
+            from .db import Party
+            clean['ar_account_id'] = _open_client_account(db, item, actor, clean['entity_id'], db.get(Party, clean['client_id']))
+        if clean['rounding_paise'] and clean['rounding_account_id'] is None:
+            clean['rounding_account_id'] = _open_account(db, item, actor, {
+                'entity_id': clean['entity_id'], 'name': 'Rounding Off', 'account_type': 'other_expense', 'code': 'ROUNDING_OFF',
+                'description': 'Paise added or taken off to bring an invoice to a whole rupee'}).id
         inv = SalesInvoice(
             entity_id=clean['entity_id'], client_id=clean['client_id'],
             project_id=clean['project_id'], quote_id=clean['quote_id'],

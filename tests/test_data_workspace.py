@@ -33,7 +33,7 @@ def _make_world(admin):
         db.add(SiteReport(project_id=open_p.id, note='Fictional site note', report_date='2026-11-18'))
         db.add(SiteReport(project_id=hidden_p.id, note='Fictional hidden note', report_date='2026-11-18'))
         db.add(WorkLeave(user_id=a_user.id, start_date='2026-11-19', end_date='2026-11-19', kind='leave'))
-        client = Party(kind='client', name='Fictional Client Mehta', gstin='27ABCDE1234F1Z5')
+        client = Party(kind='client', name='Fictional Client Mehta', gstin='27ABCDE1234F1Z0')
         db.add(client)
         db.flush()
         open_project = db.get(Project, open_p.id)
@@ -135,7 +135,7 @@ def test_tax_identifiers_are_never_copied(world):
     ws = _workspace('manager.dw')
     try:
         assert 'gstin' not in repr(_cols(ws, 'parties'))
-        assert '27ABCDE1234F1Z5' not in repr(_rows(ws, 'parties'))
+        assert '27ABCDE1234F1Z0' not in repr(_rows(ws, 'parties'))
     finally:
         ws.close()
 

@@ -53,7 +53,7 @@ function ppResetProjectDraft(opts = {}) {
   ppFormState.editBudgetPaise = opts.editId ? (pre.approved_budget_paise ?? null) : null;
 }
 
-// A budget is typed by hand only when the owner's control allows it; otherwise it comes from an approved invoice.
+// A budget is typed by hand unless the owner's control asks for a quote or an approved invoice behind it.
 // One rule for the New and Edit panels, so they never disagree about where the budget comes from.
 function ppBudgetTyped() {
   const controls = ppFormState.options?.controls || {};
@@ -78,18 +78,30 @@ function ppCheckRequiredExtras(d) {
 }
 
 // The budget the chosen invoice and margin would give, worked out the way the server does (paise, rounded).
+// The Set budget form starts from a typed amount, a quote, or an approved invoice. Only the boxes of the chosen way show.
 function ppBudgetResult(form) {
   const out = form?.querySelector('#ppBudResult');
   if (!out) return;
-  const opt = form.elements.invoice_id?.selectedOptions?.[0];
-  const pretax = Number(opt?.dataset.pretax || 0);
+  const way = form.elements.way.value;
+  form.querySelectorAll('[data-bud-way]').forEach(box => {
+    const on = box.dataset.budWay.split(' ').includes(way);
+    box.hidden = !on;
+    box.querySelectorAll('input, select').forEach(el => { el.disabled = !on; });
+  });
+  if (way === 'typed') { out.textContent = ''; return; }
+  const opt = form.elements[way === 'quote' ? 'quote_id' : 'invoice_id']?.selectedOptions?.[0];
+  const value = Number(opt?.dataset.pretax || 0);
   const full = form.elements.basis.value === 'full_invoice';
   const pct = Number(form.elements.margin_bps_pct.value);
   form.elements.margin_bps_pct.disabled = full;
   if (!full && (!Number.isFinite(pct) || pct < 0 || pct > 90)) { out.textContent = 'Give a target margin from 0 to 90%.'; return; }
-  const bps = full ? 0 : Math.round(pct * 100);
-  const paise = Math.floor((pretax * (10000 - bps) + 5000) / 10000);
-  out.textContent = `The project budget will be ${inr(paise / 100)}.`;
+  const part = way === 'invoice' && opt?.dataset.part ? `This invoice bills only a part of quote ${opt.dataset.part}, so the budget uses the whole quote, ${inr(value / 100)} before GST. ` : '';
+  out.textContent = `${part}The project budget will be ${inr(ppBudgetPaise(form, value) / 100)}.`;
+}
+
+function ppBudgetPaise(form, value) {
+  const bps = form.elements.basis.value === 'full_invoice' ? 0 : Math.round(Number(form.elements.margin_bps_pct.value) * 100);
+  return Math.floor((value * (10000 - bps) + 5000) / 10000);
 }
 
 // A choice list that always holds the saved value, so editing never quietly changes it to the first choice.
@@ -187,11 +199,11 @@ function ppRenderProjectPanel() {
     companies.length > 1 ? fieldChip({id: 'ppCompany', label: 'Company', icon: 'books', prefix: true, control: company}) : '',
   ].join('');
 
-  const budget = !editing ? '<p class="tp-hint">The project budget is set later, from an approved client invoice.</p>'
+  const budget = !editing ? '<p class="tp-hint">Set the budget after the project is approved: type it, or take it from a quote or an invoice.</p>'
     : ppBudgetTyped() ? `<div class="field"><label for="ppBudget">Approved budget (₹)</label>
         <input class="form-input" id="ppBudget" type="text" inputmode="decimal" placeholder="Not decided yet" value="${esc(d.budget)}" data-pp-f="budget"></div>`
     : `<p class="tp-hint">Project budget: ${esc(ppFormState.editBudgetPaise != null ? inr(Number(ppFormState.editBudgetPaise) / 100) : 'Not decided yet')}.
-        <button type="button" class="link-btn" data-pp-derive-budget="${Number(ppFormState.editId)}">Set it from an approved invoice</button></p>`;
+        <button type="button" class="link-btn" data-pp-derive-budget="${Number(ppFormState.editId)}">Set it from a quote or an invoice</button></p>`;
 
   // [key, name, icon, holds something, what it shows]
   const details = [
@@ -404,52 +416,69 @@ async function openDeriveBudgetDrawer(projectId) {
   try {
     const data = await api(`/api/projects/${Number(projectId)}/budget-options`);
     ppFormState.budgetOpts = data;
-    const invs = data.eligible_invoices || [];
+    const invs = data.eligible_invoices || [], quotes = data.eligible_quotes || [];
+    const typed = data.controls?.budget_from_invoice_only !== true;   // the owner can require a quote or an invoice
+    const ways = [...(typed ? [['typed', 'Type the amount']] : []), ...(quotes.length ? [['quote', 'From a quote']] : []),
+      ...(invs.length ? [['invoice', 'From an approved invoice']] : [])];
     const defaultMarginPct = Math.round((data.controls?.default_margin_bps ?? 2000) / 100);
     const known = Number(data.costs?.known_costs_paise || 0);
-    const body = invs.length
+    const revising = data.project.approved_budget_paise !== null && data.project.approved_budget_paise !== undefined;
+    const body = ways.length
       ? `<form id="ppDeriveBudgetForm" data-project-id="${Number(projectId)}">
-          <div class="pp-info-banner">
-            Project budgets are derived strictly from an approved Client Sales Invoice. Previously incurred costs (<strong>${inr(known / 100)}</strong>) will automatically count toward budget utilisation.
-          </div>
+          <div class="pp-info-banner">The budget is what you plan to spend on this project. Costs so far (<strong>${inr(known / 100)}</strong>) count toward it.</div>
           <div class="field">
-            <label for="ppBudInv">Approved client invoice <span class="req-star">*</span></label>
-            <select class="form-input tp-select" id="ppBudInv" name="invoice_id" required>
-              ${invs.map(inv => `<option value="${Number(inv.id)}" data-pretax="${Number(inv.subtotal_paise)}">${esc(inv.invoice_number)} · ${esc(dayText(inv.invoice_date))} · Pre-tax ${inr(inv.subtotal_paise / 100)} (Total ${inr(inv.total_paise / 100)})</option>`).join('')}
+            <label for="ppBudWay">Set the budget</label>
+            <select class="form-input tp-select" id="ppBudWay" name="way">${ways.map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select>
+          </div>
+          <div class="field" data-bud-way="typed">
+            <label for="ppBudAmount">Budget (₹) <span class="req-star">*</span></label>
+            <input class="form-input" id="ppBudAmount" name="amount" type="text" inputmode="decimal" required>
+          </div>
+          <div class="field" data-bud-way="quote">
+            <label for="ppBudQuote">Quote <span class="req-star">*</span></label>
+            <select class="form-input tp-select" id="ppBudQuote" name="quote_id" required>
+              ${quotes.map(q => `<option value="${Number(q.id)}" data-pretax="${Number(q.subtotal_paise)}">${esc(q.quote_number)} · ${q.accepted ? 'accepted' : 'not accepted yet'} · ${inr(q.subtotal_paise / 100)} before GST</option>`).join('')}
             </select>
           </div>
-          <div class="tp-grid-2">
+          <div class="field" data-bud-way="invoice">
+            <label for="ppBudInv">Approved client invoice <span class="req-star">*</span></label>
+            <select class="form-input tp-select" id="ppBudInv" name="invoice_id" required>
+              ${invs.map(inv => `<option value="${Number(inv.id)}" data-pretax="${Number(inv.job_value_paise ?? inv.subtotal_paise)}" data-part="${esc(inv.part_of_quote || '')}">${esc(inv.invoice_number)} · ${esc(dayText(inv.invoice_date))} · ${inr(inv.subtotal_paise / 100)} before GST (total ${inr(inv.total_paise / 100)})</option>`).join('')}
+            </select>
+          </div>
+          <div class="tp-grid-2" data-bud-way="quote invoice">
             <div class="field">
-              <label for="ppBudBasis">Derivation method</label>
+              <label for="ppBudBasis">How much of it to spend</label>
               <select class="form-input tp-select" id="ppBudBasis" name="basis">
-                <option value="after_target_margin" selected>Invoice pre-tax minus target margin (%)</option>
-                <option value="full_invoice">100% of invoice pre-tax value</option>
+                <option value="after_target_margin" selected>Value before GST, less your margin</option>
+                <option value="full_invoice">All of the value before GST</option>
               </select>
             </div>
             <div class="field">
-              <label for="ppBudMargin">Target margin (%)</label>
+              <label for="ppBudMargin">Your margin (%)</label>
               <input class="form-input" id="ppBudMargin" name="margin_bps_pct" type="number" min="0" max="90" step="1" value="${defaultMarginPct}">
             </div>
           </div>
           <p class="muted" id="ppBudResult" aria-live="polite"></p>
-          <div class="field">
-            <label for="ppBudReason">Reason / note${data.project.approved_budget_paise !== null ? ' *' : ''}</label>
-            <input class="form-input" id="ppBudReason" name="reason" type="text" maxlength="300" placeholder="e.g. Initial execution budget from approved tax invoice" ${data.project.approved_budget_paise !== null ? 'required' : ''}>
+          <div class="field" data-bud-way="invoice">
+            <label for="ppBudReason">Why${revising ? ' *' : ' (optional)'}</label>
+            <input class="form-input" id="ppBudReason" name="reason" type="text" maxlength="300" placeholder="First budget for this job" ${revising ? 'required' : ''}>
           </div>
+          ${typed ? '' : `<p class="muted">The owner has set budgets to come from a quote or an invoice only.</p>`}
           <div class="row-actions">
             <button type="submit" class="btn btn-primary">Send budget for approval</button>
           </div>
         </form>`
       : `<div class="pp-reminder-banner">
-          <strong>No approved client sales invoices for ${esc(data.project.name)} yet.</strong><br>
-          Project budgets can only be derived from an approved invoice. Create and approve a Sales Invoice for this project first (under <strong>Money → Sales</strong>), then return here to derive the budget.
+          <strong>${esc(data.project.name)} has no quote or approved invoice yet.</strong><br>
+          The owner has set budgets to come from a quote or an invoice only. Make one in <strong>Money → Sales</strong> first, or ask the owner to allow typed budgets in Settings.
         </div>`;
     if (typeof openSenseDrawer === 'function') {
-      openSenseDrawer('Derive budget from invoice', data.project.name, body, '', 'derive-budget');
+      openSenseDrawer(revising ? 'Change the budget' : 'Set the budget', data.project.name, body, '', 'derive-budget');
       ppBudgetResult(document.getElementById('ppDeriveBudgetForm'));
     }
   } catch (err) {
-    notify(err.message || 'Could not load invoice budget options.', true);
+    notify(err.message || 'Could not load the budget choices.', true);
   }
 }
 
@@ -470,7 +499,7 @@ function projectControlsPanelHtml() {
   if (!isAdmin()) return '';
   ppEnsureControls();
   const c = state.projectControls || {
-    budget_from_invoice_only: true,
+    budget_from_invoice_only: false,
     payments_require_invoice: false,
     remind_no_project_budget: true,
     default_margin_bps: 2000,
@@ -481,7 +510,7 @@ function projectControlsPanelHtml() {
   return `<section class="panel section-gap">
     <div class="panel-head"><div><div class="panel-title">Project &amp; invoice budget controls</div><div class="panel-sub">Owner policy for progressive projects, invoice-derived budgets, and invoice-only payments. Changes go through approval.</div></div></div>
     <form id="ppControlsForm" class="panel-body pp-controls-grid">
-      <label class="pp-control-row"><span><strong>Budget must be derived from an approved invoice</strong><br><small class="muted">Prevents unbacked manual project budgets; budgets link directly to Sales Invoices.</small></span><input type="checkbox" name="budget_from_invoice_only"${c.budget_from_invoice_only ? ' checked' : ''}></label>
+      <label class="pp-control-row"><span><strong>A budget must come from a quote or an approved invoice</strong><br><small class="muted">When this is on, nobody can type a budget by hand.</small></span><input type="checkbox" name="budget_from_invoice_only"${c.budget_from_invoice_only ? ' checked' : ''}></label>
       <label class="pp-control-row"><span><strong>Payments must be linked to an approved invoice/bill</strong><br><small class="muted">Requires every client receipt and supplier payment to reference a posted invoice/bill.</small></span><input type="checkbox" name="payments_require_invoice"${c.payments_require_invoice ? ' checked' : ''}></label>
       <label class="pp-control-row"><span><strong>Remind when logging expenses without a project budget</strong><br><small class="muted">Allows early site/design expenses while showing a clear reminder that budget is undecided.</small></span><input type="checkbox" name="remind_no_project_budget"${c.remind_no_project_budget ? ' checked' : ''}></label>
       <div class="tp-grid-3">
@@ -584,20 +613,25 @@ document.addEventListener('submit', async e => {
     e.preventDefault();
     const form = e.target;
     const pid = Number(form.dataset.projectId);
+    const way = form.elements.way.value;
     const basis = form.elements.basis.value;
-    const marginPct = Number(form.elements.margin_bps_pct.value || 0);
-    const body = {
-      invoice_id: Number(form.elements.invoice_id.value),
-      basis,
-      margin_bps: basis === 'full_invoice' ? 0 : Math.round(marginPct * 100),
-      reason: form.elements.reason.value.trim(),
-    };
+    const paise = way === 'typed' ? rupeesToPaise(form.elements.amount.value)
+      : way === 'quote' ? ppBudgetPaise(form, Number(form.elements.quote_id.selectedOptions[0]?.dataset.pretax || 0)) : 0;
+    if (way !== 'invoice' && !(paise > 0)) { notify('Enter a budget above zero, in rupees.', true); return; }
+    const send = form.querySelector('[type="submit"]');
+    if (send.disabled) return;
+    send.disabled = true;
     try {
-      const res = await api(`/api/projects/${pid}/budget-from-invoice`, {method: 'POST', body: JSON.stringify(body)});
+      const res = way === 'invoice'
+        ? await api(`/api/projects/${pid}/budget-from-invoice`, {method: 'POST', body: JSON.stringify({
+          invoice_id: Number(form.elements.invoice_id.value), basis,
+          margin_bps: basis === 'full_invoice' ? 0 : Math.round(Number(form.elements.margin_bps_pct.value || 0) * 100),
+          reason: form.elements.reason.value.trim()})})
+        : await api('/api/budgets/propose', {method: 'POST', body: JSON.stringify({kind: 'budget_set', data: {project_id: pid, scope: 'project', amount_paise: paise}})});
       if (typeof closeSenseDrawer === 'function') closeSenseDrawer();
       notify(`Change request #${res.ticket_id} for the project budget sent for approval. Track it in Inbox under Change requests.`);
       await refresh();
-    } catch (err) { notify(err.message, true); }
+    } catch (err) { send.disabled = false; notify(err.message, true); }
     return;
   }
   if (e.target.id === 'ppControlsForm') {

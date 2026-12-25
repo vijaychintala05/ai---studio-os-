@@ -8,8 +8,8 @@ from __future__ import annotations
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .number_input import whole_number
-from .quantity import line_amount, parse_quantity, whole_part
+from .number_input import gst_amounts, whole_number
+from .quantity import line_value, parse_quantity, whole_part
 from .project_links import project_client, project_for_company
 from .db import (AccountingEntity, SalesQuote, SalesQuoteAcceptance,
                  SalesQuoteLine)
@@ -27,7 +27,7 @@ def _iso(val: str, label: str) -> str:
     return iso_day(val, label)
 
 
-def _line_discount(ln: dict, rate: int, idx: int) -> tuple[int | None, int | None]:
+def line_discount(ln: dict, rate: int, idx: int) -> tuple[int | None, int | None]:
     """A line's discount (basis points) and its rate before the discount, or (None, None) for a line without one.
     The saved rate is the rate after the discount, rounded to the paisa, so the two must agree."""
     raw_disc, raw_list = ln.get('discount_bps'), ln.get('list_rate_paise')
@@ -91,11 +91,11 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
                 raise ValueError(f'Line {idx}: quantity and rate must be positive.')
             from .tax_engine import check_gst_rate
             check_gst_rate(bps, f'Line {idx}: GST rate')   # the one rate list, as bills and expenses use
-            disc, list_rate = _line_discount(ln, rate, idx)
-            base_amt = line_amount(milli, rate)
+            disc, list_rate = line_discount(ln, rate, idx)
+            base_amt = line_value(milli, rate, disc, list_rate)
             if base_amt <= 0:
                 raise ValueError(f'Line {idx}: quantity times rate comes to less than one paisa.')
-            tax_amt = (base_amt * bps + 5000) // 10000
+            tax_amt = sum(gst_amounts(base_amt, bps))   # the same paise the invoice made from this quote will charge
             subtotal += base_amt
             tax_total += tax_amt
             lines.append({

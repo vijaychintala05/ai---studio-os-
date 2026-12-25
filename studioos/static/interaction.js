@@ -34,7 +34,7 @@ function dialogCopy(message) {
   ).join('');
 }
 
-function requestDialog(message, {initial, action = 'Continue', maxLength, type, hint, validate, required} = {}) {
+function requestDialog(message, {initial, action = 'Continue', cancel = 'Cancel', facts, maxLength, type, hint, validate, required} = {}) {
   const dialog = document.getElementById('actionDialog');
   if (dialog.open) return Promise.resolve(null);
   const title = document.getElementById('actionDialogTitle');
@@ -42,6 +42,13 @@ function requestDialog(message, {initial, action = 'Continue', maxLength, type, 
   title.textContent = dialogCopy(message);
   holder.replaceChildren();
   document.getElementById('actionDialogSubmit').textContent = action;
+  document.getElementById('actionDialogCancel').textContent = cancel;
+  if (facts?.length) {
+    const list = document.createElement('ul');
+    list.className = 'dialog-facts';
+    facts.forEach(fact => { const row = document.createElement('li'); row.textContent = dialogCopy(fact); list.appendChild(row); });
+    holder.appendChild(list);
+  }
   let field;
   if (initial !== undefined) {
     field = document.createElement(type === 'textarea' || /^[\[{]|\n/.test(initial) ? 'textarea' : 'input');
@@ -110,6 +117,11 @@ function askDate(message, {value = '', action = 'Continue'} = {}) {
 
 async function askConfirm(message, action = 'Continue') {
   return (await requestDialog(message, {action})) === true;
+}
+
+// The server found something unusual in a form before sending it. The person reads it and goes back or sends it anyway.
+async function askSendAnyway(facts) {
+  return (await requestDialog('Check this before you send it', {action: 'Send anyway', cancel: 'Go back', facts})) === true;
 }
 
 function plainRequestError(status, detail) {

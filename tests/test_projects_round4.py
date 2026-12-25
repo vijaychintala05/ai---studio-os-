@@ -241,7 +241,7 @@ def test_the_budget_drawer_shows_the_budget_the_choice_gives():
     fake = '''
 const out = {textContent: ''};
 function form(basis, pct) {
-  return {querySelector: () => out, elements: {invoice_id: {selectedOptions: [{dataset: {pretax: '10000000'}}]},
+  return {querySelector: () => out, querySelectorAll: () => [], elements: {way: {value: 'invoice'}, invoice_id: {selectedOptions: [{dataset: {pretax: '10000000'}}]},
           basis: {value: basis}, margin_bps_pct: {value: pct, disabled: false}}};
 }
 const r = [];
@@ -249,7 +249,7 @@ ppBudgetResult(form('after_target_margin', '20')); r.push(out.textContent);
 ppBudgetResult(form('full_invoice', '20')); r.push(out.textContent);
 ppBudgetResult(form('after_target_margin', '95')); r.push(out.textContent);
 console.log(JSON.stringify(r));'''
-    script = HELPERS + '\n' + _fn(PP, 'function ppBudgetResult', '\n}\n') + '\n}\n' + fake
+    script = HELPERS + '\n' + _fn(PP, 'function ppBudgetResult', '\n}\n') + '\n}\n' + _fn(PP, 'function ppBudgetPaise', '\n}\n') + '\n}\n' + fake
     assert json.loads(_node(script)) == ['The project budget will be ₹80,000.', 'The project budget will be ₹1,00,000.',
                                          'Give a target margin from 0 to 90%.']
     assert 'esc(dayText(inv.invoice_date))' in PP

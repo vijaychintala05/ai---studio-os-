@@ -33,7 +33,7 @@ async function api(path,opts={}){
  const session=state.session;
  const method=(opts.method||'GET').toUpperCase();
  const headers={'Content-Type':'application/json',...(opts.headers||{})};
- if(!['GET','HEAD'].includes(method))headers['X-CSRF-Token']=csrf();
+ if(!['GET','HEAD'].includes(method)){headers['X-CSRF-Token']=csrf();headers['X-StudioOS-Checks']=opts.checked||'ask';}   // this screen can ask "send anyway?" (send_checks.py)
  const timeoutMs=Number(opts.timeoutMs||25000);
  const ctrl=typeof AbortController==='function'&&!opts.signal?new AbortController():null;
  const timer=ctrl?setTimeout(()=>ctrl.abort(),timeoutMs):null;
@@ -49,6 +49,10 @@ async function api(path,opts={}){
  if(session!==state.session)throw new DOMException('', 'AbortError');
  if(r.status===401&&state.user){showLogin('Your session ended. Sign in again.');throw new DOMException('', 'AbortError');}
  if(r.ok && opts.responseType==='pdf' && data.type.split(';')[0]!=='application/pdf')throw new Error('No PDF was returned. Please try again.');
+ if(r.status===409&&Array.isArray(data.check_first)&&!opts.checked){
+  if(await askSendAnyway(data.check_first))return api(path,{...opts,checked:data.check_token});
+  throw new DOMException('', 'AbortError');   // the person chose Go back: the form stays as it was
+ }
  if(!r.ok){const err=new Error(plainRequestError(r.status,data.detail));err.status=r.status;err.data=data;throw err;}
  return data;
 }
@@ -1191,7 +1195,7 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
  if(typeof checkEntryForm==='function'&&type!=='task'&&!checkEntryForm(form))return;   // say what is missing instead of doing nothing
  if(type==='task'&&typeof tpBuildPayload==='function'){
   let payload;
-  try{payload=tpBuildPayload();}catch(err){notify(err.message,true);return;}
+  try{payload=d.dataset.editTaskId?tpEditPayload():tpBuildPayload();}catch(err){notify(err.message,true);return;}
   if(!d.dataset.requestKey)d.dataset.requestKey=formRequestKey();
   payload.request_key=d.dataset.requestKey;
   payload.direct_save=true;
@@ -1199,10 +1203,12 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
   const editId=d.dataset.editTaskId?Number(d.dataset.editTaskId):null;
   const url=editId?`/api/tasks/${editId}`:'/api/tasks';
   const method=editId?'PATCH':'POST';
-  if(editId&&payload.project_id&&typeof scBeforeDates==='function'){   // other tasks may be linked behind this one: ask before its dates change
-   const choice=await scBeforeDates(payload.project_id,editId,payload.start_date,payload.due_date).catch(()=>'alone');
+  const datesMoved=payload.start_date!==undefined||payload.due_date!==undefined, was=tpState.openedTask||{};
+  if(editId&&was.project_id&&datesMoved&&typeof scBeforeDates==='function'){   // other tasks may be linked behind this one: ask before its dates change
+   const choice=await scBeforeDates(was.project_id,editId,payload.start_date===undefined?was.start_date:payload.start_date,payload.due_date===undefined?was.due_date:payload.due_date).catch(()=>'alone');
    if(choice==='stop'){saveButton.disabled=false;saveButton.textContent=saveButton.dataset.label;saveButton.removeAttribute('aria-busy');return;}
-   if(choice==='moved'){delete payload.start_date;delete payload.due_date;}
+   if(choice==='moved'){delete payload.start_date;delete payload.due_date;
+    if(!Object.keys(payload).some(k=>!['seen','request_key','direct_save'].includes(k))){d.close();d.classList.remove('tp-dialog');delete d.dataset.editTaskId;saveButton.disabled=false;saveButton.textContent=saveButton.dataset.label;saveButton.removeAttribute('aria-busy');refresh();return;}}
   }
   if(editId){delete payload.project_id;}
   try{const saved=await api(url,{method,body:JSON.stringify(payload)});if(!editId&&tpState.again)tpStartAnother();else{d.close();d.classList.remove('tp-dialog');delete d.dataset.editTaskId;}if(saved.queued)return;notify(saved.direct_saved?(editId?'Task updated.':'Task saved.'):saved.ticket_id?(draftSentMessage()+(saved.budget_reminder?' '+saved.budget_reminder:'')):'Entry saved successfully.');await refresh();

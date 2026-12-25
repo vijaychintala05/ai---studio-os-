@@ -1670,25 +1670,23 @@ class TaxSettingIn(BaseModel):
     request_key: str | None = Field(default=None, max_length=120)
 
 
-@router.get('/tds-suggest')
-def tds_suggest(entity_id: int, supplier_id: int, section: str, taxable_paise: int = Query(ge=0), bill_date: str = '',
-                user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
-    """The TDS the bill form fills in, worked out by the same rules as the tax calculator (tax_engine.compute_tds):
+def tds_for_bill(db: Session, entity_id: int, supplier_id: int, section: str, taxable_paise: int, bill_date: str = '') -> dict:
+    """The TDS on a supplier bill, worked out by the same rules as the tax calculator (tax_engine.compute_tds):
     the payee type from the supplier's PAN, 20% when there is no PAN, and the threshold counted over the financial
-    year's earlier bills from this supplier under this section. Before this the form used a flat rate of its own."""
+    year's earlier bills from this supplier under this section. Raises ValueError for a bad section or date."""
     from .db import FinanceDirectBill, FinanceDirectBillLine, FinanceReversal, FinanceTaxSetting, GLJournal, Party
     from .tax_engine import TDS_SECTION_CODES, compute_tds, payee_type_from_pan
     from .chart_of_accounts import local_today
     sec = str(section or '').strip().upper()
     if sec not in TDS_SECTION_CODES:
-        raise HTTPException(422, f'Choose a TDS section the app knows: {", ".join(TDS_SECTION_CODES)}.')
+        raise ValueError(f'Choose a TDS section the app knows: {", ".join(TDS_SECTION_CODES)}.')
     supplier = db.get(Party, supplier_id)
     if supplier is None or db.get(AccountingEntity, entity_id) is None:
-        raise HTTPException(404, 'Supplier or company not found.')
+        raise LookupError('Supplier or company not found.')
     try:
         day = date.fromisoformat(bill_date) if bill_date else local_today()
     except ValueError:
-        raise HTTPException(422, 'Bill date must be a real day written as YYYY-MM-DD.') from None
+        raise ValueError('Bill date must be a real day written as YYYY-MM-DD.') from None
     from .chart_of_accounts import fy_start as _fy_start
     fy_start = _fy_start(day)
     setting = db.scalar(select(FinanceTaxSetting).where(FinanceTaxSetting.entity_id == entity_id)
@@ -1703,11 +1701,32 @@ def tds_suggest(entity_id: int, supplier_id: int, section: str, taxable_paise: i
                                FinanceDirectBill.bill_date < day.isoformat())) or 0
     gstin = (supplier.gstin or '').strip().upper()
     pan = (supplier.pan or '').strip().upper() or (gstin[2:12] if len(gstin) == 15 else '')   # a GSTIN holds the PAN
-    result = compute_tds(sec, taxable_paise, tds_deductor_active=bool(setting.tds_deductor_active) if setting else True,
+    deducts = bool(setting.tds_deductor_active) if setting else True
+    result = compute_tds(sec, taxable_paise, tds_deductor_active=deducts,
                          payee_entity_type=payee_type_from_pan(pan), vendor_has_pan=bool(pan),
                          fy_cumulative_paise=int(earlier))
-    result.update(fy_earlier_paise=int(earlier), deductor_setting_saved=setting is not None)
+    if result['tds_paise']:
+        words = f'{result["rate_bps"] / 100:g}% of the value before GST' + (', the higher rate because the supplier has no PAN' if not pan else '') + '.'
+    elif not deducts:
+        words = 'Your tax settings say this company does not deduct TDS.'
+    elif taxable_paise <= 0:
+        words = 'Enter the bill amount first.'
+    else:
+        words = "This supplier's bills so far this year are below the limit where TDS starts."
+    result.update(fy_earlier_paise=int(earlier), deductor_setting_saved=setting is not None, deducts=deducts, plain_reason=words)
     return result
+
+
+@router.get('/tds-suggest')
+def tds_suggest(entity_id: int, supplier_id: int, section: str, taxable_paise: int = Query(ge=0), bill_date: str = '',
+                user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """The TDS the bill form fills in (tds_for_bill). Before this the form used a flat rate of its own."""
+    try:
+        return tds_for_bill(db, entity_id, supplier_id, section, taxable_paise, bill_date)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
 
 
 @router.post('/tax/preview')

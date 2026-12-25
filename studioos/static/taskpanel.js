@@ -494,6 +494,9 @@ async function openTaskPanel(opts = {}) {
   fcStart();
   $('modalFields').innerHTML = tpRenderPanel();
   fcMount($('modalFields'));
+  tpState.openedTask = opts.editTask || null;
+  tpState.openedPayload = null;
+  if (opts.editTask) try { tpState.openedPayload = structuredClone(tpBuildPayload()); } catch (_) { /* a saved task that breaks a newer rule: every box is sent, as before */ }
   if (!d.open) d.showModal();
   $('f-title').focus();
 }
@@ -582,6 +585,22 @@ function tpBuildPayload() {
   return payload;
 }
 
+// An edit sends only the boxes that were changed, with what each one said when the form opened, so a change somebody
+// else saved meanwhile is never wiped (the server compares, and asks before it replaces anything).
+function tpEditPayload() {
+  const payload = tpBuildPayload(), opened = tpState.openedPayload, task = tpState.openedTask;
+  if (!payload || !opened) return payload;
+  const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  const changed = {}, seen = {};
+  for (const [key, value] of Object.entries(payload)) {
+    if (key === 'project_id' || (key === 'subtasks' && !value.length) || same(value, opened[key])) continue;
+    changed[key] = value;
+    if (key in task) seen[key] = task[key];
+  }
+  if (!Object.keys(changed).length) throw new Error('Nothing was changed.');
+  return {...changed, seen};
+}
+
 const tpUploadedNames = new Map();   // link of a file uploaded here -> the name it was chosen under
 
 function tpReviewEvidence() {
@@ -668,7 +687,7 @@ async function openTaskDetailDrawer(taskId) {
 
       ${t.room || t.trade ? `<p>${esc([t.room, t.trade].filter(Boolean).join(' · '))}</p>` : ''}
       ${t.automation ? taskFlowPanel(t, canEdit) : canEdit ? `<div class="tp-stage-stepper"  role="group" aria-label="Task workflow stage">
-        ${[['open', '1. Open'], ['in_progress', '2. In progress'], ['in_review', '3. In review'], ['done', '4. Completed']].map(([k, lbl], idx) => {
+        ${[['open', 'Not started'], ['in_progress', 'In progress'], ['in_review', 'In review'], ['done', 'Done']].map(([k, lbl], idx) => {
           const cur = tpNormStatus(t.status);
           const order = {open: 0, in_progress: 1, in_review: 2, done: 3, blocked: -1};
           const active = cur === k;
@@ -1658,7 +1677,8 @@ document.addEventListener('click', async e => {
     if (res.applied) {
       notify(`Task moved to ${tpStatusWord(nextStatus)}.`);
     } else {
-      notify(`Change request #${res.ticket_id} sent for approval. Track it in Inbox under Change requests.`);
+      notify(res.repeat ? `This is already waiting for approval (change request #${res.ticket_id}).`
+        : `Change request #${res.ticket_id} sent for approval. Track it in Inbox under Change requests.`);
     }
     await refresh();
     await openTaskDetailDrawer(id);

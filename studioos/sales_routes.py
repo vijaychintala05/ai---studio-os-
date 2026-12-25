@@ -1,6 +1,7 @@
 """Sales routes (M3): Quotes/Estimates, Client Invoices, Receipts & Retainers, Credit/Debit Notes."""
 from __future__ import annotations
 
+from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -10,7 +11,8 @@ from sqlalchemy.orm import Session
 from .access import visible_project_ids
 from .tax_engine import DEFAULT_GST_RATE_BPS
 from .chart_of_accounts import chart_rows
-from .quantity import line_milli, qty_number
+from .sales_invoices import ROUNDING_NAMES
+from .quantity import line_milli, qty_number, quote_line_value
 from .chart_rules import postable_clause
 from .money_format import inr
 from .db import (AccountingEntity, AccountingPolicy, FinanceReversal, FinanceTaxSetting, GLAccount, GLJournal,
@@ -105,7 +107,7 @@ def sales_options(user: User = Depends(permit(*FINANCE_READ)), db: Session = Dep
             'cgst': _named_account(accounts, tax_kinds, ('OUTPUT_CGST',), ('output cgst',)),
             'sgst': _named_account(accounts, tax_kinds, ('OUTPUT_SGST',), ('output sgst',)),
             'igst': _named_account(accounts, tax_kinds, ('OUTPUT_IGST',), ('output igst',)),
-            'rounding': _named_account(accounts, ('expense', 'income'), ('ROUNDING_OFF',), ('rounding off',)),
+            'rounding': _named_account(accounts, ('expense', 'income'), ('ROUNDING_OFF',), ROUNDING_NAMES),
             'tds_receivable': _named_account(accounts, ('asset',), ('TDS_RECEIVABLE',), ('tds receivable',)),
             'client_advance': _named_account(accounts, ('liability',), ('CLIENT_ADVANCES',), ('client advances', 'advances from clients')),
             'payable': policy.payable_account_id if policy and policy.payable_account_id in ids else None,
@@ -146,6 +148,40 @@ def _next_doc_number(prefix: str, fy: str, existing: set[str]) -> str:
     return f'{stem}{seq:03d}'
 
 
+def doc_year(day) -> str:
+    """The financial year a document date falls in, as numbers show it: 10 Feb 2024 is 23-24."""
+    from .chart_of_accounts import fy_start
+    start = fy_start(day).year
+    return f'{start % 100:02d}-{(start + 1) % 100:02d}'
+
+
+def next_doc_numbers(db: Session, entity_id: int, day) -> dict[str, str]:
+    """The next free quote, invoice and credit note number for a document dated that day."""
+    from .db import ApprovalTicketItem
+    fy, out = doc_year(day), {}
+    for key, setting, model, column, item_type, field in (
+            ('quote', 'doc_prefix_quote', SalesQuote, SalesQuote.quote_number, 'sales_quote', 'quote_number'),
+            ('invoice', 'doc_prefix_invoice', SalesInvoice, SalesInvoice.invoice_number, 'sales_invoice', 'invoice_number'),
+            ('credit_note', 'doc_prefix_credit_note', SalesCreditNote, SalesCreditNote.note_number, 'sales_credit_note', 'note_number')):
+        taken = set(db.scalars(select(column).where(model.entity_id == entity_id)).all())
+        # A number on a draft still waiting for approval is taken too: suggesting it again made the second draft fail
+        # at approval with "Duplicate invoice number" (Zoho reserves a number as soon as the draft is saved).
+        for d in db.scalars(select(ApprovalTicketItem.after_data).where(
+                ApprovalTicketItem.status == 'pending', ApprovalTicketItem.item_type == item_type)):
+            if isinstance(d, dict) and d.get('entity_id') == entity_id and d.get(field):
+                taken.add(str(d[field]).strip())
+        out[key] = _next_doc_number(settings_value(setting, db), fy, taken)
+    return out
+
+
+@router.get('/next-numbers')
+def sales_next_numbers(entity_id: int, day: date, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
+    """The next free numbers for a document date, so an invoice dated in another financial year takes that year's number."""
+    if db.get(AccountingEntity, entity_id) is None:
+        raise HTTPException(404, 'Company not found.')
+    return next_doc_numbers(db, entity_id, day)
+
+
 @router.get('/summary')
 def sales_summary(entity_id: int, include_details: bool = False, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     from .db import ApprovalTicket, ApprovalTicketItem
@@ -154,9 +190,6 @@ def sales_summary(entity_id: int, include_details: bool = False, user: User = De
         raise HTTPException(404, 'Company not found.')
     today = _today()
     month = today.isoformat()[:7] + '-%'
-    from .chart_of_accounts import fy_start as _fy_start
-    fy_start = _fy_start(today).year
-    fy = f'{fy_start % 100:02d}-{(fy_start + 1) % 100:02d}'
 
     rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())
     receipts = db.scalar(select(func.sum(SalesReceipt.amount_paise))
@@ -189,10 +222,6 @@ def sales_summary(entity_id: int, include_details: bool = False, user: User = De
     }
     if not include_details:
         return base
-
-    quote_nums = set(db.scalars(select(SalesQuote.quote_number).where(SalesQuote.entity_id == entity_id)).all())
-    inv_nums = set(db.scalars(select(SalesInvoice.invoice_number).where(SalesInvoice.entity_id == entity_id)).all())
-    cn_nums = set(db.scalars(select(SalesCreditNote.note_number).where(SalesCreditNote.entity_id == entity_id)).all())
 
     cn_rows = db.scalars(
         select(SalesCreditNote).where(SalesCreditNote.entity_id == entity_id, SalesCreditNote.journal_id.is_not(None))
@@ -231,21 +260,9 @@ def sales_summary(entity_id: int, include_details: bool = False, user: User = De
             break
         offset += 200
 
-    # A number on a draft still waiting for approval is taken too: suggesting it again made the second draft fail
-    # at approval with "Duplicate invoice number" (Zoho reserves a number as soon as the draft is saved).
-    for item_type, key, taken in (('sales_quote', 'quote_number', quote_nums), ('sales_invoice', 'invoice_number', inv_nums),
-                                  ('sales_credit_note', 'note_number', cn_nums)):
-        for d in db.scalars(select(ApprovalTicketItem.after_data).where(
-                ApprovalTicketItem.status == 'pending', ApprovalTicketItem.item_type == item_type)):
-            if isinstance(d, dict) and d.get('entity_id') == entity_id and d.get(key):
-                taken.add(str(d[key]).strip())
     return {
         **base,
-        'next_numbers': {
-            'quote': _next_doc_number(settings_value('doc_prefix_quote', db), fy, quote_nums),
-            'invoice': _next_doc_number(settings_value('doc_prefix_invoice', db), fy, inv_nums),
-            'credit_note': _next_doc_number(settings_value('doc_prefix_credit_note', db), fy, cn_nums),
-        },
+        'next_numbers': next_doc_numbers(db, entity_id, today),
         'credit_notes': credit_notes,
         'pending_drafts': pending_drafts,
     }
@@ -320,7 +337,7 @@ def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINAN
             'lines': [{'description': l.description, 'sac_hsn': l.sac_hsn, 'quantity': qty_number(line_milli(l)),
                        'rate_paise': l.rate_paise, 'tax_rate_bps': l.tax_rate_bps,
                        'discount_bps': l.discount_bps, 'list_rate_paise': l.list_rate_paise,
-                       'line_total_paise': l.line_total_paise} for l in lines],
+                       'taxable_paise': quote_line_value(l), 'line_total_paise': l.line_total_paise} for l in lines],
         })
     from .client_mail import ready
     return {'quotes': out, 'client_email': ready(db)}
@@ -357,6 +374,8 @@ class InvoiceLineIn(BaseModel):
     quantity: int | float = Field(gt=0)   # up to three decimals, such as 2.5 sqft (v88)
     rate_paise: int = Field(gt=0)
     tax_rate_bps: int = Field(default=DEFAULT_GST_RATE_BPS, ge=0, le=2800)
+    discount_bps: int | None = Field(default=None, ge=1, le=9999)   # as on a quote line: taken off the whole line
+    list_rate_paise: int | None = Field(default=None, gt=0)
 
 
 class InvoiceIn(BaseModel):
@@ -369,7 +388,7 @@ class InvoiceIn(BaseModel):
     due_date: str = Field(min_length=10, max_length=10)
     place_of_supply: str = Field(default='', max_length=40)
     supply_type: str = Field(default='intra', max_length=10)
-    ar_account_id: int
+    ar_account_id: int | None = None     # empty: the client's account, opened on approval when there is none yet
     cgst_account_id: int | None = None
     sgst_account_id: int | None = None
     igst_account_id: int | None = None
@@ -704,7 +723,8 @@ def quote_pdf(db: Session, q: SalesQuote) -> tuple[str, bytes]:
             'total_paise': q.total_paise, 'note': q.note,
             'accepted': db.scalar(select(SalesQuoteAcceptance.id).where(SalesQuoteAcceptance.quote_id == q.id)) is not None,
             'lines': [{'description': l.description, 'sac_hsn': l.sac_hsn, 'quantity': qty_number(line_milli(l)), 'rate_paise': l.rate_paise,
-                       'line_total_paise': l.line_total_paise} for l in lines]}
+                       'tax_rate_bps': l.tax_rate_bps, 'discount_bps': l.discount_bps, 'list_rate_paise': l.list_rate_paise,
+                       'taxable_paise': quote_line_value(l), 'line_total_paise': l.line_total_paise} for l in lines]}
     return f'quote_{q.quote_number}_v{q.version}', render_quote(data, _entity_look(db, q.entity_id, 'quote'))
 
 

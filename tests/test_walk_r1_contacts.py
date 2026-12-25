@@ -202,11 +202,11 @@ def test_the_contact_page_shows_what_the_create_form_collects(rendered):
 
 
 DRAFT_EDITOR = HARNESS.split('const fields = html =>')[0] + APP[APP.index('const IMMUTABLE_ITEM_KEYS'):APP.index('function openItemEditor(')] + """
-const after = {id: 9, name: 'Fictional Timber', gst_treatment: 'registered_regular', gstin: '29ABCDE1234F1Z5', phone: '9876543210',
+const after = {id: 9, name: 'Fictional Timber', gst_treatment: 'registered_regular', gstin: '29ABCDE1234F1ZW', phone: '9876543210',
   default_tds_section: '194C', payment_terms_days: 45, shipping_address: ''};
 const plan = withContactFields({item_type: 'update_vendor'}, itemFieldPlan(after));
 const html = itemEditorMarkup(plan);
-const edited = collectItemEdit(plan, {name: 'Fictional Timber', gst_treatment: 'registered_regular', gstin: '29ABCDE1234F1Z5',
+const edited = collectItemEdit(plan, {name: 'Fictional Timber', gst_treatment: 'registered_regular', gstin: '29ABCDE1234F1ZW',
   phone: '9876543210', default_tds_section: '194C', payment_terms_days: '', shipping_address: ''});
 const other = itemEditorMarkup(withContactFields({item_type: 'create_task'}, itemFieldPlan({title: 'Fictional task'})));
 console.log(JSON.stringify({html, edited, other}));

@@ -95,31 +95,31 @@ function salesCurrent(book, view) {
   return state.sales === book && state.view === view && hasFinance() && !state.mustSetup2fa;
 }
 
-function salesQuoteDraftKey() {
-  return 'studioos-quote-form:' + state.user?.username;
+// A half-filled quote or invoice waits in this tab, so opening another screen and coming back never empties it.
+const SALES_KEPT_TYPES = ['quote', 'invoice'];
+function salesDraftKey(type) {
+  return `studioos-${type}-form:${state.user?.username}`;
 }
 
-function salesReadQuoteDraft() {
-  try { return JSON.parse(sessionStorage.getItem(salesQuoteDraftKey()) || 'null'); }
+function salesReadDraft(type) {
+  try { return JSON.parse(sessionStorage.getItem(salesDraftKey(type)) || 'null'); }
   catch (_) { return null; }
 }
 
 function salesRememberQuote(form, book) {
-  if (form?.dataset.salesForm !== 'quote' || !book.form) return;
-  const kept = salesKeepForm(form);
-  for (const field of ['number', 'date', 'until']) kept[field] = form.elements[field].value;
-  form.querySelectorAll('[data-sales-line]').forEach((row, index) => {
-    kept.lines[index].rate_input = row.querySelector('[name="rate"]').value;
-    kept.lines[index].quantity = row.querySelector('[name="quantity"]').value;
-  });
-  book.form.kept = kept;
-  try { sessionStorage.setItem(salesQuoteDraftKey(), JSON.stringify({company:book.companyId, key:book.form.key, kept})); }
-  catch (_) { /* The in-memory draft stays available during navigation. */ }
+  const type = form?.dataset.salesForm;
+  if (!SALES_KEPT_TYPES.includes(type) || !book.form) return;
+  book.form.kept = salesKeepForm(form);
+  try {
+    sessionStorage.setItem(salesDraftKey(type), JSON.stringify({company: book.companyId, key: book.form.key,
+      id: book.form.id ?? null, stage: book.form.stage, kept: book.form.kept}));
+  } catch (_) { /* The in-memory draft stays available during navigation. */ }
 }
 
 function salesForgetQuote(form) {
-  if (form?.dataset.salesForm !== 'quote') return;
-  try { sessionStorage.removeItem(salesQuoteDraftKey()); } catch (_) {}
+  const type = form?.dataset.salesForm;
+  if (!SALES_KEPT_TYPES.includes(type)) return;
+  try { sessionStorage.removeItem(salesDraftKey(type)); } catch (_) {}
 }
 
 // A statement response belongs to the latest read for this visit and exact filter scope.
@@ -161,12 +161,13 @@ async function salesLoad(book, view) {
   try {
     if (!book.options || !book.options.companies?.length) book.options = await api('/api/sales/options');
     if (!current()) return;
-    // A Books shortcut opens invoices without discarding a saved quote.
-    const savedQuote = view === 'sales' && !book.form && !book.fromBooks ? salesReadQuoteDraft() : null;
+    // The Invoices tab brings back a half-filled invoice, the Quotes tab a half-filled quote.
+    const type = book.tab === 'invoices' ? 'invoice' : book.tab === 'quotes' && !book.fromBooks ? 'quote' : null;
+    const saved = view === 'sales' && !book.form && type ? salesReadDraft(type) : null;
     book.fromBooks = false;
-    if (savedQuote && book.options.companies.some(c => c.id === savedQuote.company)) {
-      book.companyId = savedQuote.company;
-      book.form = {type:'quote', id:null, key:savedQuote.key, kept:savedQuote.kept};
+    if (saved && book.options.companies.some(c => c.id === saved.company)) {
+      book.companyId = saved.company;
+      book.form = {type, id: saved.id ?? null, stage: saved.stage, key: saved.key, kept: saved.kept, back: true};
     }
     book.companyId ??= book.options.companies[0]?.id;
     if (!book.companyId) return;
@@ -555,7 +556,7 @@ function salesLineDiscount(line) {
 }
 
 const SALES_STAGES = [10, 20, 25, 30, 40, 50];
-const salesLineValue = line => Math.round(Math.round(Number(line.quantity) * 1000) * Number(line.rate_paise) / 1000);
+const salesLineValue = line => line.taxable_paise ?? Math.round(Math.round(Number(line.quantity) * 1000) * Number(line.rate_paise) / 1000);
 
 /* The lines of one stage invoice: a share of every quote line, or everything still left to bill. */
 function salesStageLines(quote, stage) {
@@ -636,6 +637,31 @@ function salesRememberClientCredit(form, book) {
   if (!form.elements.invoice_id.disabled) saved.invoice_id = form.elements.invoice_id.value;
 }
 
+function salesCreditInvoice(form, book) {
+  const id = Number(form.elements.invoice_id?.value) || 0;
+  return [...(book.form.creditInvoiceRows?.rows || []), ...(book.invoices || [])].find(row => row.id === id) || null;
+}
+
+// Against an invoice, the credit note takes its project, and its GST is the invoice's own rate on the amount.
+function salesCreditFromInvoice(form, book) {
+  const invoice = salesCreditInvoice(form, book);
+  if (invoice?.project_id && form.elements.project_id.value !== String(invoice.project_id)) {
+    form.elements.project_id.value = String(invoice.project_id);
+    syncSalesProject(form, book);
+  }
+  salesCreditTax(form, book);
+}
+
+function salesCreditTax(form, book) {
+  const invoice = book.form?.vendor ? null : salesCreditInvoice(form, book), box = form.elements.tax;
+  const amount = rupeesToPaise(form.elements.amount?.value);
+  if (!invoice || !box || !(amount > 0) || (box.value.trim() && box.value !== box.dataset.worked)) return;
+  const rates = [...new Set((invoice.lines || []).map(line => Number(line.tax_rate_bps)))];
+  const tax = rates.length === 1 ? Number(salesLineTax(BigInt(amount), rates[0], invoice.supply_type))
+    : Math.round(amount * (invoice.cgst_paise + invoice.sgst_paise + invoice.igst_paise) / invoice.subtotal_paise);
+  box.value = box.dataset.worked = (tax / 100).toFixed(2);
+}
+
 async function salesSyncCreditInvoices(form, book) {
   if (form?.dataset.salesForm !== 'credit' || !book.form || book.form.vendor) return;
   const draft = book.form, picker = form.elements.invoice_id;
@@ -692,6 +718,12 @@ async function salesSyncCreditInvoices(form, book) {
   }
 }
 
+// The project the app is open on, when this company can bill it.
+function salesScopeProject(options, company) {
+  const id = Number(state.scope?.project_id) || 0;
+  return (options.projects || []).find(row => row.id === id && (!row.company_id || row.company_id === company.id)) || null;
+}
+
 function salesForm(book) {
   const {type, id, key} = book.form;
   salesCompact = SALES_COMPACT.includes(type);
@@ -720,18 +752,21 @@ function salesForm(book) {
     // A revision is a new version of the same quote: its client and project stay as they are, and it starts on its date.
     const revising = type === 'revise' && Boolean(quote);
     const locked = linked || revising;
-    const chosenClientId = quote?.client_id ?? cloneQuote?.client_id ?? copy?.client_id ?? book.clientId;
+    // A new document starts on the project that is open, with that project's client.
+    const scoped = !quote && !cloneQuote && !copy ? salesScopeProject(options, company) : null;
+    const chosenClientId = quote?.client_id ?? cloneQuote?.client_id ?? copy?.client_id ?? scoped?.client_id ?? book.clientId;
     const chosenClient = options.clients.find(c => Number(c.id) === Number(chosenClientId));
     const clientTerms = salesClientTerms(chosenClient);
+    const terms = book.form.kept?.payment_terms_days ?? clientTerms;
     const defaultDue = invoice ? (salesAddDays(today, clientTerms) || today) : (quote?.valid_until || salesAddDays(today, 30) || today);
     const termsSelect = invoice ? salesSelect('payment_terms_days', 'Payment terms',
-      salesTermsChoices(clientTerms).map(([d, l]) => salesOption(d, l, clientTerms)).join(''), false) : '';
+      salesTermsChoices(clientTerms).map(([d, l]) => salesOption(d, l, terms)).join(''), false) : '';
     const copyStateMatch = String(copy?.place_of_supply || '').match(/\((\d{2})\)/);
     const initialSiteState = (copyStateMatch && SALES_STATES[copyStateMatch[1]] ? copyStateMatch[1] : null)
       || (chosenClient?.state_code && SALES_STATES[chosenClient.state_code] ? chosenClient.state_code : null)
       || company.state_code;
     const defaultNumber = book.form.kept?.number ?? (invoice ? (nextNums.invoice || '') : (type === 'revise' ? quote?.quote_number : (nextNums.quote || '')));
-    fields = client(chosenClientId, locked) + project(quote?.project_id ?? cloneQuote?.project_id ?? copy?.project_id, locked) +
+    fields = client(chosenClientId, locked) + project(quote?.project_id ?? cloneQuote?.project_id ?? copy?.project_id ?? scoped?.id, locked) +
       salesInput('number', invoice ? 'Invoice number' : 'Quote number', defaultNumber, 'text',
         ' required maxlength="80"' + (type === 'revise' ? ' readonly' : '')) +
       // An invoice from a quote can't predate its acceptance, or its quote date when it is still open.
@@ -739,8 +774,8 @@ function salesForm(book) {
         ' required' + (linked ? ` min="${esc(quote.accepted_date || quote.quote_date || '')}"` : '')) +
       termsSelect +
       salesInput('until', invoice ? 'Due date' : 'Valid until', book.form.kept?.until ?? defaultDue, 'date') +
-      (invoice ? salesInput('retention_pct', 'Retention held back (%, optional)', '', 'number', ' min="0.01" max="50" step="0.01"') +
-        salesInput('retention_date', 'Retention due on (if any is held)', '', 'date', '') : '');
+      (invoice ? salesInput('retention_pct', 'Retention held back (%, optional)', book.form.kept?.retention_pct ?? '', 'number', ' min="0.01" max="50" step="0.01"') +
+        salesInput('retention_date', 'Retention due on (if any is held)', book.form.kept?.retention_date ?? '', 'date', '') : '');
     if (invoice) {
       // With no state known (no client state, no company state), the person chooses: a wrong state charges the wrong GST.
       const stateOptions = salesOption('', 'Choose a state', initialSiteState || '') +
@@ -857,6 +892,7 @@ function salesForm(book) {
       <div class="modal-actions"><button type="button" class="btn btn-secondary" data-sales-action="close">Cancel</button><button type="submit" class="btn btn-primary"${receiptDisabled ? ' disabled' : ''}>Send for approval</button></div></form></dialog>`;
   }
   return salesPanel(SALES_FORM_TITLES[type], `<form data-sales-form="${type}" data-key="${esc(key)}">
+    ${book.form.back ? `<div class="notice section-gap" role="status">This is what you typed before. ${salesButton('start-over', 'Start again')}</div>` : ''}
     <p class="muted" aria-live="polite" data-sales-project-company hidden></p>
     <div class="form-grid">${fields}</div>${items}<div class="money-total-bar" aria-live="polite" data-sales-total>${summary}</div>
     <div class="notice fail" role="alert" data-sales-error hidden></div>
@@ -875,15 +911,22 @@ function salesQtyMilli(raw) {
   return Number.isSafeInteger(milli) && milli > 0 && milli < 1e12 ? milli : NaN;
 }
 
-function salesLineBase(milli, ratePaise) {
+// The server's rule (quantity.line_value): a discount is taken off the whole line, so it never rounds each unit's rate.
+function salesLineBase(milli, ratePaise, discountBps = 0, listRatePaise = 0) {
+  if (discountBps && listRatePaise) return (BigInt(milli) * BigInt(listRatePaise) * BigInt(10000 - discountBps) + 5000000n) / 10000000n;
   return (BigInt(milli) * BigInt(ratePaise) + 500n) / 1000n;
+}
+
+// The server's rule (number_input.gst_amounts): CGST and SGST are each worked out on their own, so they are always equal.
+function salesLineTax(base, bps, supplyType = '') {
+  return supplyType === 'inter' ? (base * BigInt(bps) + 5000n) / 10000n : 2n * ((base * BigInt(bps) + 10000n) / 20000n);
 }
 
 function salesDocumentTotals(lines, supplyType = '') {
   let subtotal = 0n, tax = 0n, cgst = 0n;
   for (const line of lines) {
-    const base = salesLineBase(salesQtyMilli(line.quantity), line.rate_paise);
-    const lineTax = (base * BigInt(line.tax_rate_bps) + 5000n) / 10000n;
+    const base = salesLineBase(salesQtyMilli(line.quantity), line.rate_paise, line.discount_bps, line.list_rate_paise);
+    const lineTax = salesLineTax(base, line.tax_rate_bps, supplyType);
     subtotal += base;
     tax += lineTax;
     cgst += lineTax / 2n;
@@ -920,8 +963,8 @@ function salesReadLines(form) {
     const incomeId = Number(value('line_income_account_id')) || null;
     const line = {description: value('description'), sac_hsn: value('sac_hsn'), quantity, rate_paise: rate, tax_rate_bps: gst};
     if (incomeId) line.income_account_id = incomeId;
-    // A quote keeps the discount and the rate before it, so a revision opens with them as typed.
-    if (form.dataset?.salesForm !== 'invoice' && rate !== rawRate) {
+    // The discount and the rate before it go along, so the line comes to the same paise on the quote and its invoice.
+    if (rate !== rawRate) {
       line.discount_bps = Math.round(Number(value('discount_pct')) * 100);
       line.list_rate_paise = rawRate;
     }
@@ -963,10 +1006,11 @@ function salesPreview(form, book) {
       const rate = Number.isSafeInteger(rawRate) ? salesEffectiveRate(rawRate, row.querySelector('[name="discount_pct"]')?.value) : NaN;
       const gst = Math.round(Number(row.querySelector('[name="gst"]')?.value) * 100);
       if (Number.isSafeInteger(qty) && Number.isSafeInteger(rate) && rate >= 1 && Number.isInteger(gst)) {
-        const sub = salesLineBase(qty, rate);
-        const tax = (sub * BigInt(gst) + 5000n) / 10000n;
+        const sub = salesLineBase(qty, rate, rate !== rawRate ? Math.round(Number(row.querySelector('[name="discount_pct"]').value) * 100) : 0, rawRate);
+        const site = data.get('site_state');
+        const tax = salesLineTax(sub, gst, site && site !== salesFormCompany(book, form).state_code ? 'inter' : '');
         // A discount is taken off the rate: the quote keeps the rate after discount, which is what reopening shows.
-        const off = rate !== rawRate ? `Rate after discount ${salesMoney(rate)} (saved as the rate) · ` : '';
+        const off = rate !== rawRate ? `Rate after discount ${salesMoney(rate)} (rounded) · ` : '';
         out.textContent = `${off}Line total: ${salesMoney(Number(sub + tax))}`;
       } else {
         out.textContent = '';
@@ -1097,6 +1141,19 @@ function salesSyncClientHint(form, book, autoSetState = false) {
     form.elements.site_state.value = c.state_code;
   }
 }
+// A number StudioOS suggested follows the document date: 10 Feb 2024 takes a 23-24 number. A typed number is left alone.
+async function salesRenumber(form, book) {
+  const kind = {quote: 'quote', invoice: 'invoice', credit: 'credit_note'}[form.dataset.salesForm];
+  const box = form.elements.number, day = form.elements.date?.value;
+  const suggested = book.form?.suggested ?? book.summary?.next_numbers?.[kind];
+  if (!kind || !box || box.readOnly || book.form?.vendor || !day || !suggested || box.value.trim() !== suggested) return;
+  try {
+    const next = await api(`/api/sales/next-numbers?entity_id=${salesFormCompany(book, form).id}&day=${encodeURIComponent(day)}`);
+    if (!form.isConnected || box.value.trim() !== suggested) return;
+    box.value = next[kind];
+    book.form.suggested = next[kind];
+  } catch (_) { /* the server still checks the number when the form is sent */ }
+}
 function salesNeedAccount(id, label, client = null) {
   if (!id && label === 'sales income') {
     // The line's SAC or HSN code picks the income account; the company default exists only when it has a single income account.
@@ -1115,7 +1172,7 @@ function salesNeedAccount(id, label, client = null) {
     throw error;
   }
   if (!id) {
-    const error = new Error(`Ask Accounts to set up the ${label} account for this company.`);
+    const error = new Error(`This company has no ${label} account yet. Add it in Money, Accounting and setup, Chart of accounts, + New account, then send this again.`);
     error.accountMissing = true;
     throw error;
   }
@@ -1134,8 +1191,18 @@ function salesKeepForm(form) {
       income_account_id: Number(value('line_income_account_id')) || null};
   });
   const site = top('site_state');
-  return {client_id: Number(top('client_id')) || null, project_id: Number(top('project_id')) || null,
+  const kept = {client_id: Number(top('client_id')) || null, project_id: Number(top('project_id')) || null,
     note: top('note'), place_of_supply: site ? `(${site})` : '', lines};
+  for (const field of ['number', 'date', 'until', 'payment_terms_days', 'retention_pct', 'retention_date']) {
+    if (form.elements?.[field]) kept[field] = form.elements[field].value;
+  }
+  form.querySelectorAll('[data-sales-line]').forEach((row, index) => {   // exactly as typed, even half a number
+    lines[index].rate_input = row.querySelector('[name="rate"]')?.value ?? '';
+    lines[index].quantity = row.querySelector('[name="quantity"]')?.value ?? 1;
+    if (row.dataset.expenseId) lines[index].expense_id = Number(row.dataset.expenseId);
+    if (row.dataset.timeIds) lines[index].time_ids = row.dataset.timeIds;
+  });
+  return kept;
 }
 
 // One click from the invoice form: send the client's own account (under Sundry Debtors) for approval.
@@ -1206,11 +1273,11 @@ function salesDraft(form, book) {
     return ['invoices', {...shared, ...(pct ? {retention_paise: Math.round(total.total * pct / 100), retention_due_date: value('retention_date')} : {}),
       quote_id: book.form.id, invoice_number: value('number'), invoice_date: date,
       due_date: value('until'), place_of_supply: `${SALES_STATES[site]} (${site})`.slice(0, 40), supply_type: supply,
-      ar_account_id: receivable(shared.client_id),
+      ar_account_id: company.client_accounts[shared.client_id] || accounts.receivable || null,   // none yet: opened when the invoice is approved
       cgst_account_id: total.cgst && supply === 'intra' ? salesNeedAccount(accounts.cgst, 'output CGST') : null,
       sgst_account_id: total.sgst && supply === 'intra' ? salesNeedAccount(accounts.sgst, 'output SGST') : null,
       igst_account_id: total.tax && supply === 'inter' ? salesNeedAccount(accounts.igst, 'output IGST') : null,
-      rounding_account_id: total.rounding ? salesNeedAccount(accounts.rounding, 'rounding') : null,
+      rounding_account_id: total.rounding ? accounts.rounding || null : null,
       lines, note: value('note'), request_key: key,
       ...(expenseIds.length ? {expense_ids: expenseIds} : {}), ...(timeIds.length ? {time_entry_ids: timeIds} : {})}];
   }
@@ -1275,10 +1342,10 @@ function salesDraft(form, book) {
 
 /* Approved hours on the chosen project that no invoice has billed yet. Ticking a person adds one line with their hours;
    the client's hourly rate is typed on that line. */
-async function salesLoadTime(form, book) {
+async function salesLoadTime(form, book, keep = false) {
   const box = form.querySelector('[data-sales-time]');
   if (!box) return;
-  form.querySelectorAll('[data-sales-line][data-time-ids]').forEach(row => row.remove());
+  if (!keep) form.querySelectorAll('[data-sales-line][data-time-ids]').forEach(row => row.remove());
   const lines = form.querySelector('[data-sales-lines]');
   if (!lines.children.length) lines.insertAdjacentHTML('beforeend', salesLine({}, 0, salesFormCompany(book, form), true));
   salesRenumberLines(form);
@@ -1298,6 +1365,11 @@ async function salesLoadTime(form, book) {
       <p class="muted">Tick a person to add their hours to this invoice, then type the rate per hour. Hours are billed once.</p>
       ${result.people.map(p => `<label class="checkbox-row"><input type="checkbox" name="bill_time" value="${Number(p.user_id)}"> <span>${esc(p.name)} · <strong>${Number(p.hours)} h</strong> · ${esc(salesDay(p.from))} to ${esc(salesDay(p.to))}</span></label>`).join('')}
       </fieldset>` : '';
+    form.querySelectorAll('[data-sales-line][data-time-ids]').forEach(row => {
+      const person = result.people.find(p => p.entry_ids.join(',') === row.dataset.timeIds);
+      const tick = person && box.querySelector(`[value="${Number(person.user_id)}"]`);
+      if (tick) tick.checked = true; else row.remove();
+    });
   } catch (error) {
     if (current()) box.innerHTML = `<div class="notice warn" role="status">Could not load unbilled hours (${esc(error.message)}).</div>`;
   }
@@ -1323,10 +1395,10 @@ function salesToggleTime(form, book, checkbox) {
 
 /* v64 (Zoho Books): the client's billable expenses that are not on an invoice yet. Tick one to add it as an invoice line at
    cost plus mark-up; each can be billed once, and the server checks that again when the invoice is approved. */
-async function salesLoadBillable(form, book) {
+async function salesLoadBillable(form, book, keep = false) {
   const box = form.querySelector('[data-sales-billable]');
   if (!box) return;
-  form.querySelectorAll('[data-sales-line][data-expense-id]').forEach(row => row.remove());      // lines of a previous client
+  if (!keep) form.querySelectorAll('[data-sales-line][data-expense-id]').forEach(row => row.remove());      // lines of a previous client
   const clientId = Number(form.querySelector('[name="client_id"]')?.value) || null, companyId = book.companyId;
   // M14: only the latest request for the client and company still chosen may show its answer or its error.
   const request = form.billableRequest = {};
@@ -1343,6 +1415,10 @@ async function salesLoadBillable(form, book) {
       <p class="muted">Tick an expense to add it to this invoice with its mark-up. Each one can be billed once.</p>
       ${result.expenses.map(e => `<label class="checkbox-row"><input type="checkbox" name="bill_expense" value="${Number(e.id)}"> <span>${esc(salesDay(e.date))} · ${esc(e.description)}${e.vendor ? ' · ' + esc(e.vendor) : ''}${e.project ? ' · ' + esc(e.project) : ''} · <strong>${esc(salesMoney(e.billable_paise))}</strong>${e.markup_bps ? ` (cost plus ${e.markup_bps / 100}% mark-up)` : ''}</span></label>`).join('')}
       </fieldset>` : '';
+    form.querySelectorAll('[data-sales-line][data-expense-id]').forEach(row => {
+      const tick = box.querySelector(`[value="${Number(row.dataset.expenseId)}"]`);
+      if (tick) tick.checked = true; else row.remove();       // billed elsewhere meanwhile
+    });
   } catch (error) {
     if (!stale()) {
       box.innerHTML = `<div class="notice warn" role="status">Could not load billable expenses (${esc(error.message)}). <button type="button" class="btn btn-secondary btn-sm" data-sales-action="retry-billable">Try again</button></div>`;
@@ -1388,6 +1464,15 @@ function salesOpenWaiting(book) {
   document.querySelector(`[data-sales-screen] [data-sales-action="${type}"]`)?.click();
 }
 
+// Lines that came from an expense or from approved hours stay tied to them when the form is drawn again.
+function salesRestoreTiedLines(form, book) {
+  form.querySelectorAll('[data-sales-line]').forEach((row, index) => {
+    const line = book.form.kept.lines?.[index];
+    if (line?.expense_id) row.dataset.expenseId = String(line.expense_id);
+    if (line?.time_ids) row.dataset.timeIds = line.time_ids;
+  });
+}
+
 const salesPreviousRender = render;
 // Record a client payment from a bank deposit (the bank feed's "+ Record client payment"), like Zoho's bank feed: open
 // the payment form on Receipts for that company with the deposit's date, amount, reference and bank filled in.
@@ -1414,6 +1499,13 @@ render = function () {
   $('breadcrumb').textContent = label;
   const book = salesBook(), credit = document.querySelector('[data-sales-form="credit"]');
   salesOpenDialog();
+  const kept = book.form?.kept && document.querySelector('[data-sales-form="quote"],[data-sales-form="revise"],[data-sales-form="invoice"]');
+  if (kept) {      // drawn again with what was typed: the project list, the totals and the unbilled lists follow it
+    syncSalesProject(kept, book);
+    salesRestoreTiedLines(kept, book);
+    salesPreview(kept, book);
+    if (kept.dataset.salesForm === 'invoice') { salesLoadBillable(kept, book, true); salesLoadTime(kept, book, true); }
+  }
   if (credit && !book.form.vendor) {
     syncSalesProject(credit, book);
     salesSyncCreditInvoices(credit, book);
@@ -1443,6 +1535,8 @@ const salesPreviousRefresh = refresh;
 refresh = async function () {
   if (state.sales) {
     if (state.sales.form?.type === 'credit') state.sales.form.creditInvoiceRows = null;
+    const open = SALES_VIEWS[state.view] && document.querySelector('[data-sales-form]');
+    if (open && state.sales.form && ['quote', 'revise', 'invoice'].includes(open.dataset.salesForm)) state.sales.form.kept = salesKeepForm(open);
     Object.assign(state.sales, {options: null, loaded: false, request: null, error: null, statementRead: null, statementLoading: false});
   }
   return salesPreviousRefresh();
@@ -1572,10 +1666,16 @@ document.addEventListener('click', event => {
   } else if (action === 'close') {
     salesForgetQuote(form);
     book.form = null;
+  } else if (action === 'start-over') {
+    salesForgetQuote(form);
+    book.form = {type: form.dataset.salesForm, id: null, key: formRequestKey()};
   } else if (action === 'clone-quote') {
     book.form = {type: 'quote', id: null, cloneQuoteId: Number(button.dataset.id) || null, key: formRequestKey()};
   } else {
-    book.form = action === 'copy'
+    const draft = !button.dataset.id && SALES_KEPT_TYPES.includes(action) ? salesReadDraft(action) : null;
+    book.form = draft && draft.company === book.companyId
+      ? {type: action, id: draft.id ?? null, stage: draft.stage, key: draft.key, kept: draft.kept, back: true}
+      : action === 'copy'
       ? {type: 'invoice', id: null, copyId: Number(button.dataset.id) || null, key: formRequestKey()}
       : {type: action === 'convert' ? 'invoice' : action, id: Number(button.dataset.id) || null, key: formRequestKey()};
   }
@@ -1586,7 +1686,7 @@ document.addEventListener('click', event => {
     salesRenumberLines(opened);
     opened.querySelector('input, select')?.focus();
     salesPreview(opened, book);
-    if (opened.dataset.salesForm === 'invoice') { salesLoadBillable(opened, book); salesLoadTime(opened, book); }
+    if (opened.dataset.salesForm === 'invoice' && !book.form.kept) { salesLoadBillable(opened, book); salesLoadTime(opened, book); }
   }
 });
 
@@ -1634,6 +1734,15 @@ document.addEventListener('change', async event => {
       const computed = salesAddDays(invDate.value, terms.value);
       if (computed) dueInput.value = computed;
     }
+    if (field.name === 'date') await salesRenumber(form, book);
+    salesRememberQuote(form, book);
+  } else if (field.name === 'date' && (form?.dataset.salesForm === 'quote' || form?.dataset.salesForm === 'credit')) {
+    await salesRenumber(form, book);
+    salesRememberQuote(form, book);
+  } else if (field.name === 'invoice_id' && form?.dataset.salesForm === 'credit' && !book.form.vendor) {
+    salesCreditFromInvoice(form, book);
+    salesRememberClientCredit(form, book);
+    salesPreview(form, book);
   } else if (field.name === 'party_id' && form?.dataset.salesForm === 'credit') {
     if (book.form?.vendor) (book.form.saved ||= {}).party_id = Number(field.value) || null;
     else await salesSyncCreditInvoices(form, book);
@@ -1667,6 +1776,7 @@ document.addEventListener('change', async event => {
     salesSyncClientHint(form, book, true);
     salesApplyClientTerms(form, book);
     await salesLoadBillable(form, book);
+    salesRememberQuote(form, book);
     salesPreview(form, book);
   } else if (field.name === 'client_id' && (form?.dataset.salesForm === 'quote' || form?.dataset.salesForm === 'revise')) {
     salesSyncClientHint(form, book, false);
@@ -1750,6 +1860,7 @@ document.addEventListener('input', event => {
   const form = event.target.closest('[data-sales-form]');
   if (form && SALES_VIEWS[state.view] && hasFinance()) {
     const book = salesBook();
+    if (form.dataset.salesForm === 'credit' && event.target.name === 'amount') salesCreditTax(form, book);
     salesRememberQuote(form, book);
     salesRememberClientCredit(form, book);
     salesPreview(form, book);
@@ -1795,7 +1906,7 @@ document.addEventListener('submit', async event => {
     }
     const [endpoint, data] = salesDraft(form, book);
     const result = await api(endpoint.startsWith('/') ? endpoint : '/api/sales/' + endpoint, {method: 'POST', body: JSON.stringify(data)});
-    if (state.sales === book && form.dataset.salesForm === 'quote' && salesReadQuoteDraft()?.key === form.dataset.key) salesForgetQuote(form);
+    if (state.sales === book && salesReadDraft(form.dataset.salesForm)?.key === form.dataset.key) salesForgetQuote(form);
     if (!active()) return;
     salesForgetQuote(form);
     book.form = null;
@@ -1812,7 +1923,7 @@ document.addEventListener('submit', async event => {
     if (client) {
       errorBox.insertAdjacentHTML('beforeend', ` <button type="button" class="btn btn-secondary btn-sm" data-sales-action="open-client-account" data-id="${Number(client.id)}">Open account for ${esc(client.name)}</button>`);
     }
-    errorBox.hidden = false;
+    errorBox.hidden = !error.message;     // no message: the person chose to go back and check the form
   } finally {
     submit.disabled = false;
   }

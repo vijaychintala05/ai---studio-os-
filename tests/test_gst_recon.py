@@ -7,10 +7,10 @@ from tests.test_bank_reconciliation_batch import prepared
 
 
 def test_parsers_read_the_portal_json_and_a_csv():
-    doc = {'data': {'docdata': {'b2b': [{'ctin': '27AAAAA0000A1Z5', 'inv': [{'inum': 'INV-001', 'dt': '01-04-2026', 'txval': 1000.5, 'cgst': 90, 'sgst': 90, 'igst': 0}]}]}}}
+    doc = {'data': {'docdata': {'b2b': [{'ctin': '27AAAAA0000A1Z2', 'inv': [{'inum': 'INV-001', 'dt': '01-04-2026', 'txval': 1000.5, 'cgst': 90, 'sgst': 90, 'igst': 0}]}]}}}
     r = g.parse_2b(json.dumps(doc))
     assert r[0]['taxable_paise'] == 100050 and r[0]['cgst_paise'] == 9000
-    c = g.parse_2b('gstin,invoice_number,invoice_date,taxable,cgst,sgst,igst\n27AAAAA0000A1Z5,INV-2,2026-04-02,"1,000.00",0,0,180\n')
+    c = g.parse_2b('gstin,invoice_number,invoice_date,taxable,cgst,sgst,igst\n27AAAAA0000A1Z2,INV-2,2026-04-02,"1,000.00",0,0,180\n')
     assert c[0]['igst_paise'] == 18000
     with pytest.raises(ValueError):
         g.parse_2b('a,b\n1,2\n')
@@ -39,7 +39,7 @@ def test_matches_mismatches_and_missing_against_real_bills(admin):
     from tests.test_zoho_bookkeeping import _acc_by_code, _setup_with_chart
     entity, pid, vid = _setup_with_chart(admin)
     with SessionLocal() as db:
-        db.get(Party, vid).gstin = '27AAAAA0000A1Z5'; db.commit()
+        db.get(Party, vid).gstin = '27AAAAA0000A1Z2'; db.commit()
     cement = _acc_by_code(entity, 'CEMENT')
     for number, rate in (('B-001', 100_000), ('B-002', 200_000)):
         r = write(admin, 'post', '/api/books/bills', {'entity_id': entity, 'supplier_id': vid, 'invoice_number': number, 'bill_date': '2026-10-01',
@@ -48,9 +48,9 @@ def test_matches_mismatches_and_missing_against_real_bills(admin):
         assert r.status_code == 200, r.text
         assert write(admin, 'post', f"/api/tickets/{r.json()['ticket_id']}/approve-and-save", {'confirmed': [], 'note': 'ok'}).status_code == 200
     csv = ('gstin,invoice_number,invoice_date,taxable,cgst,sgst,igst\n'
-           '27AAAAA0000A1Z5,b 001,2026-10-01,1000,0,0,180.50\n'      # within ₹1 of the books
-           '27AAAAA0000A1Z5,B-002,2026-10-01,2000,0,0,300\n'          # IGST is ₹60 short
-           '27AAAAA0000A1Z5,B-999,2026-10-01,500,0,0,90\n')         # only in the portal file
+           '27AAAAA0000A1Z2,b 001,2026-10-01,1000,0,0,180.50\n'      # within ₹1 of the books
+           '27AAAAA0000A1Z2,B-002,2026-10-01,2000,0,0,300\n'          # IGST is ₹60 short
+           '27AAAAA0000A1Z2,B-999,2026-10-01,500,0,0,90\n')         # only in the portal file
     r = write(admin, 'post', '/api/books/reports/gstr2b-reconcile', {'entity_id': entity, 'file_text': csv})
     assert r.status_code == 200, r.text
     t = r.json()['totals']

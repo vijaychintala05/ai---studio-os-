@@ -26,7 +26,7 @@ def _node(script: str) -> str:
 
 def test_sales_get_routes_allow_finance_read_and_expose_tax_fields(admin: TestClient):
     company = finance_setup(admin)
-    client_res = write(admin, 'post', '/api/books/clients', {'name': 'Fictional Lotus Estates', 'gstin': '27ABCDE1234F1Z5'})
+    client_res = write(admin, 'post', '/api/books/clients', {'name': 'Fictional Lotus Estates', 'gstin': '27ABCDE1234F1Z0'})
     assert client_res.status_code == 200, client_res.text
     save(admin, client_res.json())
 
