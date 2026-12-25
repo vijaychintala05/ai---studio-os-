@@ -294,7 +294,7 @@ def test_the_plan_goes_out_to_a_spreadsheet_and_comes_back_the_same(admin):
     pid, ids = three(admin)
     join(admin, ids[0], ids[2], link_type='finish_to_finish', lag_days=2)
     r = admin.get(f'/api/work/projects/{pid}/schedule.csv')
-    assert r.status_code == 200 and list(csv.reader(io.StringIO(r.text.lstrip('\ufeff'))))[0][1] == 'Task name'
+    assert r.status_code == 200 and list(csv.reader(io.StringIO(r.text.lstrip('\ufeff'))))[0][1] == 'Task title'
     other, _ = plan(admin, name='Fictional Copy')
     bring_in(admin, other, 'schedule.csv', r.content)
     strip = lambda got: ([(t['title'], t['start'], t['due']) for t in got['tasks']],

@@ -27,7 +27,7 @@ ROW_FIELDS = {'row', 'title', 'start', 'due', 'assignee', 'stage', 'room', 'trad
 # The column names people and other programs use, in the order they are tried.
 COLUMNS = {
     'number': ('id', 'task id', 'no', 'no.', 'sl no', 's.no', 's no', 'issue key', '#'),
-    'title': ('task name', 'task', 'title', 'name', 'summary', 'activity', 'work', 'description of work'),
+    'title': ('task title', 'task name', 'task', 'title', 'name', 'summary', 'activity', 'work', 'description of work'),
     'start': ('start date', 'start', 'planned start', 'begin', 'from'),
     'due': ('due date', 'finish date', 'finish', 'end date', 'due', 'end', 'planned finish', 'to'),
     'days': ('duration', 'duration (days)', 'days'),
@@ -115,7 +115,7 @@ def _minutes(text, header):
 def _read_table(table):
     header_at = next((i for i, row in enumerate(table[:15]) if 'title' in _columns(row) and len(_columns(row)) >= 2), None)
     if header_at is None:
-        raise ValueError('StudioOS could not find the column names. The first row needs a "Task name" column and at least one more, like "Start date" or "Due date".')
+        raise ValueError('StudioOS could not find the column names. The first row needs a "Task title" column and at least one more, like "Start date" or "Due date".')
     header = table[header_at]
     cols = _columns(header)
     body = table[header_at + 1:]
@@ -370,7 +370,7 @@ def import_text(d):
     return ' · '.join(lines)
 
 
-CSV_HEADER = ['No', 'Task name', 'Stage', 'Room', 'Trade', 'Owner', 'Start date', 'Due date', 'Estimated hours', '% complete', 'Predecessors']
+CSV_HEADER = ['No', 'Task title', 'Stage', 'Room', 'Trade', 'Owner', 'Start date', 'Due date', 'Estimated hours', '% complete', 'Predecessors']
 
 
 def export_rows(plan):

@@ -372,7 +372,7 @@ async function scBaseline() {
 /* ---------- bringing in a task list ---------- */
 function scImportDialog() {
   scDialog('Bring in tasks', `<div class="sc-form"><p>Choose an Excel (.xlsx) or CSV file, or an XML file saved by Microsoft Project. Lists saved from Zoho Projects and Jira as CSV also work.</p>` +
-    `<div class="field"><label for="scFile">File</label><input class="form-input" type="file" id="scFile" accept=".xlsx,.csv,.xml,.mpp"></div><p class="muted">The first row needs a “Task name” column. Useful others: Start date, Due date, Owner, Stage, Estimated hours, % complete, Predecessors.</p><div id="scRows" aria-live="polite"></div></div>`);
+    `<div class="field"><label for="scFile">File</label><input class="form-input" type="file" id="scFile" accept=".xlsx,.csv,.xml,.mpp"></div><p class="muted">The first row needs a column called Task, Title or Name. Useful others: Start date, Due date, Owner, Stage, Estimated hours, % complete, Predecessors.</p><div id="scRows" aria-live="polite"></div></div>`);
 }
 
 async function scReadFile(input) {
