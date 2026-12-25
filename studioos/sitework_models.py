@@ -19,10 +19,10 @@ PIN_SCALE = 100_000        # a pin's place is a share of the page, in whole hund
 
 
 class SiteSetting(Base):
-    """Site work is off for a project until a manager turns it on. Off means every screen works as it did before."""
+    """Site work is on for every project; a row here is a manager's own choice, so only a saved "off" switches it off."""
     __tablename__ = 'site_settings'
     project_id: Mapped[int] = mapped_column(ForeignKey('projects.id'), primary_key=True)
-    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     updated_by: Mapped[int] = mapped_column(ForeignKey('users.id'))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
 

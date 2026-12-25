@@ -23,9 +23,9 @@ function catTicketOpened(r, doneText) {
 function catToolbar() {
   if (!hasFinance()) return '';
   const b = (k, label) => `<button type="button" class="btn btn-secondary btn-sm" data-action="cat-tool" data-tool="${k}" aria-pressed="${state.coaTool === k}">${esc(label)}</button>`;
-  return `<div class="money-filter-row section-gap" role="group" aria-label="Chart tools"><div class="money-toolbar-group">` +
-    b('move', 'Move entries') + b('merge', 'Merge accounts') + b('import', 'Import accounts') + b('opening', 'Opening balances from a file') + b('bulk', 'Change many accounts') + b('codes', 'Account codes') + b('defaults', 'Default accounts') + b('moved', 'Moved entries') +
-    `<a class="btn btn-secondary btn-sm" href="/api/books/accounts/export.csv?entity_id=${Number(state.coaEntity)}&view=all" download>Export accounts</a></div></div>`;
+  return `<details class="money-more"><summary class="btn btn-secondary btn-sm">Account tools</summary><div class="money-more-menu money-more-right" role="group" aria-label="Chart tools">` +
+    b('move', 'Move entries') + b('merge', 'Merge accounts') + b('bulk', 'Change many accounts') + b('import', 'Import accounts') + b('opening', 'Opening balances from a file') + b('codes', 'Account codes') + b('defaults', 'Default accounts') + b('moved', 'Moved entries') +
+    `<a class="btn btn-secondary btn-sm" href="/api/books/accounts/export.csv?entity_id=${Number(state.coaEntity)}&view=all" download>Export accounts</a></div></details>`;
 }
 
 function catWatchCard() {
@@ -163,7 +163,9 @@ chartView = function () {
   if (!ch || !ch.standard) return html;
   if (state.coaWatch === null) catLoadWatch();
   const marker = '<section class="panel"><div class="panel-head"><div><div class="panel-title">Accounts</div>';
-  const extra = catToolbar() + catToolPanel(ch) + catDetailsPanel() + catWatchCard();
+  const slot = '<!--chart-tools-->', placed = html.includes(slot);
+  if (placed) html = html.replace(slot, () => catToolbar());
+  const extra = (placed ? '' : catToolbar()) + catToolPanel(ch) + catDetailsPanel() + catWatchCard();
   if (html.includes(marker)) html = html.replace(marker, extra + marker);
   const ledgerClose = '<button class="btn btn-secondary btn-sm" data-action="coa-ledger-close">Close</button>';
   if (state.coaLedgerId && html.includes(ledgerClose)) {

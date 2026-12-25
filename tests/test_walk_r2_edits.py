@@ -208,7 +208,8 @@ def test_the_project_panel_names_the_new_client_choice_as_every_picker_does():
     panel = (STATIC / 'projectpanel.js').read_text(encoding='utf-8')
     quick = (STATIC / 'quickadd.js').read_text(encoding='utf-8')
     assert '+ Add new ${QA_LABELS[kind]}…' in quick
-    assert '>+ Add new client…</option>' in panel and '>+ New client</option>' not in panel
+    assert "client: ['client_id'" in quick and 'name="client_id"' in panel   # the shared picker adds the choice
+    assert 'Add new client' not in panel and '>+ New client</option>' not in panel
 
 
 # ------------------------------------------------------------------ 6. recorded expenses

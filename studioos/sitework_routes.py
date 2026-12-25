@@ -193,9 +193,11 @@ def site_home(project_id: int | None = None, user: User = Depends(permit(*WORK_R
     allowed = visible_project_ids(db, user)
     q = select(Project).where(Project.deleted_at.is_(None)).order_by(Project.name)
     projects = [p for p in db.scalars(q) if allowed is None or p.id in allowed]
-    on = set(db.scalars(select(SiteSetting.project_id).where(SiteSetting.enabled.is_(True))))
+    off = set(db.scalars(select(SiteSetting.project_id).where(SiteSetting.enabled.is_(False))))
+    on = {p.id for p in projects} - off                     # on for every project unless a manager switched it off
     today = R._today().isoformat()
     out = {'today': today, 'can_manage': user.role in APPROVER_ROLES, 'can_report': user.role in SITE_UPDATE_ROLES, 'me': user.id,
+           'snags_ready': R.snags_ready(db),
            'projects': [{'id': p.id, 'name': p.name, 'on': p.id in on} for p in projects], 'check_results': list(CHECK_RESULTS), 'project': None}
     if project_id is None:
         first = next((p for p in projects if p.id in on), None)

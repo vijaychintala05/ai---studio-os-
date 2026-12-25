@@ -188,7 +188,7 @@ const notify = () => {};
 const out = {};
 const base = {name: 'Fictional Garden Flat', stage: '', project_type: '', service_type: '', location: '', description: '',
   manager: '', start_date: '', end_date: '', contract_status: 'not_decided', contract_value: '', company_id: '',
-  project_code: '', cost_centre: '', client_id: '__new__', client_new: '', client_phone: ''};
+  project_code: '', cost_centre: '', client_id: '__new__', client_new: '', client_phone: '', milestones: []};
 ppFormState.draft = {...base};
 try { ppBuildProjectPayload(); out.blank = 'no error'; } catch (e) { out.blank = e.message; }
 ppFormState.draft = {...base, client_new: 'Fictional Meera', client_phone: '12345'};
@@ -202,7 +202,9 @@ console.log(JSON.stringify(out));
 @pytest.mark.skipif(shutil.which('node') is None, reason='node is not installed')
 def test_a_new_project_can_add_a_new_client_with_a_phone():
     text = _js('projectpanel.js')
-    assert '<option value="__new__"' in text and 'data-pp-f="client_new"' in text and 'data-pp-f="client_phone"' in text
+    assert '<option value="__new__" selected>' in text      # a manager's new client, sent with the project
+    quick = _js('quickadd.js')
+    assert "client: ['name', 'phone'" in quick and 'client_details: details' in quick   # filled in on the client form itself
     result = subprocess.run(['node', '-'], input=PANEL_HARNESS, capture_output=True, text=True, encoding='utf-8', timeout=20)
     assert result.returncode == 0, result.stderr
     out = json.loads(result.stdout)

@@ -760,6 +760,9 @@ def validate_item(db:Session,item):
             if 'project_plan' in d:
                 from .work_rules import new_project_plan
                 new_project_plan(db, item)
+            if 'milestones' in d:
+                from .work_rules import new_project_milestones
+                new_project_milestones(d['milestones'])
         name=d.get('name')
         if (kind=='create_project' or 'name' in d) and (not isinstance(name,str) or len(name.strip())<2):
             raise ValueError('Enter a project name of at least 2 characters.')
@@ -1028,6 +1031,10 @@ def apply_item(db:Session,item,actor):
             from .work_rules import apply_new_project_plan
             db.flush()
             apply_new_project_plan(db, item, obj.id, actor)
+        if d.get('milestones'):
+            from .work_rules import apply_new_project_milestones
+            db.flush()
+            apply_new_project_milestones(db, obj.id, d['milestones'])
     elif typ=='update_project':
         obj=db.get(Project,d['id'])
         if not obj or obj.deleted_at:raise ValueError('Project no longer exists')
@@ -1407,10 +1414,12 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
             names = {u.id: u.display_name or u.username for u in db.scalars(select(User).where(User.id.in_(ids)))}
             return {'display_values': {'lead_id': names.get(lead, 'Unknown'),
                                        'member_ids': ', '.join(names.get(uid, 'Unknown') for uid in ids)}}
-        if item.item_type == 'create_project' and 'project_plan' in data:
+        if item.item_type == 'create_project' and ('project_plan' in data or 'milestones' in data):
             from .work_rules import project_plan_review
             saved = ticket.status in ('committed', 'reversed')
-            return {'display_values': {'project_plan': project_plan_review(db, data, saved=saved)}}
+            return {'display_values': {
+                **({'project_plan': project_plan_review(db, data, saved=saved)} if 'project_plan' in data else {}),
+                **({'milestones': ', '.join(map(str, data['milestones'] or []))} if 'milestones' in data else {})}}
         if item.item_type == form_fields.SALARY_TYPE:
             ident = data.get('user_id')
             person = db.get(User, ident) if type(ident) is int else None

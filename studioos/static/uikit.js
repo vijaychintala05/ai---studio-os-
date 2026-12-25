@@ -164,6 +164,16 @@ if (typeof document !== 'undefined') {
 }
 
 // ------------------------------------------------------------------ loading rows
+/* A sum the way it is written in an account book: the figures, the sign between them, and a double rule under the answer.
+   The double rule is only drawn when the figures are settled; `open` leaves a broken line, so a wrong total never looks final.
+   parts: [{label, value}], ops: the signs between them (one fewer than the parts), the last part is the answer. */
+function uiSum(parts, ops, {open = false, note = '', label = ''} = {}) {
+  return `<div class="ui-sum${open ? ' is-open' : ''}" role="group" aria-label="${esc(label)}">` + parts.map((p, i) =>
+    `${i ? `<span class="ui-sum-op" aria-hidden="true">${esc(ops[i - 1])}</span>` : ''}<span class="ui-sum-part${i === parts.length - 1 || p.ruled ? ' is-answer' : ''}">` +
+    `<span class="ui-sum-label">${esc(p.label)}</span><span class="ui-sum-figure">${esc(p.value)}</span></span>`).join('') +
+    (note ? `<span class="ui-sum-note">${note}</span>` : '') + '</div>';
+}
+
 /* Placeholder rows shaped like the list that is coming, with a short spoken label. Motion stops when reduced motion is asked. */
 function uiSkeleton(rows = 3, label = 'Loading…', extra = '') {
   return `<div class="ui-skel${extra ? ' ' + extra : ''}" role="status"><span class="sr-only">${esc(label)}</span>` +

@@ -30,7 +30,7 @@ const defaultTermsDays = () => 30;
 const tdsSectionOptions = (selected) => '<option value="">None</option>' + ['194C', '194J'].map(c =>
   `<option value="${c}"${c === selected ? ' selected' : ''}>${c}</option>`).join('');
 const state = {user: {role: 'admin'}, projects: [], roles: """ + ROLES_JSON + r"""};
-const ppFormState = {options: null, draft: null, previewOpen: false};
+const ppFormState = {options: null, draft: null};
 """
 
 
@@ -135,8 +135,8 @@ OPTIONS = {'companies': [{'id': 2, 'name': 'Fictional Studio'}], 'clients': [{'i
 
 def _project_script():
     return ''.join(_fn('projectpanel.js', n) for n in (
-        'ppResetProjectDraft', 'ppBudgetTyped', 'ppExtraFields', 'ppExtraFieldsHtml', 'ppCustomValues',
-        'ppCheckRequiredExtras', 'ppRupees', 'ppOptions', 'ppSelectedPlan', 'ppPlanPreview', 'ppPlanPicker', 'ppRenderProjectPanel', 'ppRupeesToPaise', 'ppBuildProjectUpdate'))
+        'ppResetProjectDraft', 'ppBudgetTyped', 'ppExtraFields', 'ppExtraFieldHtml', 'ppCustomValues',
+        'ppCheckRequiredExtras', 'ppOptions', 'ppSelectedPlan', 'ppPlanPreview', 'ppPlanPicker', 'ppRenderProjectPanel', 'ppRupeesToPaise', 'ppBuildProjectUpdate'))
 
 
 @needs_node

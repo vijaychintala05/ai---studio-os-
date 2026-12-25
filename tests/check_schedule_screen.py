@@ -190,7 +190,9 @@ def test_reminders_milestones_and_an_empty_schedule(admin, browser):  # noqa: F8
         page = screen.page
         # A reminder two different ways, saved in words the reminder job can read.
         page.evaluate('async (id) => openTaskPanel({editTask: await api(`/api/tasks/${id}`)})', ids['paint'])
-        page.locator('#entryDialog summary').filter(has_text='Advanced').click()
+        if not page.locator('#tpRemWhen').is_visible():
+            page.locator('#entryDialog [data-fc-tray]').click()
+            page.locator('#entryDialog [data-fc-add="reminders"]').first.click()
         page.locator('#tpRemWhen').select_option(value='1 week before')
         page.locator('[data-tp-action="add-rem"]').click()
         page.locator('#tpRemWhen').select_option(value='day')
@@ -203,6 +205,7 @@ def test_reminders_milestones_and_an_empty_schedule(admin, browser):  # noqa: F8
             assert [r['when'] for r in db.get(Task, ids['paint']).reminders] == ['1 week before, 09:00', '2030-06-03 09:00']
         # A milestone that follows a stage.
         page.evaluate("() => { state.wm.tab = 'milestones'; switchView('workmgmt'); }")
+        page.get_by_role('button', name='New milestone').click()
         expect(page.locator('#wmMsStage')).to_be_attached()
         shot(page, 'milestones')
         assert page.evaluate("(id) => { const p = document.getElementById('wmMsProj'); p.value = String(id); p.dispatchEvent(new Event('change', {bubbles: true})); "

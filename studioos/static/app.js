@@ -776,7 +776,7 @@ $('logoutBtn').addEventListener('click',signOut);
 window.addEventListener('popstate',()=>{
  if(!state.user&&$('loginLayer').classList.contains('hidden'))showLogin();
 });
-function render(){try{updateIdentity();const views={overview,assistant,tickets,newtypes:newTypesView,universal:universalView,ledger:ledgerView,projects,tasks,budget:budgets,site,documents,settings,approvals,team,agents,account,safety:safetyView};if(state.mustSetup2fa)state.view='account';$('mainContent').innerHTML=(views[state.view]||overview)();$('breadcrumb').textContent=({overview:'Overview',assistant:'Ask StudioOS',tickets:'Change requests',newtypes:'Waiting for a place',universal:'Custom record types',ledger:'Accounting records',projects:'Projects',tasks:'Tasks',budget:'Budgets and costs',site:'Site reports',documents:'Documents',activity:'Activity log',settings:'AI settings',approvals:'Approvals',team:'Team and roles',agents:'Automatic checks',account:'My account',safety:'Data safety'})[state.view];document.querySelectorAll('.nav-link').forEach(b=>b.classList.toggle('active',b.dataset.view===state.view));if(state.view==='assistant'){const m=$('chatMessages');if(m)m.scrollTop=m.scrollHeight;}}catch(err){console.error('StudioOS render error',err);const mc=$('mainContent');if(mc)mc.innerHTML=`<section class="panel v-pad"><strong>This screen ran into a problem.</strong><p class="muted">${esc(err?.message||'Unexpected error')}</p><button type="button" class="btn btn-primary" data-view="home">Go to Home</button></section>`;}}
+function render(){try{updateIdentity();const views={overview,assistant,tickets,newtypes:newTypesView,universal:universalView,ledger:ledgerView,projects,tasks,budget:budgets,site,documents,settings,approvals,team,agents,account,safety:safetyView};if(state.mustSetup2fa)state.view='account';$('mainContent').innerHTML=(views[state.view]||overview)();$('breadcrumb').textContent=({overview:'Overview',assistant:'Ask StudioOS',tickets:'Change requests',newtypes:'Waiting for a place',universal:'Custom record types',ledger:'Accounting and setup',projects:'Projects',tasks:'Tasks',budget:'Budgets and costs',site:'Site reports',documents:'Documents',activity:'Activity log',settings:'AI settings',approvals:'Approvals',team:'Team and roles',agents:'Automatic checks',account:'My account',safety:'Data safety'})[state.view];document.querySelectorAll('.nav-link').forEach(b=>b.classList.toggle('active',b.dataset.view===state.view));if(state.view==='assistant'){const m=$('chatMessages');if(m)m.scrollTop=m.scrollHeight;}}catch(err){console.error('StudioOS render error',err);const mc=$('mainContent');if(mc)mc.innerHTML=`<section class="panel v-pad"><strong>This screen ran into a problem.</strong><p class="muted">${esc(err?.message||'Unexpected error')}</p><button type="button" class="btn btn-primary" data-view="home">Go to Home</button></section>`;}}
 // M3: a screen whose first load failed says so and offers Try again, instead of "Loading…" for ever. Leaving the screen forgets it.
 const loadFailed=new Set();let loadFailedWhy='';
 function loadFailure(name,err){loadFailed.add(name);loadFailedWhy=err.message;render();}   // no pop-up as well: the page says it
@@ -817,13 +817,42 @@ function projectLinkValues(values) {
  return links;
 }
 const formSection=(title,body,hint='')=>`<fieldset class="form-section"><legend>${esc(title)}</legend>${hint?`<p class="form-section-hint">${esc(hint)}</p>`:''}<div class="form-section-body">${body}</div></fieldset>`;
+// The three short forms below share the look of New task (fields.js: fcLead, fieldChip, fcFold): what it is about, one line of
+// chips, and details that open when asked for.
+const projectChip=()=>fieldChip({id:'f-project_id',label:esc(fieldLabel('task','project_id')),icon:'projects',control:`<select name="project_id" class="form-input" id="f-project_id" required>${optionsHtml()}</select>`});
+function siteReportFormHtml(){
+ const more=(key,label,placeholder,tag)=>fcFold(key,label,tag==='textarea'?`<textarea class="form-input" id="f-${key}" name="${key}" rows="2" aria-label="${label}" placeholder="${placeholder}"></textarea>`:`<input class="form-input" id="f-${key}" name="${key}" type="text" aria-label="${label}" placeholder="${placeholder}">`);
+ return `<div class="fc">${fcLead('f-work_done','Work done today','name="work_done" required',{tag:'textarea',placeholder:'What work was done today?'})}
+  <div class="fc-chips">${projectChip()}
+   ${fieldChip({id:'f-date',label:'Report date',icon:'calendar',kind:'date',prefix:true,control:`<input class="form-input" id="f-date" name="date" type="date" required value="${localTodayIso()}" max="${localTodayIso()}">`})}
+   ${fieldChip({id:'f-people_on_site',label:'People on site (number)',icon:'gang',kind:'text',unit:'on site',control:`<input class="form-input" id="f-people_on_site" name="people_on_site" type="number" required placeholder="People on site" step="1" min="0" inputmode="numeric">`})}</div>
+  ${more('materials','Materials received','e.g. 40 bags cement')}${more('issues','Delays or problems','Anything that held work up','textarea')}${more('tomorrow','Plan for tomorrow','e.g. Start brickwork')}
+  <div class="fc-bar"><span class="fc-adds">${fcQuick([['materials','Materials received','hardware'],['issues','Delays or problems','attention'],['tomorrow','Plan for tomorrow','calendar']])}</span></div></div>`;
+}
+function siteExpenseFormHtml(){
+ return `<div class="fc">${fcLead('f-title','What was it for?','name="title" required')}
+  ${fcLead('f-amount','Amount (₹, up to 5,000)','name="amount" required inputmode="decimal"',{cls:'fc-amount',before:'<span class="fc-rupee" aria-hidden="true">₹</span>',placeholder:'Amount, up to 5,000'})}
+  <div class="fc-chips">${projectChip()}<span id="siteExpenseChips" class="fc-chips-more"></span></div>
+  <div id="siteExpensePayment" class="fc-part">Loading Books options…</div>
+  <p class="fc-note">Someone else approves it before it is saved (the owner can approve their own).</p></div>`;
+}
+function personFormHtml(){
+ const extras=createFields('user').filter(f=>f.extra);
+ const extra=f=>{const id='f-'+f.name;return fcFold('user-'+f.name,f.label,`<label class="sr-only" for="${esc(id)}">${esc(f.label)}</label>${regControl(f,id,'',f.custom?'custom.'+f.name:f.name)}`,Boolean(f.required),{keep:Boolean(f.required)});};
+ return `<div class="fc">${fcLead('f-display_name',fieldLabel('person','display_name'),'name="display_name" required maxlength="150"',{placeholder:'Full name'})}
+  <div class="fc-chips">${fieldChip({id:'f-role',label:'Role',icon:'me',prefix:true,control:`<select id="f-role" name="role" class="form-input" required><option value="architect">Architect</option><option value="site_engineer">Site engineer</option><option value="accounts">Accounts</option><option value="manager">Manager</option><option value="viewer">Viewer</option></select>`})}</div>
+  <div class="fc-part"><div class="fc-grid">${fieldRow('person','username')}${fieldRow('person','password',{placeholder:'12 or more characters'})}</div></div>
+  ${extras.map(extra).join('')}
+  ${extras.length?`<div class="fc-bar">${fcTrayButton()}</div>${fcTray(extras.map(f=>['user-'+f.name,f.label,'draft',Boolean(f.required)]))}`:''}</div>`;
+}
 function formMarkup(type){const projectSelect=`<div class="field"><label for="f-project_id">${esc(fieldLabel('task','project_id'))}</label><select name="project_id" class="form-input" id="f-project_id" required>${optionsHtml()}</select></div>`;
  const extras=typeof extraCreateFields==='function'?extraCreateFields(type):'';
  if(type==='project')return fieldRow('project','name',{placeholder:'e.g. Villa A'})+projectOwnerFields(state.projectFormOptions, {}, true)+fieldRow('project','location')+fieldRow('project','client_phone')+field('Approved budget (₹)','budget','amount','',false)+extras;
  if(type==='task')return projectSelect+fieldRow('task','title',{placeholder:'e.g. Issue revised flooring drawings'})+assigneeField()+fieldRow('task','due_date')+extras;
- if(type==='user')return formSection('Who they are',fieldRow('person','username')+fieldRow('person','display_name'))+formSection('Sign-in and role',fieldRow('person','password',{hint:'(12+ characters)'})+`<div class="field"><label for="f-role">Role</label><select id="f-role" name="role" class="form-input" required><option value="architect">Architect</option><option value="site_engineer">Site engineer</option><option value="accounts">Accounts</option><option value="manager">Manager</option><option value="viewer">Viewer</option></select></div>`)+extras;
- if(type==='siteexpense')return formSection('What was bought',projectSelect+field('What was it for?','title','text','e.g. Tea and snacks for the crew')+field('Amount (₹, up to 5,000)','amount','amount','e.g. 1,200'))+formSection('How it was paid','<div id="siteExpensePayment" class="span-all">Loading Books options…</div>')+'<p class="muted">Someone else approves the expense before it is saved (the owner can approve their own).</p>';
- if(type==='site')return formSection('Where and when',projectSelect+`<div class="field"><label for="f-date">Report date</label><input class="form-input" id="f-date" name="date" type="date" required value="${localTodayIso()}" max="${localTodayIso()}"></div>`)+formSection('Work done',field('Work done today','work_done','textarea','e.g. Slab shuttering finished on the first floor')+`<div class="field"><label for="f-people_on_site">People on site (number)</label><input class="form-input" id="f-people_on_site" name="people_on_site" type="number" required placeholder="e.g. 12" step="1" min="0" inputmode="numeric"></div>`)+formSection('Materials and problems',field('Materials received','materials','text','e.g. 40 bags cement',false)+field('Delays or problems','issues','textarea','Anything that held work up, or "None"',false),'Optional. Skip anything that does not apply.')+formSection('Next',field('Plan for tomorrow','tomorrow','text','e.g. Start brickwork',false));return '';
+ if(type==='user')return personFormHtml();
+ if(type==='siteexpense')return siteExpenseFormHtml();
+ if(type==='site')return siteReportFormHtml();
+ return '';
 }
 async function peopleModal(projectId){const r=await api('/api/projects/'+Number(projectId)+'/members');const members=new Set(r.members.map(m=>m.user_id));
  const staff=(state.users||[]).filter(u=>!u.sees_all_projects&&u.active);const project=(state.projects||[]).find(p=>p.id===Number(projectId));
@@ -1048,14 +1077,16 @@ async function loadSiteExpenseOptions(initial=false){
   const pettyBal=options.petty_cash_balance_paise??options.paid_through?.balance_paise;
   const pettyLabel=options.paid_through?(pettyBal!=null?`${options.paid_through.name} (${inr(pettyBal/100)} available)`:options.paid_through.name):'';
   const paying=[...(options.paid_through?[['petty',pettyLabel]]:[]),['personal','I paid for this myself']];
-  fields.innerHTML=`<input type="hidden" name="ledger" value="true">${options.company_name?'<p class="muted">Company: '+esc(options.company_name)+'</p>':''}${select('site_payment','Paid through',paying,'required')}
-    ${options.categories?.length?select('category_id','Expense category',[['','Other expense'],...options.categories.map(c=>[c.id,c.name])]):'<p class="muted">Filed under the default site expense category.</p>'}
-    <div class="field"><label for="se-date">Expense date</label><input class="form-input" id="se-date" type="date" name="expense_date" value="${esc(options.today)}" required></div>
-    ${options.vendors?.length?'':'<p class="muted">No suppliers on this project yet. Choose "Suggest a new supplier" and type the supplier’s name.</p>'}
-    ${select('vendor_id','Supplier',[['','Choose a project supplier'],...options.vendors.map(v=>[v.id,v.name]),['suggest','Suggest a new supplier'],['none','No supplier']],'required')}
-    <div class="field" hidden><label for="se-suggested-vendor">Supplier name for review</label><input class="form-input" id="se-suggested-vendor" name="suggested_vendor_name" minlength="2" maxlength="200" disabled></div>
-    <div class="field" hidden><label for="se-unregistered-payee">Who was paid?</label><input class="form-input" id="se-unregistered-payee" name="no_vendor_name" minlength="2" maxlength="120" disabled></div>
-    <div class="field"><label for="se-photo">Take or choose a receipt photo or PDF</label><input id="se-photo" class="form-input" type="file" accept="image/jpeg,image/png,application/pdf" capture="environment">
+  const chip=(name,label,choices,o={})=>fieldChip({id:'se-'+name,label,...o,control:`<select class="form-input" id="se-${name}" name="${name}"${o.required?' required':''}>${choices.map(([id,txt])=>`<option value="${esc(id)}">${esc(txt)}</option>`).join('')}</select>`});
+  $('siteExpenseChips').innerHTML=`${chip('site_payment','Paid through',paying,{icon:'payment',required:true})}
+    ${chip('vendor_id','Supplier',[['','Choose a project supplier'],...options.vendors.map(v=>[v.id,v.name]),['suggest','Suggest a new supplier'],['none','No supplier']],{icon:'vendor',required:true})}
+    ${options.categories?.length?chip('category_id','Expense category',[['','Other expense'],...options.categories.map(c=>[c.id,c.name])],{icon:'pin'}):''}
+    ${fieldChip({id:'se-date',label:'Expense date',icon:'calendar',kind:'date',prefix:true,control:`<input class="form-input" id="se-date" type="date" name="expense_date" value="${esc(options.today)}" required>`})}`;
+  fields.innerHTML=`<input type="hidden" name="ledger" value="true">
+    ${options.vendors?.length?'':'<p>No suppliers on this project yet. Choose "Suggest a new supplier" and type the supplier’s name.</p>'}
+    <div class="field" hidden><label for="se-suggested-vendor">Supplier name for review <span class="req-star">*</span></label><input class="form-input" id="se-suggested-vendor" name="suggested_vendor_name" minlength="2" maxlength="200" disabled></div>
+    <div class="field" hidden><label for="se-unregistered-payee">Who was paid? <span class="req-star">*</span></label><input class="form-input" id="se-unregistered-payee" name="no_vendor_name" minlength="2" maxlength="120" disabled></div>
+    <div class="fc-grid"><div class="field"><label for="se-photo">Take or choose a receipt photo or PDF</label><input id="se-photo" class="form-input" type="file" accept="image/jpeg,image/png,application/pdf" capture="environment">
     <input type="hidden" name="pending_receipt_photo">
     <div id="se-missing-photo" class="notice" hidden>
      <p id="se-missing-reason">Your receipt photo was not saved with this draft. Choose the photo again, select a filed receipt, or confirm below.</p>
@@ -1063,10 +1094,12 @@ async function loadSiteExpenseOptions(initial=false){
     </div>
     <input type="hidden" name="receipt_intake_id"><small id="se-photo-status" aria-live="polite"></small>
     <button type="button" class="btn btn-secondary btn-sm" id="se-remove-photo" hidden>Remove photo</button></div>
-    ${select('receipt_id','Or choose a filed receipt',[['','No filed receipt'],...options.receipts.map(r=>[r.id,r.name])])}`;
+    ${select('receipt_id','Or choose a filed receipt',[['','No filed receipt'],...options.receipts.map(r=>[r.id,r.name])])}</div>
+    ${options.company_name||!options.categories?.length?`<p>${[options.company_name&&'Company: '+esc(options.company_name)+'.',!options.categories?.length&&'Filed under the default site expense category.'].filter(Boolean).join(' ')}</p>`:''}`;
   restoreEntryDraft(dialog,'project_id');
   syncSiteVendorChoice(form);
   showSitePhotoState(form);
+  fcMount($('modalFields'));
   submit.disabled=false;
  }catch(err){
   if(!current())return;
@@ -1139,7 +1172,7 @@ async function modal(type, opts={}){
  if((type==='site'||type==='siteexpense')&&!state.projects.length&&!isApprover()){notify('Ask your manager to assign you to the project first.',true);switchView('projects');return;}
  if(type==='task'&&typeof openTaskPanel==='function'){await openTaskPanel(opts);return;}
  if(type==='project'&&typeof openProjectPanel==='function'){await openProjectPanel(opts);return;}
- if(type==='index-nas'){scanNas(opts.button);return;}if(!['project','task','site','user','siteexpense'].includes(type))return;if(type==='project'&&!state.projectFormOptions){notify('Company and client choices are unavailable. Refresh and try again.',true);return;}if(type==='project'&&!state.projectFormOptions.companies.length){notify(isAdmin()?'Set up your company first.':'Ask the owner to set up the company first.',true);if(isAdmin()){switchView('ledger');document.querySelector('[data-u="setup-finance"]')?.click();}return;}if(!['project','user','task'].includes(type)&&!state.projects.length){notify('Create a project first.',true);switchView('projects');return;}const d=$('entryDialog');d.classList.remove('tp-dialog','pp-dialog');d.dataset.type=type;d.dataset.requestKey=formRequestKey();$('saveEntry').disabled=false;$('modalTitle').textContent=({project:'New project',task:'New task',site:'New site report',siteexpense:'Site expense',user:'Add person'})[type];$('modalFields').innerHTML=`<div class="form-grid">${formMarkup(type)}</div>`;if(typeof applyCreateRequirements==='function')applyCreateRequirements(type,$('entryForm'));$('saveEntry').textContent=type==='site'?'Save site report':(type==='user'?'Save entry':'Send for approval');d.showModal();const restored=restoreEntryDraft(d);if(restored)showDraftRestoredBar();if(type==='site'){let draft=readSiteDraft(window.localStorage,state.user?.username);if(draft&&opts&&opts.projectId&&draft.project_id&&String(draft.project_id)!==String(opts.projectId)){draft=null;notify('You have an unsent site report for another project. Writing one here will replace that draft.');}if(draft){for(const [k,v] of Object.entries(draft)){const el=$('entryForm').elements[k];if(el&&el.type!=='file')el.value=v;}showDraftRestoredBar();notify('Your unsent site report draft was restored.');}}
+ if(type==='index-nas'){scanNas(opts.button);return;}if(!['project','task','site','user','siteexpense'].includes(type))return;if(type==='project'&&!state.projectFormOptions){notify('Company and client choices are unavailable. Refresh and try again.',true);return;}if(type==='project'&&!state.projectFormOptions.companies.length){notify(isAdmin()?'Set up your company first.':'Ask the owner to set up the company first.',true);if(isAdmin()){switchView('ledger');document.querySelector('[data-u="setup-finance"]')?.click();}return;}if(!['project','user','task'].includes(type)&&!state.projects.length){notify('Create a project first.',true);switchView('projects');return;}const d=$('entryDialog');d.classList.remove('tp-dialog','pp-dialog');d.dataset.type=type;d.dataset.requestKey=formRequestKey();$('saveEntry').disabled=false;$('modalTitle').textContent=({project:'New project',task:'New task',site:'New site report',siteexpense:'Site expense',user:'Add person'})[type];fcStart();$('modalFields').innerHTML=['site','siteexpense','user'].includes(type)?formMarkup(type):`<div class="form-grid">${formMarkup(type)}</div>`;if(typeof applyCreateRequirements==='function')applyCreateRequirements(type,$('entryForm'));$('saveEntry').textContent=type==='site'?'Save site report':(type==='user'?'Save entry':'Send for approval');d.showModal();const restored=restoreEntryDraft(d);if(restored)showDraftRestoredBar();if(type==='site'){let draft=readSiteDraft(window.localStorage,state.user?.username);if(draft&&opts&&opts.projectId&&draft.project_id&&String(draft.project_id)!==String(opts.projectId)){draft=null;notify('You have an unsent site report for another project. Writing one here will replace that draft.');}if(draft){for(const [k,v] of Object.entries(draft)){const el=$('entryForm').elements[k];if(el&&el.type!=='file')el.value=v;}showDraftRestoredBar();notify('Your unsent site report draft was restored.');}}
  if(type==='siteexpense')d.dataset.expenseDefaultProject=String(opts.projectId||'');
  if(opts&&opts.projectId){
   const sel=document.querySelector('#modalFields select[name="project_id"], #modalFields select[name="project"]');
@@ -1148,6 +1181,7 @@ async function modal(type, opts={}){
    if(type==='site'||type==='siteexpense')sel.dataset.initialValue=sel.value;
   }
  }
+ if($('modalFields').querySelector('.fc'))fcReveal($('modalFields'));   // a kept draft shows everything it holds
  if(type==='siteexpense')await loadSiteExpenseOptions(true);   // here, so no way of opening the form can leave it on "Loading"
 }
 async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d.dataset.type,form=$('entryForm');
@@ -1168,7 +1202,7 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
    if(choice==='moved'){delete payload.start_date;delete payload.due_date;}
   }
   if(editId){delete payload.project_id;}
-  try{const saved=await api(url,{method,body:JSON.stringify(payload)});d.close();d.classList.remove('tp-dialog');delete d.dataset.editTaskId;if(saved.queued)return;notify(saved.direct_saved?(editId?'Task updated.':'Task saved.'):saved.ticket_id?(draftSentMessage()+(saved.budget_reminder?' '+saved.budget_reminder:'')):'Entry saved successfully.');await refresh();
+  try{const saved=await api(url,{method,body:JSON.stringify(payload)});if(!editId&&tpState.again)tpStartAnother();else{d.close();d.classList.remove('tp-dialog');delete d.dataset.editTaskId;}if(saved.queued)return;notify(saved.direct_saved?(editId?'Task updated.':'Task saved.'):saved.ticket_id?(draftSentMessage()+(saved.budget_reminder?' '+saved.budget_reminder:'')):'Entry saved successfully.');await refresh();
    if(saved.direct_saved && state.view === 'project' && state.pp?.id && await ppLoad(state.pp.id))render();
   }
   catch(err){notify(err.message,true);}finally{saveButton.disabled=false;saveButton.textContent=saveButton.dataset.label||saveButton.textContent;saveButton.removeAttribute('aria-busy');}
@@ -1264,6 +1298,7 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
   $('entryForm')?.reset();
   if(t==='site'||t==='siteexpense')delete $('entryForm').elements.project_id.dataset.initialValue;
   $('entryDraftBar')?.remove();
+  if($('modalFields').querySelector('.fc'))fcMount($('modalFields'));
   if(t==='siteexpense'){
    const project=$('entryForm').elements.project_id;
    if([...project.options].some(option=>option.value===d.dataset.expenseDefaultProject))project.value=d.dataset.expenseDefaultProject;

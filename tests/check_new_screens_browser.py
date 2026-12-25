@@ -120,6 +120,7 @@ def test_books_tools(admin, page, tmp_path, monkeypatch):
 def test_chart_tools(admin, page, tmp_path, monkeypatch):
     prepared(admin, tmp_path, monkeypatch)
     page.evaluate("switchView('chart')")
+    page.get_by_text('Account tools', exact=True).click()        # the nine tools are in one menu now
     page.wait_for_selector('[data-action="cat-tool"][data-tool="bulk"]')
     page.click('[data-action="cat-tool"][data-tool="bulk"]')
     page.wait_for_selector('#catBulkForm')
@@ -129,6 +130,7 @@ def test_chart_tools(admin, page, tmp_path, monkeypatch):
     page.wait_for_selector('[data-action="cat-bulk-send"]')
     _shot(page, 'bulk')
     _sent(page, admin, lambda: page.click('[data-action="cat-bulk-send"]'))
+    page.get_by_text('Account tools', exact=True).click()        # the nine tools are in one menu now
     page.wait_for_selector('[data-action="cat-tool"][data-tool="opening"]')
     page.click('[data-action="cat-tool"][data-tool="opening"]')
     csv = 'Account,Debit,Credit\nCash in Hand,1000.50,\nBad Debts,,1000.50\nNo Such Account,5,\n'

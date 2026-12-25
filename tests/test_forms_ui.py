@@ -76,8 +76,11 @@ def test_shared_layer_has_no_inline_styles_or_script_injection():
 
 def test_long_forms_are_grouped_into_labelled_sections():
     app = (STATIC / 'app.js').read_text(encoding='utf-8')
-    for title in ('Where and when', 'Work done', 'Materials and problems', 'What was bought', 'How it was paid', 'Sign-in and role'):
-        assert f"formSection('{title}'" in app, title
+    # Site report, site expense and New person are the compact form now: one lead line, chips, and folds instead of sections.
+    # check_compact_site_forms.py opens and saves each of them.
+    for name in ('siteReportFormHtml', 'siteExpenseFormHtml', 'personFormHtml'):
+        body = app[app.index(f'function {name}('):]
+        assert '<div class="fc">' in body[:400] and 'fcLead(' in body[:400], name
     assert "{ kind" not in app  # guard against an accidental paste
     books = (STATIC / 'books_more.js').read_text(encoding='utf-8')
     assert '<legend>What to run</legend>' in books and '<legend>Narrow it down</legend>' in books
@@ -88,7 +91,7 @@ def test_long_forms_are_grouped_into_labelled_sections():
 def test_the_longest_forms_are_grouped_and_stay_balanced():
     expected = {
         'books.js': ('Who it is from', 'Bill details', 'Tax', 'Extras', 'What was spent', 'Who was paid and how', 'Billing and project', 'Notes and reason', 'Accounts', 'Amount and details'),
-        'work_mgmt.js': ('Drawing', 'Revision', 'Quantity and rate'),
+        # work_mgmt.js uses the compact form now (check_compact_site_forms.py)
         'reports.js': ('Place of supply', 'Tax rules', 'Which account', 'What to repeat'),
         'universal.js': ('Bank account', 'Account codes'),
         'books_more.js': ('Asset', 'Depreciation', 'Books accounts'),

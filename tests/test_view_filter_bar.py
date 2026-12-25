@@ -39,8 +39,10 @@ def _make_tasks(admin):
 
 @pytest.fixture
 def tasks_off(admin):
-    """The same data with the owner's switch left as it ships: off."""
-    return _make_tasks(admin)
+    """The same data after the owner turned the switch off."""
+    p = _make_tasks(admin)
+    assert write(admin, 'post', '/api/viewspecs/builder/switch', {'on': False}).json() == {'enabled': False}
+    return p
 
 
 @pytest.fixture
@@ -76,7 +78,11 @@ def cond(field, op, value=None):
 
 # ------------------------------------------------------------------ the owner's switch
 
-def test_the_filter_bar_is_off_until_the_owner_turns_it_on(admin, tasks_off):
+def test_the_filter_bar_is_on_until_the_owner_turns_it_off(admin):
+    assert admin.get('/api/viewspecs/builder').json()['enabled'] is True
+
+
+def test_turned_off_the_views_run_as_they_always_did(admin, tasks_off):
     body = run(admin).json()                                                                    # the view runs exactly as it always did
     assert body['filter_bar'] is False and body['looks'] == [] and titles(run(admin)) == ['Order tiles', 'Paint walls', 'Pour slab']
     for call in (run(admin, cond('title', 'contains', 'Pour')), run(admin, look='board')):
