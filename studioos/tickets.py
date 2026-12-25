@@ -1326,6 +1326,9 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
                 return [*(item.flags or []), f'Approval adds the supplier as a vendor on {", ".join(projects)}.']
         if ticket.status not in ('committed', 'reversed') and item.status != 'rejected' and item.item_type in RETIRED_TRACKER_KINDS:
             return [BOOKS_ENTRY_MESSAGE]
+        if ticket.status not in ('committed', 'reversed') and item.status != 'rejected' and item.item_type == 'update_task':
+            from .schedule_rules import update_warnings
+            return list(dict.fromkeys([*(item.flags or []), *update_warnings(db, item.after_data or {})]))
         if ticket.status not in ('committed','reversed') and item.status!='rejected' and item.item_type == TOPUP:
             from .petty_cash import preview, requester
 
@@ -1419,6 +1422,9 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
             return {'person_fields': labels, 'display_values': {'user_id': person.display_name if person else None}}
         if item.item_type == project_membership.TYPE:
             return {'display_values': project_membership.display_values(db, data)}
+        if item.item_type in ('work_reschedule', 'work_import', 'work_link'):
+            from .schedule_rules import ticket_display
+            return {'display_values': ticket_display(db, item.item_type, data)}
         if item.item_type in TRANSFER_JOURNAL_TYPES:
             return {'display_values': tj_display(db, data)}
         if item.item_type in DIRECT_BILL_TYPES:

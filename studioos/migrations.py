@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 113
+LATEST_VERSION = 114
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -211,6 +211,8 @@ def _apply_migrations(engine, connection=None):
     needed_columns.setdefault('gl_account_profiles', set()).update(ACCOUNT_PROFILE_COLUMNS)
     needed_columns.setdefault('finance_bank_rules', set()).add('suggested_project_id')
     needed_columns.setdefault('finance_bank_statement_lines', set()).add('description')
+    needed_columns.setdefault('task_links', set()).add('lag_days')
+    needed_columns.setdefault('project_milestones', set()).add('stage_id')
     missing_columns={t:cols-{x['name'] for x in inspector.get_columns(t)}
                      for t,cols in needed_columns.items() if t in existing}
     # Version marker advances independently from any direct CREATE TABLE.
@@ -694,6 +696,13 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 113, 'People teams and memberships', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=113)"))
+        # v114: project schedules. One new table from create_all (the client schedule switch), wait days on a task link (0 on
+        # every link there is) and the stage a milestone follows (empty: a milestone stays as people typed it).
+        add_column('task_links', 'lag_days', 'INTEGER NOT NULL DEFAULT 0')
+        add_column('project_milestones', 'stage_id', 'INTEGER REFERENCES project_stages(id)')
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 114, 'Project schedules: wait days on links, milestones that follow a stage, client schedule switch', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=114)"))
         # v112: checking in from a phone. Three new tables from create_all, and one nullable column: a person's own working days.
         add_column('people_jobs', 'work_week', 'VARCHAR(300)')
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "

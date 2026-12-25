@@ -27,7 +27,7 @@ from .time_models import TaskEstimate, TimeEntry
 from .work_models import ProjectStage, TaskLink, TaskStructure
 from . import reminder_core
 from .work_rules import active_links
-from .work_rules_core import CLOSED_TASK_STATUSES, validate_new_link
+from .work_rules_core import CLOSED_TASK_STATUSES, still_holds, validate_new_link
 
 def _firm_today() -> dt.date:
     """The firm's calendar day (STUDIOOS_TIMEZONE, default India), not the server's UTC day."""
@@ -1122,7 +1122,7 @@ def task_runs(db, tasks):
         pred = predecessors.get(link['predecessor_id'])
         if not pred or pred.deleted_at or pred.project_id != successor.project_id:
             waits.setdefault(successor.id, []).append('Unavailable predecessor')
-        elif pred.status not in SUCCESSFUL_TASK_STATUSES:
+        elif pred.status not in SUCCESSFUL_TASK_STATUSES and (pred.status in CLOSED_TASK_STATUSES or still_holds(link, pred.status)):
             waits.setdefault(successor.id, []).append(pred.title)
     pending = {}
     for change,created in db.execute(select(ApprovalTicketItem.after_data,ApprovalTicket.created_at)

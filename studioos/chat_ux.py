@@ -108,6 +108,8 @@ ITEM_TITLES = {
     'view_create': 'New saved view', 'view_change': 'Change a saved view', 'view_rollback': 'Undo a saved view change',
     'view_setting': 'Saved view setting',
     'work_apply_template': 'Apply a task template', 'work_baseline': 'Freeze the plan baseline', 'work_link': 'Link two tasks',
+    'work_reschedule': 'Move linked tasks', 'work_import': 'Bring in a task list',
+    'work_client_schedule': 'Show or hide the schedule for the client',
     'work_unlink': 'Unlink two tasks', 'work_stage': 'Add a project stage', 'work_task_delete': 'Remove a task',
     'work_task_restore': 'Restore a removed task', 'work_task_structure': 'Move a task to another stage',
     'work_template_publish': 'Publish a work template', 'work_transition': 'Move a task to another status',
@@ -119,6 +121,8 @@ ITEM_TITLES = {
 }
 
 FIELD_LABELS = {
+    'moves': 'Tasks that move', 'keep_gaps': 'Keep the gaps between tasks', 'rows': 'Tasks to add', 'source': 'From file',
+    'shown': 'Client sees the schedule', 'link_type': 'How they are linked', 'lag_days': 'Wait (working days)',
     'link_id': 'Project contact link', 'role': 'Role on the project',
     'project': 'Project', 'name': 'Name', 'client': 'Client', 'client_phone': 'Client phone',
     'location': 'Location', 'start_date': 'Start date', 'amount_paise': 'Amount', 'stage': 'Stage',

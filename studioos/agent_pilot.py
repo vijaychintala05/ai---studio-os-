@@ -294,11 +294,12 @@ def explain_delay(db, user, args: dict, sink: dict) -> dict:
     if is_closed_stage(row.stage):
         return {'project': name, 'stage': row.stage, 'as_of': today.isoformat(),
                 'answer': f'{name} is in the stage "{row.stage}", which is finished, so nothing is late.'}
-    plain = [{'id': t.id, 'title': t.title, 'due': t.due_date, 'status': t.status} for t in tasks]
+    from .schedule_rules import calendar
+    plain = [{'id': t.id, 'title': t.title, 'start': t.start_date, 'due': t.due_date, 'status': t.status} for t in tasks]
     links = active_links(db, {t['id'] for t in plain})
     status_of = {t['id']: t['status'] for t in plain}
     titles = {t['id']: t['title'] for t in plain}
-    health = core.project_health(plain, links, today)
+    health = core.project_health(plain, links, today, cal=calendar(db), finish_by=row.end_date)
     open_tasks = [t for t in tasks if t.status not in core.CLOSED]
     overdue, waiting = [], []
     for task in open_tasks:
@@ -312,7 +313,7 @@ def explain_delay(db, user, args: dict, sink: dict) -> dict:
                             'waiting_for': [titles.get(b, 'an earlier task') for b in blockers]})
     overdue.sort(key=lambda r: -r['days_late'])
     return {'project': name, 'stage': row.stage, 'as_of': today.isoformat(),
-            'verdict': core.LABELS[health['status']],
+            'verdict': core.LABELS[health['status']], 'why': (f'{health["blocking"]["title"]}: {health["blocking"]["reason"]}' if health['blocking'] else ''),
             'open_tasks': len(open_tasks), 'overdue_count': len(overdue),
             'overdue_tasks': overdue[:MAX_LISTED], 'waiting_on_earlier_tasks': waiting[:MAX_LISTED],
             'how_measured': ('A task is overdue when it is not finished and its due date is before today. A task is '

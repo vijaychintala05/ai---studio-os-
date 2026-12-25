@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import datetime as dt
 
+from . import schedule_core
+from .work_rules_core import still_holds
 from .work_rules_core import CLOSED_TASK_STATUSES   # the one definition of a finished task
 
 CLOSED = CLOSED_TASK_STATUSES
@@ -46,7 +48,7 @@ def open_blockers(task_id, links, status_of):
     """Open hard predecessors of a task. links: [{'predecessor_id','successor_id','kind'}]."""
     return sorted(l['predecessor_id'] for l in links
                   if l['successor_id'] == task_id and l['kind'] == 'hard'
-                  and status_of.get(l['predecessor_id'], 'open') not in CLOSED and status_of.get(l['predecessor_id']) != 'deleted')
+                  and still_holds(l, status_of.get(l['predecessor_id'], 'open')))
 
 
 def has_hard_predecessor(task_id, links):
@@ -77,10 +79,12 @@ def morning_todos(tasks, links, status_of, today):
     return out
 
 
-def project_health(tasks, links, today):
-    """tasks: a project's tasks [{'id','title','due','status'}]. Returns {'status','blocking','overdue','open'}.
+def project_health(tasks, links, today, *, cal=None, finish_by=None):
+    """tasks: a project's tasks [{'id','title','start','due','status'}]. Returns {'status','blocking','overdue','open'}.
     delayed: some open task is past due (the oldest is named). at_risk: not delayed, but a task due within AT_RISK_DAYS
-    is still blocked by an open hard predecessor (that task and its blocker are named). Otherwise on_track."""
+    is still blocked by an open hard predecessor (that task and its blocker are named), or a task is planned before the task
+    it is linked to allows (cal: the studio's schedule_core.Calendar), or work is planned after finish_by, the project's
+    finish date. Otherwise on_track."""
     status_of = {t['id']: t.get('status', 'open') for t in tasks}
     by_id = {t['id']: t for t in tasks}
     open_tasks = [t for t in tasks if t.get('status', 'open') not in CLOSED]
@@ -103,6 +107,19 @@ def project_health(tasks, links, today):
         return {'status': 'at_risk', 'overdue': 0, 'open': len(open_tasks),
                 'blocking': {'task_id': tid, 'title': by_id[tid]['title'],
                              'reason': f"due {day_text(due)} but waiting for {_quoted(by_id.get(blocker, {}).get('title'))}"}}
+    broken = schedule_core.broken_links([t for t in tasks if t.get('start') or t.get('due')], links, cal or schedule_core.Calendar())
+    if broken:
+        first = broken[0]
+        return {'status': 'at_risk', 'overdue': 0, 'open': len(open_tasks),
+                'blocking': {'task_id': first['task_id'], 'title': by_id[first['task_id']]['title'],
+                             'reason': f"planned before {_quoted(by_id[first['before_id']]['title'])} allows; its dates need to move"}}
+    end = _date(finish_by)
+    past = sorted((t for t in open_tasks if end and _date(t.get('due')) and _date(t['due']) > end), key=lambda t: (t['due'], t['id']))
+    if past:
+        t = past[-1]
+        return {'status': 'at_risk', 'overdue': 0, 'open': len(open_tasks),
+                'blocking': {'task_id': t['id'], 'title': t['title'],
+                             'reason': f"due {day_text(t['due'])}, after the project's finish date {day_text(end)}"}}
     return {'status': 'on_track', 'overdue': 0, 'open': len(open_tasks), 'blocking': None}
 
 
