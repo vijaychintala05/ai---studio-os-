@@ -411,14 +411,14 @@ def next_occurrence_dates(task: Task, working_days: list[str] | None = None) -> 
 
     if freq == 'daily':
         next_due = base_due + timedelta(days=interval)
-    elif freq == 'monthly':
-        m = base_due.month - 1 + interval
+    elif freq in ('monthly', 'quarterly'):
+        m = base_due.month - 1 + interval * (3 if freq == 'quarterly' else 1)
         y = base_due.year + m // 12
         m = m % 12 + 1
         d = min(base_due.day, 28)
         next_due = date(y, m, d)
     else:
-        next_due = base_due + timedelta(days=7 * interval)
+        next_due = base_due + timedelta(days=(14 if freq == 'biweekly' else 7) * interval)
 
     # Snap forward to a studio working day if needed.
     wd_set = set(working_days or DEFAULT_TASK_CONTROLS['working_days'])
@@ -432,6 +432,65 @@ def next_occurrence_dates(task: Task, working_days: list[str] | None = None) -> 
         return None
     next_start = (next_due - timedelta(days=span_days)).isoformat() if span_days is not None else None
     return next_start, next_due.isoformat()
+
+
+def add_next_occurrence(db: Session, task: Task) -> Task | None:
+    """The next copy of a repeating task that was just finished, in the same room, trade, stage and parent task.
+    Called only while an approved ticket is being saved. Returns None when the task does not repeat again."""
+    from .reminder_core import moved
+    from .time_models import TaskEstimate
+    from .work_models import ProjectClassification, TaskStructure
+    dates = next_occurrence_dates(task, get_controls(db).get('working_days'))
+    if not dates:
+        return None
+    start, due = dates
+    before = date.fromisoformat(task.due_date) if re.fullmatch(r'\d{4}-\d{2}-\d{2}', str(task.due_date or '')) else _firm_today()
+    copy = Task(
+        project_id=task.project_id,
+        title=task.title,
+        description=task.description,
+        assignee=task.assignee,
+        start_date=start,
+        due_date=due or '',
+        status='open',
+        progress=0,
+        priority=task.priority,
+        task_type=task.task_type,
+        room=task.room,
+        trade=task.trade,
+        visibility=task.visibility,
+        created_by_id=task.created_by_id,
+        collaborators=list(task.collaborators or []),
+        estimated_minutes=task.estimated_minutes,
+        checklist=[{'text': (c.get('text') if isinstance(c, dict) else str(c)), 'done': False} for c in (task.checklist or [])],
+        review_requirement=task.review_requirement,
+        reviewer=task.reviewer,
+        client_reviewer=task.client_reviewer,
+        tags=list(task.tags or []),
+        recurrence=dict(task.recurrence),
+        reminders=moved(task.reminders, (date.fromisoformat(due) - before).days),
+        type_fields=dict(task.type_fields or {}),
+        branch=task.branch or '',
+        revision_no=1,
+        updated_at=now(),
+    )
+    db.add(copy)
+    db.flush()
+    place = db.get(TaskStructure, task.id)
+    if place is not None or start:
+        db.add(TaskStructure(task_id=copy.id, stage_id=place.stage_id if place else None,
+                             parent_task_id=place.parent_task_id if place else None,
+                             client_visible=bool(place and place.client_visible), start_date=start or ''))
+    estimate = db.get(TaskEstimate, task.id)
+    if estimate is not None:
+        db.add(TaskEstimate(task_id=copy.id, minutes=estimate.minutes, updated_by=estimate.updated_by))
+    tag = db.scalar(select(ProjectClassification).where(ProjectClassification.source == 'task',
+                                                        ProjectClassification.source_id == task.id))
+    if tag is not None:
+        db.add(ProjectClassification(project_id=tag.project_id, source='task', source_id=copy.id, whole_project=tag.whole_project,
+                                     trade_id=tag.trade_id, room_ids=list(tag.room_ids or [])))
+    db.flush()
+    return copy
 
 
 def task_reminders_summary(db: Session, tasks: list[Task]) -> dict:

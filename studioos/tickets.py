@@ -1175,37 +1175,7 @@ def apply_item(db:Session,item,actor):
                 ))
         task_panel.apply_task_extras(db, obj, d, clean, actor, is_create=False)
         if not was_done and obj.status in CLOSED_TASK_STATUSES and obj.recurrence:
-            ctl = task_controls.get_controls(db)
-            nxt = task_controls.next_occurrence_dates(obj, ctl.get('working_days'))
-            if nxt:
-                nxt_start, nxt_due = nxt
-                db.add(Task(
-                    project_id=obj.project_id,
-                    title=obj.title,
-                    description=obj.description,
-                    assignee=obj.assignee,
-                    start_date=nxt_start,
-                    due_date=nxt_due or '',
-                    status='open',
-                    progress=0,
-                    priority=obj.priority,
-                    task_type=obj.task_type,
-                    visibility=obj.visibility,
-                    created_by_id=obj.created_by_id,
-                    collaborators=list(obj.collaborators or []),
-                    estimated_minutes=obj.estimated_minutes,
-                    checklist=[{'text': (c.get('text') if isinstance(c, dict) else str(c)), 'done': False} for c in (obj.checklist or [])],
-                    review_requirement=obj.review_requirement,
-                    reviewer=obj.reviewer,
-                    client_reviewer=obj.client_reviewer,
-                    tags=list(obj.tags or []),
-                    recurrence=dict(obj.recurrence),
-                    reminders=list(obj.reminders or []),
-                    type_fields=dict(obj.type_fields or {}),
-                    revision_no=1,
-                    updated_at=now(),
-                ))
-                db.flush()
+            task_controls.add_next_occurrence(db, obj)
     elif typ == 'task_comment':
         submitter = db.get(ApprovalTicket, item.ticket_id).submitter_id
         obj = TaskComment(task_id=d['id'], author_id=submitter, note=d['note'].strip())

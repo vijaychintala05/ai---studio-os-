@@ -25,6 +25,7 @@ from .db import (
 )
 from .time_models import TaskEstimate, TimeEntry
 from .work_models import ProjectStage, TaskLink, TaskStructure
+from . import reminder_core
 from .work_rules import active_links
 from .work_rules_core import CLOSED_TASK_STATUSES, validate_new_link
 
@@ -696,6 +697,13 @@ def validate_task_data(db: Session, data: dict, *, is_update: bool = False,
     subtasks = _clean_subtasks(data.get('subtasks')) if 'subtasks' in data else []
     recurrence = _clean_recurrence(data.get('recurrence')) if 'recurrence' in data else None
     reminders = _clean_reminders(data.get('reminders')) if 'reminders' in data else None
+    if reminders:
+        # A reminder saved before StudioOS checked them stays editable around; a new one must be a day and time it can send.
+        kept = {str(r.get('when') if isinstance(r, dict) else r) for r in (existing_task.reminders or [])} if existing_task else set()
+        for entry in reminders:
+            trouble = reminder_core.problem(entry['when'], due_date or (existing_task.due_date if existing_task else ''))
+            if trouble and entry['when'] not in kept:
+                raise ValueError(trouble)
     type_fields = _clean_type_fields(task_type, data.get('type_fields')) if 'type_fields' in data else None
 
     stage_id = data.get('stage_id')

@@ -247,6 +247,9 @@ function tpRenderReviewSection(d) {
     ${(needInternal || needClient) && req !== 'internal_and_client' ? `<div class="tp-hint">Submitting this task for review will require at least one attachment or link as evidence.</div>` : ''}`;
 }
 
+const TP_REMIND_WHEN = [['On the due date', 'On the due date'], ['1 day before', '1 day before'], ['2 days before', '2 days before'], ['3 days before', '3 days before'],
+  ['1 week before', '1 week before'], ['day', 'On a day I choose']];   // the words reminder_core.py reads
+const TP_REPEAT_WORDS = {daily: 'Daily', weekly: 'Weekly', biweekly: 'Every 2 weeks', monthly: 'Monthly', quarterly: 'Every 3 months'};
 const TP_REVIEW_RULE_WORDS = {none: 'No review', internal: 'Internal review', client: 'Client approval', internal_and_client: 'Internal review, then client approval'};
 const TP_VISIBILITY_WORDS = {project: 'Project team', team: 'Whole team', private: 'Only me'};
 const TP_STAGE_WORDS = {internal_pending: 'Waiting for internal review', client_pending: 'Waiting for client approval',
@@ -539,7 +542,7 @@ function tpRenderPanel() {
           <label class="row-actions"><input type="checkbox" id="tpRecurring"${d.flow || d.automation ? " disabled" : ""} data-tp-field="recurring"${d.recurring ? ' checked' : ''}> <strong>Recurring task</strong></label>
           ${d.recurring ? `<div class="tp-grid-3">
             <div class="field"><label for="tpRecFreq">Repeats</label><select class="form-input" id="tpRecFreq" data-tp-field="recurrence_frequency">
-              ${['daily', 'weekly', 'biweekly', 'monthly', 'quarterly'].map(f => `<option value="${f}"${d.recurrence_frequency === f ? ' selected' : ''}>${f[0].toUpperCase() + f.slice(1)}</option>`).join('')}
+              ${['daily', 'weekly', 'biweekly', 'monthly', 'quarterly'].map(f => `<option value="${f}"${d.recurrence_frequency === f ? ' selected' : ''}>${TP_REPEAT_WORDS[f]}</option>`).join('')}
             </select></div>
             <div class="field"><label for="tpRecInt">Every</label><input class="form-input" id="tpRecInt" type="number" min="1" max="52" value="${Number(d.recurrence_interval || 1)}" data-tp-field="recurrence_interval"></div>
             <div class="field"><label for="tpRecUntil">Until (optional)</label><input class="form-input" id="tpRecUntil" type="date" value="${esc(d.recurrence_until)}" data-tp-field="recurrence_until"></div>
@@ -552,8 +555,10 @@ function tpRenderPanel() {
             ${d.reminders.map((r, i) => `<div class="tp-list-row"><span>⏰ ${esc(r.when)}${r.note ? ' · ' + esc(r.note) : ''}</span><button type="button" class="tp-chip-x" data-tp-action="rm-rem" data-i="${i}">×</button></div>`).join('')}
           </div>
           <div class="tp-inline-add">
-            <input class="form-input" id="tpRemWhen" type="text" placeholder="e.g. 1 day before, 9:00 AM">
-            <input class="form-input" id="tpRemNote" type="text" placeholder="Note (optional)">
+            <select class="form-input" id="tpRemWhen" aria-label="When to remind">${TP_REMIND_WHEN.map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select>
+            <input class="form-input" id="tpRemDay" type="date" aria-label="Reminder day" hidden>
+            <input class="form-input" id="tpRemTime" type="time" value="09:00" aria-label="Reminder time">
+            <input class="form-input" id="tpRemNote" type="text" maxlength="200" placeholder="Note (optional)" aria-label="Reminder note">
             <button type="button" class="btn btn-secondary btn-sm" data-tp-action="add-rem">+ Reminder</button>
           </div>
         </div>
@@ -946,6 +951,10 @@ document.addEventListener('input', e => {
   }
 });
 
+document.addEventListener('change', e => {
+  if (e.target.id === 'tpRemWhen' && $('tpRemDay')) $('tpRemDay').hidden = e.target.value !== 'day';
+});
+
 document.addEventListener('change', async e => {
   const el = e.target;
   if (!tpState.draft || !el.closest || !el.closest('.tp-panel')) return;
@@ -1142,9 +1151,12 @@ document.addEventListener('click', async e => {
   } else if (act === 'rm-dep') {
     d.dependencies.splice(Number(b.dataset.i), 1); tpSyncMount();
   } else if (act === 'add-rem') {
-    const when = ($('tpRemWhen')?.value || '').trim();
+    const choice = $('tpRemWhen')?.value || '', day = choice === 'day' ? $('tpRemDay')?.value : choice;
     const note = ($('tpRemNote')?.value || '').trim();
-    if (when || note) { d.reminders.push({when, note}); tpSyncMount(); }
+    if (!day) { notify('Choose the day for this reminder.', true); $('tpRemDay')?.focus(); return; }
+    if (choice !== 'day' && !d.due_date) { notify('Add a due date first, or choose a fixed day: this reminder counts back from the due date.', true); return; }
+    d.reminders.push({when: `${day}${choice === 'day' ? ' ' : ', '}${$('tpRemTime')?.value || '09:00'}`, note});
+    tpSyncMount();
   } else if (act === 'rm-rem') {
     d.reminders.splice(Number(b.dataset.i), 1); tpSyncMount();
   }
