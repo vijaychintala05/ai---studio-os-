@@ -655,7 +655,7 @@ async function openTaskDetailDrawer(taskId) {
           </div>
           <div class="row-actions">
             ${canEdit ? `<button type="button" class="btn btn-secondary btn-sm" data-tp-action="edit-detail-task" data-id="${Number(t.id)}">Edit task</button>` : ''}
-            <button type="button" class="btn btn-secondary btn-sm" data-tp-action="ask-about-task" data-id="${Number(t.id)}">Ask AI</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-tp-action="ask-about-task" data-id="${Number(t.id)}">Ask Sensy</button>
             ${canDeleteTask ? `<button type="button" class="tp-act-btn tp-act-del" data-nw="delete-task" data-id="${Number(t.id)}" title="Delete task" aria-label="Delete task">Delete</button>` : ''}
           </div>
         </div>
@@ -1700,7 +1700,7 @@ document.addEventListener('submit', e => {
   e.stopImmediatePropagation();
 }, true);
 
-/* Phase 1-3 interactive drawer actions: Edit, Checklist toggle, Time log, Comment, Evidence upload, Ask AI, Load stage templates */
+/* Phase 1-3 interactive drawer actions: Edit, Checklist toggle, Time log, Comment, Evidence upload, Ask Sensy, Load stage templates */
 document.addEventListener('click', async e => {
   const actEl = e.target.closest && e.target.closest('[data-tp-action]');
   if (actEl) {

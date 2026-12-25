@@ -205,7 +205,7 @@ select.form-input{min-height:44px;padding-top:6px;padding-bottom:6px;line-height
 .sense-queue-title{font-weight:600;color:var(--ink);font-size:14px}
 .sense-queue-meta{font-size:12px;color:var(--muted)}
 
-/* 8d. Right-Side 5-Orb Ask StudioOS AI Drawer */
+/* 8d. Right-side Ask Sensy drawer */
 .sense-ai-presence{display:flex;align-items:center;gap:var(--space-3);padding:var(--space-3) var(--space-4);
   background:var(--subtle);border-radius:var(--radius-control);border:var(--line-width) solid var(--line)}
 .sense-ai-state{font-family:var(--font-mono);font-size:11px;letter-spacing:0.14em;text-transform:uppercase;color:var(--muted)}
@@ -544,7 +544,7 @@ select.form-input{min-height:44px;padding-top:6px;padding-bottom:6px;line-height
 }
 @media (max-width:599px){.di-step-keys{display:none}}
 
-/* One record or Sense AI in the right-hand panel, never both. */
+/* One record or Ask Sensy in the right-hand panel, never both. */
 .sense-drawer-back{display:block;min-height:44px;padding:0;border:0;background:transparent;color:var(--link);font:inherit;font-size:var(--fs-small);text-align:left;cursor:pointer;overflow-wrap:anywhere}
 .sense-drawer-back[hidden],.sense-drawer-ai[hidden]{display:none}
 .sense-drawer-ai{margin-left:auto;flex:none;min-height:44px}

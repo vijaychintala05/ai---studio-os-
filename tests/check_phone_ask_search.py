@@ -23,8 +23,8 @@ def test_site_chat_to_owner_approval(admin,one_company,model,drafts,tmp_path,mon
         prompt='Record a ₹234.56 expense for cement at Fictional Lake House, paid from my pocket.'
         def open_chat():
             p.get_by_role('button',name='Search',exact=True).tap()
-            p.locator('#ovQuery').fill('Ask Studio')
-            p.get_by_role('button',name='Ask StudioOS',exact=True).tap()
+            p.locator('#ovQuery').fill('Ask Sensy')
+            p.get_by_role('dialog',name='Search').get_by_role('button',name='Ask Sensy',exact=True).tap()
             expect(p.locator('#chatInput')).to_be_visible()
         open_chat()
         p.go_back()

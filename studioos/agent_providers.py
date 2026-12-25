@@ -44,6 +44,17 @@ def _args(value) -> dict:
 CACHE_MARK = {'type': 'ephemeral'}
 
 
+def _merged(turns) -> list[tuple[str, str]]:
+    """The conversation as strictly alternating turns that begin with the person: what every provider accepts."""
+    out: list[tuple[str, str]] = []
+    for role, text in turns:
+        if out and out[-1][0] == role:
+            out[-1] = (role, out[-1][1] + '\n\n' + text)
+        elif out or role == 'user':
+            out.append((role, text))
+    return out
+
+
 class Anthropic:
     name = 'claude'
     url = 'https://api.anthropic.com/v1/messages'
@@ -55,8 +66,6 @@ class Anthropic:
         from .providers import claude_cache_on, claude_speed
         body = {'model': model, 'max_tokens': max_tokens, 'system': system, 'messages': messages, **claude_speed(model)}
         cached = claude_cache_on(model)
-        if cached:      # the rules and the form list are the same in every round, so Claude need not read them again
-            body['system'] = [{'type': 'text', 'text': system, 'cache_control': dict(CACHE_MARK)}]
         if tools:
             body['tools'] = [{'name': t['name'], 'description': t['description'],
                               'input_schema': t['parameters']} for t in tools]
@@ -68,8 +77,8 @@ class Anthropic:
                 body['tool_choice'] = {'type': 'none'}
         return body
 
-    def start(self, text):
-        return [{'role': 'user', 'content': text}]
+    def start(self, text, earlier=()):
+        return [{'role': role, 'content': words} for role, words in _merged([*earlier, ('user', text)])]
 
     def parse(self, reply) -> Turn:
         blocks = reply.get('content')
@@ -115,8 +124,8 @@ class OpenAI:
                 body['parallel_tool_calls'] = True
         return body
 
-    def start(self, text):
-        return [{'role': 'user', 'content': text}]
+    def start(self, text, earlier=()):
+        return [{'role': role, 'content': words} for role, words in _merged([*earlier, ('user', text)])]
 
     def parse(self, reply) -> Turn:
         try:
@@ -150,8 +159,9 @@ class Gemini:
                 body['toolConfig'] = {'functionCallingConfig': {'mode': 'NONE'}}
         return body
 
-    def start(self, text):
-        return [{'role': 'user', 'parts': [{'text': text}]}]
+    def start(self, text, earlier=()):
+        return [{'role': 'user' if role == 'user' else 'model', 'parts': [{'text': words}]}
+                for role, words in _merged([*earlier, ('user', text)])]
 
     def parse(self, reply) -> Turn:
         try:

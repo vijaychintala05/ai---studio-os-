@@ -1,6 +1,6 @@
 """PR C UI audit: real Chromium (browser emulation, not a physical phone) at 360, 390, 430, tablet and desktop widths.
 
-Opens Ask Studio as a fictional site engineer, asks for an expense (scripted model, no live AI), and records for each
+Opens Ask Sensy as a fictional site engineer, asks for an expense (scripted model, no live AI), and records for each
 width and colour theme: horizontal overflow, controls under the 44 px touch size, the Send/approval buttons, and a
 screenshot. Screenshots go to STUDIOOS_AUDIT_DIR when it is set. Fictional data only."""
 import json

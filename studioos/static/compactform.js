@@ -2,7 +2,7 @@
 /* What the compact New task and New project forms do when used. The markup comes from fields.js (fieldChip, fcFold,
    fcTray); the values stay in the real controls, so saving, keyboard use and phone pickers work as in any form. */
 
-const FC_FORM = 'dialog .fc';
+const FC_FORM = 'dialog .fc, .fc-page .fc';   // a pop-up, or a page drawn the same way
 
 function fcDateWords(iso) {
   const today = localTodayIso();
@@ -203,3 +203,10 @@ document.addEventListener('keydown', e => {
   if (e.target.type === 'date' && /^[\d]$|^Arrow|^Backspace$|^Delete$/.test(e.key)) e.target.closest('.fchip')?.classList.add('is-typing');
 });
 document.addEventListener('focusout', e => e.target.closest?.('.fchip')?.classList.remove('is-typing'));
+
+// Compact controls drawn straight onto a page, not in a pop-up, show their words as soon as they appear. Screens draw
+// themselves in several ways, so the page is watched. Each chip is painted once; painting changes its own words.
+new MutationObserver(() => document.querySelectorAll('.fc-page .fchip:not([data-painted])').forEach(chip => {
+  chip.dataset.painted = '';
+  fcPaintChip(chip);
+})).observe(document.documentElement, {childList: true, subtree: true});

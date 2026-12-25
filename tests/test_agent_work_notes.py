@@ -157,7 +157,7 @@ def test_a_site_engineer_cannot_add_a_project_task_but_can_add_notes(world, mode
     assert _tickets() == tickets
     tools = {t['name']: t for t in bodies[1]['tools']}       # the form's fields arrive once it is opened
     operations = tools['propose_timer_and_work_propose']['input_schema']['properties']['operation']['enum']
-    assert 'create_task' in operations and 'project_note' in operations and 'task_comment' in operations      # create_task: own tasks only
+    assert 'create_task' in operations and 'project_note' in operations and 'task_comment' in operations   # own tasks only
     assert 'only add tasks of their own' in json.dumps(bodies[-1]['messages'][-1])
 
 
@@ -170,12 +170,11 @@ def test_the_agent_sees_the_earlier_turns_of_the_same_conversation(admin, world,
     second = write(admin, 'post', '/api/chat', {'message': 'Fictional Lake House.',
                                                'session_id': first.json()['session_id']})
     assert second.status_code == 200, second.text
-    question = json.dumps(bodies[-1]['messages'][0])
-    assert agent_chat.HISTORY_INTRO in question
-    assert 'skylight in the study' in question and 'Which project is this for?' in question
-    assert agent_chat.NEW_MESSAGE in question
-    first_question = json.dumps(bodies[0]['messages'][0])
-    assert agent_chat.HISTORY_INTRO not in first_question      # a new conversation has nothing earlier to show
+    sent = [(m['role'], m['content']) for m in bodies[-1]['messages']]
+    assert sent == [('user', 'The fictional client wants a skylight in the study.'),
+                    ('assistant', 'Noted. Which project is this for?'),
+                    ('user', 'Fictional Lake House.')]         # real turns, not one pasted block
+    assert len(bodies[0]['messages']) == 1                     # a new conversation has nothing earlier to show
 
 
 def test_a_new_conversation_does_not_see_another_conversation(admin, world, model, drafts):  # noqa: F811
@@ -192,10 +191,10 @@ def test_earlier_turns_are_masked_like_the_message():
     history = {'summary': '', 'recent_messages': [
         {'id': 1, 'speaker': 'user', 'content': 'Fictional Client Mehta wants oak floors.'},
         {'id': 2, 'speaker': 'assistant', 'content': 'Which room?'}]}
-    text = agent_chat.with_history(masker, 'The study, for Fictional Client Mehta.', history)
-    assert 'Fictional Client Mehta' not in text
-    assert text.index(agent_chat.HISTORY_INTRO) < text.index('Which room?') < text.index(agent_chat.NEW_MESSAGE)
-    assert agent_chat.with_history(masker, 'Hello.', None) == masker.mask('Hello.')
+    turns = agent_chat.earlier_turns(masker, history)
+    assert turns == [('user', '[CLIENT_1] wants oak floors.'), ('assistant', 'Which room?')]
+    assert masker.mask('The study, for Fictional Client Mehta.') == 'The study, for [CLIENT_1].'      # the same placeholder
+    assert agent_chat.earlier_turns(masker, None) == []
 
 
 def test_with_the_switches_off_nothing_changes(admin, world, model, monkeypatch):  # noqa: F811
@@ -224,10 +223,13 @@ def test_the_older_chat_path_does_not_list_or_accept_the_agent_only_forms():
                                                           'note': 'Fictional note'}, 'src')
 
 
-def test_long_earlier_turns_are_shortened():
+def test_earlier_turns_stay_inside_their_room_and_keep_the_newest():
     masker = Masker([])
     history = {'summary': 'S' * 5000, 'recent_messages': [
-        {'id': i, 'speaker': 'user', 'content': f'turn{i} ' + 'x' * 2000} for i in range(10)]}
-    text = agent_chat.with_history(masker, 'Hello.', history)
-    assert 'turn4' not in text and 'turn5' in text and 'turn9' in text      # the newest that fit MAX_HISTORY_TOTAL
-    assert len(text) < agent_chat.MAX_SUMMARY_CHARS + agent_chat.MAX_HISTORY_TOTAL + agent_chat.MAX_HISTORY_TURNS * 20 + 200
+        {'id': i, 'speaker': 'user', 'content': f'turn{i} ' + 'x' * 2000} for i in range(20)]}
+    turns = agent_chat.earlier_turns(masker, history, room=9000)
+    text = '\n'.join(words for _, words in turns)
+    assert 'turn19' in text and 'turn16' in text and 'turn1 ' not in text
+    assert sum(len(words) for _, words in turns) < 9000 + 200
+    short = agent_chat.earlier_turns(masker, {'summary': 'Older notes.', 'recent_messages': history['recent_messages'][:1]})
+    assert short[0][0] == 'user' and short[0][1].startswith(agent_chat.HISTORY_INTRO) and 'Older notes.' in short[0][1]

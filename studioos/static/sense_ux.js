@@ -98,7 +98,7 @@ function openSenseDrawer(title, subtitle, bodyHtml, footHtml = '', kind = null) 
   });
 }
 
-/* The right-hand panel shows one record or Sense AI, never both. Asking from a record sets the record aside, whole (what was typed in
+/* The right-hand panel shows one record or Ask Sensy, never both. Asking from a record sets the record aside, whole (what was typed in
    it included), and "Back to …" puts it back. */
 const SENSE_RECORDS = ['mywork', 'task-detail'];
 function senseDrawerHeadButtons() {
@@ -285,7 +285,7 @@ function senseReviewRows(items) {
     return typeof v === 'object' ? JSON.stringify(v) : v;
   };
   const words = key => String(key).replace(/_paise$/, '').replace(/_bps$/, '').replace(/_id$/, '').replace(/_/g, ' ');
-  const hidden = ['request_key', 'idempotency_key'];
+  const hidden = ['request_key', 'idempotency_key', 'receipt_ids'];   // files are shown as files below
   return (items || []).map(it => {
     if (it.shared_review) {
       return `<dt><strong>Change</strong></dt><dd><strong>${esc(it.title)}</strong>${proposedValues(it, it.after)}${approvalFiles(it)}${approvalWarnings(it)}</dd>`;
@@ -297,7 +297,8 @@ function senseReviewRows(items) {
       const value = shown[k] !== undefined ? shown[k] : formatValue(k, v);
       return `<dt>${esc(words(k))}</dt><dd>${esc(value)}</dd>`;
     }).join('');
-    return `<dt><strong>Change</strong></dt><dd><strong>${esc(it.title || words(it.item_type || 'item'))}</strong></dd>${fields}`;
+    return `<dt><strong>Change</strong></dt><dd><strong>${esc(it.title || words(it.item_type || 'item'))}</strong></dd>${fields}` +
+      (it.attachments?.length ? `<dt>files</dt><dd>${approvalFiles(it)}</dd>` : '');
   }).join('');
 }
 
@@ -551,7 +552,7 @@ document.addEventListener('submit', async e => {
   }
 });
 
-// ------------------------------------------------------------------ Right-Side 5-Orb Ask StudioOS AI Drawer
+// ------------------------------------------------------------------ Right-side Ask Sensy drawer
 
 function senseAiDrawerBodyHtml() {
   return typeof assistant === 'function' ? assistant() : '';
@@ -593,7 +594,7 @@ function senseOpenAskDrawer() {
   const held = SENSE_DRAWER.held || senseHoldRecord();
   if (!held && SENSE_DRAWER.open && SENSE_DRAWER.kind !== 'ask' && !senseLeaveDrawer()) return;
   SENSE_DRAWER.held = held;
-  openSenseDrawer('Ask StudioOS', 'Drafts require approval before anything is saved.', senseAiDrawerBodyHtml(), foot, 'ask');
+  openSenseDrawer('Ask Sensy', 'Drafts require approval before anything is saved.', senseAiDrawerBodyHtml(), foot, 'ask');
   if (typeof state.scope?.name === 'string' && state.scope.name) {
     $('senseDrawerSub').textContent = state.scope.name + ' · Drafts require approval.';
   }
@@ -616,8 +617,10 @@ function senseRenderAskDrawer() {
   if (!body) return;
   const focusedInput = body.querySelector('#chatInput:focus');
   const caret = focusedInput?.selectionStart;
+  const place = state.keepScroll ? $('chatMessages')?.scrollTop : 0;
   body.innerHTML = senseAiDrawerBodyHtml();
   if (typeof afterChatRender === 'function') afterChatRender();
+  if (place) $('chatMessages')?.scrollTo({top: place, behavior: 'instant'});
   if (!focusedInput) return;
   const input = body.querySelector('#chatInput');
   if (!input) return;

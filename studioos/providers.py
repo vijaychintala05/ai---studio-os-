@@ -197,6 +197,17 @@ def rate_wait(headers, text, spent=0.0):
 
 
 def _post_json(url, headers, body):
+    return _send(url, headers, body, lambda resp: json.loads(resp.read().decode()))
+
+
+def _post_stream(provider, url, headers, body, on_text):
+    """The same request and the same reply as ``_post_json``, with ``on_text`` given the words as they are written."""
+    from . import provider_stream
+    url, body = provider_stream.request_for(provider, url, body)
+    return _send(url, headers, body, lambda resp: provider_stream.read(provider, resp, on_text))
+
+
+def _send(url, headers, body, read):
     payload = json.dumps(body).encode()
     # A named client: some providers' firewalls refuse Python's default one with HTTP 403.
     req = request.Request(url, data=payload, method="POST", headers={"Content-Type":"application/json", "User-Agent": CLIENT_NAME, **headers})
@@ -204,7 +215,7 @@ def _post_json(url, headers, body):
     for attempt in range(RATE_TRIES):
         try:
             with request.urlopen(req, timeout=25) as resp:
-                return json.loads(resp.read().decode())
+                return read(resp)
         except error.HTTPError as e:
             # Keep only the provider's short error code (Claude calls it the type, for example invalid_request_error), never its
             # message, which can repeat what the person wrote.
@@ -707,10 +718,10 @@ def claude_speed(model) -> dict:
     return {'output_config': {'effort': 'low'}} if takes_it and _switch('ai_quick_claude', 'STUDIOOS_CLAUDE_QUICK') else {}
 
 
-def _claude_system(model, prompt):
+def _claude_system(model, prompt, split='Known projects:'):
     if not claude_cache_on(model):
         return prompt
-    fixed, separator, rest = prompt.partition('Known projects:')
+    fixed, separator, rest = prompt.partition(split)
     if not separator:
         return prompt
     return [{'type': 'text', 'text': fixed, 'cache_control': {'type': 'ephemeral'}},

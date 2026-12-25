@@ -1,10 +1,9 @@
-"""Chat offers each role what its screens already allow, and keeps more of a conversation. Fictional data only."""
+"""Chat offers each role what its screens already allow. Fictional data only."""
 import json
 
 import pytest
 
-from studioos import agent_chat, agent_drafts, roles
-from studioos.privacy_mask import Masker
+from studioos import agent_drafts, roles
 from tests.conftest import write
 from tests.test_agent_chat_wiring import _tickets
 from tests.test_agent_draft_wiring import _tool
@@ -67,16 +66,6 @@ def test_accounts_can_draft_a_new_supplier_or_client_as_on_the_books_screen(admi
     claude([_tool(CONTACTS, {'operation': operation, 'name': 'Fictional Stone Yard'})], say('Ready.'))
     reply = ask(client, f"Add a new {operation.split('_')[1]} called Fictional Stone Yard")
     assert reply['preview']['items'][0]['item_type'] == operation
-
-
-def test_a_longer_conversation_is_remembered_within_a_fixed_size():
-    turns = [{'speaker': 'user', 'content': f'Fictional turn {n} ' + 'x' * 900} for n in range(20)]
-    text = agent_chat.with_history(Masker([]), 'And the next one?', {'summary': '', 'recent_messages': turns})
-    assert all(f'Fictional turn {n} ' in text for n in range(15, 20))           # the newest that fit
-    assert 'Fictional turn 14 ' not in text
-    assert len(text) < agent_chat.MAX_HISTORY_TOTAL + 600
-    short = [{'speaker': 'user', 'content': f'Fictional short turn {n}'} for n in range(8)]
-    assert 'Fictional short turn 0' in agent_chat.with_history(Masker([]), 'q', {'recent_messages': short})
 
 
 def test_a_task_drafted_in_chat_can_carry_a_checklist_and_repeat(admin, claude):

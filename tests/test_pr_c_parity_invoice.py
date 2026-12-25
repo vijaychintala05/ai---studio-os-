@@ -1,4 +1,4 @@
-"""PR C round 5: a sales invoice through the regular screen route and through Ask Studio posts the same figures.
+"""PR C round 5: a sales invoice through the regular screen route and through Ask Sensy posts the same figures.
 Scripted model, fictional data only."""
 from sqlalchemy import func, select
 

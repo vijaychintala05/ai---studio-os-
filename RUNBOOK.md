@@ -447,6 +447,11 @@ same conversation, only while their project access is unchanged), masked like th
 Both have only been exercised with scripted replies. Run a live check on a fictional environment before enabling
 them for real use. Set both to `false` to return to the existing chat.
 
+The reply appears on screen as it is written. Set `STUDIOOS_CHAT_STREAM=off` to show it only when it is complete (default
+`on`). Live text is a preview: the saved reply always replaces it. A reply stopped half way is not kept.
+If the AI service cannot be reached, a plain request such as "show tasks" is answered from the records; anything else
+gets a message saying what went wrong.
+
 ### Chat record cards
 
 `STUDIOOS_CHAT_CARDS` defaults to `false`. Leave it off while the full chat-first rollout is under review.

@@ -103,7 +103,7 @@ def _show(sink, args) -> str:
             block = agent_blocks.bar(last, args.get('title'), str(args.get('label_column') or ''),
                                      str(args.get('value_column') or ''))
         else:
-            block = agent_blocks.table(last, args.get('title'))
+            block = agent_blocks.table(agent_blocks.readable(last), args.get('title'))
         sink['blocks'].append(agent_blocks.check(block))
     except agent_blocks.BlockError as error:
         return json.dumps({'error': str(error)})

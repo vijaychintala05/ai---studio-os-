@@ -167,8 +167,8 @@ def test_the_agent_is_told_to_propose_at_once_when_it_has_every_detail():
     correct, I'll draft it", an extra step because the approval card already is the confirmation."""
     from studioos import agent_chat
 
-    assert 'call its propose_ tool at once' in agent_chat.SYSTEM_DRAFTS
-    assert 'the card the proposal makes is the confirmation' in agent_chat.SYSTEM_DRAFTS
+    assert 'call its propose_ tool at once' in agent_chat.system_prompt(drafts=True)
+    assert 'the card the proposal makes is the confirmation' in agent_chat.system_prompt(drafts=True)
 
 
 def test_the_last_request_tells_the_model_tools_are_off():

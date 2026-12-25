@@ -15,7 +15,8 @@ function turnClient(initial = null, fetch = undefined) {
   const client = runInNewContext(
     source.slice(source.indexOf('function cxTurnSave('), source.indexOf('async function cxTurnReadPage(')) +
     '\n({cxTurnSave, cxTurnLoad, cxTurnReadStream, cxTurnEvent, cxReachable})',
-    {CX_TURN_KEY: 'studioos-chat-turn', sessionStorage: storage, state: {user: {username: 'fixture'}}, fetch, TextDecoder, TypeError},
+    {CX_TURN_KEY: 'studioos-chat-turn', sessionStorage: storage, state: {user: {username: 'fixture'}}, fetch, TextDecoder, TypeError,
+      document: {querySelector: () => null}, $: () => null},
   );
   return {...client, saved: () => stored && JSON.parse(stored)};
 }
@@ -76,6 +77,22 @@ test('one redacted range can bridge a gap and invalidates previous text', () => 
   assert.equal(turn.reply, undefined);
 });
 
+test('live words build up by round, are never stored, and go when access changes', () => {
+  const client = turnClient();
+  const turn = {...envelope, last_seq: 0};
+  client.cxTurnEvent(turn, {seq: 1, kind: 'text_delta', payload: {round: 1, text: 'Let me '}});
+  client.cxTurnEvent(turn, {seq: 2, kind: 'text_delta', payload: {round: 1, text: 'check.'}});
+  assert.equal(turn.live.text, 'Let me check.');
+  client.cxTurnEvent(turn, {seq: 3, kind: 'text_delta', payload: {}});                     // emptied by the server once the turn is over
+  assert.equal(turn.live.text, 'Let me check.');
+  client.cxTurnEvent(turn, {seq: 4, kind: 'text_delta', payload: {round: 2, text: 'Two tasks'}});
+  assert.equal(turn.live.text, 'Two tasks');
+  assert.deepEqual(client.saved(), envelope);
+  client.cxTurnEvent(turn, {seq: 9, kind: 'access_changed', payload: {}});
+  client.cxTurnEvent(turn, {seq: 10, kind: 'text_delta', payload: {round: 2, text: 'Restricted'}});
+  assert.equal(turn.live, undefined);
+});
+
 test('expired events recover the exact authorized answer, never a different message', async () => {
   const turn = {turn_id: 'turn-1', session_id: 'session-1', status: 'done', reply_message_id: 3};
   const target = {id: 3, speaker: 'assistant', content: 'Original answer'};
@@ -131,7 +148,7 @@ test('selecting a stale draft refuses the edit before showing fields', async () 
   const dialog = {open: true, querySelector: () => panel};
   const document = {createElement: () => ({append() {}})};
   const pick = runInNewContext(
-    source.slice(source.indexOf('function cxChooseDraft('), source.indexOf('function cxContextHtml(')) + '\ncxChooseDraft',
+    source.slice(source.indexOf('function cxChooseDraft('), source.indexOf('function cxDialog(')) + '\ncxChooseDraft',
     {state: {session: 2, sessionId: 'thread'}, document, cxDialog: () => dialog, cxThreadContext: () => ({drafts: entries}),
       api: async url => { requests.push(url); return {version: 2, ticket_item_id: 9, can_edit: true}; }},
   );

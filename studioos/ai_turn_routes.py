@@ -9,16 +9,19 @@ import json
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import ai_turns, turn_worker
+from .ai_turn_models import AiTurn
 from .chat_models import ChatIn
 from .db import SessionLocal, User
 from .deps import get_db as _db
 from .security import current_user
 
 router = APIRouter(tags=['AI chat turns'])
-SSE_POLL_SECONDS = 1.0      # how often a live connection looks for new events
+SSE_POLL_SECONDS = 0.2      # how often a live connection looks for new events (one small read of the turn's row)
+SSE_RECHECK_SECONDS = 1.0   # how often it checks the person and their access again even when nothing new arrived
 SSE_SECONDS = 25            # one connection lasts this long; the browser reconnects with Last-Event-ID
 
 
@@ -117,9 +120,19 @@ async def read_events(turn_id: str, request: Request, after_seq: int = Query(0, 
     def _error_event(message: str) -> str:
         return f"event: error\ndata: {json.dumps({'code': 'no_access', 'message': message})}\n\n"
 
+    def nothing_new(after: int) -> bool:
+        with SessionLocal() as db:
+            row = db.execute(select(AiTurn.status, AiTurn.last_seq).where(AiTurn.id == turn_id)).first()
+        return row is not None and row.last_seq <= after and row.status not in ai_turns.FINISHED
+
     async def stream():
-        after, waited = after_seq, 0.0
+        after, waited, checked = after_seq, 0.0, -SSE_RECHECK_SECONDS
         while waited < SSE_SECONDS and not await request.is_disconnected():
+            if waited - checked < SSE_RECHECK_SECONDS and await asyncio.to_thread(nothing_new, after):
+                await asyncio.sleep(SSE_POLL_SECONDS)
+                waited += SSE_POLL_SECONDS
+                continue
+            checked = waited
             try:
                 found = await asyncio.to_thread(page, after)
             except HTTPException:                   # the turn is no longer readable: end with a plain event, never raise here
@@ -138,4 +151,4 @@ async def read_events(turn_id: str, request: Request, after_seq: int = Query(0, 
             waited += SSE_POLL_SECONDS
         yield ': reconnect\n\n'
 
-    return StreamingResponse(stream(), media_type='text/event-stream', headers={'Cache-Control': 'no-store'})
+    return StreamingResponse(stream(), media_type='text/event-stream', headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'})   # a proxy must not hold the words back

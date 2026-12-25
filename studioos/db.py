@@ -239,6 +239,8 @@ class ChatSession(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     memory_scope_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     memory_forgotten: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text('false'))
+    title: Mapped[str | None] = mapped_column(String(80), nullable=True)         # the person's own name for it; empty: made from the first message
+    pinned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 class Party(Base):
     """Business contacts separate from project/expense free-text fields."""
@@ -1887,6 +1889,7 @@ class SalesReceipt(Base):
     journal_id: Mapped[int | None] = mapped_column(ForeignKey('gl_journals.id'), nullable=True, index=True)
     ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
 
 class SalesAdvance(Base):
