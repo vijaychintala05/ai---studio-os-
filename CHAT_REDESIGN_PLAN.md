@@ -214,3 +214,20 @@ Checking each step against the code before building changed these points:
 3. **Streaming is safe for saving.** The person's message is saved before the AI is called, and nothing else is being written while text arrives. Text shown live is only a preview: the saved reply always replaces it, after the draft and access checks.
 4. **Stop cannot keep a half answer in the history.** History is permanent, and a stopped reply is refused by design. The half answer stays on screen, marked as stopped and not saved.
 5. **Photos and PDFs differ.** Text can be read from a PDF on the server. A photo needs either text reading on the server or an AI service that accepts pictures, and names inside a photo cannot be hidden from the AI service. So photos follow the existing "Read bill photos in chat" setting.
+
+## 10. What was built
+
+| Step | Built |
+| --- | --- |
+| 1. Correct answers | One set of instructions for Sensy, instead of one per tool. Questions get reading tools only. |
+| 2. Real memory | The conversation is sent as real turns, newest first, within the size limit. The 24-hour privacy rule is unchanged. |
+| 3. Live feel | The reply appears as it is written, with the current step under it. Stop works, and you can type the next message while it answers. Set `STUDIOOS_CHAT_STREAM=off` to turn live text off. |
+| 4. New screen | One reading column, a light chat list you can hide, and one message box. Long tables show 8 rows with a button for the rest. Sources sit under the answer; the Context panel is gone. |
+| 5. Knows what you mean | Type `@` to pick a record, `/` for an action. Ctrl+J (Cmd+J on a Mac) opens Sensy beside any screen. |
+| 6. Files and chats | Ask about an attached PDF or photo. Rename, pin and search inside chats (database change 116 adds two fields). |
+| 7. Tidy up | If the AI cannot be reached, Sensy says so. A plain request such as "show tasks" still gets its list from the records. |
+
+Limits to know about:
+- **Older phrase matchers stay.** With the AI on, Sensy is asked first. They are the only answers when no AI key is set or the AI is down, so removing them would leave those cases with nothing.
+- **Photos are read as text only.** The picture itself is not sent to the AI service.
+- **The 40-question comparison was not run.** The AI account available for testing allows too few requests a day. Run it once the AI service in section 8 is chosen.
