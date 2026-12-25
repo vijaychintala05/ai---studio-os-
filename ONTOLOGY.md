@@ -30,7 +30,7 @@
 - **Check-in (`people_checkins`)**: A person's own tap on their phone for one day; append-only. `people_checkin_decisions` is the Admin's yes or no (no row: still waiting). `people_checkin_evidence` holds the exact place and selfie and is deleted after 50 days. An approved check-in shows as present in attendance; an approved attendance fix wins over it. A part-time person's own days are `people_jobs.work_week`.
 - **Message to everyone (`announcements`)**: Written and sent by the Admin only. Each person's copy is an ordinary notice (`notification_events`, kind `announce:<id>`); `announcement_acks` records "Got it". A sent message is never edited, only taken back.
 - **Site report (`site_reports`)**: Daily free-text site update tied to a project and date.
-- **Site work** (a project's switch: `site_settings`, off until a manager turns it on). A snag stays one `work_issue` record; `site_snags` holds its place, trade, contractor and who fixed and checked it, and `site_snag_events` its append-only steps (Resolved is shown as Fixed, Closed as Verified). `site_check_templates` (one row per version), `site_checks` and `site_check_answers` are checklists; `site_report_details` holds the separate fields of a `site_reports` row; `site_photos` the photos of reports and checklist lines.
+- **Site work** (a project's switch: `site_settings`, off until a manager turns it on). A snag stays one `work_issue` record; `site_snags` holds its place, trade, contractor and who fixed and checked it, and `site_snag_events` its append-only steps (Resolved is shown as Fixed, Closed as Verified). `site_check_templates` (one row per version), `site_checks` and `site_check_answers` are checklists; `site_report_details` holds the separate fields of a `site_reports` row, `site_report_workers` its workers by trade and contractor, `site_report_lines` its work done (`today`) and the plan for the next working day (`tomorrow`). The next report answers each planned line. A corrected report is soft-deleted and named in `replaces_id`. Read them through `site_report_facts.py`; `site_photos` the photos of reports and checklist lines.
 - **Drawings on site**: `drawing_site_use` names the one revision of each drawing number in use (a database rule), `drawing_use_log` its append-only history. `drawing_pins` place a snag on a page of a revision; on a newer revision a person decides about each older pin (`drawing_pin_reviews`), and nothing moves by itself. `drawing_lineups` keep the two points that lay one revision over another. The older `drawing_pin` tasks stay readable as tasks.
 - **Marks on a photo (`photo_markups`)**: arrows, circles, boxes, lines and words drawn over a snag, report or checklist photo. Append-only; the photo file is never changed.
 - **Snag photo (`snag_photos`)**: Immutable JPEG/PNG evidence (`before` / `after` slots) attached to a `work_issue` record.
@@ -378,7 +378,7 @@ must not add a further copy, and a report must say which one it counts.
 ## 7. Every table
 
 <!-- table-index:start -->
-245 tables. Generated from the models by `python -m studioos.ontology_tables --write`; do not edit by hand. A table listed here but not described above is still part of StudioOS: describe it above when it holds business records.
+247 tables. Generated from the models by `python -m studioos.ontology_tables --write`; do not edit by hand. A table listed here but not described above is still part of StudioOS: describe it above when it holds business records.
 
 | Module | Tables |
 | --- | --- |
@@ -393,7 +393,7 @@ must not add a further copy, and a report must say which one it counts.
 | `studioos/period_models.py` | `legal_holds`, `party_tax_profiles`, `period_area_locks` |
 | `studioos/po_models.py` | `finance_po_lines` |
 | `studioos/projectchat.py` | `project_chat_messages` |
-| `studioos/sitework_models.py` | `drawing_lineups`, `drawing_pin_reviews`, `drawing_pins`, `drawing_site_use`, `drawing_use_log`, `photo_markups`, `site_check_answers`, `site_check_templates`, `site_checks`, `site_photos`, `site_report_details`, `site_settings`, `site_snag_events`, `site_snags` |
+| `studioos/sitework_models.py` | `drawing_lineups`, `drawing_pin_reviews`, `drawing_pins`, `drawing_site_use`, `drawing_use_log`, `photo_markups`, `site_check_answers`, `site_check_templates`, `site_checks`, `site_photos`, `site_report_details`, `site_report_lines`, `site_report_workers`, `site_settings`, `site_snag_events`, `site_snags` |
 | `studioos/snag_photos.py` | `snag_photos` |
 | `studioos/taxdata.py` | `tax_rules` |
 | `studioos/time_models.py` | `cost_rates`, `staff_salaries`, `task_estimates`, `time_entries`, `time_entry_log`, `time_timers`, `work_holidays`, `work_leave` |

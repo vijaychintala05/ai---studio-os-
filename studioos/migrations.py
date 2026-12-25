@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 114
+LATEST_VERSION = 115
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -703,6 +703,13 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 114, 'Project schedules: wait days on links, milestones that follow a stage, client schedule switch', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=114)"))
+        # v115: the daily site report in lines. Two new tables from create_all and three nullable columns; no saved report is changed.
+        for name, spec in (('plan_date', 'VARCHAR(10)'), ('no_work_reason', 'TEXT'), ('replaces_id', 'INTEGER')):
+            add_column('site_report_details', name, spec)
+        conn.execute(text('CREATE UNIQUE INDEX IF NOT EXISTS ux_site_report_replaces ON site_report_details(replaces_id)'))
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 115, 'Daily site report: workers by trade, work lines, plan for the next day, corrections', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=115)"))
         # v112: checking in from a phone. Three new tables from create_all, and one nullable column: a person's own working days.
         add_column('people_jobs', 'work_week', 'VARCHAR(300)')
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "

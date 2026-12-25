@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import drawing_sheets, snag_pdf
+from . import drawing_sheets, site_report_facts, snag_pdf
 from . import intake_core as I
 from . import sitework_rules as R
 from .access import can_access_project, visible_project_ids
@@ -24,7 +24,7 @@ from .db import (ApprovalTicket, ApprovalTicketItem, Document, FlexibleRecord, P
 from .deps import get_db
 from .roles import ALL_PROJECTS_ROLES, APPROVER_ROLES, SITE_UPDATE_ROLES, WORK_ROLES
 from .security import current_user, permit
-from .sitework_models import (CHECK_RESULTS, PIN_SCALE, SITE_PHOTO_OWNERS, DrawingLineup, DrawingPin, DrawingSiteUse, PhotoMarkup, SiteCheck, SiteCheckTemplate, SitePhoto, SiteReportDetail, SiteSetting,
+from .sitework_models import (CHECK_RESULTS, PIN_SCALE, SITE_PHOTO_OWNERS, DrawingLineup, DrawingPin, DrawingSiteUse, PhotoMarkup, SiteCheck, SiteCheckTemplate, SitePhoto, SiteSetting,
                               SiteSnag, SiteSnagEvent)
 from .snag_photos import IMAGE_TYPES, PER_SNAG, SLOTS, SnagPhoto, photo_root
 from .work_mgmt_models import DrawingRevision
@@ -214,13 +214,20 @@ def site_home(project_id: int | None = None, user: User = Depends(permit(*WORK_R
     members = set(db.scalars(select(ProjectMember.user_id).where(ProjectMember.project_id == project.id)))
     areas = db.scalars(select(ProjectArea).where(ProjectArea.project_id == project.id, ProjectArea.archived.is_(False)).order_by(ProjectArea.zone, ProjectArea.name)).all()
     reports = db.scalars(select(SiteReport).where(SiteReport.project_id == project.id, SiteReport.deleted_at.is_(None)).order_by(SiteReport.id.desc()).limit(14)).all()
-    details = {d.report_id: d for d in db.scalars(select(SiteReportDetail).where(SiteReportDetail.report_id.in_({r.id for r in reports} or {-1})))}
+    parts, earlier = site_report_facts.facts(db, reports), site_report_facts.earlier_versions(db, [r.id for r in reports])
     out['project'].update(
         snags=site_snags(db, project.id, names),
         checks=_checks(db, project.id, names, photos, made),
-        reports=[{'id': r.id, 'date': r.report_date or local_date(r.created_at).isoformat(), 'note': r.note, 'photos': photos.get(('report', r.id), []),
-                  'by': names.get(details[r.id].created_by, '') if r.id in details else '', 'people': details[r.id].people if r.id in details else None,
-                  'problems': details[r.id].problems if r.id in details else ''} for r in reports],
+        reports=[{'id': r.id, 'date': site_report_facts.report_day(r), 'note': r.note,
+                  'photos': [ph for rid in (r.id, *earlier[r.id]) for ph in photos.get(('report', rid), [])],
+                  'people': None, 'problems': '', 'workers': [], 'work': [], 'plan': [], **parts.get(r.id, {}),
+                  'by': names.get(parts.get(r.id, {}).get('created_by'), ''),
+                  'can_correct': user.role in APPROVER_ROLES or (user.role in SITE_UPDATE_ROLES and parts.get(r.id, {}).get('created_by') == user.id)}
+                 for r in reports],
+        open_plan=site_report_facts.open_plan(db, project.id, R._today()),
+        next_day=site_report_facts.next_working_day(db, R._today()).isoformat(),
+        tasks=[{'id': i, 'name': t} for i, t in db.execute(select(Task.id, Task.title).where(
+            Task.project_id == project.id, Task.deleted_at.is_(None), Task.status.not_in(CLOSED_TASK_STATUSES)).order_by(Task.title).limit(300))],
         rooms=[{'id': a.id, 'name': ' / '.join(x for x in (a.zone, a.name) if x)} for a in areas if a.kind == 'room'],
         trades=[{'id': a.id, 'name': a.name} for a in areas if a.kind == 'trade'],
         contractors=[{'id': i, 'name': n} for i, n in db.execute(select(Party.id, Party.name).where(Party.deleted_at.is_(None), Party.id.in_(

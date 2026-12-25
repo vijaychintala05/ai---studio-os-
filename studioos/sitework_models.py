@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base, now
@@ -12,6 +12,8 @@ from .db import Base, now
 # The governed lists, defined once; the screens get them from GET /api/site/home.
 SNAG_STEPS = ('started', 'fixed', 'sent_back', 'verified', 'reopened')
 CHECK_RESULTS = ('pass', 'fail', 'na')
+REPORT_LINE_KINDS = ('today', 'tomorrow')
+PLAN_OUTCOMES = ('done', 'partly', 'not_done')
 SITE_PHOTO_OWNERS = ('report', 'check')
 MARK_SHAPES = ('arrow', 'circle', 'box', 'line', 'text')
 PIN_DECISIONS = ('same', 'move', 'leave')
@@ -99,6 +101,7 @@ class SiteReportDetail(Base):
     """The daily report's separate fields. The report itself is still one `site_reports` row whose note holds the same words, so every
     screen, search and chat answer that reads reports keeps working."""
     __tablename__ = 'site_report_details'
+    __table_args__ = (Index('ux_site_report_replaces', 'replaces_id', unique=True),)
     report_id: Mapped[int] = mapped_column(ForeignKey('site_reports.id'), primary_key=True)
     work_done: Mapped[str] = mapped_column(Text)
     people: Mapped[int] = mapped_column(Integer)
@@ -106,6 +109,44 @@ class SiteReportDetail(Base):
     problems: Mapped[str] = mapped_column(Text, default='')
     tomorrow: Mapped[str] = mapped_column(Text, default='')
     created_by: Mapped[int] = mapped_column(ForeignKey('users.id'))
+    plan_date: Mapped[str | None] = mapped_column(String(10), nullable=True)          # the day the plan is for, usually the next working day
+    no_work_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    replaces_id: Mapped[int | None] = mapped_column(Integer, nullable=True)           # the report this one corrects
+
+
+class SiteReportWorker(Base):
+    """How many people of one trade (and contractor) were on site that day. `SiteReportDetail.people` is the sum of these rows."""
+    __tablename__ = 'site_report_workers'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey('site_reports.id'), index=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey('projects.id'), index=True)
+    trade_id: Mapped[int | None] = mapped_column(ForeignKey('project_areas.id'), nullable=True)
+    trade: Mapped[str] = mapped_column(String(80), default='')
+    contractor_id: Mapped[int | None] = mapped_column(ForeignKey('parties.id'), nullable=True)
+    count: Mapped[int] = mapped_column(Integer)
+
+
+class SiteReportLine(Base):
+    """One piece of work: done today, or planned for the next working day. A `today` line that answers a planned line names it in
+    `plan_line_id` and says how it went; a `tomorrow` line names the planned line it was carried over from."""
+    __tablename__ = 'site_report_lines'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey('site_reports.id'), index=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey('projects.id'), index=True)
+    kind: Mapped[str] = mapped_column(String(10))
+    position: Mapped[int] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text)
+    trade_id: Mapped[int | None] = mapped_column(ForeignKey('project_areas.id'), nullable=True)
+    trade: Mapped[str] = mapped_column(String(80), default='')
+    room_id: Mapped[int | None] = mapped_column(ForeignKey('project_areas.id'), nullable=True)
+    place: Mapped[str] = mapped_column(String(170), default='')
+    task_id: Mapped[int | None] = mapped_column(ForeignKey('tasks.id'), nullable=True)
+    needs_task: Mapped[bool] = mapped_column(Boolean, default=False)
+    workers_needed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    materials_needed: Mapped[str] = mapped_column(Text, default='')
+    plan_line_id: Mapped[int | None] = mapped_column(ForeignKey('site_report_lines.id'), nullable=True, index=True)
+    outcome: Mapped[str] = mapped_column(String(10), default='')
+    reason: Mapped[str] = mapped_column(Text, default='')
 
 
 class SitePhoto(Base):

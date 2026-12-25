@@ -8,10 +8,10 @@ from __future__ import annotations
 
 from sqlalchemy import func, select
 
-from .db import (ApprovalTicket, FlexibleRecord, Project, ProjectParty, RecordType, SiteReport, TicketRecordEvent, TicketRecordLink,
+from .db import (ApprovalTicket, FlexibleRecord, Party, Project, ProjectParty, RecordType, SiteReport, Task, TicketRecordEvent, TicketRecordLink,
                  UniversalRecordRevision, User, add_audit, now)
 from .roles import APPROVER_ROLES, PORTAL_STAFF_ROLES, SITE_UPDATE_ROLES, WORK_ROLES
-from .sitework_models import (CHECK_RESULTS, MARK_SHAPES, PIN_DECISIONS, PIN_SCALE, DrawingLineup, DrawingPin, DrawingPinReview, DrawingSiteUse, DrawingUseLog, SiteCheck, SiteCheckAnswer, SiteCheckTemplate, SiteReportDetail, SiteSetting, SiteSnag,
+from .sitework_models import (CHECK_RESULTS, MARK_SHAPES, PIN_DECISIONS, PIN_SCALE, PLAN_OUTCOMES, DrawingLineup, DrawingPin, DrawingPinReview, DrawingSiteUse, DrawingUseLog, SiteCheck, SiteCheckAnswer, SiteCheckTemplate, SiteReportDetail, SiteReportLine, SiteReportWorker, SiteSetting, SiteSnag,
                               SiteSnagEvent)
 from .validators import day_or_none
 from .work_mgmt_models import DrawingRevision
@@ -27,7 +27,8 @@ SITEWORK_FIELDS = {
     'sitework_snag_step': {'project_id', 'record_id', 'step', 'note'},
     'sitework_checklist': {'name', 'trade', 'items', 'retired'},
     'sitework_check': {'project_id', 'check_id', 'template_id', 'room_id', 'place', 'answers'},
-    'sitework_report': {'project_id', 'date', 'work_done', 'people', 'materials', 'problems', 'tomorrow'},
+    'sitework_report': {'project_id', 'date', 'work_done', 'people', 'materials', 'problems', 'tomorrow',
+                        'lines', 'workers', 'plan', 'plan_date', 'no_work_reason', 'replaces_id'},
     'sitework_drawing_use': {'project_id', 'drawing_id'},
     'sitework_pin': {'project_id', 'record_id', 'pin'},
     'sitework_pin_review': {'project_id', 'drawing_id', 'decisions'},
@@ -314,23 +315,185 @@ def _validate_check(db, d, user):
     return check, template, place, out
 
 
+MAX_REPORT_LINES = 40
+REPORT_TEXTS = (('materials', 'Materials received'), ('problems', 'Delays or problems'), ('tomorrow', 'Plan for tomorrow'))
+PLAN_DAYS_AHEAD = 31
+
+
 def _validate_report(db, d, user):
+    """(project, day, the detail's values, worker rows, line rows, the report this one corrects).
+
+    Two shapes are accepted: the one with `lines`, where a plan for the next day is needed, and the older one with plain text, because
+    a phone without signal may still hold reports written before this version."""
     project = _project(db, user, d)
     day = day_or_none(d.get('date'))
     if day is None or day > _today():
         raise ValueError('Choose today or an earlier date')
+    if 'lines' in d:
+        return _validate_report_lines(db, d, user, project, day)
+    if set(d) & {'workers', 'plan', 'plan_date', 'no_work_reason', 'replaces_id'}:
+        raise ValueError('Say what work was done today')
     if type(d.get('people')) is not int or not 0 <= d['people'] <= 9999:
         raise ValueError('Enter the number of people on site')
     out = dict(work_done=_text(d, 'work_done', 'Work done today', 4000, True), people=d['people'])
-    for key, label in (('materials', 'Materials received'), ('problems', 'Delays or problems'), ('tomorrow', 'Plan for tomorrow')):
+    for key, label in REPORT_TEXTS:
         out[key] = _text(d, key, label, 2000)
-    return project, day.isoformat(), out
+    return project, day, out, [], [], None
 
 
-def report_note(v) -> str:
-    """The same words, in the same order, as the older report form, so both kinds of report read alike everywhere."""
-    rows = (('Work done today', v['work_done']), ('People on site', str(v['people'])), ('Materials received', v['materials']),
-            ('Delays or problems', v['problems']), ('Plan for tomorrow', v['tomorrow']))
+def _rows(d, key, words):
+    rows = d.get(key)
+    if rows is None:
+        rows = []
+    if not isinstance(rows, list) or len(rows) > MAX_REPORT_LINES or any(not isinstance(r, dict) for r in rows):
+        raise ValueError(f'{words}: use at most {MAX_REPORT_LINES} lines')
+    return rows
+
+
+def _trade(db, pid, row):
+    """(the project's own trade when the typed name is one, the name). A trade that is not on the list never stops a report."""
+    name = ' '.join(_text(row, 'trade', 'Trade', 80).split())
+    if not name:
+        return None, ''
+    for area in db.scalars(select(ProjectArea).where(ProjectArea.project_id == pid, ProjectArea.kind == 'trade', ProjectArea.archived.is_(False))):
+        if area.name.casefold() == name.casefold():
+            return area.id, area.name
+    return None, name
+
+
+def _contractor(db, pid, value):
+    if value is None:
+        return None
+    if type(value) is not int or not db.scalar(select(ProjectParty.id).join(Party, Party.id == ProjectParty.party_id).where(
+            ProjectParty.project_id == pid, ProjectParty.party_id == value, ProjectParty.removed_at.is_(None),
+            ProjectParty.role.in_(('vendor', 'contractor')), Party.deleted_at.is_(None))):
+        raise ValueError('Choose a contractor of this project')
+    return value
+
+
+def _corrected_report(db, d, user, project):
+    """The saved report this one replaces. Its writer, a manager or the owner may correct it."""
+    rid = d.get('replaces_id')
+    if rid is None:
+        return None
+    old = db.get(SiteReport, rid, populate_existing=True) if type(rid) is int else None
+    if old is None or old.project_id != project.id:
+        raise ValueError('Choose a report of this project')
+    if old.deleted_at:
+        raise ValueError('This report was already corrected. Open the newest one')
+    detail = db.get(SiteReportDetail, old.id)
+    if user.role not in APPROVER_ROLES and (detail is None or detail.created_by != user.id):
+        raise ValueError('Ask a manager to correct a report somebody else wrote')
+    answers = select(SiteReportLine.plan_line_id).join(SiteReport, SiteReport.id == SiteReportLine.report_id).where(
+        SiteReport.deleted_at.is_(None), SiteReport.id != old.id, SiteReportLine.kind == 'today', SiteReportLine.plan_line_id.is_not(None))
+    if db.scalar(select(SiteReportLine.id).where(SiteReportLine.report_id == old.id, SiteReportLine.kind == 'tomorrow', SiteReportLine.id.in_(answers))):
+        raise ValueError('A later report already says how this plan went. Correct the later report instead')
+    return old
+
+
+def _line(db, pid, row, position, kind, allowed):
+    if set(row) - allowed:
+        raise ValueError('Reload and try again')
+    trade_id, trade = _trade(db, pid, row)
+    room, place = _place(db, pid, row)
+    task_id = row.get('task_id')
+    if task_id is not None:
+        task = db.get(Task, task_id) if type(task_id) is int else None
+        if task is None or task.project_id != pid or task.deleted_at:
+            raise ValueError('Choose a task of this project')
+    return dict(kind=kind, position=position, text=_text(row, 'text', 'Work', 1000, True), trade_id=trade_id, trade=trade,
+                room_id=room.id if room else None, place=place, task_id=task_id)
+
+
+def _validate_report_lines(db, d, user, project, day):
+    if set(d) & {'work_done', 'people', 'tomorrow'}:
+        raise ValueError('Reload and try again')                  # these are worked out from the lines
+    pid, old = project.id, _corrected_report(db, d, user, project)
+    from .site_report_facts import open_plan_lines
+    waiting = {line.id: line for line in open_plan_lines(db, pid, before=day, ignore_report=old.id if old else None)}
+    place = {'text', 'trade', 'room_id', 'place', 'task_id'}
+    lines, answered = [], set()
+    for n, row in enumerate(_rows(d, 'lines', 'Work done today')):
+        outcome, planned = row.get('outcome') or '', row.get('plan_line_id')
+        if planned is None:
+            line = _line(db, pid, row, n, 'today', place | {'plan_line_id', 'outcome', 'reason'})
+        elif set(row) - {'plan_line_id', 'outcome', 'reason'}:
+            raise ValueError('Reload and try again')
+        if outcome and outcome not in PLAN_OUTCOMES or bool(outcome) != (planned is not None):
+            raise ValueError('Say how each planned line went')
+        reason = _text(row, 'reason', 'Reason', 400, outcome in ('partly', 'not_done'))
+        if planned is not None:
+            if type(planned) is not int or not _planned_here(db, pid, planned) or planned in answered:
+                raise ValueError('Choose a line of this project\'s plan')
+            answered.add(planned)
+            said = db.get(SiteReportLine, planned)          # what was planned comes from the plan, even when its room or task is gone since
+            line = {k: getattr(said, k) for k in ('text', 'trade_id', 'trade', 'room_id', 'place', 'task_id')} | {'kind': 'today', 'position': n}
+            if planned not in waiting:
+                planned = None              # another report answered it first; the words are kept and it is not counted twice
+        lines.append({**line, 'plan_line_id': planned, 'outcome': outcome, 'reason': reason})
+    if not lines:
+        raise ValueError('Say what work was done today')
+    if not isinstance(d.get('workers'), list):
+        raise ValueError('Enter the workers on site')
+    workers = []
+    for row in _rows(d, 'workers', 'Workers'):
+        if set(row) - {'trade', 'contractor_id', 'count'} or type(row.get('count')) is not int or not 1 <= row['count'] <= 999:
+            raise ValueError('Enter how many workers, from 1 to 999')
+        trade_id, trade = _trade(db, pid, row)
+        workers.append(dict(trade_id=trade_id, trade=trade, contractor_id=_contractor(db, pid, row.get('contractor_id')), count=row['count']))
+    plan = []
+    for n, row in enumerate(_rows(d, 'plan', 'Plan')):
+        line = _line(db, pid, row, n, 'tomorrow', place | {'workers_needed', 'materials_needed', 'needs_task', 'plan_line_id'})
+        need, carried = row.get('workers_needed'), row.get('plan_line_id')
+        if need is not None and (type(need) is not int or not 1 <= need <= 999):
+            raise ValueError('Enter how many workers are needed, from 1 to 999')
+        if type(row.get('needs_task', False)) is not bool:
+            raise ValueError('Reload and try again')
+        if carried is not None and (type(carried) is not int or not _planned_here(db, pid, carried)):
+            raise ValueError('Choose a line of this project\'s plan')
+        plan.append({**line, 'plan_line_id': carried, 'workers_needed': need, 'needs_task': row.get('needs_task', False) and line['task_id'] is None,
+                     'materials_needed': _text(row, 'materials_needed', 'Materials needed', 400)})
+    no_work = _text(d, 'no_work_reason', 'Reason', 400)
+    if bool(plan) == bool(no_work):
+        raise ValueError('Add the plan for the next day, or say why there is no work' if not plan else 'Choose either a plan or no work, not both')
+    plan_day = day_or_none(d.get('plan_date'))
+    if plan_day is None or not 1 <= (plan_day - day).days <= PLAN_DAYS_AHEAD:
+        raise ValueError('Choose the day the plan is for, after the report date')
+    values = {key: _text(d, key, label, 2000) for key, label in REPORT_TEXTS[:2]}
+    values.update(work_done='; '.join(_line_words(x) for x in lines if x['outcome'] != 'not_done') or 'No work done', people=sum(w['count'] for w in workers),
+                  tomorrow='; '.join(_line_words(x) for x in plan), plan_date=plan_day.isoformat(), no_work_reason=no_work or None,
+                  replaces_id=old.id if old else None)
+    return project, day, values, workers, lines + plan, old
+
+
+def _planned_here(db, pid, line_id):
+    line = db.get(SiteReportLine, line_id)
+    return line is not None and line.project_id == pid and line.kind == 'tomorrow'
+
+
+def _line_words(line) -> str:
+    """One line as words, on one row: what, then where and which trade, then what is needed or what is left."""
+    one = lambda text: ' '.join(str(text).split())  # noqa: E731
+    beside = ', '.join(one(x) for x in (line['trade'], line['place']) if x)
+    more = [f"{line['workers_needed']} workers" if line.get('workers_needed') else '', one(line.get('materials_needed') or '')]
+    needs = ', '.join(x for x in more if x)
+    return one(line['text']) + (f' ({beside})' if beside else '') + (f', needs {needs}' if needs else '') + (
+        f", partly done: {one(line['reason'])}" if line.get('outcome') == 'partly' else '')
+
+
+def report_note(v, day=None, workers=(), lines=(), contractors=None) -> str:
+    """The same words, in the same order, as the older report form, so both kinds of report read alike everywhere. One row per part."""
+    names = contractors or {}
+    people = str(v['people'])
+    if workers:
+        people += ' (' + ', '.join(f"{w['trade'] or 'Other workers'} {w['count']}" + (f" from {names[w['contractor_id']]}" if w['contractor_id'] in names else '')
+                                   for w in workers) + ')'
+    missed = '; '.join(f"{' '.join(x['text'].split())} ({' '.join(x['reason'].split())})" for x in lines if x.get('outcome') == 'not_done')
+    plan_day = day_or_none(v.get('plan_date')) if v.get('plan_date') else None
+    label = 'Plan for tomorrow' if plan_day is None or day is None or (plan_day - day).days == 1 else f"Plan for {plan_day.day} {plan_day:%b %Y}"
+    plan = f"No work. {v['no_work_reason']}" if v.get('no_work_reason') else v['tomorrow']
+    rows = (('Work done today', v['work_done']), ('Planned but not done', missed), ('People on site', people), ('Materials received', v['materials']),
+            ('Delays or problems', v['problems']), (label, plan))
     return '\n'.join(f'{label}: {text}' for label, text in rows if text)
 
 
@@ -577,11 +740,19 @@ def _apply_check(db, d, user, item, actor):
 
 
 def _apply_report(db, d, user, item, actor):
-    project, day, values = _validate_report(db, d, user)
-    row = SiteReport(project_id=project.id, note=report_note(values), report_date=day)
+    db.scalar(select(Project.id).where(Project.id == d.get('project_id')).with_for_update())     # two reports never answer one planned line
+    project, day, values, workers, lines, old = _validate_report(db, d, user)
+    ids = {w['contractor_id'] for w in workers if w['contractor_id']}
+    names = dict(db.execute(select(Party.id, Party.name).where(Party.id.in_(ids or {-1}))).all())
+    row = SiteReport(project_id=project.id, note=report_note(values, day, workers, lines, names), report_date=day.isoformat())
     db.add(row)
+    if old is not None:
+        old.deleted_at = now()                  # it leaves every list and total; the row, its lines and its ticket stay as history
+        add_audit(db, 'site_report_corrected', 'site_report', old.id, f'Ticket #{item.ticket_id}: replaced by a corrected report', actor=actor)
     db.flush()
     db.add(SiteReportDetail(report_id=row.id, created_by=user.id, **values))
+    db.add_all([SiteReportWorker(report_id=row.id, project_id=project.id, **w) for w in workers])
+    db.add_all([SiteReportLine(report_id=row.id, project_id=project.id, **x) for x in lines])
     return 'site_report', row.id, 'create'
 
 

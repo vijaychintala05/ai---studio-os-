@@ -102,8 +102,9 @@ def test_someone_who_cannot_switch_site_work_on_is_told_who_can(admin, browser):
 
 
 @SIZES
-def test_a_site_report_needs_three_things_and_the_rest_unfolds(admin, browser, width, height):  # noqa: F811
+def test_the_plain_site_report_needs_three_things_and_the_rest_unfolds(admin, browser, width, height):  # noqa: F811
     pid = _project(admin)
+    switch_off(admin, pid)                             # the plain form is for a site without site work
     screen, page = _screen(browser, admin, width, height)
     _new(page, 'site-report')
     dialog = page.locator('#entryDialog[open]')
