@@ -5,6 +5,9 @@ from pathlib import Path
 from sqlalchemy import or_, select
 from .db import ApprovalTicket,ApprovalTicketItem,IntakeItem,TicketRecordEvent
 
+# Files sent with an entry and kept in Documents when that entry is approved: which field names the file.
+SENT_WITH = {'finance_expense': 'receipt_intake_id', 'finance_bank_statement_line': 'evidence_intake_id'}
+
 
 @contextmanager
 def evidence_operation(db):
@@ -34,9 +37,9 @@ def approved_source(db,document):
     cached=operation['documents'].get(key)if operation is not None else None
     if cached:
         source,approved,ticket,locked_document=cached
-        source_field = 'receipt_intake_id' if approved.item_type == 'finance_expense' else 'intake_id'
+        source_field = SENT_WITH.get(approved.item_type, 'intake_id')
         if (source.sha256!=digest or approved.status!='approved' or ticket.status!='committed'
-            or approved.item_type not in ('intake_file_accept', 'finance_expense')
+            or approved.item_type not in ('intake_file_accept', *SENT_WITH)
             or (approved.after_data or {}).get(source_field)!=source.id
             or (approved.after_data or {}).get('project_id')!=document.project_id):
             raise ValueError('Uploaded document approval changed during the operation')
@@ -64,6 +67,8 @@ def approved_source(db,document):
                 & (ApprovalTicketItem.after_data['intake_id'].as_integer()==source.id),
                 (ApprovalTicketItem.item_type=='finance_expense') & created_here
                 & (ApprovalTicketItem.after_data['receipt_intake_id'].as_integer()==source.id),
+                (ApprovalTicketItem.item_type=='finance_bank_statement_line') & created_here
+                & (ApprovalTicketItem.after_data['evidence_intake_id'].as_integer()==source.id),
             ))
         if operation is not None:proof=proof.with_for_update(read=True)
         approved=db.scalar(proof)

@@ -177,6 +177,7 @@ function mlShown(kind, all) {
   return mlSort(def, mlBase(kind, all).filter(view[2]), st.sort);
 }
 
+const mlFiltered = kind => { const st = mlState(kind); return Boolean(st.q || st.view || st.period || st.from || st.to || Object.values(st.pick).some(Boolean)); };
 const mlCount = (def, n) => `${n} ${n === 1 ? def.one : def.many}`;
 
 function mlTable(kind, all) {
@@ -187,7 +188,9 @@ function mlTable(kind, all) {
   }).join('') + '</div>';
   const total = def.amount ? ` · Total ${mlRs(rows.reduce((sum, x) => sum + Number(x[def.amount] || 0), 0))}` : '';
   const summary = `<p class="ml-summary" aria-live="polite">${esc(mlCount(def, rows.length) + total)}</p></div>`;
-  if (!rows.length) return pills + summary + `<div class="ml-none"><p>${esc(all.length ? `No ${def.many} match these filters.` : state.scope?.project_id && kind === 'expenses' ? 'No expenses recorded for this project.' : def.empty)}</p>${all.length ? gkButton('mlClear', 'Clear filters') : ''}</div>`;
+  const narrowed = (def.scoped || kind === 'expenses') && state.scope?.project_id;
+  if (!rows.length) return pills + summary + `<div class="ml-none"><p>${esc(narrowed && !mlFiltered(kind) ? `No ${def.many} for ${state.scope.name}.` : all.length ? `No ${def.many} match these filters.` : def.empty)}</p>` +
+    `${mlFiltered(kind) ? gkButton('mlClear', 'Clear filters') : ''}${narrowed ? ' <button type="button" class="btn btn-secondary btn-sm" data-ov="widen">Show every project</button>' : ''}</div>`;
   const cols = def.columns.filter(c => (st.open && def.pane ? ['date', 'vendor', 'amount_paise'].includes(c.key) : st.cols.includes(c.key)));
   const headCell = c => {
     if (c.plain) return `<th scope="col">${esc(c.label)}</th>`;

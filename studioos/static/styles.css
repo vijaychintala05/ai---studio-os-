@@ -655,6 +655,9 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
   .sales-screen .money-toolbar-group .btn { white-space: normal; }
   .sales-screen .money-filter-row > .sense-filter-bar { display: flex; flex-wrap: wrap; gap: 4px; }
   .sales-screen .money-filter-row > .sense-filter-bar .sense-filter-pill { flex: 0 0 auto; min-height: 36px; padding-inline: 10px; }
+}
+/* A quote has seven facts. Below a computer's width they stack as a card, so no word is squeezed to a letter a line. */
+@media (max-width: 900px) {
   .sales-screen .sales-quote-table .w-table-wrap { overflow: visible; border: 0; border-radius: 0; }
   .sales-screen .sales-quote-table .w-table { display: block; }
   .sales-screen .sales-quote-table .w-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }

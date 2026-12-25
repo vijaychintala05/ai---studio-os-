@@ -504,6 +504,7 @@
   "POST /api/petty-cash/proposals",
   "GET /api/activity",
   "GET /api/activity/people",
+  "GET /api/changes",
   "GET /api/summary",
   "GET /api/documents",
   "GET /api/documents/categories",
@@ -711,7 +712,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 636,
+ "route_count": 637,
  "routes": [
   {
    "dependencies": [],
@@ -3124,6 +3125,18 @@
     "POST"
    ],
    "path": "/api/budgets/propose",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "changes",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/changes",
    "status_code": null
   },
   {

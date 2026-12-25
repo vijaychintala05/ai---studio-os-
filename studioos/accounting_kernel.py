@@ -614,10 +614,14 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
             raise ValueError('Cannot issue more material than received stock')
         return
     if typ=='finance_bank_statement_line':
-        if set(d)-{'description'}!={'bank_id','booking_date','statement_reference','signed_amount_paise','evidence_document_id'}:
+        sent_file='evidence_intake_id' in d
+        if set(d)-{'description','closing_balance_paise'}!={'bank_id','booking_date','statement_reference','signed_amount_paise',
+                'evidence_intake_id' if sent_file else 'evidence_document_id'}:
             raise ValueError('Bank statement line needs bank, date, reference, amount, source document')
         if d.get('description') is not None and (not isinstance(d['description'],str) or len(d['description'])>300):
             raise ValueError('The bank description must be words, up to 300 characters.')
+        if d.get('closing_balance_paise') is not None and type(d['closing_balance_paise']) is not int:
+            raise ValueError('The closing balance must be whole paise.')
         bank=db.get(RegisteredBank,d.get('bank_id')) if type(d.get('bank_id')) is int else None
         if not bank:raise ValueError('Registered company bank required')
         amount=d.get('signed_amount_paise')
@@ -628,9 +632,14 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
                 raise ValueError('The bank booking date must be a real date written as YYYY-MM-DD.')
         except (TypeError,ValueError):raise ValueError('Bank booking date must be YYYY-MM-DD')
         ref=required_text(d['statement_reference'],'Unique bank statement transaction reference')
-        doc=db.get(Document,d.get('evidence_document_id')) if type(d.get('evidence_document_id')) is int else None
-        _statement_evidence_hash(doc) # File must actually exist in the authorized NAS tree.
-        if actor and doc.project_id is not None:
+        if sent_file:
+            from .bank_feed import proof_source
+            proof_source(db,d['evidence_intake_id'],actor)
+            doc=None
+        else:
+            doc=db.get(Document,d.get('evidence_document_id')) if type(d.get('evidence_document_id')) is int else None
+            _statement_evidence_hash(doc) # File must actually exist in the authorized NAS tree.
+        if actor and doc is not None and doc.project_id is not None:
             from .access import require_project_access
             require_project_access(db,actor,doc.project_id)
         if db.scalar(select(FinanceBankStatementLine.id).where(FinanceBankStatementLine.bank_id==bank.id,FinanceBankStatementLine.statement_reference==ref)):
@@ -1410,11 +1419,16 @@ def apply_item(db:Session,item,actor):
         bank=db.get(RegisteredBank,d['bank_id'])
         _bank_entity_lock(db,bank.entity_id)
         validate_finance_item(db,typ,d)
+        if 'evidence_intake_id' in d:
+            from .bank_feed import keep_proof
+            proof_id,proof_hash=keep_proof(db,item,actor)
+        else:
+            proof_id=d['evidence_document_id'];proof_hash=_statement_evidence_hash(db.get(Document,proof_id))
         obj=FinanceBankStatementLine(bank_id=d['bank_id'],booking_date=d['booking_date'],
             signed_amount_paise=d['signed_amount_paise'],statement_reference=d['statement_reference'],
             description=(d.get('description') or '').strip() or None,
-            evidence_document_id=d['evidence_document_id'],
-            evidence_sha256=_statement_evidence_hash(db.get(Document,d['evidence_document_id'])),
+            evidence_document_id=proof_id,
+            evidence_sha256=proof_hash,
             ticket_id=item.ticket_id)
         db.add(obj);db.flush();rid=obj.id;kind='bank_statement_line'
     elif typ=='finance_reconcile_bank':

@@ -20,8 +20,14 @@ const BF_EVIDENCE_TYPES = ['pdf', 'csv', 'xlsx', 'bank_statement'];
 const BF_COLUMN_FIELDS = [
   ['date', 'Date'], ['reference', 'Reference (or description)'], ['description', 'Description, if separate'],
   ['amount', 'Signed amount (rupees)'], ['amount_paise', 'Signed amount (paise)'],
-  ['debit', 'Money out (rupees)'], ['credit', 'Money in (rupees)'],
+  ['debit', 'Money out (rupees)'], ['credit', 'Money in (rupees)'], ['balance', 'Balance, if the file has one'],
 ];
+// What the reconciliation can honestly say. Nothing counts as reconciled while lines are unmatched or no statement came in.
+const BF_BRS_STATUS = {
+  no_statement: ['No statement imported yet', 'warn', 'Import a bank statement first. Until then there is nothing to compare the books with.'],
+  lines_left: ['Not finished', 'warn', ''], difference: ['Not reconciled', 'bad', ''], reconciled: ['Reconciled', 'good', ''],
+};
+const BF_THIS_FILE = 'this-file';
 const BF_TABS = [['feed', 'To match'], ['matched', 'Matched'], ['statement', 'Statement'], ['book', 'Bank book'], ['brs', 'Reconciliation statement']];
 const bfRs = p => paiseText(p, {abs: true});
 const bfKey = () => (globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : 'bf-' + Date.now() + '-' + Math.random().toString(36).slice(2));
@@ -109,8 +115,8 @@ function bfPickersHtml() {
 function bfImportHtml() {
   if (!state.bf.importOpen) return '';
   const docs = (state.bf.docs || []).filter(d => BF_EVIDENCE_TYPES.includes(String(d.doc_type || '').toLowerCase()));
-  if (!docs.some(d => d.id === state.bf.evidenceId)) state.bf.evidenceId = docs[0]?.id || null;
-  const docOpts = docs.map(d => `<option value="${Number(d.id)}"${d.id === state.bf.evidenceId ? ' selected' : ''}>${esc(d.name)}</option>`).join('');
+  if (state.bf.evidenceId !== BF_THIS_FILE && !docs.some(d => d.id === state.bf.evidenceId)) state.bf.evidenceId = BF_THIS_FILE;
+  const docOpts = `<option value="${BF_THIS_FILE}"${state.bf.evidenceId === BF_THIS_FILE ? ' selected' : ''}>The file I am importing</option>` + docs.map(d => `<option value="${Number(d.id)}"${d.id === state.bf.evidenceId ? ' selected' : ''}>${esc(d.name)}</option>`).join('');
   const csv = state.bf.csv;
   const sampleRows = (csv && csv.text) ? csv.text.trim().split(/\r?\n/).slice(1, 4).map(r => r.split(',').slice(0, csv.headers.length)) : [];
   const sampleHtml = sampleRows.length
@@ -126,14 +132,14 @@ function bfImportHtml() {
       ).join('') + '</div>' + sampleHtml + '</fieldset>'
     : '';
   return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><h2 class="panel-title">Import a bank statement</h2>` +
-    `<p class="panel-sub">Choose the CSV from your bank and the statement file kept in Documents as proof. ` +
+    `<p class="panel-sub">Choose the CSV from your bank. It is kept in Documents as the proof, or choose a statement already kept there. ` +
     `The rows become one change request; nothing is added to the books until it is approved.</p></div><button type="button" class="btn btn-secondary btn-sm" data-bf="toggle-import">Close</button></div>` +
     `<div class="panel-body"><div class="g-form">` +
     `<label class="g-field"><span>Statement CSV</span>` +
     `<input type="file" id="bfCsvFile" class="form-input" accept=".csv,text/csv"></label>` +
-    `<label class="g-field"><span>Proof document (bank statement PDF, CSV or XLSX)</span>` +
-    `<select id="bfEvidence" class="form-input">${docOpts || '<option value="">No statement file in Documents yet</option>'}</select></label>` +
-    `</div>${preview}<div class="money-form-actions"><button type="button" class="btn btn-primary btn-sm" data-bf="import"${csv && bfColumnsReady(csv.columns) && docOpts ? '' : ' disabled'}>Draft import for approval</button><button type="button" class="btn btn-secondary btn-sm" data-bf="toggle-import">Cancel</button></div>` +
+    `<label class="g-field"><span>Proof (bank statement PDF, CSV or Excel)</span>` +
+    `<select id="bfEvidence" class="form-input">${docOpts}</select></label>` +
+    `</div>${preview}<div class="money-form-actions"><button type="button" class="btn btn-primary btn-sm" data-bf="import"${csv && bfColumnsReady(csv.columns) ? '' : ' disabled'}>Draft import for approval</button><button type="button" class="btn btn-secondary btn-sm" data-bf="toggle-import">Cancel</button></div>` +
     `</div></section>`;
 }
 
@@ -328,8 +334,14 @@ function bfBrsHtml() {
       `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Entry</th><th class="num">Amount</th></tr></thead><tbody>` +
       list.map(x => `<tr><td>${esc(bfDay(x.date) || '')}</td><td>${x.journal_id ? `${esc(x.what || 'Book entry')} <span class="muted">#${Number(x.journal_id)}</span>` : esc(x.reference || `Statement line #${Number(x.statement_line_id)}`)}</td>` +
         `<td class="num">${money(x.amount_paise)}</td></tr>`).join('') + '</tbody></table></div></details>').join('');
+  const status = BF_BRS_STATUS[r.status] || BF_BRS_STATUS.difference;
+  const left = r.lines_left ? `${r.lines_left} statement line${r.lines_left === 1 ? ' is' : 's are'} still to match. ` : '';
+  const note = status[2] || left + (r.bank_closing
+    ? `Checked against the bank's own closing balance of ${bfRs(r.bank_closing.balance_paise)} on ${bfDay(r.bank_closing.date)}.`
+    : 'The statement gave no closing balance, so this only compares the lines. Check the balance on your bank statement too.');
   return `<div class="money-summary-bar"><label class="g-field"><span>As of</span><input type="date" id="bfBrsAsOf" class="form-input" value="${esc(state.bf.brsAsOf || '')}" aria-label="Reconcile as of this date"></label>` +
-    `<span class="muted">${r.as_of ? `Showing ${esc(r.as_of)}` : 'Showing today'}</span>${r.reconciled ? pill('Reconciled', 'good') : pill('Not reconciled', 'warn')}</div>` +
+    `<span class="muted">${r.as_of ? `Showing ${esc(r.as_of)}` : 'Showing today'}</span>${pill(status[0], status[1])}</div>` +
+    `<p class="${r.bank_closing ? 'muted' : 'notice warn'}">${esc(note)}</p>` +
     `<div class="sense-kpi-grid">${kpi('Difference', r.difference_paise)}</div>` +
     `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Item</th><th class="num">Amount</th></tr></thead><tbody>${lines.map(([label, value, emph]) => `<tr${emph ? ' class="money-row-emphasis"' : ''}><td>${esc(label)}</td><td class="num">${money(value)}</td></tr>`).join('')}</tbody></table></div>` +
     items;
@@ -378,11 +390,14 @@ async function bfDraftMatches() {
 async function bfDraftImport() {
   const csv = state.bf.csv;
   const bank = state.bf.bankId;
-  const evidence = Number(state.bf.evidenceId || 0);
-  if (!csv || !evidence || !bfColumnsReady(csv.columns)) { notify('Choose the statement columns and proof document first.', true); return; }
+  const sendFile = state.bf.evidenceId === BF_THIS_FILE;
+  const evidence = sendFile ? null : Number(state.bf.evidenceId || 0);
+  if (!csv || !(evidence || sendFile) || !bfColumnsReady(csv.columns)) { notify('Choose the statement columns and proof document first.', true); return; }
   const columns = Object.fromEntries(Object.entries(csv.columns).filter(([, value]) => value));
+  // The upload hands back the same file when it is sent twice, so a retry never keeps two copies.
+  const kept = sendFile ? await api('/api/intake/upload', {method: 'POST', body: JSON.stringify({filename: csv.name, base64: csv.base64, request_id: csv.requestId})}) : null;
   const r = await api(`/api/books/bank-feed/${Number(bank)}/import-csv`, {method: 'POST',
-    body: JSON.stringify({csv_text: csv.text, columns, evidence_document_id: evidence, request_key: bfKey()})});
+    body: JSON.stringify({csv_text: csv.text, columns, evidence_document_id: evidence, evidence_intake_id: kept?.id, request_key: bfKey()})});
   try { localStorage.setItem(bfMappingKey(bank), JSON.stringify(columns)); } catch (error) { /* storage is optional */ }
   notify(`${r.imported_count} new line${r.imported_count === 1 ? '' : 's'} sent for approval` +
     (r.skipped_count ? `; ${r.skipped_count} already brought in were skipped` : '') + '. Nothing is added until it is approved. Find it in Inbox → Waiting.');
@@ -496,7 +511,7 @@ document.addEventListener('change', e => {
     return;
   }
   if (t.id === 'bfBrsAsOf') { state.bf.brsAsOf = String(t.value || ''); state.bf.brs = null; bfSwitch(bfLoadTab); return; }
-  if (t.id === 'bfEvidence') { state.bf.evidenceId = Number(t.value) || null; return; }
+  if (t.id === 'bfEvidence') { state.bf.evidenceId = t.value === BF_THIS_FILE ? BF_THIS_FILE : Number(t.value) || null; return; }
   if (t.id === 'bfBank') { state.bf.bankId = Number(t.value); bfReset(); bfSwitch(bfLoadTab); return; }
   if (t.dataset && t.dataset.bf === 'pick') {
     bfTogglePick(Number(t.dataset.line), Number(t.dataset.journal), t.checked);
@@ -514,12 +529,16 @@ document.addEventListener('change', e => {
     const session = state.session, bank = state.bf.bankId, selection = Symbol();
     Object.assign(state.bf, {csv: null, csvSelection: selection});
     render();
-    file.text().then(async text => {
+    const read = new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = bad; r.readAsDataURL(file); });
+    Promise.all([file.text(), read]).then(async ([text, base64]) => {
       const inspection = await api(`/api/books/bank-feed/${Number(bank)}/import-csv`, {
         method: 'POST', body: JSON.stringify({csv_text: text, inspect_only: true}),
       });
       if (state.session !== session || state.bf.bankId !== bank || state.bf.csvSelection !== selection) return;
-      state.bf.csv = {name: file.name, text, ...inspection, columns: bfRememberedColumns(bank, inspection)};
+      const columns = bfRememberedColumns(bank, inspection);
+      const balance = inspection.suggested_columns.balance;    // choices saved before the balance could be read
+      state.bf.csv = {name: file.name, text, base64, requestId: `form-${bfKey().replace(/[^0-9a-f]/g, '').padEnd(32, '0').slice(0, 32)}`, ...inspection,
+        columns: balance && !Object.values(columns).includes(balance) ? {balance, ...columns} : columns};
       render();
     }).catch(error => {
       if (state.session === session && state.bf.bankId === bank && state.bf.csvSelection === selection) {

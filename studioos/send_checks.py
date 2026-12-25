@@ -169,7 +169,23 @@ def _all(*checks):
     return run
 
 
+# These have a screen of their own, with balances, a calendar and an approver who is never the person asking. A second
+# record in Records and workflows never reached any of them, and let people decide their own leave.
+OWN_PLACE = {
+    'leave_request': 'Leave is asked for in People, Leave, where the balance and the team calendar are kept. Send it there.',
+    'attendance_entry': 'Attendance is kept in People, Attendance. Mark it there.',
+    'timesheet_entry': 'Time is kept in Work, My time. Add it there.',
+}
+
+
+def _own_place(db, data, skip):
+    place = OWN_PLACE.get(data.get('type_key'))
+    if place:
+        raise ValueError(place)
+
+
 _REPEATS = {
+    'metadata_record': _own_place,
     'holiday_add': _repeat_holiday, 'work_link': _repeat_link, 'finance_setup': _repeat_setup,
     'sales_invoice': _all(_wrong_year('invoice_number', 'invoice_date', 'Invoice', 'invoice'),
                           _repeat_number('sales_invoice', 'invoice_number', 'Invoice')),
@@ -192,10 +208,8 @@ def questions(db, kind: str, data: dict, *, skip_item_id=None) -> list[str]:
 
 
 def _day(value):
-    try:
-        return dt.date.fromisoformat(str(value or ''))
-    except ValueError:
-        return None
+    from .validators import day_or_none
+    return day_or_none(value)
 
 
 def _date_words(value) -> str:

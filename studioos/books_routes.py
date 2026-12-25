@@ -1101,8 +1101,9 @@ class BankCsvImportIn(BaseModel):
     sheet: int = Field(default=1, ge=1, le=20)
     preview: bool = False
     evidence_document_id: int | None = Field(default=None, gt=0)
+    evidence_intake_id: int | None = Field(default=None, gt=0)     # the statement file itself, sent with this import
     inspect_only: bool = False
-    columns: dict[str, str] | None = Field(default=None, max_length=7)
+    columns: dict[str, str] | None = Field(default=None, max_length=8)
     request_key: str | None = Field(default=None, max_length=120)
 
 
@@ -1180,7 +1181,7 @@ def import_bank_csv(bank_id: int, v: BankCsvImportIn, user: User = Depends(permi
                 saved = _saved_import_columns(db, bank_id, out['headers'])
                 return {**out, 'saved_columns': saved}
             return {'rows': len(bfmt.parse_other(v.format, payload)), 'headers': [], 'suggested_columns': {}}
-        if not v.preview and not v.evidence_document_id:
+        if not v.preview and not v.evidence_document_id and not v.evidence_intake_id:
             raise ValueError('Choose the proof document for this bank statement.')
         if v.format in ('csv', 'xlsx') and v.columns is None:
             v.columns = _saved_import_columns(db, bank_id, inspect_bank_csv(csv_text)['headers'])   # None = recognise the columns by name
@@ -1196,6 +1197,12 @@ def import_bank_csv(bank_id: int, v: BankCsvImportIn, user: User = Depends(permi
                 'possible duplicate' if (row['booking_date'], row['signed_amount_paise']) in seen else 'new'
             out.append({**row, 'status': status})
         return {'rows': out[:500], 'total': len(out), 'counts': {k: sum(1 for r in out if r['status'] == k) for k in ('new', 'already imported', 'possible duplicate')}}
+    from .bank_feed import closing_row, statement_proof
+    try:
+        proof = statement_proof(db, user, v.evidence_document_id, v.evidence_intake_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    closing = closing_row(parsed)
     existing_refs = set(db.scalars(select(FinanceBankStatementLine.statement_reference).where(
         FinanceBankStatementLine.bank_id == bank_id)).all())
     # Lines from an earlier import that still wait for approval count as imported too. Otherwise both drafts held them
@@ -1219,7 +1226,8 @@ def import_bank_csv(bank_id: int, v: BankCsvImportIn, user: User = Depends(permi
                 'statement_reference': row['statement_reference'],
                 **({'description': row['narration']} if row.get('narration') else {}),
                 'signed_amount_paise': row['signed_amount_paise'],
-                'evidence_document_id': v.evidence_document_id,
+                **({'closing_balance_paise': row['balance_paise']} if row is closing else {}),
+                **proof,
             },
             'evidence': f"CSV bank line {row['statement_reference']} ({row['booking_date']})",
             'confidence': 1.0,

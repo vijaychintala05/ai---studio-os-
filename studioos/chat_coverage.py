@@ -63,6 +63,8 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^POST /api/costs$', READY, 'legacy:record_cost'),
     (r'^POST /api/site-reports$', READY, 'legacy:site_update'),
     (r'^GET /api/budgets$', READY, 'legacy:query_budget'),
+    (r'^GET /api/changes$', NEVER, 'A stamp the screens ask for to know when to read their data again; it holds nothing to answer with.'),
+    (r'^GET /api/sales/next-numbers$', NEVER, 'The next free number for the invoice form; the draft itself picks one in chat.'),
     (r'^GET /api/summary$', READY, 'legacy:query_summary'),
     (r'^GET /api/activity$', READY, 'legacy:query_activity'),
 

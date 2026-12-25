@@ -1716,6 +1716,20 @@ def activity_people(user:User=Depends(permit(*FINANCE_READ)),db:Session=Depends(
     """The names that appear in the log, for its Person filter."""
     return sorted(x for x in db.scalars(select(Audit.actor).distinct()) if x)
 
+@app.get('/api/changes')
+def changes(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """One short stamp that changes whenever something is saved, sent, decided or posted. Open screens ask for it often
+    and read their data again only when it has changed, so nobody works from old information. It says nothing else."""
+    import hashlib
+    from .db import Audit, NotificationEvent, TaskComment
+    from .projectchat import ProjectChatMessage
+    newest = [db.scalar(select(func.max(column))) for column in (
+        Audit.id, ApprovalTicketItem.id, ApprovalTicket.id, TicketRecordEvent.id, TaskComment.id, SiteReport.id,
+        NotificationEvent.id, ProjectChatMessage.id)]
+    decided = db.scalar(select(func.max(ApprovalTicketItem.decided_at)))
+    return {'stamp': hashlib.sha256(repr((newest, str(decided))).encode()).hexdigest()[:16]}
+
+
 @app.get('/api/summary')
 def summary(user:User=Depends(current_user),db:Session=Depends(get_db)):
     allowed=visible_project_ids(db,user)

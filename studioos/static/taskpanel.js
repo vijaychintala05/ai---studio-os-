@@ -1528,7 +1528,10 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
           ? empty('☑', 'No tasks yet', 'Tasks added to this project appear here.')
           : (state.ovFilterActive && state.ovTotalTasks > 0
             ? empty('☑', 'No tasks match your current filters', 'Clear or adjust your filters to see all tasks.')
-            : empty('☑', 'No tasks yet', readOnly ? 'Tasks from projects you can view will appear here.' : 'Create a project task or personal task manually, or by talking to AI.'))));
+            : state.scope?.project_id
+              ? empty('☑', `No tasks in ${state.scope.name}`, 'You are looking at one project. Other projects may have tasks.') +
+                '<p class="actions"><button type="button" class="btn btn-secondary btn-sm" data-ov="widen">Show every project</button></p>'
+              : empty('☑', 'No tasks yet', readOnly ? 'Tasks from projects you can view will appear here.' : 'Create a project task or personal task manually, or by talking to AI.'))));
     return bar + emptyMsg;
   }
 

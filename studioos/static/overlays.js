@@ -9,22 +9,27 @@ Object.assign(state, {scope: null, ov: null, ovFilter: {status: 'all', mine: fal
 function ovLoadScope() {
   if (!state.user) return;
   try {
-    const id = Number(sessionStorage.getItem('studioos-scope:' + state.user.username));
-    const project = state.projects.find(p => p.id === id);
-    if (project) state.scope = {project_id: project.id, name: project.name};
+    const [id, auto] = String(sessionStorage.getItem('studioos-scope:' + state.user.username) || '').split('|');
+    const project = state.projects.find(p => p.id === Number(id));
+    if (project) state.scope = {project_id: project.id, name: project.name, ...(auto ? {auto: true} : {})};
   } catch (e) { /* no stored scope */ }
 }
 function ovSaveScope() {
   if (!state.user) return;
-  try { sessionStorage.setItem('studioos-scope:' + state.user.username, String(state.scope?.project_id || '')); } catch (e) { /* kept for this page only */ }
+  try { sessionStorage.setItem('studioos-scope:' + state.user.username, String(state.scope?.project_id || '') + (state.scope?.auto ? '|auto' : '')); } catch (e) { /* kept for this page only */ }
 }
-function ovSetScope(project) {
+/* A project is in charge of the app in two ways. Chosen at the top, it stays until "All projects" (chosen). Opened as a page, it only
+   narrows that page, the chat beside it and the one screen opened from inside it (auto); any other screen shows every project again. */
+function ovSetScope(project, auto = false) {
   const nextId = project ? Number(project.id) : null;
   const currentId = state.scope?.project_id ? Number(state.scope.project_id) : null;
-  if (nextId === currentId) return;
+  if (nextId === currentId) {
+    if (state.scope && !auto && state.scope.auto) { delete state.scope.auto; ovSaveScope(); }
+    return;
+  }
   const selectedFileNeedsCue = !!(state.attachments?.length || state.cxPendingFileReminder);
   if (typeof cxStoreComposer === 'function') cxStoreComposer();
-  state.scope = project ? {project_id: nextId, name: project.name} : null;
+  state.scope = project ? {project_id: nextId, name: project.name, ...(auto ? {auto: true} : {})} : null;
   if (typeof cxClearAttachments === 'function') cxClearAttachments();
   if (typeof state !== 'undefined') { state.draftText = ''; state.cxPendingFileReminder = false; }
   if (typeof cxRestoreComposer === 'function') cxRestoreComposer();
@@ -34,6 +39,21 @@ function ovSetScope(project) {
   }
   ovSaveScope();
 }
+
+// Was the last click inside the project page (or its New menu), rather than on the app's own menu or a search result?
+let ovFromPage = false;
+document.addEventListener('click', e => {
+  ovFromPage = !e.target.closest?.('#sidebar, #sectionTabs, [data-shell-tab]') && (!state.ov || state.ov.kind === 'newform');
+}, true);
+const _ovSwitch = switchView;
+switchView = function (view) {
+  const scope = state.scope;
+  if (scope?.auto && !['project', 'assistant'].includes(view) && scope.keep !== view) {
+    if (state.view === 'project' && ovFromPage) scope.keep = view;
+    else ovSetScope(null);
+  }
+  return _ovSwitch(view);
+};
 
 const OV_TITLES = {search: 'Search', scope: 'Where are you working?', filter: 'Filter and sort', newform: 'New', peek: 'Quick look', role: 'Preview as role'};
 const OV_ROLES = ['admin', 'manager', 'architect', 'site_engineer', 'accounts'];
@@ -65,8 +85,8 @@ function ovBody(kind) {
     ).join('') : '';
     const hint = qTrim.length === 1 ? '<p class="muted">Type at least 2 characters to search.</p>' : '';
     const loading = o.searching ? '<p class="muted" role="status">Searching…</p>' : '';
-    const none = !o.searching && !screens && o.results && !o.results.total ? `<p class="muted">Nothing found${state.scope ? ' in ' + esc(state.scope.name) : ''}.</p>` : '';
-    return `<label class="ov-field"><span class="muted">${state.scope ? 'Searching in ' + esc(state.scope.name) : 'Searching everything you can see'}</span>` +
+    const none = !o.searching && !screens && o.results && !o.results.total ? `<p class="muted">Nothing found${ovSearchScope() ? ' in ' + esc(state.scope.name) : ''}.</p>${ovSearchScope() ? '<button type="button" class="btn btn-secondary btn-sm" data-ov="search-all">Search every project</button>' : ''}` : '';
+    return `<label class="ov-field"><span class="muted">${ovSearchScope() ? 'Searching in ' + esc(state.scope.name) : 'Searching everything you can see'}</span>` +
       `<input class="form-input" id="ovQuery" type="search" inputmode="search" autocomplete="off" maxlength="80" placeholder="Screen, project, task, file, contact" aria-label="Search" value="${esc(o.q || '')}"></label>` +
       `<div id="ovResults">${hint}${screens}${loading}${groups}${none}${shortcuts ? '<div class="w-sub">New</div>' + shortcuts : ''}</div>` +
       `<p class="ov-keys muted" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd> move <kbd>Enter</kbd> open <kbd>Esc</kbd> close</p>`;
@@ -197,6 +217,8 @@ function ovSetFull(on) {
 
 // ------------------------------------------------------------------ search
 let ovTimer = null;
+// Only a project somebody chose narrows a search. The page you happen to have open does not.
+const ovSearchScope = () => Boolean(state.scope && !state.scope.auto && !state.ov?.everywhere);
 async function ovRunSearch(q) {
   if (!state.ov || state.ov.kind !== 'search') return;
   state.ov.q = q;
@@ -204,7 +226,7 @@ async function ovRunSearch(q) {
   state.ov.searching = true;
   ovPaintResults();
   const qs = new URLSearchParams({q: q.trim()});
-  if (state.scope) qs.set('project_id', state.scope.project_id);
+  if (ovSearchScope()) qs.set('project_id', state.scope.project_id);
   try {
     const r = await api('/api/search?' + qs.toString());
     if (state.ov && state.ov.kind === 'search' && state.ov.q === q) { state.ov.results = r; state.ov.searching = false; ovPaintResults(); }
@@ -307,6 +329,7 @@ render = function () {
 };
 
 // ------------------------------------------------------------------ the strip, and the buttons in the top bar
+const OV_NARROWED = ['tasks', 'site', 'workmgmt', 'expenses', 'bills', 'paid', 'sitework'];     // these lists keep to the chosen project
 function ovChrome() {
   if (!state.user) return;
   let strip = document.getElementById('scopeStrip');
@@ -319,7 +342,7 @@ function ovChrome() {
   }
   if (strip) {
     strip.hidden = !state.scope || state.view === 'project';          // the project page has its own strip
-    strip.innerHTML = state.scope ? `<span>Narrowed to <strong>${esc(state.scope.name)}</strong>${(['tasks', 'site', 'workmgmt'].includes(state.view) || (state.view === 'automations' && ['runs', 'rules'].includes(state.opsMode))) ? '' : state.view === 'books' ? ' (project table only)' : ' <span class="muted">(this screen shows every project)</span>'}</span><button type="button" class="btn btn-secondary btn-sm" data-ov="widen">All projects</button>` : '';
+    strip.innerHTML = state.scope ? `<span>Narrowed to <strong>${esc(state.scope.name)}</strong>${(OV_NARROWED.includes(state.view) || (state.view === 'automations' && ['runs', 'rules'].includes(state.opsMode))) ? '' : state.view === 'books' ? ' (project table only)' : ' <span class="muted">(this screen shows every project)</span>'}</span><button type="button" class="btn btn-secondary btn-sm" data-ov="widen">All projects</button>` : '';
   }
   const tr = document.querySelector('.top-right');
   if (tr && !document.getElementById('ovButtons')) {
@@ -360,7 +383,8 @@ document.addEventListener('click', async e => {
   const a = b.dataset.ov;
   if (a === 'open') { ovOpen(b.dataset.kind); return; }
   if (a === 'close') { ovClose(); return; }
-  if (a === 'widen') { ovSetScope(null); render(); return; }
+  if (a === 'widen') { ovSetScope(null); render(); if (OV_NARROWED.includes(state.view)) refresh(); return; }
+  if (a === 'search-all') { state.ov.everywhere = true; ovRunSearch(state.ov.q); return; }
   if (a === 'pick-scope') {
     const p = ovProjects().find(x => x.id === Number(b.dataset.id));
     ovSetScope(p || null);
@@ -436,7 +460,7 @@ const _ovPpLoad = ppLoad;
 ppLoad = async function (id, opening) {
   const loaded = await _ovPpLoad(id, opening);
   if (loaded && state.view === 'project' && state.pp.data?.project.id === id) {
-    ovSetScope({id, name: state.pp.data.project.name});
+    ovSetScope({id, name: state.pp.data.project.name}, true);
     ovChrome();
   }
   return loaded;

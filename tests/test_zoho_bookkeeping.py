@@ -328,7 +328,8 @@ def test_sales_credit_note_ar_ageing_gstr1_and_indian_bank_csv_brs(admin):
     with SessionLocal() as db:
         bank_id = db.scalar(select(RegisteredBank.id).where(RegisteredBank.entity_id == entity))
     brs = admin.get(f'/api/books/banks/{bank_id}/brs').json()
-    assert brs['reconciled'] is True and brs['difference_paise'] == 0
+    # No statement has come in yet, so there is nothing to call reconciled.
+    assert brs['status'] == 'no_statement' and brs['reconciled'] is False and brs['difference_paise'] == 0
 
 
 def test_zoho_vendor_client_mandatory_fields_pdfs_and_project_accounting(admin):
