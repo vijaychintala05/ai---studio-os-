@@ -62,7 +62,9 @@ def handle_tickets_and_approvals(db, user) -> dict:
     lines = [f'Open change requests ({len(pending)} shown) — approve or reject only via the confirm button, never by typing "yes":']
     for t in pending:
         lines.append(f'- Ticket #{t.id}: {t.summary} ({t.status})')
-    return _reply('\n'.join(lines), [{'label': 'Open Inbox', 'view': 'inbox', 'kind': 'screen'}])
+    # Each opens the full review screen, where the person sees every detail and warning before deciding.
+    review = [{'label': f'Review #{t.id}', 'kind': 'ticket', 'id': t.id} for t in pending]
+    return _reply('\n'.join(lines), [*review, {'label': 'Open Inbox', 'view': 'inbox', 'kind': 'screen'}])
 
 
 def handle_record_types_read(db, user) -> dict:

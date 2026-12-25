@@ -51,14 +51,16 @@ PEOPLE_EDIT_ROLES = MANAGE_ROLES
 # Who may propose each kind of change. Anyone allowed here still only creates a draft; a person approves it.
 PROJECT_MANAGE_ROLES = ('admin', 'manager')              # projects, clients, suppliers, form suggestions
 TASK_CREATE_ROLES = ('admin', 'manager', 'architect')    # plan work: new tasks, due dates, who does what
+PERSONAL_TASK_ROLES = ('admin', 'manager', 'architect', 'site_engineer', 'accounts')   # a task of one's own, in no project
 TASK_UPDATE_ROLES = ('admin', 'manager', 'architect', 'site_engineer')   # progress, status, comments (site engineers propose)
 SITE_UPDATE_ROLES = ('admin', 'manager', 'site_engineer')
 
 # Simple intents that need one role list and one message. Money and owner-only intents are checked in authorize_intent.
 INTENT_RULES = {
     **{intent: (PROJECT_MANAGE_ROLES, 'Manager access required') for intent in (
-        'create_project', 'update_project', 'create_client', 'update_client', 'create_vendor', 'update_vendor',
-        'suggest_schema')},
+        'create_project', 'update_project', 'update_client', 'update_vendor', 'suggest_schema')},
+    # A new client or supplier: the Books screen lets Accounts draft these too.
+    **{intent: (MONEY_WRITE_ROLES, 'Manager or accounts access required') for intent in ('create_client', 'create_vendor')},
     'create_task': (TASK_CREATE_ROLES, 'Architect or manager access required'),
     'update_task': (TASK_UPDATE_ROLES, 'Task updates need a project role'),
     'task_comment': (TASK_UPDATE_ROLES, 'Task updates need a project role'),

@@ -51,7 +51,7 @@ def _refuse(error) -> None:
 
 
 def _read_claude(stream, on_text) -> dict:
-    blocks, arguments, usage, finished = {}, {}, {}, False
+    blocks, arguments, usage, finished, stopped = {}, {}, {}, False, None
     for event in stream:
         kind = event.get('type')
         if kind == 'error':
@@ -72,6 +72,7 @@ def _read_claude(stream, on_text) -> dict:
             elif delta.get('type') == 'signature_delta':
                 block['signature'] = block.get('signature', '') + delta.get('signature', '')
         elif kind == 'message_delta':
+            stopped = (event.get('delta') or {}).get('stop_reason') or stopped
             usage.update({k: v for k, v in (event.get('usage') or {}).items() if v is not None})
         elif kind == 'message_stop':
             finished = True
@@ -83,7 +84,7 @@ def _read_claude(stream, on_text) -> dict:
         except json.JSONDecodeError:        # cut short by the length limit: agent_providers explains it to the loop
             blocks[index]['input'] = text
     return {'content': [blocks[i] for i in sorted(blocks) if blocks[i].get('type') != 'text' or blocks[i].get('text')],
-            'usage': usage}
+            'usage': usage, **({'stop_reason': stopped} if stopped else {})}
 
 
 def _read_openai(stream, on_text) -> dict:

@@ -141,9 +141,11 @@ def test_the_proposal_permission_matrix_is_unchanged(admin):
 
     from studioos.main import authorize_intent
 
+    # Changed on purpose: accounts may add a supplier or client, as the Books screen already lets them (FINANCE_WRITE).
     allowed = {
-        'create_project': {'admin', 'manager'}, 'update_project': {'admin', 'manager'}, 'create_client': {'admin', 'manager'},
-        'update_client': {'admin', 'manager'}, 'create_vendor': {'admin', 'manager'}, 'update_vendor': {'admin', 'manager'},
+        'create_project': {'admin', 'manager'}, 'update_project': {'admin', 'manager'},
+        'create_client': {'admin', 'manager', 'accounts'}, 'update_client': {'admin', 'manager'},
+        'create_vendor': {'admin', 'manager', 'accounts'}, 'update_vendor': {'admin', 'manager'},
         'suggest_schema': {'admin', 'manager'},
         'create_task': {'admin', 'manager', 'architect'},
         'update_task': {'admin', 'manager', 'architect', 'site_engineer'},
