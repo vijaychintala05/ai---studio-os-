@@ -1569,7 +1569,7 @@ function bkPartyOrders(d) {
   const rows = [...(d.orders || [])].reverse().map(o => `<tr><td><a class="link-btn" href="/api/books/purchase-orders/${Number(o.id)}/pdf" target="_blank" rel="noopener">${esc(o.po_number)}</a></td><td>${esc(o.project || '')}</td>` +
     `<td class="num">${esc(bkRs(o.amount_paise))}</td><td class="num">${esc(bkRs(Math.max(0, o.amount_paise - (o.billed_paise || 0))))}</td></tr>`).join('');
   return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Purchase orders</div><div class="panel-sub">The last 10. All of them are in Money, Purchase orders.</div></div>` +
-    (isAdmin() ? `<button type="button" class="btn btn-secondary btn-sm" data-bk="party-new-order" data-vendor="${Number(d.party.id)}">New order</button>` : '') + '</div><div class="panel-body">' +
+    (state.user?.role === 'admin' ? `<button type="button" class="btn btn-secondary btn-sm" data-bk="party-new-order" data-vendor="${Number(d.party.id)}">New order</button>` : '') + '</div><div class="panel-body">' +
     (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Order</th><th>Project</th><th class="num">Amount</th><th class="num">Still to bill</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No purchase orders.</p>') + '</div></section>';
 }
 function bkMayEditParty() { return roleIn('MONEY_READ_ROLES'); }
@@ -1583,7 +1583,8 @@ function bkPartyDetails(p) {
     if ((raw == null || raw === '') && f.name === 'gst_treatment') return [f.label.replace(/\s*\*$/, ''), 'Not set'];
     if (raw == null || raw === '') return null;
     const shown = f.name === 'gst_treatment' ? (gst[raw] || String(raw).replace(/_/g, ' '))
-      : f.name === 'payment_terms_days' ? `${Number(raw)} days` : String(raw);
+      : f.name === 'payment_terms_days' ? `${Number(raw)} days`
+      : f.name === 'state_code' && typeof SALES_STATES !== 'undefined' && SALES_STATES[raw] ? `${SALES_STATES[raw]} (${raw})` : String(raw);
     return [f.label.replace(/\s*\*$/, ''), shown];
   }).filter(Boolean);
 }

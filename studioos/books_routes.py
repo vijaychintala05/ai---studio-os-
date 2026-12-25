@@ -390,6 +390,7 @@ def _check_period(date_from: str | None, date_to: str | None) -> None:
 @router.get('/parties/{party_id}')
 def party_page(party_id: int, date_from: str | None = None, date_to: str | None = None,
                user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from .direct_bills import po_billed_paise
     if user.role not in CONTACT_ROLES:
         raise HTTPException(404, 'Contact not found')
     _check_period(date_from, date_to)

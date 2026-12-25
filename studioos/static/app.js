@@ -1460,11 +1460,11 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
      const gen=state.session, fromHome=b.hasAttribute('data-open-inbox');
      if(fromHome)await switchView('tickets');
      if(gen!==state.session||(fromHome&&state.view!=='tickets'))return;
-     const t=await api('/api/tickets/'+b.dataset.id);
-     if(gen!==state.session||(fromHome&&state.view!=='tickets'))return;
      // Beside the list: leave the list exactly where it was. On a phone or tablet the request takes the list's place.
      const pane=document.querySelector('.sense-split-left'), paneY=pane?.scrollTop||0, y=window.scrollY;
      if(!state.ticketDetail)state.ticketListY=y;
+     const t=await api('/api/tickets/'+b.dataset.id);
+     if(gen!==state.session||(fromHome&&state.view!=='tickets'))return;
      state.ticketDetail=t;render();
      const split=document.querySelector('.sense-split');
      if(!fromHome&&split&&getComputedStyle(split).gridTemplateColumns.split(' ').length>1){

@@ -90,7 +90,7 @@ def test_long_forms_are_grouped_into_labelled_sections():
 
 def test_the_longest_forms_are_grouped_and_stay_balanced():
     expected = {
-        'books.js': ('Who it is from', 'Bill details', 'Tax', 'Extras', 'What was spent', 'Who was paid and how', 'Billing and project', 'Notes and reason', 'Accounts', 'Amount and details'),
+        'books.js': ('Who it is from', 'Bill details', 'Tax', 'Note', 'What was spent', 'Who was paid and how', 'Billing and project', 'Notes and reason', 'Accounts', 'Amount and details'),
         # work_mgmt.js uses the compact form now (check_compact_site_forms.py)
         'reports.js': ('Place of supply', 'Tax rules', 'Which account', 'What to repeat'),
         'universal.js': ('Bank account', 'Account codes'),

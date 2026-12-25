@@ -195,7 +195,8 @@ def test_clearing_payment_terms_in_the_form_is_sent(rendered):
 def test_the_contact_page_shows_what_the_create_form_collects(rendered):
     view = dict((k, v) for k, v in rendered['view'])
     assert view['Trade / category'] == 'Carpentry'
-    assert view['State code (2-digit)'] == '29'
+    assert view['State'] == '29'      # the state's name comes from sales.js, which this small harness does not load
+    assert '`${SALES_STATES[raw]} (${raw})`' in (STATIC / 'books.js').read_text(encoding='utf-8')
     assert view['Default TDS section'].startswith('194C')
     assert view['Bank IFSC'] == 'HDFC0001234'
     assert view['GST treatment'] == 'Not set'

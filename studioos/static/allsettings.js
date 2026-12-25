@@ -138,7 +138,7 @@ function asOpenScreen(el) {
   flowReturnTo('Settings', s.view, () => switchView('allsettings'));
   switchView(s.view);
 }
-onAfterRender(() => {
+if (typeof onAfterRender === 'function') onAfterRender(() => {
   const id = state.gk?.ui.asScrollTo, spot = id && document.getElementById(id);
   if (!spot) return;
   delete state.gk.ui.asScrollTo;

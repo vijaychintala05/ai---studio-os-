@@ -68,8 +68,8 @@ def test_money_books_sales_reports_chart_universal_and_views_fixes():
     universal = _read('universal.js')
     views = _read('views.js')
 
-    # #28–#32: Books journal balance, multi-company due bills, Back to Books
-    assert 'bkJournalBalance' in books and 'bkDueSelectAll' in books and 'bkDueSummary' in books and 'Back to Books' in books
+    # #28–#32: Books journal balance, multi-company due bills (the menu goes back to Books now)
+    assert 'bkJournalBalance' in books and 'bkDueSelectAll' in books and 'bkDueSummary' in books
     # #33–#35: Sales status pills, search/filter, localized statement loading, line totals
     assert 'Expired' in sales and 'data-sales-filter' in sales and 'data-sales-line-total' in sales
     # #36–#37: Reports CSV/Print, humanized event labels, state dropdowns, request_key rotation

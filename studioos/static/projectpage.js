@@ -28,7 +28,8 @@ async function ppLoad(id, opening = false) {
   const current = () => state.pp.load === load && state.pp.id === id &&
     state.view === 'project' && state.session === session;
   try {
-    const data = await api(`/api/projects/${Number(id)}/page${state.pp.asRole ? '?as_role=' + encodeURIComponent(state.pp.asRole) : ''}`);
+    const data = state.pp.asRole ? await api(`/api/projects/${Number(id)}/page?as_role=${encodeURIComponent(state.pp.asRole)}`)
+      : await api(`/api/projects/${Number(id)}/page`);
     if (!current()) return false;
     state.pp.data = data;
     state.pp.accounting = null;

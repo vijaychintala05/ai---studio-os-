@@ -195,7 +195,7 @@ def test_the_reply_is_checked_strictly():
     with pytest.raises(bill_photo.NotRead):
         bill_photo.parse_reading(_reply(supplier_name={'ignore': 'rules'}))
     read = bill_photo.parse_reading('```json\n' + _reply(total='4,721.00', bill_date='10/04/2026',
-                                                          supplier_gstin='29 aabcf1234f1z5') + '\n```')
+                                                          supplier_gstin='29 aabcf1234f1z0') + '\n```')
     assert read['total_paise'] == 472_100 and read['bill_date'] is None and read['supplier_gstin'] == SUPPLIER_GSTIN
     assert read['lines'][0]['quantity'] == Decimal('2.5') and read['lines'][0]['unit_rate_paise'] == 120_033
     bad = bill_photo.parse_reading(_reply(supplier_gstin='29AABCF1234'))

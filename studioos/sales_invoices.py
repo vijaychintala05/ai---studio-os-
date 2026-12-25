@@ -94,8 +94,7 @@ def _client_account(db: Session, ent_id: int, client) -> int | None:
 
 
 def _rounding_account(db: Session, ent_id: int) -> int | None:
-    for acc in db.scalars(select(GLAccount).where(GLAccount.entity_id == ent_id, GLAccount.kind.in_(('expense', 'income')),
-                                                  GLAccount.active.is_(True)).order_by(GLAccount.id)):
+    for acc in db.scalars(select(GLAccount).where(GLAccount.entity_id == ent_id, GLAccount.kind.in_(('expense', 'income'))).order_by(GLAccount.id)):
         if (acc.code == 'ROUNDING_OFF' or acc.name.strip().casefold() in ROUNDING_NAMES) and account_is_postable(db, acc):
             return acc.id
     return None

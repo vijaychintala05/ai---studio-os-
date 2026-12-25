@@ -111,7 +111,7 @@ def test_po_partial_receipts_grni_bill_issue_payment_and_match(admin,tmp_path,mo
 def test_grni_rejects_missing_policy_and_expense_invoice_after_receipt(admin):
     pid,supplier,ent,bank,po=common(admin)
     denied(admin,'finance_goods_receipt',{'po_id':po,'quantity':100,'unit_cost_paise':35000,
-        'receipt_reference':'R1','idempotency_key':'R1'},'policy')
+        'receipt_reference':'R1','idempotency_key':'R1'},'stock tracking is switched off')
     policy(admin,ent)
     denied(admin,'finance_inventory_bill',{'po_id':po,'invoice_number':'IB-001','amount_paise':3_500_000},'matched')
     receipt(admin,po)
