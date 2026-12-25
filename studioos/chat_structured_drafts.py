@@ -47,6 +47,9 @@ OPERATIONS = {
         'journal': ('books_routes', 'ManualJournalIn', 'finance_manual_journal'),
         'budget': ('books_routes', 'AccountBudgetIn', 'finance_account_budget'),
         'recurring_template': ('books_routes', 'RecurringEntryIn', 'finance_recurring_entry'),
+        'open_account': ('books_routes', 'OpenAccountIn', 'finance_open_account'),
+        'change_account': ('books_routes', 'UpdateAccountIn', 'finance_update_account'),
+        'merge_accounts': ('books_routes', 'MergeAccountsIn', 'finance_merge_accounts'),
     },
     'books_ledger_draft': {'match_bank_line': (None, None, 'finance_reconcile_bank')},
     'cost_payment_review': {
@@ -130,6 +133,9 @@ def _model(module, name):
     return getattr(import_module(module if module == __name__ else f'.{module}', __package__), name)
 
 
+CHART_KINDS = frozenset({'finance_open_account', 'finance_update_account', 'finance_merge_accounts'})
+
+
 def _hidden_fields(kind):
     if kind == LEAVE_REQUEST_TYPE:
         return {'user_id'}
@@ -137,6 +143,8 @@ def _hidden_fields(kind):
         return {'request_key', 'site_expense', 'receipt_id', 'receipt_ids', 'receipt_intake_id'}
     if kind == 'finance_direct_bill':
         return {'attachment_id', 'receipt_ids'}
+    if kind in CHART_KINDS:        # account numbers are never typed into a chat
+        return {'request_key', 'idempotency_key', 'masked_identifier', 'kind'}
     return set()
 
 
@@ -158,10 +166,22 @@ def available_for(key, user):
     return required is None or (user is not None and user.role in required)
 
 
-def kind_allowed(kind, user):
-    """The same table authorize_intent uses (roles.INTENT_RULES), so a form is offered only to people who may propose it."""
-    from .roles import INTENT_RULES
+# Forms a role outside the action table may still draft, because its screens already allow it (and nothing else there).
+SCREEN_ALSO = {'timer_and_work_propose': frozenset({'create_task'}),
+               'project_and_work_manage': frozenset({'create_client', 'create_vendor'})}
+SCREEN_ALSO_LABELS = {'timer_and_work_propose': 'A task of their own, in no project',
+                      'project_and_work_manage': 'A new supplier (vendor) or client'}
 
+
+def kind_allowed(kind, user, data=None):
+    """The same rules authorize_intent uses (roles), so a form is offered only to people who may propose it. ``data`` is the
+    drafted task, when known: more roles may draft a task of their own than a project task."""
+    from .roles import INTENT_RULES, PERSONAL_TASK_ROLES
+    from .task_panel import is_personal_task_data
+
+    if kind == 'create_task' and user is not None and user.role in PERSONAL_TASK_ROLES \
+            and (data is None or is_personal_task_data(data)):
+        return True
     rule = INTENT_RULES.get(kind)
     return rule is None or (user is not None and user.role in rule[0])
 
@@ -251,6 +271,10 @@ def prepare(key, fields, source_id, *, agent=False):
         payload['change'] = 'assign' if operation == 'assign_member' else 'remove'
     if kind == 'finance_direct_bill':
         payload.pop('receipt_ids', None)
+    if kind in CHART_KINDS:        # only what was said: a blank here must not wipe a saved value
+        if payload.get('account_type') == 'bank':
+            raise ValueError('Bank and card accounts are added on the Books screen. Nothing was saved.')
+        payload = {k: v for k, v in payload.items() if k in supplied and v is not None}
     if kind == 'sales_invoice' and not payload.get('expense_ids'):
         payload.pop('expense_ids', None)
     if quote_id is not None:
@@ -330,6 +354,8 @@ class TaskCreateChatIn(BaseModel):
     description: str | None = Field(default=None, max_length=2000)
     due_date: str | None = Field(default=None, min_length=10, max_length=10)
     subtasks: list[str] | None = Field(default=None, max_length=30)
+    checklist: list[str] | None = Field(default=None, max_length=50)
+    repeat: str | None = Field(default=None, max_length=12)     # daily, weekly, biweekly, monthly or quarterly
     assignee: str | None = Field(default=None, max_length=120)
     priority: str | None = Field(default=None, max_length=20)
 
@@ -339,6 +365,12 @@ def _work_note_payload(kind, payload):
     clean = {k: (v.strip() if isinstance(v, str) else v) for k, v in payload.items() if v is not None}
     project = clean.pop('project_id', None)
     if kind == 'create_task':
+        repeat = clean.pop('repeat', '').lower()
+        if repeat:
+            from .task_panel import RECURRENCE_FREQUENCIES
+            if repeat not in RECURRENCE_FREQUENCIES:
+                raise ValueError('How often should it repeat: ' + ', '.join(RECURRENCE_FREQUENCIES) + '? Nothing was saved.')
+            clean['recurrence'] = {'frequency': repeat}
         if clean.pop('personal', False):
             return {'project': None, 'task_type': 'personal', **{k: v for k, v in clean.items() if v != ''}}
         if project is None:

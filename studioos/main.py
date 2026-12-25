@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field, StrictInt, field_validator
 from sqlalchemy import case, select, func, or_, text, delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
+from .roles import PERSONAL_TASK_ROLES
 from .db import (SessionLocal, init_db, Project, Task, Cost, Payment, SiteReport,
                  Document, Audit, ChatBlockSnapshot, ChatFeedback, ChatFigureSnapshot, ChatRevision, ChatSession, Config, SchemaSuggestion, add_audit,
                  User, LoginSession, FinancialAdjustment, PaymentReversal, ChatMessage, ContextSummary, WriteJournal, now,
@@ -1107,7 +1108,7 @@ def get_task_detail(task_id: int, user: User = Depends(current_user), db: Sessio
     return {**detail, 'review_waiting_for_registration': pending}
 
 @app.post('/api/tasks')
-def post_task(v:TaskIn,user:User=Depends(permit('admin','manager','architect','site_engineer','accounts')),db:Session=Depends(get_db)):
+def post_task(v:TaskIn,user:User=Depends(permit(*PERSONAL_TASK_ROLES)),db:Session=Depends(get_db)):
     try:
         is_personal = (v.task_type or '').strip().lower() == 'personal' or (v.project_id is None and (v.task_type or '').strip().lower() in ('', 'personal'))
         if is_personal:
@@ -1839,7 +1840,9 @@ def ask_after_draft_problem(error) -> str:
     return f'{text.rstrip(".?")}. Could you send the corrected or missing details? Nothing was saved.'
 
 
-def authorize_intent(user,intent):
+def authorize_intent(user,intent,data=None):
+    if intent == 'create_task' and user.role in PERSONAL_TASK_ROLES and task_panel.is_personal_task_data(data or {}):
+        return      # their own task, as on the Tasks screen
     if intent == form_fields.RULE_TYPE and user.role != 'admin':
         raise HTTPException(403, 'Only the owner can change form rules.')
     financial={'record_cost','update_cost','record_payment','legacy_money_action','query_budget','query_summary','query_activity'}
@@ -2350,7 +2353,7 @@ def _agent_draft_item(db, user, session, original_id, proposal, provider):
         saved = tickets_snapshot(db, kind, data) or {}
         data = {**{k: v for k, v in saved.items() if v not in (None, '')}, **data}
     if not proposal.get('site_expense'):    # a site expense has its own role rule, checked when it was drafted
-        authorize_intent(user, kind)
+        authorize_intent(user, kind, data)
     check_proposal_access(db, user, kind, data)
     _ticket, item = add_proposal(db, session, kind, data, original_id, provider=provider,
                                  hub_before=proposal.get('hub_before'))
@@ -2963,11 +2966,11 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
             return _preview_reply(db, session, cost)
     from . import agent_chat, ai_turns, chat_prompt_scope
     interactive = agent_chat.agent_first(provider)
-    agent_asked = False
     # A question about an attached file is answered from its text. Anything else sent with a file makes a draft below.
     file_ids = v.attachment_ids if chat_context.asks_about_file(msg) else []
     if not v.attachment_ids and interactive and chat_prompt_scope.follows_a_file(msg):
         file_ids = chat_context.recent_file_ids(db, user, sid)
+    agent_asked = False
     if (agent_chat.drafts_enabled() and (agent_chat.enabled(provider, msg) or file_ids) and (file_ids or not v.attachment_ids)
             and msg.casefold() not in _OLD_FLOW_WORDS
             and not chat_converse.bare_create_intent(original.content)   # "new supplier": the draft below asks, without an AI call
@@ -3521,9 +3524,9 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
             details=sanitize_ai_data(kind,proposal.get('data',{}))
             if kind == 'create_project' and details.get('amount_paise') == 0:
                 details.pop('amount_paise')   # the reader sends 0 when no budget was said: that means not decided
-            authorize_intent(user,kind)
             if kind == 'create_task':
                 details = task_panel.settle_personal_task(details, user, original.content if len(definitions) == 1 else '')
+            authorize_intent(user,kind,details)
             check_proposal_access(db,user,kind,details)
             if kind == 'generic_record':
                 from . import graph_card, note_routes
@@ -4257,7 +4260,7 @@ def chat_quick_form(v: QuickFormIn, user: User = Depends(current_user), db: Sess
     kind, intent, said = QUICK_FORMS[v.kind]
     if user.role == 'viewer':
         raise HTTPException(403, 'Viewers can look things up but cannot add records.')
-    authorize_intent(user, intent)
+    authorize_intent(user, intent, {'task_type': 'personal'} if v.kind == 'personal_task' else None)
     allowed = visible_project_ids(db, user)
     if v.after is not None and len(v.request_key) < 12:
         raise HTTPException(422, 'Open the form and try again.')
