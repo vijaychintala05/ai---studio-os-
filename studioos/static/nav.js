@@ -33,7 +33,7 @@ const NAV_SECTIONS = [
     {view: 'projectstatus', label: 'Status and links', need: 'approver', parent: 'projects', words: 'health documents due links'},
     {view: 'sitework', label: 'Site work', parent: 'projects', words: 'snags defects punch list checklists daily report site supervisor photos verify'},
     {view: 'savedviews', label: 'Saved views', parent: 'tasks', words: 'filters views'},
-    {view: 'workmgmt', label: 'Drawings and milestones', parent: 'planbudget', words: 'work hub milestones drawings revision rfi boq capacity leave'},
+    {view: 'workmgmt', label: 'Drawings and milestones', parent: 'planbudget', words: 'work hub milestones drawings revision rfi boq capacity leave workload busy'},
     {view: 'recycle', label: 'Templates and recycle bin', need: 'approver', parent: 'work', words: 'deleted restore templates recycle'},
   ]},
   {id: 'people', label: 'People', icon: 'gang', tabs: [

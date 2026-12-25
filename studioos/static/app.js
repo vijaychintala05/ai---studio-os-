@@ -1196,6 +1196,11 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
   const editId=d.dataset.editTaskId?Number(d.dataset.editTaskId):null;
   const url=editId?`/api/tasks/${editId}`:'/api/tasks';
   const method=editId?'PATCH':'POST';
+  if(editId&&payload.project_id&&typeof scBeforeDates==='function'){   // other tasks may be linked behind this one: ask before its dates change
+   const choice=await scBeforeDates(payload.project_id,editId,payload.start_date,payload.due_date).catch(()=>'alone');
+   if(choice==='stop'){saveButton.disabled=false;saveButton.textContent=saveButton.dataset.label;saveButton.removeAttribute('aria-busy');return;}
+   if(choice==='moved'){delete payload.start_date;delete payload.due_date;}
+  }
   if(editId){delete payload.project_id;}
   try{const saved=await api(url,{method,body:JSON.stringify(payload)});if(!editId&&tpState.again)tpStartAnother();else{d.close();d.classList.remove('tp-dialog');delete d.dataset.editTaskId;}if(saved.queued)return;notify(saved.direct_saved?(editId?'Task updated.':'Task saved.'):saved.ticket_id?(draftSentMessage()+(saved.budget_reminder?' '+saved.budget_reminder:'')):'Entry saved successfully.');await refresh();
    if(saved.direct_saved && state.view === 'project' && state.pp?.id && await ppLoad(state.pp.id))render();

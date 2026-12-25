@@ -234,7 +234,7 @@ function nwPlanForms(pid) {
   const tplCtrl = templates.length ? `<select class="form-input" name="template" aria-label="Project template" required><option value="">Choose a template…</option>${templates.map(t => `<option value="${esc(t.key)}">${esc(t.name)}</option>`).join('')}</select>` : `<input class="form-input" name="template" maxlength="60" placeholder="Template key (see Templates and recycle bin)" aria-label="Template key" required>`;
   return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Propose a change</div><div class="panel-sub">Each opens a change request. Nothing changes until it is approved.</div></div></div><div class="panel-body">` +
     `<form id="nwLinkForm" class="v-ask">${predCtrl}${succCtrl}` +
-    `<select class="form-input" name="kind" aria-label="Kind of link"><option value="hard">Hard: must finish first</option><option value="soft">Soft: should finish first</option><option value="related">Related</option><option value="duplicate">Duplicate</option></select>` +
+    `<select class="form-input" name="kind" aria-label="Kind of link"><option value="hard">Hard: must finish first</option><option value="soft">Soft: should finish first</option><option value="related">Related</option><option value="duplicate">Duplicate</option></select><select class="form-input" name="link_type" aria-label="How the second task follows">${scOptions(SC_LINKS)}</select><input class="form-input" name="lag_days" type="number" min="-365" max="365" step="1" value="0" aria-label="Then wait (working days)" title="Then wait (working days)">` +
     `<button class="btn btn-secondary" type="submit">Propose link</button></form>` +
     `<form id="nwStageForm" class="v-ask"><input class="form-input" name="name" maxlength="80" placeholder="New stage name" aria-label="Stage name" required><button class="btn btn-secondary" type="submit">Propose stage</button></form>` +
     `<form id="nwBaselineForm" class="v-ask"><input class="form-input" name="label" maxlength="80" placeholder="Baseline label, e.g. Approved plan" aria-label="Baseline label" required><button class="btn btn-secondary" type="submit">Propose baseline</button></form>` +
@@ -476,7 +476,7 @@ document.addEventListener('submit', async e => {
   if (!['nwLinkForm', 'nwStageForm', 'nwBaselineForm', 'nwMoveForm', 'nwTemplateForm'].includes(id)) return;
   e.preventDefault();
   const f = new FormData(e.target), pid = state.nw.projectId;
-  const body = id === 'nwLinkForm' ? {kind: 'work_link', data: {predecessor_id: Number(f.get('pred')), successor_id: Number(f.get('succ')), kind: String(f.get('kind'))}}
+  const body = id === 'nwLinkForm' ? {kind: 'work_link', data: {predecessor_id: Number(f.get('pred')), successor_id: Number(f.get('succ')), kind: String(f.get('kind')), link_type: String(f.get('link_type')), lag_days: Number(f.get('lag_days') || 0)}}
     : id === 'nwStageForm' ? {kind: 'work_stage', data: {project_id: pid, name: String(f.get('name')).trim(), client_visible: false}}
     : id === 'nwMoveForm' ? {kind: 'work_task_structure', data: {task_id: Number(f.get('task')), stage_id: Number(f.get('stage'))}}
     : id === 'nwTemplateForm' ? {kind: 'work_apply_template', data: {template_key: String(f.get('template')).trim(), project_id: pid, start_date: String(f.get('start'))}}

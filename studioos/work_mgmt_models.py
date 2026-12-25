@@ -41,6 +41,7 @@ class ProjectMilestone(Base):
     status: Mapped[str] = mapped_column(String(30), default='planned')
     progress_pct: Mapped[int] = mapped_column(Integer, default=0)
     depends_on_id: Mapped[int | None] = mapped_column(ForeignKey('project_milestones.id'), nullable=True)
+    stage_id: Mapped[int | None] = mapped_column(ForeignKey('project_stages.id'), nullable=True)   # v114: progress and finish come from this stage's tasks
     created_by: Mapped[int | None] = mapped_column(ForeignKey('users.id'), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 

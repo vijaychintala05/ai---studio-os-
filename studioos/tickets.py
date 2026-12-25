@@ -1182,37 +1182,7 @@ def apply_item(db:Session,item,actor):
                 ))
         task_panel.apply_task_extras(db, obj, d, clean, actor, is_create=False)
         if not was_done and obj.status in CLOSED_TASK_STATUSES and obj.recurrence:
-            ctl = task_controls.get_controls(db)
-            nxt = task_controls.next_occurrence_dates(obj, ctl.get('working_days'))
-            if nxt:
-                nxt_start, nxt_due = nxt
-                db.add(Task(
-                    project_id=obj.project_id,
-                    title=obj.title,
-                    description=obj.description,
-                    assignee=obj.assignee,
-                    start_date=nxt_start,
-                    due_date=nxt_due or '',
-                    status='open',
-                    progress=0,
-                    priority=obj.priority,
-                    task_type=obj.task_type,
-                    visibility=obj.visibility,
-                    created_by_id=obj.created_by_id,
-                    collaborators=list(obj.collaborators or []),
-                    estimated_minutes=obj.estimated_minutes,
-                    checklist=[{'text': (c.get('text') if isinstance(c, dict) else str(c)), 'done': False} for c in (obj.checklist or [])],
-                    review_requirement=obj.review_requirement,
-                    reviewer=obj.reviewer,
-                    client_reviewer=obj.client_reviewer,
-                    tags=list(obj.tags or []),
-                    recurrence=dict(obj.recurrence),
-                    reminders=list(obj.reminders or []),
-                    type_fields=dict(obj.type_fields or {}),
-                    revision_no=1,
-                    updated_at=now(),
-                ))
-                db.flush()
+            task_controls.add_next_occurrence(db, obj)
     elif typ == 'task_comment':
         submitter = db.get(ApprovalTicket, item.ticket_id).submitter_id
         obj = TaskComment(task_id=d['id'], author_id=submitter, note=d['note'].strip())
@@ -1363,6 +1333,9 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
                 return [*(item.flags or []), f'Approval adds the supplier as a vendor on {", ".join(projects)}.']
         if ticket.status not in ('committed', 'reversed') and item.status != 'rejected' and item.item_type in RETIRED_TRACKER_KINDS:
             return [BOOKS_ENTRY_MESSAGE]
+        if ticket.status not in ('committed', 'reversed') and item.status != 'rejected' and item.item_type == 'update_task':
+            from .schedule_rules import update_warnings
+            return list(dict.fromkeys([*(item.flags or []), *update_warnings(db, item.after_data or {})]))
         if ticket.status not in ('committed','reversed') and item.status!='rejected' and item.item_type == TOPUP:
             from .petty_cash import preview, requester
 
@@ -1458,6 +1431,9 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
             return {'person_fields': labels, 'display_values': {'user_id': person.display_name if person else None}}
         if item.item_type == project_membership.TYPE:
             return {'display_values': project_membership.display_values(db, data)}
+        if item.item_type in ('work_reschedule', 'work_import', 'work_link'):
+            from .schedule_rules import ticket_display
+            return {'display_values': ticket_display(db, item.item_type, data)}
         if item.item_type in TRANSFER_JOURNAL_TYPES:
             return {'display_values': tj_display(db, data)}
         if item.item_type in DIRECT_BILL_TYPES:

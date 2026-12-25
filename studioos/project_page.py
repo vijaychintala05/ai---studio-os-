@@ -96,22 +96,24 @@ def project_register(user: User = Depends(current_user), db: Session = Depends(g
     allowed = sections_for(user.role)
     ids = visible_project_ids(db, user)
     from .project_budget import is_closed_stage
-    query = select(Project.id, Project.stage).where(Project.deleted_at.is_(None))
+    from .schedule_rules import calendar
+    query = select(Project.id, Project.stage, Project.end_date).where(Project.deleted_at.is_(None))
     if ids is not None:
         query = query.where(Project.id.in_(ids or {-1}))
     found = list(db.execute(query))
     ids = [r[0] for r in found]
     today = _today()
     # A finished or cancelled project is listed last and never counts as needing attention.
-    rows = {i: {'id': i, 'closed': is_closed_stage(stage)} for i, stage in found}
+    rows = {i: {'id': i, 'closed': is_closed_stage(stage)} for i, stage, _ in found}
+    ends, cal = {i: end for i, _, end in found}, calendar(db)
     if 'tasks' in allowed:
         tasks = {}
         for t in db.scalars(select(Task).where(Task.project_id.in_(ids or [-1]), Task.deleted_at.is_(None)).order_by(Task.due_date, Task.id)):
-            tasks.setdefault(t.project_id, []).append({'id': t.id, 'title': t.title, 'due': t.due_date, 'status': t.status, 'assignee': t.assignee or ''})
+            tasks.setdefault(t.project_id, []).append({'id': t.id, 'title': t.title, 'start': t.start_date, 'due': t.due_date, 'status': t.status, 'assignee': t.assignee or ''})
         links = active_links(db, {t['id'] for group in tasks.values() for t in group})
         for i in ids:
             mine = tasks.get(i, [])
-            health = core.project_health(mine, links, today)
+            health = core.project_health(mine, links, today, cal=cal, finish_by=ends.get(i))
             by_id = {t['id']: t for t in mine}
             blocking = health.get('blocking')
             upcoming = sorted((t for t in mine if t['status'] not in core.CLOSED), key=lambda t: (not t['due'], t['due'] or '', t['id']))
@@ -147,8 +149,9 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
     # Dated tasks first, earliest due first; tasks with no due date last (the same order on SQLite and PostgreSQL).
     tasks = sorted(db.scalars(select(Task).where(Task.project_id == p.id, Task.deleted_at.is_(None))).all(),
                    key=lambda t: (not t.due_date, t.due_date or '', t.id))
-    rows = [{'id': t.id, 'title': t.title, 'due': t.due_date, 'status': t.status} for t in tasks]
-    health = core.project_health(rows, active_links(db, {r['id'] for r in rows}), today)
+    from .schedule_rules import calendar
+    rows = [{'id': t.id, 'title': t.title, 'start': t.start_date, 'due': t.due_date, 'status': t.status} for t in tasks]
+    health = core.project_health(rows, active_links(db, {r['id'] for r in rows}), today, cal=calendar(db), finish_by=p.end_date)
     open_tasks = [r for r in rows if r['status'] not in core.CLOSED]
     overdue = [r for r in open_tasks if core._date(r['due']) and core._date(r['due']) < today]
     from . import project_budget

@@ -5025,6 +5025,8 @@ from .client_portal_staff import router as client_portal_staff_router
 app.include_router(client_portal_staff_router)
 from .work_mgmt_routes import router as work_mgmt_router  # noqa: E402
 app.include_router(work_mgmt_router)
+from .schedule_routes import router as schedule_router   # the plan with links, critical path, baselines, imports and weekly workload
+app.include_router(schedule_router)
 from .passkey_routes import router as passkey_router
 app.include_router(passkey_router)
 from .passkey_enrol_routes import router as passkey_enrol_router
