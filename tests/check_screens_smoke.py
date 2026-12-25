@@ -1342,6 +1342,7 @@ def test_delete_and_restore_task_through_the_recycle_bin(admin, browser):
         with page.expect_response(lambda response: response.url.endswith('/api/work/propose')) as proposed:
             page.get_by_role('button', name='Propose deletion').click()
         assert proposed.value.ok
+        page.locator('#senseDrawer').get_by_role('button', name='Done').click()             # the owner's check panel
         expect(row).to_be_visible()
         assert admin.get('/api/work/recycle').json()['items'] == []
         assert write(admin, 'post', f'/api/tickets/{proposed.value.json()["ticket_id"]}/approve-and-save', {}).status_code == 200
@@ -1704,7 +1705,7 @@ def test_chat_shortcut_opens_a_form_then_card_then_next_step(admin, browser, wid
         dialog.get_by_label('Project').select_option('Fictional Project A')
         dialog.get_by_role('button', name='OK').click()
         expect(dialog.get_by_role('alert')).to_be_visible()                                 # supplier and account are needed
-        dialog.get_by_label('Vendor').select_option('ABC Fictional Suppliers')
+        dialog.get_by_label('Supplier').select_option('ABC Fictional Suppliers')
         dialog.get_by_label('Paid through').select_option('Cash in Hand')
         dialog.get_by_label('Note').fill('Cement')
         dialog.get_by_role('button', name='OK').click()

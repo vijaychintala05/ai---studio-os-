@@ -82,7 +82,7 @@ function gRecordsView() {
     <div class="row-actions">${G_OWN_PLACE[t.key] ? `<span class="muted">Older entries only. New ones are made in ${esc(G_OWN_PLACE[t.key][0])}.</span> <button type="button" class="btn btn-primary btn-sm" data-view="${G_OWN_PLACE[t.key][1]}">Open ${esc(G_OWN_PLACE[t.key][0])}</button>` : canWrite ? `<button class="btn btn-primary btn-sm" data-g="new">+ New ${esc(t.title.toLowerCase())}</button>` : pill('Read-only')}</div></div>
     <div class="g-search wh-filter-bar"><input class="form-input" id="gSearch" placeholder="Search ${esc(t.title.toLowerCase())}…" value="${esc(state.g.q)}" aria-label="Search"><select class="form-input wh-proj-select" id="gProjFilter" aria-label="Filter by project">${projOpts}</select></div>
     <div id="gRecordsBody">${gRecordsTableHtml(t, filteredList)}</div>
-    <p class="muted g-pad">Reviewed by: ${esc(t.approver_roles.join(', '))}. Tip: you can also log one in Ask Sensy, e.g. “${esc(gExample(t))}”.</p></section>`;
+    <p class="muted g-pad">Reviewed by: ${esc(t.approver_roles.map(roleDisplayLabel).join(', '))}. Tip: you can also log one in Ask Sensy, e.g. “${esc(gExample(t))}”.</p></section>`;
 }
 function gChips() { return `<div class="g-chips">${gTypeChips()}</div>`; }
 function gExample(t) {
