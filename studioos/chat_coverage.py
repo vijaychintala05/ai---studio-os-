@@ -113,7 +113,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
      'The private calendar link is shown once, under the bell. It must never be written into the chat history.'),
     (r'^GET /cal/\{token\}\.ics$', NEVER, 'Read by Google Calendar with its own private link, not by people.'),
     (r'^(GET|POST) /api/auth/passkey/(status|login/options|login/verify)$', NEVER, 'Used on the sign-in screen, before anyone is signed in.'),
-    (r'^(GET|POST) /api/chat.*$', NEVER, 'This is chat itself.'),
+    (r'^(GET|POST|PATCH) /api/chat.*$', NEVER, 'This is chat itself.'),
     (r'^POST /api/views/classify$', NEVER, 'Used by the chat screen to route a message.'),
     (r'^GET /api/documents/\{document_id\}/file$', NEVER, _FILE),
     (r'^(GET|POST) /api/expense-images.*$', NEVER, _FILE),

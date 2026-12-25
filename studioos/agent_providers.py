@@ -41,6 +41,17 @@ def _args(value) -> dict:
     raise ReplyError('The AI sent tool arguments in an unknown form.')
 
 
+def _merged(turns) -> list[tuple[str, str]]:
+    """The conversation as strictly alternating turns that begin with the person: what every provider accepts."""
+    out: list[tuple[str, str]] = []
+    for role, text in turns:
+        if out and out[-1][0] == role:
+            out[-1] = (role, out[-1][1] + '\n\n' + text)
+        elif out or role == 'user':
+            out.append((role, text))
+    return out
+
+
 class Anthropic:
     name = 'claude'
     url = 'https://api.anthropic.com/v1/messages'
@@ -57,8 +68,8 @@ class Anthropic:
                 body['tool_choice'] = {'type': 'none'}
         return body
 
-    def start(self, text):
-        return [{'role': 'user', 'content': text}]
+    def start(self, text, earlier=()):
+        return [{'role': role, 'content': words} for role, words in _merged([*earlier, ('user', text)])]
 
     def parse(self, reply) -> Turn:
         blocks = reply.get('content')
@@ -95,8 +106,8 @@ class OpenAI:
                 body['parallel_tool_calls'] = True
         return body
 
-    def start(self, text):
-        return [{'role': 'user', 'content': text}]
+    def start(self, text, earlier=()):
+        return [{'role': role, 'content': words} for role, words in _merged([*earlier, ('user', text)])]
 
     def parse(self, reply) -> Turn:
         try:
@@ -118,6 +129,12 @@ class Groq(OpenAI):
     name = 'groq'
     url = 'https://api.groq.com/openai/v1/chat/completions'
 
+    def request(self, model, system, messages, tools, max_tokens, allow_calls=True):
+        body = super().request(model, system, messages, tools, max_tokens, allow_calls)
+        if 'gpt-oss' in model:          # it thinks before it writes; a short think keeps a simple question quick
+            body['reasoning_effort'] = 'low'
+        return body
+
 
 class Gemini:
     name = 'gemini'
@@ -136,8 +153,9 @@ class Gemini:
                 body['toolConfig'] = {'functionCallingConfig': {'mode': 'NONE'}}
         return body
 
-    def start(self, text):
-        return [{'role': 'user', 'parts': [{'text': text}]}]
+    def start(self, text, earlier=()):
+        return [{'role': 'user' if role == 'user' else 'model', 'parts': [{'text': words}]}
+                for role, words in _merged([*earlier, ('user', text)])]
 
     def parse(self, reply) -> Turn:
         try:

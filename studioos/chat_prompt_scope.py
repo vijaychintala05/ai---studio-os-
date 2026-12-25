@@ -31,3 +31,43 @@ def read_only_question(message):
     if not text or len(text) > MAX_LENGTH:
         return False
     return bool(_OPENING.match(text)) and not _CHANGE.search(text)
+
+
+# Words for things the studio keeps records of. Used only to decide whether a lookup should be tried before asking back.
+_RECORDS = re.compile(
+    r"\b(?:tasks?|projects?|sites?|snags?|issues?|drawings?|rfis?|milestones?|boq|invoices?|bills?|payments?|receipts?|"
+    r"clients?|suppliers?|vendors?|expenses?|leaves?|hours|timesheets?|team|staff|approvals?|tickets?|overdue|late|delayed|"
+    r"behind|pending|due|owes?|owed|deadline|progress|kaam|baaki)\b", re.I)
+_MONEY = re.compile(
+    r"\b(?:money|invoices?|bills?|billed|billing|pay|paid|payments?|payables?|receivables?|receipts?|owes?|owed|owing|cost\w*|"
+    r"budget\w*|profit\w*|loss|margin|cash|bank|ledger|balance|gst|tds|tax|revenue|sales|income|expens\w*|fees?|spen[dt]\w*|"
+    r"advances?|credit|debit|ageing|aging|accounts?|books|rupees?|lakhs?|crores?|paisa|paise|hisab)\b|\u20b9|\[AMOUNT_", re.I)
+_ASKS_WHICH = re.compile(
+    r"\bwhich\s+(?:specific\s+|particular\s+)?(?:project|site|client|person|company|one|task|month|record)|"
+    r"\b(?:could|can|would)\s+you\s+(?:please\s+)?(?:tell|specify|clarify|provide|confirm|share|name|let)|"
+    r"\b(?:let\s+me\s+know|please\s+(?:specify|provide|tell|clarify|share))\b", re.I)
+
+
+def about_records(message):
+    """True when a question is about things StudioOS keeps, so an answer (or a question back) needs a lookup first."""
+    return isinstance(message, str) and bool(_OPENING.match(message.strip()) and _RECORDS.search(message))
+
+
+def about_money(*texts):
+    return any(isinstance(text, str) and _MONEY.search(text) for text in texts)
+
+
+def asks_back(reply):
+    """True when a reply asks the person to say more, instead of answering."""
+    text = (reply or '').strip()
+    return bool(text) and (text.endswith('?') or bool(_ASKS_WHICH.search(text)))
+
+
+_FILE_WORDS = re.compile(r"\b(?:file|pdf|photo|scan|document|attachment|page|quote|quotation|invoice|bill|receipt|letter|agreement|"
+                         r"total|amount|date|it|its|that|this|they|them|there|line|clause|item)\b", re.I)
+
+
+def follows_a_file(message):
+    """True for a short question that may still be about the file sent a moment ago ("and what is the total?")."""
+    text = message.strip() if isinstance(message, str) else ''
+    return 0 < len(text) <= 160 and bool(_FILE_WORDS.search(text)) and not _CHANGE.search(text)

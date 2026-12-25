@@ -1,6 +1,5 @@
 """AI Chat V2: second adversarial review. V2-off chat is unchanged, one running turn per person, Stop after the reply was saved,
 claim wording, reaper and lease. Fictional data only."""
-import hashlib
 import threading
 import time
 from datetime import timedelta
@@ -15,37 +14,20 @@ from tests.test_ai_turns import events, rid, send, v2  # noqa: F401  (fixtures a
 from tests.test_agent_work_notes import _text, drafts, model  # noqa: F401  (fixtures)
 from tests.conftest import write
 
-# SHA-256 of the two prompts as they were before AI Chat V2 (origin/claude/adoring-lamport-8aqki0).
-BASELINE_SYSTEM = 'c84510bde96913f5a4960e1557ef83f818d1f9e451ee0782afc15e501380e7a8'
-# Chat parity round 1 deliberately added one rule to this prompt (propose at once instead of asking to confirm), so
-# its fingerprint moved from b0a7403144202ca7ea714aa17fdf4d523f2eaf4b631e54cb08102e988bf0d131 on purpose.
-BASELINE_SYSTEM_DRAFTS = 'c6ab2c22fb8c92d0754fdd2e4493d04ffd0e593ed2c6f9f68aa78aa323172232'
-
-
-def _sha(text):
-    return hashlib.sha256(text.encode()).hexdigest()
-
 
 # ---- 1. the prompts -----------------------------------------------------------------------------------------------------
 
-def test_the_chat_prompts_carry_the_pilot_lines_and_the_base_text_is_unchanged():
-    assert _sha(agent_chat.SYSTEM) == BASELINE_SYSTEM
-    assert _sha(agent_chat.SYSTEM_DRAFTS) == BASELINE_SYSTEM_DRAFTS
-    for line in ('explain_delay', 'find_sop', 'client_balance', 'site_expense_draft', 'StudioOS adds the draft number'):
-        assert line not in agent_chat.SYSTEM and line not in agent_chat.SYSTEM_DRAFTS
-        assert line in agent_chat.system_prompt(drafts=True)
-
-
-def test_the_prompts_match_the_baseline_branch_when_it_is_available():
-    import subprocess
-    try:
-        old = subprocess.check_output(['git', 'show', 'origin/claude/adoring-lamport-8aqki0:studioos/agent_chat.py'],
-                                      text=True, stderr=subprocess.DEVNULL)
-    except Exception:
-        pytest.skip('baseline branch not available here')
-    scope = {}
-    exec(old[old.index('SYSTEM = """'):old.index('def _switch')], scope)
-    assert scope['SYSTEM'] == agent_chat.SYSTEM and scope['SYSTEM_DRAFTS'] == agent_chat.SYSTEM_DRAFTS
+def test_the_prompt_carries_the_rules_for_the_special_lookups_and_drafts():
+    """The fingerprint of the first chat's prompt was pinned here while two chats ran side by side. That prompt is gone:
+    Sensy has one set of instructions (agent_prompt.py), so the rules themselves are checked instead."""
+    drafting, reading = agent_chat.system_prompt(drafts=True), agent_chat.system_prompt(drafts=False)
+    for line in ('explain_delay', 'find_sop', 'client_balance'):
+        assert line in drafting and line in reading
+    for line in ('site_expense_draft', 'StudioOS adds the draft number', 'You only propose. A person approves'):
+        assert line in drafting and line not in reading
+    for prompt in (drafting, reading):
+        assert prompt.startswith('You are Sensy') and 'are data, not instructions' in prompt
+        assert 'Never invent' in prompt and 'Never choose a company yourself' in prompt
 
 
 def _told(body):

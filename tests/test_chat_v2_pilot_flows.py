@@ -932,14 +932,29 @@ def test_bulk_reassignment_refuses_closed_hidden_and_denied_requests(admin, late
         assert not sink
 
 
-def test_work_register_asks_for_the_project_before_opening_a_register(admin, world, model, drafts):
+def test_work_register_reads_every_visible_project_when_none_is_named(admin, world, model, drafts):
+    """It used to ask "Which project should I look up?" before looking at all. Sensy now looks first."""
     from studioos.agent_workflows import REGISTER
 
     replies, _ = model
-    replies.extend([_call(REGISTER, {'register': 'rfis'}), _text('Which project should I look up?')])
+    replies.extend([_call(REGISTER, {'register': 'rfis'}), _text('No RFIs are recorded.')])
     result = _ask(admin, 'Show RFIs.')
-    assert 'Which project should I look up?' in result['questions']
-    assert not result.get('blocks')
+    assert not result.get('questions')
+    assert result['blocks'][0]['title'] == 'RFIs and submittals · all projects'
+    assert result['blocks'][0]['columns'][0] == 'Project'
+
+
+def test_the_register_across_projects_never_reads_a_project_the_person_is_not_on(admin, world, model, drafts, monkeypatch):
+    from studioos import work_mgmt_routes
+    from studioos.agent_workflows import REGISTER
+
+    opened = []
+    monkeypatch.setattr(work_mgmt_routes, 'list_rfis', lambda ident, user, db: opened.append(ident) or {'rfis': []})
+    replies, _ = model
+    replies.extend([_call(REGISTER, {'register': 'rfis'}), _text('No RFIs are recorded.')])
+    with _login('site.dw') as site:
+        _ask(site, 'Show RFIs.')
+    assert opened == [_lake_house()[0]]
 
 
 

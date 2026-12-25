@@ -181,7 +181,7 @@ def _finish_with_reply(turn_id: str, owner: str, scope: str, session_id: str, be
 
 def run_turn(turn_id: str, owner: str, runner=None) -> str:
     """Run one claimed turn to its end and return its final status. Never raises."""
-    from . import ai_usage
+    from . import ai_usage, live_reply
     from .db import ChatMessage
     runner = runner or default_runner
     with SessionLocal() as db:
@@ -216,6 +216,8 @@ def run_turn(turn_id: str, owner: str, runner=None) -> str:
             work_user = db.get(User, user.id)
             db.info['write_source'] = 'api:POST /api/ai/turns'
             event.listen(db, 'before_commit', _commit_guard(turn_id, owner))
+            if live_reply.enabled():
+                db.info['live_reply'] = live_reply.LiveReply(turn_id, owner, scope)
             with ai_usage.use_context(context):
                 reply = runner(db, work_user, db.get(AiTurn, turn_id))
             db.commit()

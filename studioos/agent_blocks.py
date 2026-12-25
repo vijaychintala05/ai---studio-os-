@@ -5,6 +5,8 @@ checks every value and every size before anything reaches the browser. Values ar
 """
 from __future__ import annotations
 
+import re
+
 MAX_COLUMNS = 12
 MAX_ROWS = 50
 MAX_BARS = 30
@@ -26,6 +28,49 @@ def _cell(value):
         return value
     text = str(value)
     return text[:MAX_TEXT]
+
+
+_ISO_DAY = re.compile(r'(\d{4})-(\d{2})-(\d{2})')
+_CODE = re.compile(r'[a-z]+(?:_[a-z]+)+')
+
+
+def _status_labels() -> dict:
+    from .task_panel import TASK_STATUSES
+    return dict(TASK_STATUSES)
+
+
+def _heading(name: str) -> str:
+    words = re.sub(r'_paise$', '', str(name)).replace('_', ' ').strip()
+    return words[:1].upper() + words[1:]
+
+
+def _readable_cell(column: str, value, statuses: dict):
+    """What a person should read: rupees, a normal date, a status in words. Anything else is left alone."""
+    if value is None or value == '':
+        return '\u2014'
+    if column.endswith('_paise') and isinstance(value, (int, float)) and not isinstance(value, bool):
+        from .money_format import inr
+        return inr(round(value))
+    if isinstance(value, str):
+        day = _ISO_DAY.fullmatch(value)
+        if day:
+            from .validators import day_or_none
+            found = day_or_none(value)
+            return f'{found.day} {found:%b %Y}' if found else value
+        if _CODE.fullmatch(value):
+            return statuses.get(value) or _heading(value)
+        if 'status' in column.casefold():
+            return value[:1].upper() + value[1:]
+    return value
+
+
+def readable(result: dict) -> dict:
+    """A query result with the column names and values a person reads, instead of the stored ones."""
+    columns = [str(c) for c in (result.get('columns') or [])]
+    statuses = _status_labels()
+    return {**result, 'columns': [_heading(c) for c in columns],
+            'rows': [[_readable_cell(columns[i], v, statuses) if i < len(columns) else v for i, v in enumerate(row)]
+                     for row in result.get('rows') or []]}
 
 
 def _title(title) -> str:
@@ -51,12 +96,15 @@ def bar(result: dict, title: str, label_column: str, value_column: str) -> dict:
     if label_column not in columns or value_column not in columns:
         raise BlockError('The chart needs a label column and a value column from the query.')
     li, vi = columns.index(label_column), columns.index(value_column)
-    bars = []
+    bars, statuses = [], _status_labels()
     for row in (result.get('rows') or [])[:MAX_BARS]:
         value = row[vi]
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise BlockError('The chart value column must hold numbers.')
-        bars.append({'label': str(row[li])[:MAX_TEXT], 'value': value})
+        entry = {'label': str(_readable_cell(label_column, row[li], statuses))[:MAX_TEXT], 'value': value}
+        if value_column.endswith('_paise'):
+            entry['text'] = _readable_cell(value_column, value, statuses)
+        bars.append(entry)
     if not bars:
         raise BlockError('There is nothing to chart.')
     return {'kind': 'bar', 'title': _title(title), 'bars': bars,

@@ -15,8 +15,10 @@ from .privacy_mask import Masker, PH
 
 COMPACT_EVERY=12
 RECENT_WINDOW=6
+CHAT_WINDOW = 30         # how many recent messages the chat agent may be given; its own size budget then decides how many fit
 MEMORY_AGE = timedelta(hours=24)
 ACTION_SCOPE_MARK = '\nCHAT-ACTION-SCOPE: '
+LINKS_MARK = '\nCHAT-LINKS: '         # the buttons stored with a reply
 MEMORY_REDACTIONS = {'CLIENT': '[client name]', 'EMAIL': '[email address]',
                      'PHONE': '[phone number]', 'AMOUNT': '[amount]'}
 
@@ -73,7 +75,57 @@ def maybe_compact(db,session):
     log_compaction(session_id,len(statements),summary.through_message_id)
     return summary
 
-def context_for_model(db, session, user_id, scope, *, exclude=()):
+MAX_TABLE_ROWS = 25        # of a shown table, in the conversation the model is given
+
+
+def _table_text(title, columns, rows, more=False):
+    lines = [str(title), ' | '.join(str(c) for c in columns)]
+    lines += [' | '.join(str(v) for v in row) for row in rows[:MAX_TABLE_ROWS]]
+    if more or len(rows) > MAX_TABLE_ROWS:
+        lines.append('(more rows were shown)')
+    return '\n'.join(lines)
+
+
+def _shown_words(db, person, message, scope):
+    """What an earlier reply showed the person, as text for the model: its words, its record cards and its tables.
+
+    Record cards are looked up again as this person today, so a record they may no longer see is not repeated and a
+    changed one is given as it is now. Anything written under a different access scope is left out ('')."""
+    from . import chat_query
+    from .db import ChatBlockSnapshot
+
+    text = message.content.partition(LINKS_MARK)[0].partition('\nPROPOSED ACTION: ')[0]
+    text, marked, saved = text.partition(ACTION_SCOPE_MARK)
+    if marked and saved != scope:
+        return ''
+    text, marked, snapshot = text.partition(SCOPE_MARKER)
+    if marked:
+        import json
+        try:
+            stored = json.loads(snapshot)
+            result, _ = chat_query.replay(db, person, stored, scope, allow_without_cards=True)
+        except (ValueError, KeyError, TypeError):
+            return ''
+        text = chat_query.reply(result)
+        if result.get('mode') == 'list' and result.get('rows'):
+            text += '\n' + _table_text('Shown as cards:', result.get('column_labels') or [],
+                                       [row.get('cells') or [] for row in result['rows']],
+                                       result.get('matched', 0) > len(result['rows']))
+    shown = db.get(ChatBlockSnapshot, message.id)
+    if shown is not None and shown.scope == scope:
+        for block in shown.payload or []:
+            if block.get('kind') == 'table':
+                text += '\n' + _table_text(f"Shown as a table: {block.get('title')}", block.get('columns') or [],
+                                           block.get('rows') or [], bool(block.get('truncated')))
+            elif block.get('kind') == 'bar':
+                text += '\n' + _table_text(f"Shown as a chart: {block.get('title')}", ('Item', 'Value'),
+                                           [(b.get('label'), b.get('text', b.get('value'))) for b in block.get('bars') or []])
+    return text.strip()
+
+
+def context_for_model(db, session, user_id, scope, *, exclude=(), window=RECENT_WINDOW):
+    """The conversation so far, for the model. ``window`` above the default (the chat agent) gives the last messages
+    in full, tables and record cards included, and uses the stored summary only for what came before them."""
     db.refresh(session)
     if session.user_id != user_id or session.memory_forgotten:
         return None
@@ -81,20 +133,23 @@ def context_for_model(db, session, user_id, scope, *, exclude=()):
     if created.tzinfo is None:
         created = created.replace(tzinfo=timezone.utc)
     use_replies = session.memory_scope_hash == scope and now() - created < MEMORY_AGE
+    wide = window > RECENT_WINDOW
     latest = None
     q=visible_message_query(session.id).where(ChatMessage.user_id==user_id)
     if use_replies:
         latest=db.scalar(select(ContextSummary).where(ContextSummary.session_id==session.id)
                          .order_by(ContextSummary.id.desc()).limit(1))
-        q=q.where((ChatMessage.speaker == 'user') |
-                  ((ChatMessage.speaker == 'assistant') & ~ChatMessage.content.contains(SCOPE_MARKER)
-                   & ~ChatMessage.content.contains(ACTION_SCOPE_MARK)))
+        said = ChatMessage.speaker == 'assistant'
+        if not wide:
+            said = said & ~ChatMessage.content.contains(SCOPE_MARKER) & ~ChatMessage.content.contains(ACTION_SCOPE_MARK)
+        q=q.where((ChatMessage.speaker == 'user') | said)
     else:
         q=q.where(ChatMessage.speaker=='user', ChatMessage.memory_words.is_not(None))
     if exclude:q=q.where(ChatMessage.id.not_in(exclude))
-    if latest:q=q.where(ChatMessage.id>latest.through_message_id)
-    items=db.scalars(q.order_by(ChatMessage.id.desc()).limit(RECENT_WINDOW)).all()
+    if latest and not wide:q=q.where(ChatMessage.id>latest.through_message_id)
+    items=db.scalars(q.order_by(ChatMessage.id.desc()).limit(window)).all()
     summary=latest.summary if latest else ''
+    person=None
     if use_replies:
         # A reply that used a record the person can no longer see is not fed back to the model (chat_sources).
         from . import chat_sources
@@ -105,9 +160,19 @@ def context_for_model(db, session, user_id, scope, *, exclude=()):
             items=[m for m in items if m.id not in hidden]
             if latest and any(i<=latest.through_message_id for i in hidden):
                 summary=''      # the summary may have been written from a hidden reply
+    if wide and items and len(items) < window:
+        summary=''              # everything the summary covers is already here in full
     if not items and not summary and latest is None:
         return None
-    return {'summary':summary,
-            'recent_messages':[{'id':m.id,'speaker':m.speaker,
-                                'content':m.content if use_replies else m.memory_words} for m in reversed(items)],
-            'full_history_preserved':True}
+
+    def words(m):
+        if not use_replies:
+            return m.memory_words
+        if wide and m.speaker == 'assistant':
+            return _shown_words(db, person, m, scope)
+        return m.content
+
+    recent=[{'id':m.id,'speaker':m.speaker,'content':words(m)} for m in reversed(items)]
+    if wide:
+        recent=[m for m in recent if m['content']]
+    return {'summary':summary,'recent_messages':recent,'full_history_preserved':True}

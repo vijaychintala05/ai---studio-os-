@@ -38,7 +38,7 @@ def _sent(body) -> str:
 # ---- 1. Hidden values are explained to the model, and come back as the real values ------------------------------
 
 def test_the_model_is_told_that_placeholders_are_real_values_never_to_ask_for_again():
-    for system in (agent_chat.SYSTEM, agent_chat.SYSTEM_DRAFTS):
+    for system in (agent_chat.system_prompt(drafts=False), agent_chat.system_prompt(drafts=True)):
         assert '[PHONE_1]' in system and 'Never ask the person to type them again' in system
         assert '_paise' in system
 
@@ -81,7 +81,7 @@ def test_a_bare_phone_number_answering_the_models_question_reaches_the_draft(adm
     second = write(admin, 'post', '/api/chat', {'message': PHONE, 'session_id': first.json()['session_id']})
     assert second.status_code == 200, second.text
     question = _sent(bodies[1])
-    assert agent_chat.NEW_MESSAGE in question and '[PHONE_1]' in question and PHONE not in question
+    assert 'phone number?' in question and '[PHONE_1]' in question and PHONE not in question
     kind, data, _ = _newest_item()
     assert kind == 'create_vendor' and data['phone'] == PHONE
 

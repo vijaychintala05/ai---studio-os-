@@ -192,6 +192,17 @@ def rate_wait(headers, text, spent=0.0):
 
 
 def _post_json(url, headers, body):
+    return _send(url, headers, body, lambda resp: json.loads(resp.read().decode()))
+
+
+def _post_stream(provider, url, headers, body, on_text):
+    """The same request and the same reply as ``_post_json``, with ``on_text`` given the words as they are written."""
+    from . import provider_stream
+    url, body = provider_stream.request_for(provider, url, body)
+    return _send(url, headers, body, lambda resp: provider_stream.read(provider, resp, on_text))
+
+
+def _send(url, headers, body, read):
     payload = json.dumps(body).encode()
     # A named client: Groq's firewall refuses Python's default one (HTTP 403, code 1010), which made every Groq chat fail
     # while the Settings "test the key" button (which names itself) passed.
@@ -200,7 +211,7 @@ def _post_json(url, headers, body):
     for attempt in range(RATE_TRIES):
         try:
             with request.urlopen(req, timeout=25) as resp:
-                return json.loads(resp.read().decode())
+                return read(resp)
         except error.HTTPError as e:
             # Keep only the provider's short error code (for example tool_use_failed), never its message: the person and the loop
             # can then tell "the model's tool call was malformed" from "the request itself was bad".
@@ -696,7 +707,7 @@ def _provider_usage(provider, response):
     return _usage(provider, response.get('usageMetadata' if provider == 'gemini' else 'usage') or {})
 
 
-def _claude_system(model, prompt):
+def _claude_system(model, prompt, split='Known projects:'):
     from .settings_catalog import saved_value
     cache_on = saved_value('ai_prompt_cache')
     if not (cache_on if cache_on is not None else os.getenv('STUDIOOS_CLAUDE_PROMPT_CACHE', '').casefold() == 'true'):
@@ -706,7 +717,7 @@ def _claude_system(model, prompt):
     prices = model_prices('claude', model)
     if not {'cache_read', 'cache_write'} <= prices.keys():
         return prompt
-    fixed, separator, rest = prompt.partition('Known projects:')
+    fixed, separator, rest = prompt.partition(split)
     if not separator:
         return prompt
     return [{'type': 'text', 'text': fixed, 'cache_control': {'type': 'ephemeral'}},

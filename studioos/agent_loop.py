@@ -42,17 +42,21 @@ class AgentError(RuntimeError):
 
 
 def run(adapter, *, model, system, question, tools, execute, post, key, max_tokens=1200, max_rounds=MAX_ROUNDS,
-        reserve=None):
+        reserve=None, earlier=(), question_back=None):
     """Return the model's final text. ``execute(name, args) -> str`` must never raise. ``post(url, headers, body)``
     sends one request and returns the decoded JSON reply (injected so tests and the metered caller can wrap it).
 
     ``tools`` is read again for every request, so ``execute`` may add to it during the turn (a form the agent opens).
 
-    With a reserve predicate, the last-but-one round is kept for the proposal."""
+    With a reserve predicate, the last-but-one round is kept for the proposal.
+
+    ``earlier`` holds the conversation so far as (role, text) turns. ``question_back(text)`` returns a note when a reply
+    asks the person something it could have looked up; the model is then told to look first, once."""
     url = adapter.url.format(model=model)
     headers = adapter.headers(key)
-    messages = adapter.start(question)
+    messages = adapter.start(question, earlier) if earlier else adapter.start(question)
     round_number = 0
+    looked = sent_back = False
     while round_number < max_rounds:
         last_round = round_number == max_rounds - 1
         reserved_round = reserve is not None and max_rounds >= 3 and round_number == max_rounds - 2
@@ -84,7 +88,14 @@ def run(adapter, *, model, system, question, tools, execute, post, key, max_toke
         if not turn.calls:
             if not turn.text.strip():
                 raise AgentError('The AI did not return an answer.')
+            note = question_back(turn.text) if question_back and not (looked or sent_back or last_round) else None
+            if note:
+                sent_back = True
+                round_number += 1
+                messages = [*messages, turn.raw, *adapter.start(note)]
+                continue
             return turn.text.strip()
+        looked = True
         if last_round:
             break
         round_number += 1
