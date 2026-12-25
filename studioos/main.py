@@ -2314,6 +2314,29 @@ _OLD_FLOW_WORDS = frozenset({'cancel', 'discard', 'stop', 'confirm', 'yes', 'app
 PEOPLE_DRAFT_KINDS = frozenset({'people_leave_request', 'people_attendance_fix', 'leave_cancel'})
 
 
+def _nothing_changed(reason) -> str:
+    said = str(reason).rstrip()
+    return f"{said}{'' if said.endswith(('.', '?', '!')) else '.'} No record changed."
+
+
+_ASKS_FOR_ANOTHER = re.compile(r'\b(?:another|a second|one more|twice)\b', re.I)
+
+
+def _same_change_waiting(db, user, item, message_id):
+    """The number of this person's change request that already holds exactly this change, still waiting, or None."""
+    def core(data):
+        return {k: v for k, v in (data or {}).items() if k not in ('request_key', 'idempotency_key') and v not in (None, '')}
+
+    wanted = core(item.after_data)
+    others = db.scalars(select(ApprovalTicketItem).join(ApprovalTicket, ApprovalTicket.id == ApprovalTicketItem.ticket_id)
+                        .where(ApprovalTicket.submitter_id == user.id, ApprovalTicketItem.id != item.id,
+                               ApprovalTicketItem.item_type == item.item_type, ApprovalTicketItem.status == 'pending',
+                               or_(ApprovalTicketItem.source_message_id.is_(None),
+                                   ApprovalTicketItem.source_message_id != message_id))
+                        .order_by(ApprovalTicketItem.id))
+    return next((other.ticket_id for other in others if core(other.after_data) == wanted), None)
+
+
 def _agent_draft_item(db, user, session, original_id, proposal, provider):
     """Make the one pending ticket for an agent proposal, with the same access checks as any other proposal."""
     kind, data = proposal['kind'], proposal['payload']
@@ -2472,18 +2495,39 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
         return None                     # it ran out of lookups with nothing to show: the ordinary chat answers instead
     if not proposals:
         return agent_pilot.without_false_claim(text, False, agent_chat.drafts_enabled()), blocks, None, extra
+    ticket = db.scalar(select(ApprovalTicket).where(ApprovalTicket.session_id == session.id))
+    if ticket and ticket.status in ('committed', 'reversed'):      # one change request per chat
+        from .tickets import CHAT_USED
+        return f'{CHAT_USED} Nothing was saved.', blocks, None, extra
     try:
+        items, waiting = [], []
         with db.begin_nested():          # all or nothing: one failing step leaves no half-made ticket
-            items = [_agent_draft_item(db, user, session, original_id, proposal, provider) for proposal in proposals]
+            for proposal in proposals:
+                with db.begin_nested() as step:
+                    item = _agent_draft_item(db, user, session, original_id, proposal, provider)
+                    same = None if _ASKS_FOR_ANOTHER.search(msg) else _same_change_waiting(db, user, item, original_id)
+                    if same is None:
+                        items.append(item)
+                    else:
+                        waiting.append(same)
+                        step.rollback()
             drafts = _register_agent_drafts(db, user, items)
+        already = ''
+        if waiting:
+            numbers = ', '.join(f'#{n}' for n in dict.fromkeys(waiting))
+            already = (f'That is already waiting for approval as change request {numbers}, so I did not make a second '
+                       'draft. If you really need another one, ask me to add another.')
+        if not items:
+            return already, blocks, None, extra
         extra['drafts'] = drafts
-        return (agent_pilot.as_a_draft(text) + agent_pilot.draft_line(drafts)).strip(), blocks, items[-1], extra
+        said = (agent_pilot.as_a_draft(text) + agent_pilot.draft_line(drafts)).strip()
+        return f'{said}\n\n{already}'.strip(), blocks, items[-1], extra
     except HTTPException as error:
-        return (f'{error.detail} No record changed.', blocks, None, extra)
+        return (_nothing_changed(error.detail), blocks, None, extra)
     except ValueError as error:
         if [proposal['kind'] for proposal in proposals] == ['finance_expense']:
             return None                 # a detail is missing: the ordinary chat drafts it with a form to fill in, not a dead end
-        return (f'{error} No record changed.', blocks, None, extra)
+        return (_nothing_changed(error), blocks, None, extra)
 
 
 def _register_agent_drafts(db, user, items):
@@ -3864,7 +3908,9 @@ def ticket_view(db, user, ticket, *, items=None, include_conversation=False):
     else:
         state = 'waiting'
         reason = next(iter(approval_blocks or save_blocks), 'Review the other items before saving.')
-    result.update(can_approve=can_approve, can_commit=can_commit, state=state, reason=reason)
+    from .ai_drafts_store import chat_approve_enabled
+    result.update(can_approve=can_approve, can_commit=can_commit, state=state, reason=reason,
+                  chat_approve=chat_approve_enabled())      # the chat card shows Approve on a draft only with this on
     return result
 
 def _needs_confirmation(item):
@@ -3915,6 +3961,7 @@ def chat_card(db,user,ticket):
                          'marker':((item.get('field_evidence') or {}).get(k) or {}).get('marker') or ('missing' if after.get(k) in (None,'') else 'guessed'),
                          'source':((item.get('field_evidence') or {}).get(k) or {}).get('source_words')}
                         for k in chat_ux.ordered_fields(after)
+                        if not _internal_field(item['item_type'], k, after)
                         # a project budget is optional: left blank it means "not decided yet", so the card does not ask for it
                         if not (item['item_type'] == 'create_project' and k == 'amount_paise' and after.get(k) in (None, ''))]
         if item['item_type'] in ('finance_po', 'finance_direct_bill_payment', 'finance_payment'):
@@ -3922,6 +3969,9 @@ def chat_card(db,user,ticket):
             item['fields'] = chat_forms.merge(db, user, item, item['fields'], filter_projects(project_data(db), visible_project_ids(db, user)))
         if item['item_type'] == 'finance_expense':
             from .books_chat import expense_card_fields, is_ask_expense
+
+            if item['status'] == 'pending' and (problem := _unsaved_supplier(after)):
+                item['problems'] = [*(item.get('problems') or []), problem]   # the card then offers no Approve
 
             if is_ask_expense(after):
                 from .books_chat import payee_fields
@@ -3943,6 +3993,30 @@ def chat_card(db,user,ticket):
             item['fields']=rtypes.card_fields(db,rt,item)
         item['needs_confirmation']=_needs_confirmation(item)
     return card
+
+def _unsaved_supplier(after):
+    """What to do about a new supplier name that approval would refuse, or None when this draft can carry it."""
+    from .expense_entry import ASK_EXPENSE_REQUEST_PREFIX
+
+    name = after.get('suggested_vendor_name')
+    if (not isinstance(name, str) or after.get('site_expense') is True
+            or str(after.get('request_key', '')).startswith(ASK_EXPENSE_REQUEST_PREFIX)):
+        return None
+    return f'Add {name[:120]} as a supplier first, then draft this expense again.'
+
+
+def _internal_field(item_type, key, after):
+    """Codes and switches StudioOS keeps for itself: a person reviewing the draft has nothing to check in them."""
+    if key in ('request_key', 'idempotency_key'):
+        return True
+    if item_type == 'sales_invoice':       # an optional box left blank is not something to check or fill in
+        return after.get(key) in (None, '', [])
+    if item_type == 'sales_receipt' and key == 'tds_paise':
+        return not after.get(key)
+    if item_type != 'finance_expense':
+        return False
+    return (key in ('site_expense', 'no_vendor') or (key == 'personal_payment' and after.get(key) is False))
+
 
 def _naturalize(db,user,reply):
     """Card, tap-to-answer questions and natural wording for a reply. Writes nothing."""

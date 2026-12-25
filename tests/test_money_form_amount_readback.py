@@ -21,6 +21,7 @@ const document = {addEventListener(type, handler) { if (type === 'input') listen
 const esc = value => String(value ?? '');
 const gstRatesBps = () => [0, 500, 1200, 1800, 2800];   // app.js serves the server's GST list
 const head = () => '';
+const fieldChip = o => o.control;   // fields.js draws the chip around the control; not under test here
 let render = () => {};
 """ + '\n'.join(formatter) + '\n' + field + listener + '\n' + (static / 'money_form.js').read_text(encoding='utf-8') + r"""
 state.moneyEntry = {

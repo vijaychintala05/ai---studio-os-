@@ -84,14 +84,14 @@ def test_the_expense_change_form_matches_record_expense_and_sends_only_changes()
         assert f'<span>{label}</span>' in html, label
     order = [html.index(f'<span>{label}</span>') for label in labels]
     assert order == sorted(order)                                      # the order Record expense asks in
-    for create_label in ("'Paid Through'", "'Customer Name'", "'Invoice#'", "'Notes'"):
+    for create_label in ("'Paid Through'", "'Customer Name'", "'Invoice#'", '>Notes</label>'):
         assert create_label in form
     assert '<optgroup label="Cost of Goods Sold">' in html            # the Record expense account list, grouped
     assert '<option value="">Office / common costs</option>' in html and 'No project' not in html
     assert '<option value="">Select a supplier</option>' in html and '<option value="none">No supplier</option>' in html
     assert re.search(r'<select name="vendor_id" class="form-input" required>', html)
     assert re.search(r'<textarea name="note" class="form-input" rows="3" maxlength="400">Primer</textarea>', html)
-    assert 'maxlength="400">' in form[form.index("row('note', 'Notes'"):]   # the same limit as Record expense
+    assert re.search(r'id="zx-note" name="note" rows="1" maxlength="400"', form)        # the same limit as Record expense
     assert got['changed'] == {'expense_id': 3, 'before_amount_paise': 12345, 'amount_paise': 12345, 'reason': 'Fictional',
                               'paid_through_id': 52, 'customer_id': 41, 'billable': True}
     assert got['payee'] == {'expense_id': 3, 'before_amount_paise': 12345, 'amount_paise': 12345, 'reason': 'Fictional',
