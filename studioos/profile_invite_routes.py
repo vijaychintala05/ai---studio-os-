@@ -23,6 +23,7 @@ from . import email_notices
 from .db import Invitation, Task, User, UserProfile, add_audit, now
 from .deps import get_db
 from .form_fields import PERSON_FIELDS, details
+from .validators import iso_day
 from .security import current_user, hash_password, check_new_password, make_session, passwordless, permit, user_dict, ROLES
 from .work_rules_core import CLOSED_TASK_STATUSES
 
@@ -94,9 +95,10 @@ def save_profile(v: ProfileIn, user: User = Depends(current_user), db: Session =
         raise HTTPException(400, 'Enter your name.')
     try:
         phone = details({'phone': v.phone}, {'phone': PERSON_FIELDS['phone']}).get('phone')
-        born = v.date_of_birth and dt.date.fromisoformat(v.date_of_birth).isoformat()
+        born = iso_day(v.date_of_birth, 'Date of birth', required=False)
+        born = born.isoformat() if born else ''
     except ValueError as e:
-        raise HTTPException(400, str(e) if v.phone else 'Enter the date of birth as year-month-day.')
+        raise HTTPException(400, str(e))
     old = (me.display_name or '').strip()
     if name != old:
         if name_taken(db, name, me.id):

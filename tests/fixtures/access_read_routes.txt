@@ -330,3 +330,10 @@
 /api/attendance/today
 /api/attendance/board
 /api/attendance/checkins/{checkin_id}/photo
+/api/auth/google/callback
+/api/auth/google/connection
+/api/auth/google/start
+/api/auth/google/status
+/api/invitations
+/api/me/profile
+/api/people-photos
