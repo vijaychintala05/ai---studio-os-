@@ -66,7 +66,7 @@ LABELS = {
     'room_id': 'Room', 'trade_id': 'Trade', 'place': 'Place', 'owner': 'Who fixes it', 'detail': 'Detail', 'handover_date': 'Handover', 'start': 'Start',
     'tax_mode': 'GST', 'personal_paise': 'Own money', 'billable': 'Bill the client', 'due': 'Due', 'gst_rate': 'GST rate', 'states': 'States',
     'rcm_kind': 'Reverse charge', 'default_tds_section': 'Usual TDS section', 'entity_name': 'Company', 'bank_name': 'Bank account', 'bank_masked': 'Account ends in',
-    'warranty_end': 'Warranty ends', 'attachment_id': 'File', 'bank_account_name': 'Bank account name', 'bank_ifsc': 'IFSC', 'bank_masked_number': 'Account ends in',
+    'warranty_end': 'Warranty ends', 'tds_deductor_active': 'Deducts TDS', 'attachment_id': 'File', 'bank_account_name': 'Bank account name', 'bank_ifsc': 'IFSC', 'bank_masked_number': 'Account ends in',
 }
 # Kept out of the box: how the request travels, not what it does.
 HIDDEN = {'request_key', 'idempotency_key', 'receipt_ids', 'expected', 'expected_digest', 'expected_version', 'expected_revision', 'revision', 'seen', 'sha256',
