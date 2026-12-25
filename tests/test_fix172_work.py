@@ -67,6 +67,11 @@ def test_a_milestone_is_added_once_and_a_holiday_waits_once(admin):
     if not first.json().get('direct_saved'):
         again = propose(boss, 'holiday_add', data, url='/api/time/propose')
         assert again.status_code in (400, 422) and 'already waiting' in again.text, again.text
+    step = {'project_id': pid, 'title': 'Fictional handover', 'phase': 'Design', 'target_date': '2027-02-01'}
+    assert write(boss, 'post', '/api/work-mgmt/milestones', step).status_code == 200
+    twice = write(boss, 'post', '/api/work-mgmt/milestones', {**step, 'title': 'fictional  handover'})
+    assert twice.status_code == 422 and 'already has a milestone' in twice.json()['detail']
+    assert write(boss, 'post', '/api/work-mgmt/milestones', {**step, 'target_date': '2027-03-01'}).status_code == 200
     from studioos.send_checks import refuse_repeat
     from studioos.work_models import ProjectStage
     with SessionLocal() as db:

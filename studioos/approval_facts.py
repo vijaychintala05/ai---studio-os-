@@ -376,7 +376,8 @@ def _budget(db, item, d):
     except ValueError:       # the request itself says why it cannot be saved; the box only misses these lines
         return []
     project = made['project']
-    value = max(made['pretax_paise'], project.contract_value_paise or 0) if project.contract_status == 'final' else made['pretax_paise']
+    kept = project.contract_value_paise is not None and (project.contract_status == 'finalised' or made['pretax_paise'] < project.contract_value_paise)
+    value = project.contract_value_paise if kept else made['pretax_paise']                  # what the save itself does
     return [('Budget', inr(made['derived_paise'])), ('Budget now', inr(project.approved_budget_paise) if project.approved_budget_paise is not None else 'Not set'),
             ('Client contract value', inr(value)), ('Worked out as', f'{inr(made["pretax_paise"])} less {percent(made["margin_bps"])} margin')]
 

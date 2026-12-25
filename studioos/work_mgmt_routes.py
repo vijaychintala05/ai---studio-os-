@@ -232,6 +232,10 @@ def build_milestone(db, user, v):
         raise HTTPException(422, f'Phase must be one of: {", ".join(MILESTONE_PHASES)}')
     start, target = _iso(v.start_date, 'Start date'), _iso(v.target_date, 'Target date')
     _check_milestone_dates(start, target)
+    named = ' '.join((v.title or '').split()).casefold()
+    if any(' '.join(t.split()).casefold() == named and due == target for t, due in db.execute(
+            select(ProjectMilestone.title, ProjectMilestone.target_date).where(ProjectMilestone.project_id == v.project_id))):
+        raise HTTPException(422, f'This project already has a milestone called {v.title.strip()} for the same date.')
     m = ProjectMilestone(
         project_id=v.project_id, title=v.title.strip(), phase=phase,
         start_date=start, target_date=target,
