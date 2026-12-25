@@ -30,27 +30,12 @@
 .mw-above-note{margin:0;font-size:var(--fs-small)}
 
 /* Sections as one line of tabs, so the list starts higher. Scrolls sideways on narrow screens. */
-.mw-kpis{display:flex;gap:var(--space-1);overflow-x:auto;border-bottom:var(--line-width) solid var(--line);margin-bottom:var(--space-3)}
+.mw-kpis{display:flex;flex-wrap:wrap;gap:0 var(--space-1);border-bottom:var(--line-width) solid var(--line);margin-bottom:var(--space-3)}
 .mw-kpi{flex:none;display:flex;align-items:baseline;gap:var(--space-2);padding:var(--space-3);border:0;border-bottom:2px solid transparent;background:transparent;color:var(--muted);font:inherit;font-size:13px;white-space:nowrap;cursor:pointer;touch-action:manipulation}
 .mw-kpi:hover{color:var(--ink)}
 .mw-kpi:focus-visible{outline:2px solid var(--sense-amber);outline-offset:-2px}
 .mw-kpi[aria-pressed="true"]{border-bottom-color:var(--primary,var(--sense-amber));color:var(--ink);font-weight:600}
 .mw-kpi-val{order:2;font-variant-numeric:tabular-nums;font-weight:600;color:var(--ink)}
-
-.mw-toolbar{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);flex-wrap:wrap;padding:0 0 var(--space-3);margin-bottom:var(--space-2);border-bottom:var(--line-width) solid var(--line)}
-.mw-toolbar-left{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap}
-.mw-toolbar-right{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;margin-left:auto}
-.mw-toolbar-label,.mw-toolbar-hint{font-size:var(--fs-caption);color:var(--muted)}
-.mw-pills{display:inline-flex;gap:2px;align-items:center;padding:3px;background:var(--subtle);border-radius:var(--radius-pill)}
-.mw-pill{height:30px;padding:0 12px;border-radius:var(--radius-pill);border:0;background:transparent;color:var(--muted);font:inherit;font-size:13px;font-weight:500;cursor:pointer;white-space:nowrap;touch-action:manipulation;transition:background-color var(--dur-micro) var(--ease-snappy),color var(--dur-micro) var(--ease-snappy)}
-.mw-pill:hover{background:var(--card);color:var(--ink)}
-.mw-pill:focus-visible{outline:2px solid var(--sense-amber);outline-offset:2px}
-.mw-pill[aria-pressed="true"]{background:var(--action);color:var(--action-ink);font-weight:600}
-.mw-select{height:34px;padding:0 10px;width:auto;min-width:130px;max-width:190px;border-radius:var(--radius-control);border:var(--line-width) solid var(--edge);background:var(--card);color:var(--ink);font:inherit;font-size:13px;line-height:32px;cursor:pointer}
-.mw-select:focus-visible{outline:2px solid var(--sense-amber);outline-offset:1px}
-.mw-clear-btn{height:34px;padding:0 12px;border-radius:var(--radius-pill);border:var(--line-width) solid var(--edge);background:transparent;color:var(--muted);font:inherit;font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;touch-action:manipulation}
-.mw-clear-btn:hover{color:var(--ink);background:var(--subtle)}
-.mw-clear-btn:focus-visible{outline:2px solid var(--sense-amber);outline-offset:2px}
 
 .mw-grid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:var(--space-5);align-items:start}
 .mw-main{display:grid;gap:var(--space-4);min-width:0}
@@ -177,7 +162,6 @@
 }
 @media (max-width:560px){
   .mw-focus-title{font-size:21px}
-  .mw-toolbar-right{margin-left:0}
 }
 @media (max-width:599px){
   .mw-brief{padding:var(--space-4)}
@@ -186,20 +170,13 @@
   .mw-focus{padding:var(--space-4)}
   .mw-kpi{min-height:44px}
   .mw-focus-actions .btn,.mw-row-actions .btn{min-height:44px}
-  .mw-toolbar{gap:var(--space-3)}
-  .mw-toolbar-left{width:100%}
-  .mw-pills{width:100%;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch}
-  .mw-pill{height:44px;flex:0 0 auto}
-  .mw-toolbar-right{width:100%;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--space-2)}
-  .mw-select{width:100%;max-width:none;min-width:0;height:44px}
-  .mw-clear-btn{height:44px;grid-column:1 / -1}
   .mw-row-title{font-size:16px}
   .mw-attn-item button{min-height:44px;display:flex;align-items:center}
   .mw-ask-chip{min-height:44px;display:inline-flex;align-items:center}
 }
 
 @media (prefers-reduced-motion:reduce){
-  .mw-kpi,.mw-pill,.mw-row,.mw-busy,.mw-ask-chip{transition:none}
+  .mw-kpi,.mw-row,.mw-busy,.mw-ask-chip{transition:none}
 }
 
 /* Slim top strip and a tidy rail. */

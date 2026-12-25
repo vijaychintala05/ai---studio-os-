@@ -1071,6 +1071,7 @@ const TP_KANBAN_COLUMNS = [
 
 const tpViewPrefs = {
   globalView: (typeof localStorage !== 'undefined' && localStorage.getItem(TP_VIEW_KEY)) || 'list',
+  folded: new Set(), // stages folded away on a narrow board
   globalScope: 'all', // 'all' | 'project' | 'personal'
   projectView: (typeof localStorage !== 'undefined' && localStorage.getItem(TP_PP_VIEW_KEY)) || 'list',
   filters: {
@@ -1303,7 +1304,6 @@ function tpTaskCardHtml(t, {showProject, canAct, showMove}) {
 function tpRenderTaskViewBar({context, view, scope, projectId, counts, totalInScope, shownCount, filter}) {
   const canCreateProject = roleIn('TASK_CREATE_ROLES');
   const f = filter || tpViewPrefs.filters[context] || {q: '', assignee: 'all', status: 'all', priority: 'all', taskType: 'all', mine: false, sort: 'due'};
-  const activeCount = [Boolean(f.q && f.q.trim()), Boolean(f.projectId && f.projectId !== 'all'), Boolean(f.assignee && f.assignee !== 'all'), f.status !== 'all', f.priority !== 'all', f.taskType !== 'all', Boolean(f.mine), Boolean(f.overdue), Boolean(f.waitingReview)].filter(Boolean).length;
   const assigneeNames = [...new Set([
     ...(state.tasks || []).map(t => String(t.assignee || '').trim()),
     ...(state.team || []).map(u => String(u.display_name || u.username || '').trim()),
@@ -1316,76 +1316,49 @@ function tpRenderTaskViewBar({context, view, scope, projectId, counts, totalInSc
     ['administrative', 'Administrative'], ...(context === 'global' ? [['personal', 'Personal']] : []),
   ];
 
-  const leftSlot = context === 'global'
-    ? `<div class="tp-scope-tabs" role="tablist" aria-label="Task scope">
-        <button type="button" class="tp-scope-pill${scope === 'all' ? ' active' : ''}" role="tab" aria-selected="${scope === 'all'}" data-tp-scope="all">All <span class="tp-pill-count">${Number(counts.all)}</span></button>
-        <button type="button" class="tp-scope-pill${scope === 'project' ? ' active' : ''}" role="tab" aria-selected="${scope === 'project'}" data-tp-scope="project">Projects <span class="tp-pill-count">${Number(counts.project)}</span></button>
-        <button type="button" class="tp-scope-pill tp-scope-pill-personal${scope === 'personal' ? ' active' : ''}" role="tab" aria-selected="${scope === 'personal'}" data-tp-scope="personal">Personal <span class="tp-pill-count">${Number(counts.personal)}</span></button>
-      </div>`
-    : `<div class="tp-scope-tabs">
-        <span class="tp-scope-pill active">Project tasks <span class="tp-pill-count">${Number(counts.all)}</span></span>
-      </div>`;
+  const scopes = [['all', 'All', counts.all], ['project', 'Projects', counts.project], ['personal', 'Personal', counts.personal]];
+  const scopeTabs = context !== 'global' ? '' : `<div class="sb-seg" role="tablist" aria-label="Task scope">` + scopes.map(([k, label, n]) =>
+    `<button type="button" role="tab" aria-selected="${scope === k}" data-tp-scope="${k}">${label} <span class="sb-count">${Number(n)}</span></button>`).join('') + '</div>';
+  const pick = (key, label, options, tone = '') => uiFilterField(label.replace('Filter by ', '').replace(/^./, c => c.toUpperCase()),
+    `<select class="form-input ${tone}" aria-label="${label}" data-tp-flt="${key}" data-tp-ctx="${context}">${options}</select>`);
+  const option = (value, label, now, cls = '') => `<option${cls ? ` class="${cls}"` : ''} value="${esc(value)}"${String(now ?? '').toLowerCase() === String(value).toLowerCase() ? ' selected' : ''}>${esc(label)}</option>`;
+  const quick = [['mine', 'My tasks'], ['overdue', 'Overdue'], ['waitingReview', 'Waiting review']];
+  const sorts = [['due', 'Due date'], ['start', 'Start date'], ['priority', 'Priority'], ['newest', 'Newest']];
+  const menu = `<div class="sb-quick" role="group" aria-label="Quick filters">${quick.map(([k, label]) =>
+      `<button type="button" class="sb-toggle" aria-pressed="${Boolean(f[k])}" data-tp-flt-preset="${k}" data-tp-ctx="${context}">${label}</button>`).join('')}</div>` +
+    `<div class="sb-fields">` +
+    (context === 'global' ? pick('projectId', 'Filter by project', option('all', 'All projects', f.projectId || 'all') + option('personal', 'Personal (no project)', f.projectId) +
+      (state.projects || []).map(p => option(Number(p.id), p.name, f.projectId)).join('')) : '') +
+    pick('assignee', 'Filter by assignee', option('all', 'All assignees', f.assignee || 'all') + option('unassigned', 'Unassigned', f.assignee) + assigneeNames.map(n => option(n, n, f.assignee)).join('')) +
+    pick('status', 'Filter by status', option('all', 'All statuses', f.status) + TP_STATUS_FILTERS.map(c => option(c.key, `● ${c.label}`, f.status, `tp-opt-${c.key}`)).join(''), f.status !== 'all' ? tpStatusToneClass(f.status) : '') +
+    pick('priority', 'Filter by priority', option('all', 'All priorities', f.priority) + [...taskPriorities()].reverse().map(p => option(p, `● ${p}`, f.priority, `tp-opt-${p.toLowerCase()}`)).join(''), f.priority !== 'all' ? tpPriorityToneClass(f.priority) : '') +
+    pick('taskType', 'Filter by task type', option('all', 'All types', f.taskType) + typeChoices.map(([k, label]) => option(k, label, f.taskType)).join('')) +
+    uiFilterField('Sort by', `<select class="form-input" aria-label="Sort tasks" data-tp-flt="sort" data-tp-ctx="${context}">${sorts.map(([k, label]) => option(k, label, f.sort || 'due')).join('')}</select>`) +
+    '</div>';
+  // What is on, as chips. A status or priority chip keeps the colour it has on the cards.
+  const off = key => `data-tp-flt-off="${key}" data-tp-ctx="${context}"`;
+  const chips = [
+    ...quick.filter(([k]) => f[k]).map(([k, label]) => ({value: label, attrs: off(k)})),
+    ...(f.projectId && f.projectId !== 'all' ? [{label: 'Project', value: f.projectId === 'personal' ? 'Personal' : (state.projects || []).find(p => String(p.id) === String(f.projectId))?.name || 'Project', attrs: off('projectId')}] : []),
+    ...(f.assignee && f.assignee !== 'all' ? [{label: 'Assignee', value: f.assignee === 'unassigned' ? 'Unassigned' : f.assignee, attrs: off('assignee')}] : []),
+    ...(f.status !== 'all' ? [{label: 'Status', value: TP_STATUS_FILTERS.find(c => c.key === f.status)?.label || f.status, attrs: off('status'), tone: tpStatusToneClass(f.status)}] : []),
+    ...(f.priority !== 'all' ? [{label: 'Priority', value: f.priority, attrs: off('priority'), tone: tpPriorityToneClass(f.priority)}] : []),
+    ...(f.taskType !== 'all' ? [{label: 'Type', value: typeChoices.find(([k]) => k === f.taskType)?.[1] || f.taskType, attrs: off('taskType')}] : []),
+    ...(f.q && f.q.trim() ? [{label: 'Search', value: f.q.trim(), attrs: off('q')}] : []),
+  ];
+  const views = [['list', 'List'], ['kanban', 'Kanban'], ['card', 'Cards'], ['timeline', 'Timeline']];
 
-  return `<div class="tp-toolbar">
-    <div class="tp-toolbar-top">
-      <div class="tp-toolbar-left">${leftSlot}</div>
-      <div class="tp-toolbar-right">
-        <div class="tp-view-switcher" role="group" aria-label="Task view mode">
-          ${[['list', 'List'], ['kanban', 'Kanban'], ['card', 'Cards'], ['timeline', 'Timeline']].map(([k, lbl]) =>
-            `<button type="button" class="tp-view-btn${view === k ? ' active' : ''}" aria-pressed="${view === k}" data-tp-view="${k}" data-tp-ctx="${context}">${TP_VIEW_ICONS[k]}<span>${lbl}</span></button>`
-          ).join('')}
-        </div>
-        ${(context === 'project' && canCreateProject && projectId)
-          ? `<button type="button" class="btn btn-secondary btn-sm" data-tp-load-stage-tpl="${Number(projectId)}">Load stage tasks</button><button type="button" class="btn btn-primary btn-sm" data-tp-new-for-project="${Number(projectId)}">+ New task</button>` : ''}
-      </div>
+  return `<div class="sbar sbar-in" role="region" aria-label="Task filters and views">
+    ${scopeTabs}
+    <label class="sb-search">${icon('search', 14)}<input type="search" placeholder="Search tasks, people, #tag" aria-label="Search tasks" value="${esc(f.q || '')}" data-tp-flt="q" data-tp-ctx="${context}"></label>
+    ${uiFilterMenu(`tasks-${context}`, chips.filter(c => c.label !== 'Search').length, menu)}
+    <div class="sb-end">
+      <div class="sb-seg sb-views" role="group" aria-label="Task view mode">${views.map(([k, label]) =>
+        `<button type="button" aria-pressed="${view === k}" title="${label}" data-tp-view="${k}" data-tp-ctx="${context}">${TP_VIEW_ICONS[k]}<span>${label}</span></button>`).join('')}</div>
+      ${(context === 'project' && canCreateProject && projectId)
+        ? `<button type="button" class="btn btn-secondary btn-sm" data-tp-load-stage-tpl="${Number(projectId)}">Load stage tasks</button><button type="button" class="btn btn-primary btn-sm" data-tp-new-for-project="${Number(projectId)}">+ New task</button>` : ''}
     </div>
-    <div class="tp-filter-strip" role="region" aria-label="Task filters">
-      <div class="tp-filter-controls">
-        <input type="search" class="tp-filter-search" placeholder="Search tasks, assignee, #tag…" aria-label="Search tasks" value="${esc(f.q || '')}" data-tp-flt="q" data-tp-ctx="${context}">
-        <div class="tp-filter-selects">
-          ${context === 'global' ? `<select class="tp-filter-select${f.projectId && f.projectId !== 'all' ? ' tp-tone-teal' : ''}" aria-label="Filter by project" data-tp-flt="projectId" data-tp-ctx="${context}">
-            <option value="all"${!f.projectId || f.projectId === 'all' ? ' selected' : ''}>All projects</option>
-            <option value="personal"${f.projectId === 'personal' ? ' selected' : ''}>Personal (no project)</option>
-            ${(state.projects || []).map(p => `<option value="${Number(p.id)}"${String(f.projectId) === String(p.id) ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}
-          </select>` : ''}
-          <select class="tp-filter-select${f.assignee && f.assignee !== 'all' ? ' tp-tone-teal' : ''}" aria-label="Filter by assignee" data-tp-flt="assignee" data-tp-ctx="${context}">
-            <option value="all"${!f.assignee || f.assignee === 'all' ? ' selected' : ''}>All assignees</option>
-            <option value="unassigned"${f.assignee === 'unassigned' ? ' selected' : ''}>Unassigned</option>
-            ${assigneeNames.map(n => `<option value="${esc(n)}"${String(f.assignee || '').toLowerCase() === n.toLowerCase() ? ' selected' : ''}>${esc(n)}</option>`).join('')}
-          </select>
-          <select class="tp-filter-select ${f.status !== 'all' ? tpStatusToneClass(f.status) : ''}" aria-label="Filter by status" data-tp-flt="status" data-tp-ctx="${context}">
-            <option value="all"${f.status === 'all' ? ' selected' : ''}>All statuses</option>
-            ${TP_STATUS_FILTERS.map(c => `<option class="tp-opt-${c.key}" value="${c.key}"${f.status === c.key ? ' selected' : ''}>● ${esc(c.label)}</option>`).join('')}
-          </select>
-          <select class="tp-filter-select ${f.priority !== 'all' ? tpPriorityToneClass(f.priority) : ''}" aria-label="Filter by priority" data-tp-flt="priority" data-tp-ctx="${context}">
-            <option value="all"${f.priority === 'all' ? ' selected' : ''}>All priorities</option>
-            ${[...taskPriorities()].reverse().map(p => `<option class="tp-opt-${p.toLowerCase()}" value="${p}"${f.priority === p ? ' selected' : ''}>● ${p}</option>`).join('')}
-          </select>
-          <select class="tp-filter-select ${f.taskType !== 'all' ? tpTypeToneClass(f.taskType) : ''}" aria-label="Filter by task type" data-tp-flt="taskType" data-tp-ctx="${context}">
-            <option value="all"${f.taskType === 'all' ? ' selected' : ''}>All types</option>
-            ${typeChoices.map(([k, lbl]) => `<option class="${k === 'personal' ? 'tp-opt-personal' : ''}" value="${k}"${f.taskType === k ? ' selected' : ''}>${esc(lbl)}</option>`).join('')}
-          </select>
-          <select class="tp-filter-select" aria-label="Sort tasks" data-tp-flt="sort" data-tp-ctx="${context}">
-            <option value="due"${f.sort === 'due' ? ' selected' : ''}>Sort: Due date</option>
-            <option value="start"${f.sort === 'start' ? ' selected' : ''}>Sort: Start date</option>
-            <option value="priority"${f.sort === 'priority' ? ' selected' : ''}>Sort: Priority</option>
-            <option value="newest"${f.sort === 'newest' ? ' selected' : ''}>Sort: Newest</option>
-          </select>
-        </div>
-      </div>
-      <div class="tp-filter-presets">
-        <div class="tp-preset-pills">
-          <button type="button" class="tp-filter-toggle${f.mine ? ' active' : ''}" aria-pressed="${Boolean(f.mine)}" data-tp-flt-mine="${context}">My tasks</button>
-          <button type="button" class="tp-filter-toggle${f.overdue ? ' active' : ''}" aria-pressed="${Boolean(f.overdue)}" data-tp-flt-preset="overdue" data-tp-ctx="${context}">Overdue</button>
-          <button type="button" class="tp-filter-toggle${f.waitingReview ? ' active' : ''}" aria-pressed="${Boolean(f.waitingReview)}" data-tp-flt-preset="waitingReview" data-tp-ctx="${context}">Waiting review</button>
-        </div>
-        <div class="tp-filter-meta" aria-live="polite">
-          <span>${Number(shownCount)} of ${Number(totalInScope)}</span>
-          ${activeCount ? `<button type="button" class="link-btn" data-tp-flt-clear="${context}">Clear (${activeCount})</button>` : ''}
-        </div>
-      </div>
-    </div>
-  </div>`;
+  </div>${uiFilterChips(chips, `data-tp-flt-clear="${context}"`, `${Number(shownCount)} of ${Number(totalInScope)}`)}`;
 }
 
 function tpParseDayMs(iso) {
@@ -1499,6 +1472,18 @@ function tpRenderTimeline(list, {showProject}) {
   return html;
 }
 
+// On a narrow screen the stages are bands down the page, and this folds one away. On a wide screen it is hidden.
+function tpLaneFoldHtml(col, folded) {
+  return `<button type="button" class="tp-kanban-fold" data-tp-fold="${col.key}" aria-expanded="${!folded}" aria-label="Show ${esc(col.label)} tasks"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 5l4 4 4-4"/></svg></button>`;
+}
+
+function tpFoldLane(key, folded) {
+  if (folded) tpViewPrefs.folded.add(key); else tpViewPrefs.folded.delete(key);
+  const col = document.querySelector(`#mainContent .tp-kanban-col[data-kanban-col="${key}"]`);
+  col?.classList.toggle('tp-lane-folded', folded);
+  col?.querySelector('.tp-kanban-fold')?.setAttribute('aria-expanded', String(!folded));
+}
+
 function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAct = false, canDelete = false, view: viewOverride = null, scope: scopeOverride = null} = {}) {
   const view = viewOverride || (context === 'project' ? tpViewPrefs.projectView : tpViewPrefs.globalView);
   const scope = scopeOverride || (context === 'global' ? tpViewPrefs.globalScope : 'all');
@@ -1530,16 +1515,17 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
 
   if (view === 'kanban') {
     const statuses = new Set(list.map(t => tpFilterStatus(t.status)));
+    const folded = tpViewPrefs.folded;
     const finished = key => TP_NON_COMPLETION.some(s => s.key === key);
     const cols = [...TP_KANBAN_COLUMNS, ...TP_NON_COMPLETION.filter(s => statuses.has(s.key))].map(col => {
       const items = list.filter(t => tpFilterStatus(t.status) === col.key);
-      return `<section class="tp-kanban-col ${finished(col.key) ? '' : tpStatusToneClass(col.key)}" data-kanban-col="${col.key}"${finished(col.key) ? '' : ' data-tp-drop="1"'} aria-label="${esc(col.label)}">
-        <div class="tp-kanban-head"><span class="tp-status-dot" aria-hidden="true"></span><span class="tp-kanban-name">${esc(col.label)}</span><span class="tp-kanban-count">${items.length}</span></div>
+      return `<section class="tp-kanban-col ${folded.has(col.key) ? 'tp-lane-folded ' : ''}${finished(col.key) ? '' : tpStatusToneClass(col.key)}" data-kanban-col="${col.key}"${finished(col.key) ? '' : ' data-tp-drop="1"'} aria-label="${esc(col.label)}">
+        <div class="tp-kanban-head"><span class="tp-status-dot" aria-hidden="true"></span><span class="tp-kanban-name">${esc(col.label)}</span><span class="tp-kanban-count">${items.length}</span>${tpLaneFoldHtml(col, folded.has(col.key))}</div>
         ${items.map(t => tpTaskCardHtml(t, {showProject: context === 'global', canAct, showMove: true})).join('')}
         <div class="tp-kanban-empty"${items.length ? ' hidden' : ''}>No tasks</div>
       </section>`;
     }).join('');
-    return bar + `<div class="tp-kanban">${cols}</div>`;
+    return bar + `<div class="tp-board-fit"><div class="tp-kanban">${cols}</div></div>`;
   }
 
   if (view === 'card') {
@@ -1576,6 +1562,8 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
 }
 
 document.addEventListener('click', e => {
+  const fold = e.target.closest && e.target.closest('[data-tp-fold]');
+  if (fold) { tpFoldLane(fold.dataset.tpFold, fold.getAttribute('aria-expanded') === 'true'); return; }
   const vb = e.target.closest && e.target.closest('[data-tp-view]');
   if (vb) {
     const v = vb.dataset.tpView;
@@ -1601,18 +1589,18 @@ document.addEventListener('click', e => {
     modal('task', {projectId: Number(np.dataset.tpNewForProject)});
     return;
   }
-  const mineBtn = e.target.closest && e.target.closest('[data-tp-flt-mine]');
-  if (mineBtn) {
-    const ctx = mineBtn.dataset.tpFltMine;
-    tpViewPrefs.filters[ctx].mine = !tpViewPrefs.filters[ctx].mine;
-    if (typeof render === 'function') render();
-    return;
-  }
   const presetBtn = e.target.closest && e.target.closest('[data-tp-flt-preset]');
   if (presetBtn) {
     const ctx = presetBtn.dataset.tpCtx;
     const key = presetBtn.dataset.tpFltPreset;
     tpViewPrefs.filters[ctx][key] = !tpViewPrefs.filters[ctx][key];
+    if (typeof render === 'function') render();
+    return;
+  }
+  const offBtn = e.target.closest && e.target.closest('[data-tp-flt-off]');
+  if (offBtn) {
+    const key = offBtn.dataset.tpFltOff;
+    tpViewPrefs.filters[offBtn.dataset.tpCtx][key] = key === 'q' ? '' : ['mine', 'overdue', 'waitingReview'].includes(key) ? false : 'all';
     if (typeof render === 'function') render();
     return;
   }

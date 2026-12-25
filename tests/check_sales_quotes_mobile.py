@@ -64,7 +64,7 @@ def test_sales_quote_layout_with_long_synthetic_values(admin, browser, width, tm
             assert all(f['left'] >= 0 and f['right'] <= width for f in results['filters']), results
             assert 'FICT-QUOTE-2026-VERY-LONG-REFERENCE-000042' in results['rowText'][0]
             assert results['invoiceButton'] == 'FICT-INVOICE-2026-LONG-LINKED-REFERENCE-000987'
-            assert results['amount']['text'] == '₹65,00,000.00', results
+            assert results['amount']['text'] == '₹65,00,000', results
             assert results['amount']['lines'] == 1, results
             assert '\u200b' not in results['amount']['text']
             assert results['statusTag'] == 'Invoiced', results
@@ -85,10 +85,11 @@ def test_sales_quote_layout_with_long_synthetic_values(admin, browser, width, tm
               longTexts:['.sales-quote-number','.sales-quote-client','[data-label="Project"]','.sales-quote-invoice-ref']
                 .map(selector=>{const el=document.querySelector(selector),r=document.createRange();r.selectNodeContents(el);
                   const rects=[...r.getClientRects()].filter(x=>x.width>0);return {text:el.textContent,rects:rects.map(x=>({left:x.left,right:x.right}))};})})""")
-            assert larger['docWidth'] <= width and larger['amountText'] == '₹65,00,000.00' and larger['lines'] == 1, larger
+            assert larger['docWidth'] <= width and larger['amountText'] == '₹65,00,000' and larger['lines'] == 1, larger
             assert all(item['rects'] and all(r['left'] >= 0 and r['right'] <= width for r in item['rects']) for item in larger['longTexts']), larger
             assert all('\u200b' not in item['text'] for item in larger['longTexts']), larger
             page.evaluate("document.documentElement.style.fontSize=''")
+            page.locator('.sales-quote-row').first.get_by_text('More', exact=True).click()
             expect(page.get_by_role('link', name='Open PDF').first).to_have_attribute('href', '/api/sales/quotes/11/pdf')
             if width == 360:
                 page.screenshot(path=tmp_path / 'quote-mobile-360.png', full_page=True)

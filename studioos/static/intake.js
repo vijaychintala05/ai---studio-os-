@@ -89,7 +89,7 @@ function ibView() {
     ((typeof waitingForYou==='function')?waitingForYou():'') +
     ibOpenPanel() +
     `<div class="g-tabs" role="tablist">${filters.map(([k, l]) => `<button class="g-tab ${state.ib.filter === k ? 'active' : ''}" role="tab" aria-selected="${state.ib.filter === k ? 'true' : 'false'}" data-ib="filter" data-key="${k}">${esc(l)}</button>`).join('')}</div>
-    <section class="panel"><div class="v-pad"><input class="form-input table-search" type="search" id="ibSearch" value="${esc(state.ib.search || '')}" placeholder="Search inbox…" aria-label="Search inbox"></div><div id="ibListWrap">${ibListHtml()}</div></section>`;
+    <section class="panel"><div class="v-pad"><label class="sb-search">${icon('search', 14)}<input type="search" id="ibSearch" value="${esc(state.ib.search || '')}" placeholder="Search inbox" aria-label="Search inbox"></label></div><div id="ibListWrap">${ibListHtml()}</div></section>`;
 }
 
 const _ibRender = render;

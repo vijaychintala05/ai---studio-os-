@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 
 MYWORK = (Path(__file__).resolve().parent.parent / 'studioos' / 'static' / 'mywork.js').read_text(encoding='utf-8')
+UIKIT = (Path(__file__).resolve().parent.parent / 'studioos' / 'static' / 'uikit.js').read_text(encoding='utf-8')
+FILTER_BAR = "const icon = () => '';\n" + UIKIT[UIKIT.index('const UI_BAR_OPEN'):UIKIT.index('function uiFilterSet')]     # the real shared parts
 
 pytestmark = pytest.mark.skipif(shutil.which('node') is None, reason='node is not installed')
 
@@ -32,7 +34,7 @@ TASK = {'id': 'task:7', 'title': 'Draw the stair detail', 'work_type': 'task', '
 
 
 def run_node(body):
-    script = STUBS + MYWORK.replace("'use strict';", '') + f"\n(async () => {{ console.log(JSON.stringify(await (async () => {{ {body} }})())); }})();"
+    script = STUBS + FILTER_BAR + MYWORK.replace("'use strict';", '') + f"\n(async () => {{ console.log(JSON.stringify(await (async () => {{ {body} }})())); }})();"
     out = subprocess.run(['node', '-e', script], capture_output=True, text=True, encoding='utf-8', timeout=30)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)

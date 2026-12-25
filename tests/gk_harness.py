@@ -43,6 +43,8 @@ const ctx = vm.createContext({
     throw new Error('unexpected call ' + url);
   },
 });
+ctx.icon ??= () => '';
+vm.runInContext(FILTER_BAR, ctx);   // the real filter bar parts (uikit.js), without its page listeners
 for (const file of SCRIPT_FILES) vm.runInContext(fs.readFileSync(file, 'utf8'), ctx);
 vm.runInContext('state.gk.ui.sectionAll = true;', ctx);
 vm.runInContext(TEST_BODY, ctx);
@@ -65,7 +67,11 @@ async function settle(view) {
 def run(scripts, body):
     files = [str(STATIC / 'format.js'), str(STATIC / 'fields.js'), str(STATIC / 'gapkit.js'), *[str(STATIC / s) for s in scripts]]   # format.js loads before app.js on the page
     from studioos.roles import role_lists
+    kit = (STATIC / 'uikit.js').read_text(encoding='utf-8')
+    bar = ('Object.assign(globalThis, (() => {' + kit[kit.index('const UI_BAR_OPEN'):kit.index('function uiFilterSet')]
+           + 'return {uiFilterField, uiFilterMenu, uiFilterChips}; })());')
     program = (_HARNESS.replace('SCRIPT_FILES', json.dumps(files)).replace('ROLE_LISTS', json.dumps(role_lists()))
+               .replace('FILTER_BAR', json.dumps(bar), 1)
                .replace('TEST_BODY', json.dumps(SETTLE + body)))
     out = subprocess.run(['node', '-'], input=program, capture_output=True, text=True, encoding='utf-8', timeout=30)
     assert out.returncode == 0, out.stderr

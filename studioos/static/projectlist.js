@@ -99,11 +99,11 @@ function projects() {
   const sorted = [...list].sort((a, b) => rank(a) - rank(b) || (info.get(b.id)?.overdue || 0) - (info.get(a.id)?.overdue || 0) || String(a.name).localeCompare(String(b.name)));
   const rows = sorted.map(p => plRow(p, info.get(p.id), money.get(p.id), data)).join('');
   const stages = [...new Set([...(data?.stages || []), ...list.map(p => p.stage)])].filter(s => s && list.some(p => p.stage === s));
-  const bar = `<div class="pl-tools">` +
-    `<input type="search" class="form-input pl-search" id="plSearch" placeholder="Find by project, client, place or code" aria-label="Find a project" value="${esc(state.pl.q)}">` +
-    `<select class="form-input pl-filter" id="plStage" aria-label="Stage"><option value="">All stages</option>${stages.map(s => `<option value="${esc(s)}"${state.pl.stage === s ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>` +
-    `<button type="button" class="btn btn-secondary btn-sm pl-toggle" data-pl="attention" aria-pressed="${state.pl.attention}">Needs attention <span id="plAttentionCount"></span></button>` +
-    `<span class="muted pl-count" id="plCount" aria-live="polite"></span></div>`;
+  const bar = `<div class="sbar">` +
+    `<label class="sb-search">${icon('search', 14)}<input type="search" id="plSearch" placeholder="Find by project, client, place or code" aria-label="Find a project" value="${esc(state.pl.q)}"></label>` +
+    `<select class="sb-select" id="plStage" aria-label="Stage"><option value="">All stages</option>${stages.map(s => `<option value="${esc(s)}"${state.pl.stage === s ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>` +
+    `<button type="button" class="sb-toggle" data-pl="attention" aria-pressed="${state.pl.attention}">Needs attention <span id="plAttentionCount"></span></button>` +
+    `<span class="sb-note" id="plCount" aria-live="polite"></span></div>`;
   return title + bar + `<ul class="pl-list">${rows}</ul><div class="pl-none" id="plNone" hidden>${empty('▤', 'No project matches', 'Clear the search or the filters to see them all.')}</div>`;
 }
 
