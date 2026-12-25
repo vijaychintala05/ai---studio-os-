@@ -629,3 +629,9 @@ button.hm-clear-pill:hover { filter: brightness(.95); }
 /* L21: a row's label stays beside its title, however long the title is. */
 .studio-home .hub-list li.hm-row:has(> .tag:last-child) { flex-wrap: nowrap; }
 .hm-row > .tag:last-child { flex: none; }
+
+/* The first steps of a new studio: one line that opens, open by itself on a computer. */
+.hm-setup > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-height: 44px; padding: 8px 14px; cursor: pointer; }
+.hm-steps { list-style: none; margin: 0; padding: 0; }
+.hm-steps .hm-row { display: flex; align-items: center; gap: 10px; }
+@media (max-width: 740px) { .hm-steps .hm-row { flex-wrap: wrap; } .hm-steps .hm-grow { flex: 1 1 180px; } }

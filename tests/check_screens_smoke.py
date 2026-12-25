@@ -1179,11 +1179,13 @@ def test_quick_create_opens_forms_and_chat_clear_forgets_scope(admin, browser):
 
 
 def test_every_new_menu_item_opens_its_own_form(admin, browser):
-    books(admin)
+    _, entity = books(admin)
     from .check_compact_site_forms import install_pack
     from .conftest import approved_form
     install_pack(admin, 'work')                                 # snags are saved as the Work pack's issue record
-    approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Snag House'})
+    from .test_v098_universal_accounting import vendor
+    vendor(admin)                                               # an order needs a supplier, and a project with a company
+    approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Snag House', 'company_id': entity})
     forms = {
         'task-new': '#entryDialog.tp-dialog', 'site-report': '#swSheet #sw-report-project', 'expense-new': '#se-photo', 'project-new': '#f-name', 'snag-new': '#swSheet #sw-title',
         'time-new': '#mainContent form', 'leave-new': '#mainContent form', 'person-new': '#f-username',
@@ -1248,8 +1250,10 @@ def test_review_drawer_requires_an_explicit_approval_permission(admin, browser):
         incomplete.pop('can_approve')
         page.route(f'{ORIGIN}/api/tickets/{ticket_id}', lambda route: route.fulfill(json=incomplete))
         page.evaluate('(id) => senseOfferImmediateReview(id)', ticket_id)
-        expect(page.locator('#senseDrawer .sense-review-box')).to_be_visible()
-        expect(approve).to_have_count(0)
+        # Without that permission there is no approval panel at all: one message says where the request went.
+        expect(page.locator('#toasts')).to_contain_text('It is not saved yet')
+        expect(page.locator('#senseDrawer')).to_be_hidden()
+        expect(approve).not_to_be_visible()
     finally:
         context.close()
 
@@ -1270,7 +1274,8 @@ def test_rejected_ticket_keeps_its_reason_in_inbox_and_chat(admin, browser):
         expect(row).to_be_visible()
         row.click()
         card = page.locator('#ticketReview')
-        expect(card.get_by_role('heading', name=f'Change request #{ticket_id} · Rejected')).to_be_visible()
+        expect(card.get_by_role('heading', name='New project · Fictional Rejected Studio')).to_be_visible()
+        expect(card.get_by_text(re.compile(rf'^Rejected .*Request #{ticket_id}$'))).to_be_visible()
         expect(card.get_by_text(f'Rejected: {reason}', exact=True)).to_be_visible()
         card.get_by_role('button', name='Save review', exact=True).click()
         expect(page.get_by_text('Record this review?', exact=True)).to_be_visible()
@@ -1287,8 +1292,8 @@ def test_rejected_ticket_keeps_its_reason_in_inbox_and_chat(admin, browser):
         assert ticket['status'] == 'committed'
         assert ticket['review_status'] == 'rejected'
         session_id = ticket['session_id']
-        conversation = next(row for row in admin.get('/api/chat/sessions').json() if row['id'] == session_id)
-        assert conversation['ticket_status'] == 'rejected'
+        # A form is not a chat, so it is not in the list of chats; its own page still opens and says what happened.
+        assert not any(row['id'] == session_id for row in admin.get('/api/chat/sessions').json())
         screen.open_view('assistant')
         page.evaluate('(id) => openSession(id)', session_id)
         chat_card = page.locator('.cx-card')
@@ -2045,14 +2050,12 @@ def test_my_work_open_record_hands_off_the_selected_task(admin, browser, width):
         expect(selected).to_contain_text('Due today')
         drawer = page.locator('#senseDrawer')
         title = drawer.locator('#senseDrawerTitle')
-        open_task = drawer.get_by_role('button', name='Open task', exact=True)
         close = drawer.get_by_role('button', name='Close panel')
         status = drawer.locator('.tp-drawer-hero .tp-status-pill')
         action = drawer.get_by_role('button', name='3. In review', exact=True)
 
+        # One panel, not two: the task opens with everything about it.
         activate(selected)
-        expect(title).to_have_text(titles[1])
-        activate(open_task)
         expect(title).to_have_text(re.compile(r' · ' + titles[1] + r'$'))
         expect(status).to_have_text('Not started')   # same words as the status menu (round 7)
         for control in (status, action):
@@ -2077,7 +2080,6 @@ def test_my_work_open_record_hands_off_the_selected_task(admin, browser, width):
         activate(close)
         expect(drawer).to_be_hidden()
         activate(selected)
-        activate(open_task)
         expect(title).to_have_text(re.compile(r' · ' + titles[1] + r'$'))
         expect(status).to_have_text('In review')
         activate(close)
@@ -2129,7 +2131,7 @@ def test_reopened_site_expense_requires_confirming_lost_receipt(
         form = open_expense()
         form.get_by_label('What was it for?').fill('Fictional telephone site supplies')
         form.get_by_label('Amount (₹, up to 5,000)').fill('123.45')
-        form.locator('#se-vendor_id').select_option(label='No supplier')
+        form.locator('#se-vendor_id').select_option(value='none')
         form.locator('#se-unregistered-payee').fill('Fictional paper seller')
         choose_receipt(form)
         form.get_by_role('button', name='Close', exact=True).tap()
@@ -2529,7 +2531,7 @@ def test_books_and_site_reports_follow_current_project(admin, browser):
         expect(page.get_by_text('The company summary covers all projects.', exact=False)).to_be_visible()
         expect(page.get_by_role('button', name='Fictional Project A', exact=True)).to_have_count(0)
         page.get_by_role('button', name='Expenses', exact=True).click()
-        expect(page.locator('#mainContent').get_by_text('No expenses recorded for this project.')).to_be_visible()   # a full page now
+        expect(page.locator('#mainContent').get_by_text(f'No expenses for {annex}.')).to_be_visible()   # a full page now, and it names the project
         assert not screen.errors, sorted(screen.errors)
 
 
@@ -2788,12 +2790,12 @@ def test_books_directory_and_settings_search(admin, browser, width):
         if width == 390:                                  # a phone lists the screens from the round button instead
             page.get_by_role('button', name='Screens here').click()
             page.locator('#subMenu summary').filter(has_text='Banking').click()
-            page.locator('#subMenu').get_by_role('button', name='Banking and controls').click()
+            page.locator('#subMenu').get_by_role('button', name=re.compile('^Bank feed')).click()
         else:
             page.locator('#sectionTabs [data-directory="money"]').click()
             dialog = page.get_by_role('dialog', name='Books menu')
             dialog.get_by_role('searchbox').fill('reconcile')
-            dialog.get_by_role('button', name='Banking and controls').click()
+            dialog.get_by_role('button', name=re.compile('^Bank feed')).click()
         expect(page.locator('#mainContent h1').first).to_be_visible()
         assert page.evaluate('state.view') == 'bankfeed'
         def open_settings():
@@ -3019,8 +3021,8 @@ def test_approvals_decision_inbox_toasts_search_and_sheet(admin, browser):
 
         # Search: a shortened word finds the screen, and "new" actions are searchable.
         page.keyboard.press('Control+k')
-        page.locator('#ovQuery').fill('bnk')
-        expect(page.locator('#ovResults')).to_contain_text('Banking and controls')
+        page.locator('#ovQuery').fill('bnk fed')
+        expect(page.locator('#ovResults')).to_contain_text('Bank feed')
         page.locator('#ovQuery').fill('new tsk')
         expect(page.locator('#ovResults [data-ov="new"]')).to_have_count(1)
         page.keyboard.press('Escape')
@@ -3160,7 +3162,7 @@ def test_operations_place_drawing_pin(admin, browser, tmp_path, monkeypatch):
         for key, pos, size in [('x', x, 'width'), ('y', y, 'height')]:
             value = float(dialog.locator('#tp-tf-' + key).input_value())
             assert value == pytest.approx(100 * (pos - box[key]) / box[size], abs=0.01)
-        dialog.get_by_role('button', name='Save task').click()
+        dialog.get_by_role('button', name='Save drawing pin').click()
         expect(dialog).not_to_be_visible()
         page.get_by_text('Show image pin').click()
         expect(page.locator('#mainContent .ops-drawing canvas')).to_be_visible()
@@ -3326,7 +3328,7 @@ def test_delivery_service_case(admin, browser, width):
         expect(dialog.locator('#tp-tf-warranty_id')).to_have_value(str(w['id']))
         dialog.get_by_label('Task title', exact=False).fill('Inspect parquet')
         dialog.locator('#tp-tf-symptom').fill('Swollen timber')
-        dialog.get_by_role('button', name='Save task').click()
+        dialog.get_by_role('button', name='Save service case').click()
         expect(dialog).not_to_be_visible()
         expect(page.locator('[data-cover]')).to_contain_text('Inspect parquet')
 
@@ -3391,7 +3393,7 @@ def test_delivery_variation_paise(admin, browser):
         screen.open_view('projects')
         page.get_by_text(p['name'], exact=True).first.click()
         project_page(page, 'Scope changes')
-        page.get_by_text('Commercial review', exact=False).first.click()
+        expect(page.get_by_text('Add its price', exact=True)).to_be_visible()        # open by itself while there is no price
         form = page.locator('[data-delivery=work_variation]')
         form.locator('[name=delta]').fill('-1.01')
         form.locator('[name=cost]').fill('0.29')
@@ -3627,7 +3629,7 @@ def test_eight_screen_fixes_in_the_browser(admin, browser):
         expect(index.locator('[aria-current="page"]')).to_have_count(1)
         expect(page.locator('#sectionSubTabs')).to_be_hidden()
         assert page.locator('#mainContent .sense-tabs[aria-label="Related screens"]').count() == 0
-        expect(index.locator('[data-view="ledger"]')).to_have_text(re.compile(r'^Accounting and setup\+\d+$'))
+        expect(index.locator('[data-view="ledger"]')).to_have_text(re.compile(r'^Accounting and setup›$'))
 
         screen.open_view('worktime')
         form = page.locator('form[data-gk-submit="limits"]')

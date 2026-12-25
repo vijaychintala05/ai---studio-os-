@@ -374,7 +374,16 @@ def _budget(db, item, d):
             ('Client contract value', inr(value)), ('Worked out as', f'{inr(made["pretax_paise"])} less {percent(made["margin_bps"])} margin')]
 
 
+def _invoice_sums(db, item, d):
+    """The invoice as it will read: value, GST, the rounding to a whole rupee, and the total."""
+    from .sales_invoices import round_nearest_rupee_paise
+    value, tax = line_sums(item)
+    total, rounding = round_nearest_rupee_paise(value + tax)
+    return [('Value before GST', inr(value)), ('GST', inr(tax)), *([('Rounding adjustment', inr(rounding))] if rounding else []), ('Total', inr(total))]
+
+
 EXTRA = {
+    'sales_invoice': _invoice_sums,
     **dict.fromkeys(REVERSES, _reversal), 'people_leave_request': _leave, 'finance_bank_match': _bank_match, 'finance_reconcile_bank': _bank_match,
     'people_leave_policy_set': _leave_policy, 'time_setting': _time_setting, 'work_task_delete': _task, 'work_task_restore': _task,
     'period_area_reopen': _reopen, 'holiday_remove': _holiday, 'project_budget_from_invoice': _budget,
@@ -453,18 +462,30 @@ NUMBER = ('Quote number', 'Invoice number', 'Order number', 'Credit note number'
 MONEY = ('Total', 'Amount', 'Budget', 'Salary a month', 'Amount before GST')
 
 
+def line_sums(item) -> tuple[int, int]:
+    """The lines of a quote, invoice or bill added up: (value before GST, GST), with the same paise the books will post."""
+    from .direct_bills import bill_line_tax
+    from .number_input import gst_amounts
+    from .quantity import line_value, parse_quantity
+    d, value, tax = item.after_data or {}, 0, 0
+    for x in d['lines']:
+        base = x.get('amount_paise') if type(x.get('amount_paise')) is int else line_value(
+            parse_quantity(x.get('quantity', 1), 'Quantity'), x['rate_paise'], x.get('discount_bps'), x.get('list_rate_paise'))
+        bps = x.get('tax_rate_bps') or 0
+        value += base
+        tax += bill_line_tax(base, bps) if item.item_type == 'finance_direct_bill' else sum(gst_amounts(base, bps, inter=d.get('supply_type') == 'inter'))
+    return value, tax
+
+
 def line_total(item) -> int | None:
     lines = (item.after_data or {}).get('lines')
     if item.item_type not in ('sales_quote', 'sales_invoice', 'finance_direct_bill') or not isinstance(lines, list):
         return None
     try:
-        from .number_input import gst_amounts
-        from .quantity import line_value, parse_quantity
-        total = 0
-        for x in lines:
-            base = x.get('amount_paise') if type(x.get('amount_paise')) is int else line_value(
-                parse_quantity(x.get('quantity', 1), 'Quantity'), x['rate_paise'], x.get('discount_bps'), x.get('list_rate_paise'))
-            total += base + sum(gst_amounts(base, x.get('tax_rate_bps') or 0))
+        total = sum(line_sums(item))
+        if item.item_type == 'sales_invoice':
+            from .sales_invoices import round_nearest_rupee_paise
+            return round_nearest_rupee_paise(total)[0]
         return total
     except Exception:
         return None

@@ -1925,7 +1925,7 @@ document.addEventListener('invalid', event => {
   const firstInvalid = form.querySelector('input:invalid, select:invalid, textarea:invalid') || field;
   const label = firstInvalid.labels?.[0]?.textContent?.trim() ||
     firstInvalid.closest('.field')?.querySelector('span')?.textContent?.trim() || firstInvalid.name || 'This field';
-  errorBox.textContent = `${label}: ${firstInvalid.validationMessage || 'Check this field before sending.'}`;
+  errorBox.textContent = `${label.replace(/\s*\*$/, '')}: ${firstInvalid.validationMessage || 'Check this field before sending.'}`;
   errorBox.hidden = false;
 }, true);
 

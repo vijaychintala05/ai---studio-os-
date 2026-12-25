@@ -391,12 +391,15 @@ function homeFirstSteps(d) {
   if (!steps) return '';
   const waiting = companySetupWaiting();
   const row = (done, title, words, button) => `<li class="hm-row"><span class="hm-ico hm-ico-${done ? 'good' : 'none'}">${icon(done ? 'done' : 'task', 16)}</span><div class="hm-grow"><strong>${esc(title)}</strong><p class="hub-empty">${esc(done ? 'Done' : words)}</p></div>${done ? '' : button}</li>`;
-  return `<section class="panel hub-list" id="homeFirstSteps"><div class="panel-head"><h2 class="panel-title">Set up your studio</h2></div><div class="panel-body"><ol class="hm-steps">` +
+  // Folded to one line on a phone, so the day's figures stay in view.
+  const done = [steps.company, steps.people, steps.project].filter(Boolean).length, open = !window.matchMedia?.('(max-width: 740px)').matches;
+  const next = !steps.company ? 'your company' : !steps.people ? 'your team' : 'your first project';
+  return `<section class="panel hub-list" id="homeFirstSteps"><details class="hm-setup"${open ? ' open' : ''}><summary><strong>Set up your studio</strong> <span class="muted">${done} of 3 done · next: ${next}</span></summary><ol class="hm-steps">` +
     row(steps.company, '1. Your company', waiting ? 'Your setup is waiting for approval.' : 'Its name, GST state and bank account. Money and projects need it.',
       waiting ? `<button type="button" class="btn btn-primary btn-sm" data-action="open-ticket" data-open-inbox data-id="${Number(waiting.id)}">Open the request</button>` : '<button type="button" class="btn btn-primary btn-sm" data-home="setup-company">Set up the company</button>') +
     row(steps.people, '2. Your team', 'Add the people who work with you, each with their own sign-in.', '<button type="button" class="btn btn-secondary btn-sm" data-view="team">Add people</button>') +
     row(steps.project, '3. Your first project', steps.company ? 'Its client, dates and budget.' : 'You can add it once the company is set up.', steps.company ? '<button type="button" class="btn btn-secondary btn-sm" data-sense-new="project-new">Add a project</button>' : '') +
-    '</ol></div></section>';
+    '</ol></details></section>';
 }
 
 function homeView() {
@@ -496,11 +499,12 @@ function homeView() {
     ? '<div class="notice fail" role="alert">Home updates could not be loaded. <button type="button" class="btn btn-secondary btn-sm" data-home="retry">Try again</button></div>'
     : '<div class="loading" role="status">Loading studio updates…</div>';
   const grid = (budgetPanel || '') + updates;
+  const phone = Boolean(window.matchMedia?.('(max-width: 740px)').matches);      // the figures and what needs attention come first there
   return `<div class="studio-home">
     <div class="studio-top">${heading}${homeActionRail()}</div>
     ${currentHomePhoto() ? `<section class="site-quick-actions" aria-label="Photo upload">${homePhotoControls()}</section>` : ''}
     ${state.user?.role === 'viewer' ? '<p class="hm-note">You can look at projects but not change anything. Ask the owner if you need more access.</p>' : ''}
-    ${homeFirstSteps(d)}
+    ${phone ? '' : homeFirstSteps(d)}
     ${studioContinue()}
     ${metrics ? `<section class="hub-home-snapshot" aria-label="Studio snapshot"><div class="hub-metrics kpi-n${Math.min(tiles.length, 9)}">${metrics}</div></section>` : ''}
     ${d ? homeWeekRuler(week) : ''}
@@ -516,6 +520,7 @@ function homeView() {
         </div>
       </section>${day || ''}
     </div>` : status}
+    ${phone ? homeFirstSteps(d) : ''}
     ${portfolio || stages ? `<div class="studio-pair">${portfolio}${stages}</div>` : ''}
     ${recent}
     ${grid ? `<div class="home-grid">${grid}</div>` : ''}
