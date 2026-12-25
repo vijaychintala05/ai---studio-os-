@@ -55,7 +55,7 @@ function gRecordsTableHtml(t, l) {
   if (!l) return '<div class="loading">Loading…</div>';
   if (!l.records.length) return `<p class="muted g-pad">No ${esc(t.title.toLowerCase())} records you can see${state.g.q ? ' match the search' : ''}.</p>`;
   return `<div class="w-table-wrap"><table class="w-table g-table"><thead><tr><th>${esc(t.title)}</th>${l.columns.slice(1).map(x => `<th>${esc(x)}</th>`).join('')}</tr></thead><tbody>${l.records.map(r =>
-    `<tr><td><button class="cx-link" data-g="open" data-id="${Number(r.id)}">${esc(r.label)}</button></td>${r.cells.slice(1).map(x => `<td>${esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    `<tr><td><button class="cx-link" data-g="open" data-id="${Number(r.id)}">${esc(r.label)}</button></td>${r.cells.slice(1).map(x => `<td>${esc(dayText(x))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 
 function gRecordsView() {
