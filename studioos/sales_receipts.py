@@ -21,7 +21,7 @@ SALES_RECEIPT_TYPES = frozenset({'sales_receipt', 'sales_reverse_receipt', 'sale
                                  'sales_reverse_advance_allocation', 'sales_reverse_advance'})
 SALES_RECEIPT_FIELDS = {
     'sales_receipt': {'invoice_id', 'deposit_account_id', 'tds_account_id', 'amount_paise',
-                      'tds_paise', 'receipt_date', 'reference', 'idempotency_key'},
+                      'tds_paise', 'receipt_date', 'reference', 'idempotency_key', 'note', 'receipt_ids'},
     'sales_reverse_receipt': {'receipt_id', 'reason'},
     'sales_advance': {'entity_id', 'client_id', 'project_id', 'deposit_account_id',
                       'advance_account_id', 'amount_paise', 'receipt_date', 'reference', 'idempotency_key'},
@@ -120,6 +120,16 @@ def _bank_area(account) -> tuple[str, ...]:
     return ('bank',) if account is not None and account.kind == 'bank' else ()
 
 
+def _reference(d: dict, account) -> str:
+    """Cash has no UTR or cheque number, so it may be left out and reads 'Cash'. A bank payment must name one."""
+    ref = str(d.get('reference') or '').strip()
+    if not ref and account.kind == 'cash':
+        return 'Cash'
+    if not ref:
+        raise ValueError('Payment reference is required.')
+    return ref
+
+
 def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
     if typ == 'sales_receipt':
         inv_id = int(d.get('invoice_id') or 0)
@@ -163,18 +173,24 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             raise ValueError(f"The receipt date cannot be earlier than invoice {inv.invoice_number}'s date ({inv.invoice_date}). "
                              'If the client paid before the invoice, record it as a client advance and apply it to the invoice.')
         assert_dated_open(db, inv.entity_id, rdate, 'sales', *_bank_area(dep))
-        ref = str(d.get('reference') or '').strip()
-        if not ref:
-            raise ValueError('Payment reference is required.')
+        ref = _reference(d, dep)
         idem = str(d.get('idempotency_key') or '').strip()
         if not idem:
             raise ValueError('Idempotency key is required.')
+        extra = {}
+        note = str(d.get('note') or '').strip()
+        if note:
+            extra['note'] = note[:500]
+        if d.get('receipt_ids'):
+            from .expense_images import validate_receipts
+            validate_receipts(db, d['receipt_ids'], actor)
+            extra['receipt_ids'] = d['receipt_ids']
         if db.scalar(select(SalesReceipt.id).where(SalesReceipt.idempotency_key == idem)):
             raise ValueError('This receipt has already been posted.')
         return {
             'invoice_id': inv.id, 'deposit_account_id': dep.id, 'tds_account_id': tds_acc_id,
             'amount_paise': amt, 'tds_paise': tds, 'receipt_date': rdate,
-            'reference': ref[:120], 'idempotency_key': idem[:120],
+            'reference': ref[:120], 'idempotency_key': idem[:120], **extra,
         }
 
     if typ == 'sales_reverse_receipt':
@@ -214,9 +230,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             raise ValueError('Advance amount must be positive.')
         rdate = _received_on(d.get('receipt_date'))
         assert_dated_open(db, ent_id, rdate, 'sales', *_bank_area(dep))
-        ref = str(d.get('reference') or '').strip()
-        if not ref:
-            raise ValueError('Payment reference is required.')
+        ref = _reference(d, dep)
         idem = str(d.get('idempotency_key') or '').strip()
         if not idem:
             raise ValueError('Idempotency key is required.')
@@ -347,9 +361,13 @@ def apply(db: Session, item, actor) -> dict:
         clean = validate(db, typ, item.after_data, sub)
     if typ == 'sales_receipt':
         inv = db.get(SalesInvoice, clean['invoice_id'])
+        files = clean.pop('receipt_ids', None)
         rec = SalesReceipt(**clean, ticket_id=item.ticket_id)
         db.add(rec)
         db.flush()
+        if files:
+            from .expense_images import link_receipts, validate_receipts
+            link_receipts(db, item, rec.id, validate_receipts(db, files, sub))
         j = GLJournal(entity_id=inv.entity_id, source_event='SALES_RECEIPT_POSTED',
                       event_key=f'sales_receipt:{rec.id}', source_id=rec.id,
                       ticket_id=item.ticket_id, entry_date=clean['receipt_date'], status='posted')
@@ -555,6 +573,12 @@ def customer_statement(db: Session, client_id: int, entity_id: int | None = None
                 for r in db.scalars(select(SalesReceipt).where(
                     SalesReceipt.invoice_id.in_(list(numbers) or [-1]), SalesReceipt.journal_id.is_not(None),
                     ~_reversed_subq(SalesReceipt.journal_id)).order_by(SalesReceipt.receipt_date, SalesReceipt.id))]
+    from .expense_images import for_records
+    notes = {r.id: r.note for r in db.scalars(select(SalesReceipt).where(SalesReceipt.id.in_([p['id'] for p in payments] or [-1])))}
+    files = for_records(db, [('sales_receipt', p['id']) for p in payments])
+    for p in payments:
+        p['note'] = notes.get(p['id']) or ''
+        p['attachments'] = files.get(('sales_receipt', p['id']), [])
     advances = []
     unallocated_total = 0
     for adv in db.scalars(adv_stmt).all():
