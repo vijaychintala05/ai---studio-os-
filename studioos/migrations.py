@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 117
+LATEST_VERSION = 118
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -189,7 +189,7 @@ def _apply_migrations(engine, connection=None):
     missing_tables=expected-existing
     needed_columns={
         'costs':{'status'},'payments':{'status','idempotency_key'},
-        'chat_sessions':{'user_id', 'memory_scope_hash', 'memory_forgotten'}, 'settings':{'value_text'},
+        'chat_sessions':{'user_id', 'memory_scope_hash', 'memory_forgotten', 'title', 'pinned_at'}, 'settings':{'value_text'},
         'chat_messages': {'memory_words'},
         'approval_ticket_items':{'decided_at','last_edited_by'},
         'ai_corrections':{'project_id'},
@@ -716,10 +716,16 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 116, 'Note on a client payment', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=116)"))
-        # v117: connected Google accounts: google_connections, user_profiles and invitations are new tables made by create_all. Additive only.
+        # v117: a person may name and pin their own conversations. Two nullable columns; no message or conversation is changed.
+        add_column('chat_sessions', 'title', 'VARCHAR(80)')
+        add_column('chat_sessions', 'pinned_at', 'TIMESTAMP WITH TIME ZONE' if engine.dialect.name == 'postgresql' else 'DATETIME')
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
-                          "SELECT 117, 'Connected Google accounts, own profiles and email invitations', CURRENT_TIMESTAMP "
+                          "SELECT 117, 'Conversations can be named and pinned', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=117)"))
+        # v118: connected Google accounts: google_connections, user_profiles and invitations are new tables made by create_all. Additive only.
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 118, 'Connected Google accounts, own profiles and email invitations', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=118)"))
         # v112: checking in from a phone. Three new tables from create_all, and one nullable column: a person's own working days.
         add_column('people_jobs', 'work_week', 'VARCHAR(300)')
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "

@@ -28,6 +28,7 @@ NO_SCREEN = ROOT / 'tests' / 'fixtures' / 'api_no_screen.json'
 STATIC = ROOT / 'studioos' / 'static'
 PREFIXES = ('/api/', '/portal-api/')
 _LITERAL = re.compile(r"'([^'\n]*)'|\"([^\"\n]*)\"|`([^`]*)`")
+_COMPARED = re.compile(r"[!=]==\s*'[\w-]+'")        # `key === 'whatsapp'` tests a value; it is not a piece of an address
 _PARAM = re.compile(r'\{[^}]+\}')
 _INNER_PATH = re.compile(r'/(?:portal-)?api/[\w\-./]*')
 
@@ -38,7 +39,7 @@ def page_strings() -> set[str]:
     files = sorted(STATIC.glob('*.js')) + sorted(STATIC.glob('*.html'))
     for path in files:
         text = path.read_text(encoding='utf-8')
-        for m in _LITERAL.finditer(text):
+        for m in _LITERAL.finditer(_COMPARED.sub('=== 0', text)):
             s = m.group(1) or m.group(2) or m.group(3) or ''
             s = re.sub(r'\$\{[^}]*\}', 'X', s).split('?')[0]
             if s:

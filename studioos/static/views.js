@@ -265,10 +265,10 @@ const _vMessage = cxMessage;
 cxMessage = function (m, i, lastCardIndex) {
   if (m.answer) {
     const a = m.answer;
-    return `<div class="cx-msg ai"><div class="cx-avatar">✦</div><div class="cx-body v-chat-answer"><div class="cx-text"><strong>${esc(a.report.title)}</strong><br><span class="muted">${esc(a.words)}</span></div>${vTable(a.result)}<div class="chat-actions"><button class="btn btn-secondary btn-sm" data-v-chat="open" data-q="${esc(m.q)}">Show as chart or save</button></div></div></div>`;
+    return `<div class="cx-msg ai"><div class="cx-body v-chat-answer"><div class="cx-ai-label">Sensy</div><div class="cx-text"><strong>${esc(a.report.title)}</strong><br><span class="muted">${esc(a.words)}</span></div>${vTable(a.result)}<div class="chat-actions"><button class="btn btn-secondary btn-sm" data-v-chat="open" data-q="${esc(m.q)}">Show as chart or save</button></div></div></div>`;
   }
   if (m.whichKind) {
-    return `<div class="cx-msg ai"><div class="cx-avatar">✦</div><div class="cx-body"><div class="cx-text">Is this a question about your records, or something to record?</div><div class="chat-actions"><button class="btn btn-secondary btn-sm" data-v-chat="question" data-q="${esc(m.whichKind)}">A question</button> <button class="btn btn-secondary btn-sm" data-v-chat="entry" data-q="${esc(m.whichKind)}">Something to record</button></div></div></div>`;
+    return `<div class="cx-msg ai"><div class="cx-body"><div class="cx-ai-label">Sensy</div><div class="cx-text">Is this a question about your records, or something to record?</div><div class="chat-actions"><button class="btn btn-secondary btn-sm" data-v-chat="question" data-q="${esc(m.whichKind)}">A question</button> <button class="btn btn-secondary btn-sm" data-v-chat="entry" data-q="${esc(m.whichKind)}">Something to record</button></div></div></div>`;
   }
   return _vMessage(m, i, lastCardIndex);
 };
@@ -282,7 +282,7 @@ async function vChatQuestion(text) {
 const _vSend = sendChat;
 sendChat = async function (content, retryFiles = null, replaceIndex = -1, revision = null) {
   const text = String(content ?? '').trim();
-  if (revision || retryFiles || !text || state.attachments.length || state.thinking || state.settings?.agent_first) {
+  if (revision || retryFiles || !text || state.attachments.length || state.mentions?.length || state.thinking || state.settings?.agent_first) {
     return _vSend(content, retryFiles, replaceIndex, revision);     // agent_first: the assistant answers, no detour
   }
   let kind = 'entry';

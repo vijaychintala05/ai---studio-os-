@@ -2,7 +2,7 @@
 from .roles import ADMIN_ONLY, ALL_ROLES, BOOKS_ROLES, MONEY_READ_ROLES, STAFF_WRITE_ROLES, TASK_SCREEN_ROLES, WORK_ROLES
 
 _SCREENS = {
-    'assistant': ('Ask StudioOS', ALL_ROLES),
+    'assistant': ('Ask Sensy', ALL_ROLES),
     'projects': ('Projects', ALL_ROLES),
     'tasks': ('Tasks', TASK_SCREEN_ROLES),
     'site': ('Site reports', WORK_ROLES),

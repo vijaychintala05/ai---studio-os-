@@ -58,7 +58,9 @@ def _fingerprint(request: dict) -> str:
 def _clean_request(raw: dict) -> dict:
     """Only the fields the chat pipeline reads, in a fixed shape, so the same request always hashes the same."""
     attachments = raw.get('attachment_ids') or []
-    return {'message': str(raw.get('message') or '').strip(), 'session_id': raw.get('session_id') or '',
+    mentions = [{'kind': str(m['kind']), 'id': int(m['id'])} for m in raw.get('mentions') or []]
+    return {**({'mentions': mentions} if mentions else {}),        # only when used, so older requests keep their fingerprint
+            'message': str(raw.get('message') or '').strip(), 'session_id': raw.get('session_id') or '',
             'project_id': raw.get('project_id'), 'active_task_id': raw.get('active_task_id'),
             'attachment_ids': [int(a) for a in attachments], 'revision': raw.get('revision'),
             'revise_reply_id': raw.get('revise_reply_id'), 'card_protocol': raw.get('card_protocol') or 'studioos'}
@@ -188,6 +190,13 @@ def heartbeat(db, turn_id: str, owner: str) -> bool:
     return changed == 1
 
 
+def _clear_preview(db, turn_id: str) -> None:
+    """Empty the words shown while the answer was being written. The saved answer replaces them; a stopped one is not kept.
+    The events stay, so the numbering a phone follows has no gap."""
+    db.execute(update(AiTurnEvent).where(AiTurnEvent.turn_id == turn_id, AiTurnEvent.kind == 'text_delta')
+               .values(payload={}).execution_options(synchronize_session=False))
+
+
 def finish(db, turn_id: str, owner: str, *, status: str = 'done', reply_message_id: int | None = None,
            user_message_id: int | None = None,
            error_code: str | None = None, error_detail: str | None = None, message: str = '') -> bool:
@@ -211,6 +220,7 @@ def finish(db, turn_id: str, owner: str, *, status: str = 'done', reply_message_
         emit(db, turn.id, 'error', {'code': error_code or 'failed', 'message': message or 'This did not finish. Try again.'}, '')
     if status == 'cancelled':
         emit(db, turn.id, 'status', {'state': 'cancelled'}, '')
+    _clear_preview(db, turn.id)
     emit(db, turn.id, 'done', {'status': status, 'reply_message_id': turn.reply_message_id}, '')
     db.commit()
     return True
@@ -233,6 +243,7 @@ def reap_expired(db) -> int:
             continue
         reply = db.scalar(select(AiTurn.reply_message_id).where(AiTurn.id == turn_id))
         emit(db, turn_id, 'error', {'code': 'worker_lost', 'message': 'This was interrupted. Send it again.'}, '')
+        _clear_preview(db, turn_id)
         emit(db, turn_id, 'done', {'status': 'interrupted', 'reply_message_id': reply}, '')
         db.commit()
         changed += 1

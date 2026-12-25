@@ -143,8 +143,13 @@ def _commit_guard(turn_id: str, owner: str):
     """A ``before_commit`` check for the pipeline's session (the old stream.check()). Under a row lock on the turn it
     confirms the turn is still running, still this worker's, not cancelled and its lease has not run out. Otherwise it raises, which rolls the
     commit back, so a stopped turn leaves no reply and no draft behind. The lock is held until the commit finishes, so a
-    Stop arriving at that moment waits and cannot slip in half way."""
+    Stop arriving at that moment waits and cannot slip in half way.
+
+    Only the real commit is checked. SQLAlchemy also calls this when a savepoint closes; that keeps nothing by itself, and a
+    lock taken there would stay for the whole AI call, blocking the live text, the heartbeat and Stop on PostgreSQL."""
     def check(session):
+        if session.in_nested_transaction():
+            return
         row = session.execute(select(AiTurn.status, AiTurn.lease_owner, AiTurn.cancel_requested,
                                      (AiTurn.lease_expires_at < func.now()).label('expired'))
                               .where(AiTurn.id == turn_id).with_for_update()).first()
@@ -181,7 +186,7 @@ def _finish_with_reply(turn_id: str, owner: str, scope: str, session_id: str, be
 
 def run_turn(turn_id: str, owner: str, runner=None) -> str:
     """Run one claimed turn to its end and return its final status. Never raises."""
-    from . import ai_usage
+    from . import ai_usage, live_reply
     from .db import ChatMessage
     runner = runner or default_runner
     with SessionLocal() as db:
@@ -216,6 +221,8 @@ def run_turn(turn_id: str, owner: str, runner=None) -> str:
             work_user = db.get(User, user.id)
             db.info['write_source'] = 'api:POST /api/ai/turns'
             event.listen(db, 'before_commit', _commit_guard(turn_id, owner))
+            if live_reply.enabled():
+                db.info['live_reply'] = live_reply.LiveReply(turn_id, owner, scope)
             with ai_usage.use_context(context):
                 reply = runner(db, work_user, db.get(AiTurn, turn_id))
             db.commit()

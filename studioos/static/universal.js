@@ -289,18 +289,22 @@ async function showVendorPayment(entity, output=document.getElementById('uLedger
   return;
  }
  if (!sources.length) { output.textContent='Set up a paying account before recording a payment.'; return; }
- output.innerHTML = `<form id="uVendorPayForm" class="form-grid" data-key="${formRequestKey()}">
-  <label>Bill<select class="form-input" name="balance" required>${available.map(bill=>
+ output.innerHTML = `<form id="uVendorPayForm" class="fc-page pay-card" data-key="${formRequestKey()}"><div class="fc">
+  <label class="sr-only" for="supplier-payment-amount">Amount (₹)</label><div class="fc-name fc-amount"><span class="fc-rupee" aria-hidden="true">₹</span>
+   <input class="form-input fc-title" id="supplier-payment-amount" name="amount" inputmode="decimal" autocomplete="off" placeholder="0.00" aria-describedby="supplier-payment-amount-echo" required><span class="req-star" aria-hidden="true">*</span></div>
+  <small id="supplier-payment-amount-echo" class="muted amount-echo" data-amount-for="amount" aria-live="polite"></small>
+  <div class="fc-chips">
+  ${fieldChip({id:'supplier-payment-bill', label:'Bill', icon:'books', control:`<select class="form-input" id="supplier-payment-bill" name="balance" required>${available.map(bill=>
    `<option value="${bill.kind}:${Number(bill.bill_id)}" data-available="${Number(bill.available_payment_paise)}">${esc(bill.invoice_number+' · '+uPaise(bill.available_payment_paise)+' available')}</option>`
-  ).join('')}</select></label>
-  <label>Paid through<select class="form-input" name="paid_through_id" required><option value="">Choose an account</option>
-   ${sources.map(account=>`<option value="${Number(account.id)}">${esc(account.name)}</option>`).join('')}
-  </select></label>
-  ${moneyAmountField('supplier-payment', 'Amount (₹)')}
-  <label>Payment date<input class="form-input" type="date" name="payment_date" value="${esc(options.today)}" required></label>
-  <label>Payment reference<input class="form-input" name="payment_reference" maxlength="120" required></label>
+  ).join('')}</select>`})}
+  ${fieldChip({id:'supplier-payment-account', label:'Paid through', icon:'payment', control:`<select class="form-input" id="supplier-payment-account" name="paid_through_id" required><option value="">Choose an account</option>${
+   sources.map(account=>`<option value="${Number(account.id)}">${esc(account.name)}</option>`).join('')}</select>`})}
+  ${fieldChip({id:'supplier-payment-date', label:'Payment date', icon:'calendar', kind:'date', control:`<input class="form-input" id="supplier-payment-date" type="date" name="payment_date" value="${esc(options.today)}" required>`})}
+  ${fieldChip({id:'supplier-payment-ref', label:'Payment reference', icon:'scope', kind:'text', control:'<input class="form-input" id="supplier-payment-ref" name="payment_reference" maxlength="120" placeholder="Reference / UTR no." required>'})}
+  </div></div>
   <button class="btn btn-primary" type="submit">Send payment for approval</button>
  </form>`;
+ fcMount(output);
 }
 async function showSupplierAdvance(entity){
  const output=document.getElementById('uLedgerOutput');

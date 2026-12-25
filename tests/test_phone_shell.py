@@ -32,7 +32,7 @@ def test_five_tabs_and_a_role_based_home(role, home):
     assert len(keys) == 5 and keys[:3] == ['home', 'books' if role == 'admin' else 'inbox', 'capture'] and keys[-1] == 'me'
     assert keys[3] == ('books' if role == 'accounts' else 'projects')                 # only Accounts has Books in place of Projects
     labels = [t['label'] for t in got['tabs']]
-    assert labels[2] == 'Sense AI' and labels[-1] == 'More' and (labels[1] == 'Money') == (role == 'admin')
+    assert labels[2] == 'Ask Sensy' and labels[-1] == 'More' and (labels[1] == 'Money') == (role == 'admin')
     assert got['tabs'][0]['top'] == home and got['tabs'][2]['top'] == 'assistant'
 
 

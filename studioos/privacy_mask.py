@@ -16,7 +16,7 @@ from typing import Any
 PH = re.compile(r'\[(CLIENT|PHONE|EMAIL|AMOUNT)_(\d{1,4})\]')
 EMAIL = re.compile(r'(?<![\w.+-])[\w.+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})+')
 # Indian mobile and landline shapes: +91 98765 43210, 098765-43210, 9876543210, 022 2345 6789
-PHONE = re.compile(r'(?<![\d.])(?:\+?91[\s-]?|0)?(?:[6-9]\d{4}[\s-]?\d{5}|\d{2,4}[\s-]\d{3,4}[\s-]\d{4})(?![\d.])')
+PHONE = re.compile(r'(?<![\d.])(?:\+?91[\s-]?|0)?(?:[6-9]\d{4}[\s-]?\d{5}|\d{2,4}[\s-]\d{3,4}[\s-]\d{4})(?!\.?\d)')
 # Money: a currency word or sign, or a lakh/crore/k word, must be present; a bare number is not money.
 AMOUNT = re.compile(
     r'(?:(?:₹|rs\.?|inr|rupees?)\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:lakhs?|lacs?|crores?|cr|k)\b)?'

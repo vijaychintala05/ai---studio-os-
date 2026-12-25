@@ -414,7 +414,7 @@ def tick(holder: str, local_now: dt.datetime | None = None) -> list[dict]:
         with SessionLocal() as db:
             _take_lock(db, holder)
         done.append(rhythm.run_job(job, local_now.date()))
-    try:   # read-only Ask Studio briefing marker, independently gated
+    try:   # read-only Ask Sensy briefing marker, independently gated
         from . import chat_briefing
         with SessionLocal() as db:
             brief_due = chat_briefing.schedule_due(db, local_now)
@@ -422,13 +422,13 @@ def tick(holder: str, local_now: dt.datetime | None = None) -> list[dict]:
             done.append(chat_briefing.run(local_now.date()))
     except Exception:
         import logging
-        logging.getLogger('studioos.scheduler').warning('Ask Studio briefing could not be prepared.')
+        logging.getLogger('studioos.scheduler').warning('Ask Sensy briefing could not be prepared.')
     try:
         from . import chat_automations
         done.extend(chat_automations.tick(local_now))
     except Exception:
         import logging
-        logging.getLogger('studioos.scheduler').warning('Ask Studio automation check unavailable.')
+        logging.getLogger('studioos.scheduler').warning('Ask Sensy automation check unavailable.')
     try:   # task due-date notices (one per person per day), then phone alerts
         from . import task_notices
         with SessionLocal() as db:
