@@ -11,6 +11,7 @@ from . import work_rules_core as core
 from .access import can_access_project, visible_project_ids
 from .db import Project, Task, User, now
 from .deps import get_db
+from .roles import PROJECT_MANAGE_ROLES, TASK_CREATE_ROLES
 from .security import ROLES, current_user, permit
 from .work_models import (ProjectBaseline, ProjectStage, TaskLink, TaskStructure, WorkDeletion, WorkTemplate, WorkTransitionLog,
                           WorkWorkflow)
@@ -119,8 +120,13 @@ def propose(v: Proposal, user: User = Depends(permit('admin', 'manager', 'archit
     """Draft a ticket for one work change. A person approves it before anything is written."""
     if v.kind not in WORK_TYPES:
         raise HTTPException(400, 'Unknown kind of work change')
-    if v.kind != 'work_transition' and user.role not in ('admin', 'manager'):
+    # Everyone here may ask for a status change; whoever plans tasks may also ask to move their dates.
+    if v.kind != 'work_transition' and user.role not in (TASK_CREATE_ROLES if v.kind == 'work_reschedule' else PROJECT_MANAGE_ROLES):
         raise HTTPException(403, 'You do not have permission for this action')
+    if v.kind in ('work_reschedule', 'work_import', 'work_client_schedule'):
+        project_id = v.data.get('project_id')
+        if type(project_id) is not int or not can_access_project(db, user, project_id):
+            raise HTTPException(404, 'Project not found')
     from .main import _manual_draft
     try:
         return _manual_draft(db, user, v.kind, v.data, request_key=v.request_key)

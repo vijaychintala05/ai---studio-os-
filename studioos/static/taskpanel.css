@@ -403,9 +403,8 @@
   font-weight: 600;
 }
 
-.tp-list-wrap .data-table {
-  min-width: 860px;
-}
+.tp-list-wrap { container: tp-list / inline-size; }
+.tp-list-wrap .data-table :is(th, td) { padding-inline: 10px; }
 
 .tp-list-wrap .data-table th,
 .tp-list-wrap .data-table td {
@@ -413,7 +412,7 @@
 }
 
 .tp-col-task {
-  min-width: 260px;
+  min-width: 200px;
   width: 34%;
 }
 
@@ -425,134 +424,13 @@
 }
 
 .tp-col-project {
-  min-width: 150px;
+  min-width: 110px;
   width: 18%;
 }
 
 .tp-col-compact {
   white-space: nowrap;
   width: 1%;
-}
-
-/* Task Views Switcher, Filter Strip, Kanban Board & Card Grid */
-.tp-toolbar {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--line);
-  background: var(--subtle);
-}
-
-.tp-toolbar-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.tp-toolbar-left,
-.tp-toolbar-right {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.tp-scope-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.tp-scope-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 1px solid var(--line);
-  background: var(--card);
-  color: var(--ink);
-  padding: 6px 12px;
-  border-radius: 999px;
-  font: inherit;
-  font-size: 0.84rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-
-.tp-scope-pill:hover {
-  border-color: var(--line);
-}
-
-.tp-scope-pill.active {
-  background: var(--action);
-  border-color: var(--edge);
-  color: var(--action-ink);
-  font-weight: 600;
-}
-
-.tp-scope-pill-personal.active {
-  background: var(--action);
-  border-color: var(--ok);
-  color: var(--action-ink);
-}
-
-.tp-pill-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 19px;
-  height: 19px;
-  padding: 0 5px;
-  border-radius: 999px;
-  font-size: 0.72rem;
-  font-weight: 600;
-  background: rgba(0, 0, 0, 0.07);
-  color: inherit;
-}
-
-.tp-scope-pill.active .tp-pill-count {
-  background: rgba(255, 255, 255, 0.22);
-}
-
-.tp-view-switcher {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 10px;
-  background: var(--subtle);
-  border: 1px solid var(--line);
-}
-
-.tp-view-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  padding: 6px 11px;
-  border-radius: 7px;
-  font: inherit;
-  font-size: 0.83rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.tp-view-btn:hover {
-  color: var(--ink);
-}
-
-.tp-view-btn.active {
-  background: var(--card);
-  color: var(--ink);
-  font-weight: 600;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1), 0 0 0 1px rgba(0, 0, 0, 0.05);
 }
 
 .tp-view-icon {
@@ -566,81 +444,18 @@
   stroke-linejoin: round;
 }
 
-.tp-filter-strip {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
-}
-
-.tp-filter-search {
-  flex: 1 1 200px;
-  min-width: 170px;
-  max-width: 280px;
-  padding: 6px 11px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--card);
-  font: inherit;
-  font-size: 0.84rem;
-  color: var(--ink);
-}
-
-.tp-filter-select {
-  padding: 6px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--card);
-  font: inherit;
-  font-size: 0.82rem;
-  color: var(--ink);
-  cursor: pointer;
-}
-
-.tp-filter-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 6px 11px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--card);
-  color: var(--ink);
-  font: inherit;
-  font-size: 0.82rem;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.tp-filter-toggle.active {
-  background: var(--card);
-  border-color: var(--ok);
-  color: var(--ok);
-  font-weight: 600;
-}
-
-.tp-filter-meta {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.8rem;
-  color: var(--muted);
-}
-
 .tp-nowrap {
   white-space: nowrap;
 }
 
+/* The board never scrolls sideways: the stages share the width it has, and when that is too little they stack as bands. */
+.tp-board-fit { container: tp-board / inline-size; }
 .tp-kanban {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(204px, 1fr);
-  gap: 12px;
-  padding: 14px;
-  overflow-x: auto;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px;
   align-items: stretch;
 }
 
@@ -689,21 +504,27 @@
 }
 
 /* While a card is held: places it can go are outlined, and the one under it takes its stage colour. */
+/* Each column stands on a light wash of its stage colour, so the cards and their tags stay the strongest thing on the board. */
+.tp-kanban .tp-kanban-col.tp-tone-open { background: color-mix(in srgb, var(--stage-open-bg) 38%, var(--card)); color: var(--ink); }
+.tp-kanban .tp-kanban-col.tp-tone-in_progress { background: color-mix(in srgb, var(--stage-in_progress-bg) 38%, var(--card)); color: var(--ink); }
+.tp-kanban .tp-kanban-col.tp-tone-in_review { background: color-mix(in srgb, var(--stage-in_review-bg) 38%, var(--card)); color: var(--ink); }
+.tp-kanban .tp-kanban-col.tp-tone-blocked { background: color-mix(in srgb, var(--stage-blocked-bg) 38%, var(--card)); color: var(--ink); }
+.tp-kanban .tp-kanban-col.tp-tone-done { background: color-mix(in srgb, var(--stage-done-bg) 38%, var(--card)); color: var(--ink); }
+.tp-kanban .tp-kanban-col[class*="tp-tone-"] :is(.tp-kanban-name, .tp-kanban-empty) { color: inherit; }
+.tp-kanban .tp-kanban-col[class*="tp-tone-"] .tp-kanban-empty { border-color: var(--line); color: var(--muted); }
+.tp-kanban .tp-kanban-col .tp-task-card { color: var(--ink); }
+
 .tp-kanban-live .tp-kanban-col[data-tp-drop] { border-color: var(--line); }
-.tp-kanban .tp-kanban-col.tp-col-over { border-color: var(--tone); box-shadow: inset 0 0 0 1px var(--tone); }
+.tp-kanban .tp-kanban-col { position: relative; }
+/* Drawn over the column, so pointing at a column never pushes its cards about. */
 .tp-kanban .tp-kanban-col.tp-col-over::after {
-  content: "Drop here";
-  order: 1;
-  padding: 16px 6px;
+  content: "";
+  position: absolute;
+  inset: -1px;
   border: 2px dashed var(--tone);
-  border-radius: 10px;
-  font-size: 0.82rem;
-  font-weight: 600;
-  text-align: center;
+  border-radius: 14px;
+  pointer-events: none;
 }
-.tp-col-over .tp-kanban-head { order: 0; }
-.tp-col-over .tp-task-card { order: 2; }
-.tp-col-over .tp-kanban-empty { display: none; }
 
 .tp-card-grid {
   display: grid;
@@ -809,18 +630,32 @@
   will-change: transform;
 }
 .tp-task-card.tp-card-source { opacity: 0.4; }
-.tp-dragging, .tp-dragging * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
+.tp-drag-shield { position: fixed; inset: 0; z-index: 1199; cursor: grabbing; user-select: none; -webkit-user-select: none; }
 .tp-task-card.tp-card-landed { animation: tp-landed 850ms ease-out; }
 @keyframes tp-landed { 0%, 30% { box-shadow: 0 0 0 3px var(--sense-sage); } 100% { box-shadow: 0 0 0 3px transparent; } }
 @media (prefers-reduced-motion: reduce) {
   .tp-kanban-col, .tp-task-card { transition: none !important; }
   .tp-task-card.tp-card-landed { animation: none; }
 }
-@media (max-width: 599px) {
-  .tp-kanban { grid-auto-columns: 82%; scroll-snap-type: x proximity; scroll-padding-left: 14px; }
-  .tp-kanban-col { scroll-snap-align: start; }
-  .tp-kanban-live { scroll-snap-type: none; }
+/* Too narrow for columns side by side (a phone, a tablet, a small laptop): one full-width band for each stage. */
+.tp-kanban-fold { display: none; }
+@container tp-board (max-width: 899px) {
+  .tp-kanban { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); }
+  .tp-kanban-col, .tp-kanban-col[class*="tp-tone-"] { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); align-items: start; min-height: 0; }
+  .tp-kanban-col > :is(.tp-kanban-head, .tp-kanban-empty) { grid-column: 1 / -1; }
+  .tp-kanban-empty { padding: 10px 6px; }
+  .tp-kanban-head { position: relative; min-height: 32px; padding: 0 4px; }
+  .tp-kanban-fold { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; }
+  .tp-kanban-fold::after { content: ""; position: absolute; inset: -6px 0; }                /* the whole heading can be tapped */
+  .tp-kanban-fold svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform 160ms var(--ease-arch); }
+  .tp-kanban-fold[aria-expanded="false"] svg { transform: rotate(-90deg); }
+  .tp-kanban-fold:focus-visible { outline: 2px solid var(--sense-amber); }
+  .tp-lane-folded > :not(.tp-kanban-head) { display: none !important; }
 }
+@container tp-board (max-width: 1079px) {
+  .tp-kanban:has(> :nth-child(6)) { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) { .tp-kanban-fold svg { transition: none; } }
 
 .tp-move-select {
   font-size: 0.78rem;
@@ -834,7 +669,7 @@
 /* Timeline View (CSP-safe SVG Gantt track, zero inline styles) */
 .tp-timeline-wrap {
   padding: 14px;
-  overflow-x: auto;
+  container: tp-timeline / inline-size;
 }
 
 .tp-timeline-header {
@@ -855,6 +690,18 @@
   flex-wrap: wrap;
 }
 
+/* Too narrow for the bar beside its task: the bar goes under it, and the dates above stay in line with the bars. */
+@container tp-timeline (max-width: 759px) {
+  .tp-timeline-table :is(thead, tbody, tr, th, td) { display: block; }
+  .tp-timeline-table :is(.tp-tl-info-col, .tp-tl-track-col) { width: auto; min-width: 0; }
+  .tp-timeline-table th.tp-tl-info-col { display: none; }
+  .tp-timeline-table th.tp-tl-track-col { padding-inline: 0; }
+  .tp-timeline-table td { padding: 8px 0 4px; border: 0; overflow-wrap: anywhere; }
+  .tp-timeline-table td.tp-tl-track-col { padding: 0 0 10px; }
+  .tp-timeline-table tbody tr { border-bottom: 1px solid var(--line); }
+}
+@container tp-timeline (max-width: 479px) { .tp-tl-ticks span:nth-child(even) { display: none; } }
+
 .tp-tl-swatch {
   display: inline-block;
   width: 10px;
@@ -874,7 +721,6 @@
 .tp-timeline-table {
   width: 100%;
   border-collapse: collapse;
-  min-width: 720px;
 }
 
 .tp-timeline-table th,
@@ -895,12 +741,10 @@
 
 .tp-tl-info-col {
   width: 34%;
-  min-width: 230px;
 }
 
 .tp-tl-track-col {
   width: 66%;
-  min-width: 420px;
 }
 
 .tp-tl-ticks {
@@ -988,7 +832,6 @@ tr[data-record-type="task"]:hover {
 }
 
 .tp-select,
-.tp-filter-select,
 .tp-move-select {
   font-weight: 500;
   padding-right: 10px;
@@ -1008,7 +851,6 @@ tr[data-record-type="task"]:hover {
 .tp-opt-personal { background-color: var(--card); color: var(--ok); }
 
 .tp-select:focus,
-.tp-filter-select:focus,
 .tp-move-select:focus {
   outline: none;
   box-shadow: 0 0 0 2px rgba(46, 93, 75, 0.2);
@@ -1077,7 +919,6 @@ tr[data-record-type="task"]:hover {
   padding: 8px 14px;
 }
 
-
 /* Phase 1-3 Upgrades: Unified 5-state pills, Focus rings (WCAG 2.1 AA), Touch targets, Drawer actions & Task Settings */
 .tp-status-pill {
   display: inline-flex;
@@ -1107,11 +948,7 @@ tr[data-record-type="task"]:hover {
 }
 
 .tp-select:focus-visible,
-.tp-filter-select:focus-visible,
 .tp-move-select:focus-visible,
-.tp-view-btn:focus-visible,
-.tp-scope-pill:focus-visible,
-.tp-filter-toggle:focus-visible,
 .tp-prio-btn:focus-visible,
 .tp-seg-btn:focus-visible,
 tr[data-record-type="task"]:focus-visible,
@@ -1227,15 +1064,12 @@ tr[data-record-type="task"]:focus-visible,
 
 @media (pointer: coarse) {
   .tp-chip-x,
-  .tp-move-select,
-  .tp-filter-toggle,
-  .tp-view-btn {
+  .tp-move-select{
     min-height: 36px;
     padding-top: 6px;
     padding-bottom: 6px;
   }
 }
-
 
 /* ---- UI Polish: Task Creation Panel, Responsive Toolbar (Desktop/iPad/Phone), Row Actions & Organized Details Drawer ---- */
 
@@ -1301,131 +1135,6 @@ tr[data-record-type="task"]:focus-visible,
   padding: 8px 10px;
   background: var(--card);
   border-radius: 11px;
-}
-
-/* 2. Tasks Toolbar & Filter Strip — Desktop, iPad, and Phone responsive grid */
-.tp-toolbar {
-  padding: 12px 14px;
-  gap: 10px;
-}
-
-.tp-toolbar-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.tp-filter-strip {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--line);
-}
-
-.tp-filter-controls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.tp-filter-search {
-  flex: 1 1 220px;
-  min-width: 180px;
-  max-width: none;
-  height: 36px;
-}
-
-.tp-filter-selects {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 7px;
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.tp-filter-select {
-  height: 36px;
-  padding: 5px 10px;
-}
-
-.tp-filter-presets {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.tp-preset-pills {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-/* iPad / Tablet (641px - 1023px) */
-@media (max-width: 1023px) {
-  .tp-filter-controls {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .tp-filter-search {
-    width: 100%;
-    flex: 0 0 auto;
-  }
-  .tp-filter-selects {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 7px;
-    width: 100%;
-  }
-  .tp-filter-select {
-    width: 100%;
-    min-width: 0;
-  }
-}
-
-/* Phone (<= 640px) */
-@media (max-width: 640px) {
-  .tp-toolbar {
-    padding: 10px 12px;
-  }
-  .tp-toolbar-top {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-  }
-  .tp-toolbar-left,
-  .tp-toolbar-right {
-    width: 100%;
-    overflow-x: auto;
-    flex-wrap: nowrap;
-    scrollbar-width: none;
-    padding-bottom: 2px;
-  }
-  .tp-scope-tabs,
-  .tp-view-switcher {
-    flex-wrap: nowrap;
-    flex: 0 0 auto;
-  }
-  .tp-filter-selects {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .tp-preset-pills {
-    overflow-x: auto;
-    flex-wrap: nowrap;
-    scrollbar-width: none;
-  }
-  .tp-filter-toggle {
-    white-space: nowrap;
-    flex: 0 0 auto;
-  }
 }
 
 /* 3. Clean Row Action Buttons */
@@ -1692,7 +1401,6 @@ tr[data-record-type="task"]:focus-visible,
   }
 }
 
-
 /* Workflow Stage Stepper inside Task Details Drawer */
 .tp-stage-stepper {
   display: flex;
@@ -1745,8 +1453,8 @@ tr[data-record-type="task"]:focus-visible,
   flex: 0 0 auto;
 }
 
-/* Visual audit M6, M7: below 900 px the seven-column list is one card per task, so no column is cut. */
-@media (max-width: 900px) {
+/* Visual audit M6, M7: when the list has under 900 px the seven-column list is one card per task, so no column is cut. */
+@container tp-list (max-width: 899px) {
   .tp-list-wrap .data-table { display: block; min-width: 0; }
   .tp-list-wrap .data-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .tp-list-wrap .data-table tbody { display: block; }
@@ -1756,22 +1464,8 @@ tr[data-record-type="task"]:focus-visible,
   .tp-list-wrap .data-table td[data-label]::before { content: attr(data-label); display: block; color: var(--muted); font-size: var(--fs-caption); }
   .tp-list-wrap .data-table td.tp-col-task { grid-column: 1 / -1; }
 }
-@media (max-width: 640px) {
-  .tp-toolbar-right { flex-wrap: wrap; overflow-x: visible; }
-  .tp-view-switcher { flex-wrap: wrap; }
-}
-@media (max-width: 480px) {
-  .tp-view-switcher { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1 1 100%; max-width: 100%; }
-  .tp-view-switcher button { justify-content: center; }
-}
-/* Visual audit M6: the filter box stays inside the project card on a phone. */
-@media (max-width: 640px) {
-  .tp-filter-strip > * { min-width: 0; max-width: 100%; }
-  .tp-filter-strip { padding-inline: 8px; }
-  .tp-preset-pills { flex-wrap: wrap; overflow-x: visible; }
-  .tp-preset-pills > * { flex: 1 1 auto; }
-  .tp-filter-select { padding-inline: 6px 2px; }
-  .tp-filter-selects > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+@container tp-list (min-width: 600px) and (max-width: 899px) {
+  .tp-list-wrap .data-table tr { grid-template-columns: repeat(6, minmax(0, auto)); justify-content: space-between; }
 }
 /* Visual audit L8: the four priority chips stay on one line. */
 .tp-priority-group { flex-wrap: nowrap; gap: 4px; }

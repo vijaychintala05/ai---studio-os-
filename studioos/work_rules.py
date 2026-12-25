@@ -19,7 +19,7 @@ from .work_models import (ProjectBaseline, ProjectStage, TaskLink, TaskStructure
 PROJECT_COMMANDS = {'work_service','work_match','work_upgrade','work_accept','work_bulk','work_rule','work_weights'}
 WORK_TYPES = PROJECT_COMMANDS | {'work_variation', 'work_handover', 'work_area', 'work_classify', 'work_stage', 'work_task_structure', 'work_link', 'work_unlink', 'work_workflow_publish',
               'work_workflow_retire', 'work_template_publish', 'work_apply_template', 'work_baseline',
-              'work_transition', 'work_task_delete', 'work_task_restore'}
+              'work_transition', 'work_task_delete', 'work_task_restore', 'work_reschedule', 'work_import', 'work_client_schedule'}
 
 WORK_FIELDS = {
     'work_service': {'project_id','task_id','stage','note','revision'},
@@ -35,7 +35,10 @@ WORK_FIELDS = {
     'work_classify': {'project_id', 'source', 'source_id', 'revision', 'rooms', 'trade_id', 'whole_project'},
     'work_stage': {'project_id', 'name', 'client_visible', 'position'},
     'work_task_structure': {'task_id', 'stage_id', 'parent_task_id', 'client_visible', 'start_date'},
-    'work_link': {'predecessor_id', 'successor_id', 'kind'},
+    'work_link': {'predecessor_id', 'successor_id', 'kind', 'link_type', 'lag_days'},
+    'work_reschedule': {'project_id', 'moves', 'keep_gaps', 'reason'},
+    'work_import': {'project_id', 'source', 'rows'},
+    'work_client_schedule': {'project_id', 'shown'},
     'work_unlink': {'link_id'},
     'work_workflow_publish': {'key', 'name', 'applies_to', 'definition'},
     'work_workflow_retire': {'key'},
@@ -101,7 +104,8 @@ def active_links(db, task_ids=None):
             return []
         q = q.where(or_(TaskLink.predecessor_id.in_(ids), TaskLink.successor_id.in_(ids)))
     rows = db.scalars(q).all()
-    return [{'id': r.id, 'predecessor_id': r.predecessor_id, 'successor_id': r.successor_id, 'kind': r.kind} for r in rows]
+    return [{'id': r.id, 'predecessor_id': r.predecessor_id, 'successor_id': r.successor_id, 'kind': r.kind,
+             'link_type': r.link_type or core.LINK_TYPES[0], 'lag_days': r.lag_days or 0} for r in rows]
 
 
 def _status_due_maps(db, ids):
@@ -201,7 +205,8 @@ def _validate_task_structure(db, d):
         links = active_links(db, {task.id})
         ids = {task.id} | {l['predecessor_id'] for l in links}
         status, due = _status_due_maps(db, ids)
-        core.check_can_start(task.id, start, links, due, status)
+        from .schedule_rules import calendar
+        core.check_can_start(task.id, start, links, due, status, calendar(db).add)
     if 'client_visible' in d and not isinstance(d['client_visible'], bool):
         raise ValueError('client_visible must be true or false')
 
@@ -210,6 +215,7 @@ def _validate_link(db, d):
     a, b = _int(d, 'predecessor_id'), _int(d, 'successor_id')
     ta, tb = _live_task(db, a), _live_task(db, b)
     core.validate_new_link(active_links(db), a, b, d.get('kind'))
+    core.check_link_terms(d.get('link_type', core.LINK_TYPES[0]), d.get('lag_days', 0))
     if d.get('kind') == 'hard' and ta.project_id != tb.project_id:
         raise ValueError('A hard link must join two tasks in the same project')
 
@@ -447,7 +453,9 @@ def _validate_transition(db, d):
         status, _ = _status_due_maps(db, ids)
         if task.workflow_id:
             for link in links:
-                if link['kind'] == 'hard' and link['successor_id'] == tid and status.get(link['predecessor_id']) not in core.SUCCESSFUL_TASK_STATUSES:
+                before = status.get(link['predecessor_id'], 'open')
+                begun = before not in core.NOT_WAITING and not core.still_holds(link, before)      # a link from its start is met
+                if link['kind'] == 'hard' and link['successor_id'] == tid and before not in core.SUCCESSFUL_TASK_STATUSES and not begun:
                     raise ValueError('Complete the required predecessor first. Cancelled work cannot release this step.')
         core.check_can_close(tid, links, status)
     return wf, current, to
@@ -510,7 +518,7 @@ def apply(db, item, actor):
     finally:
         db.info.pop('work_item', None)
     db.add(TicketRecordEvent(ticket_id=item.ticket_id, item_id=item.id, entity_type=entity, entity_id=entity_id,
-                             operation='update' if kind in ('work_upgrade','work_bulk','work_transition', 'work_task_structure', 'work_task_restore',
+                             operation='update' if kind in ('work_upgrade','work_bulk','work_reschedule','work_client_schedule','work_transition', 'work_task_structure', 'work_task_restore',
                                                             'work_unlink', 'work_workflow_retire') or
                              (kind in ('work_area', 'work_classify') and d.get('revision')) else 'create'))
     add_audit(db, 'ticket_commit', entity, entity_id, f'Ticket #{item.ticket_id}, item #{item.id}: {kind}', actor=actor)
@@ -544,7 +552,8 @@ def _apply_task_structure(db, d, actor, item):
 
 
 def _apply_link(db, d, actor, item):
-    row = TaskLink(predecessor_id=d['predecessor_id'], successor_id=d['successor_id'], kind=d['kind'], created_by=actor)
+    row = TaskLink(predecessor_id=d['predecessor_id'], successor_id=d['successor_id'], kind=d['kind'], created_by=actor,
+                   link_type=d.get('link_type', core.LINK_TYPES[0]), lag_days=d.get('lag_days', 0))
     db.add(row)
     db.flush()
     return 'task_link', row.id
@@ -621,7 +630,8 @@ def _apply_apply_template(db, d, actor, item):
                              template_key=tpl.key, template_task_key=p['key']))
     for link in tpl.definition.get('links', []):
         db.add(TaskLink(predecessor_id=task_ids[link['pred']], successor_id=task_ids[link['succ']],
-                        kind=link['kind'], created_by=actor))
+                        kind=link['kind'], created_by=actor, link_type=link.get('link_type', core.LINK_TYPES[0]),
+                        lag_days=link.get('lag_days', 0)))
     db.flush()
     return 'project', d['project_id']
 
@@ -629,7 +639,8 @@ def _apply_apply_template(db, d, actor, item):
 def _apply_baseline(db, d, actor, item):
     rows = db.execute(select(Task, TaskStructure).outerjoin(TaskStructure, TaskStructure.task_id == Task.id)
                       .where(Task.project_id == d['project_id'], Task.deleted_at.is_(None))).all()
-    data = {str(t.id): {'title': t.title, 'due_date': t.due_date, 'start_date': (s.start_date if s else '')} for t, s in rows}
+    data = {str(t.id): {'title': t.title, 'due_date': t.due_date, 'start_date': t.start_date or (s.start_date if s else ''),
+                        'minutes': t.estimated_minutes or 0} for t, s in rows}
     from .budget_models import WorkBudget   # v0.21: the baseline also freezes the budgets, so later changes show as variance
     data['_budgets'] = {f'{b.scope}:{b.ref_id}': b.amount_paise for b in db.scalars(
         select(WorkBudget).where(WorkBudget.project_id == d['project_id'], WorkBudget.retired_at.is_(None)))}
@@ -694,6 +705,42 @@ def _apply_transition(db, d, actor, item):
                              transition=d['transition'], from_status=current, to_status=to, actor=who, actor_id=actor_id,
                              evidence=d.get('evidence') or {}, ticket_id=item.ticket_id))
     return wf.applies_to['target'], tid
+
+
+def _validate_reschedule(db, d):
+    from .schedule_rules import validate_reschedule
+    validate_reschedule(db, d)
+
+
+def _apply_reschedule(db, d, actor, item):
+    from .schedule_rules import apply_reschedule
+    return apply_reschedule(db, d, item)
+
+
+def _validate_import(db, d):
+    from .schedule_import import validate_import
+    validate_import(db, d)
+
+
+def _apply_import(db, d, actor, item):
+    from .schedule_import import apply_import
+    return apply_import(db, d, actor, item)
+
+
+def _validate_client_schedule(db, d):
+    _live_project(db, _int(d, 'project_id'))
+    if type(d.get('shown')) is not bool:
+        raise ValueError('Choose whether the client sees the schedule.')
+
+
+def _apply_client_schedule(db, d, actor, item):
+    from .work_models import ProjectScheduleSetting
+    row = db.get(ProjectScheduleSetting, d['project_id'])
+    if row is None:
+        row = ProjectScheduleSetting(project_id=d['project_id'])
+        db.add(row)
+    row.client_schedule, row.updated_by, row.updated_at = d['shown'], actor, now()
+    return 'project', d['project_id']
 
 
 def _children_map(db, project_id):

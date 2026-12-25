@@ -233,9 +233,9 @@ function bfLineShown(line) {
 }
 function bfFilterHtml() {
   const way = state.bf.way || '';
-  return `<div class="money-filter-row"><input type="search" class="form-input money-search-input" id="bfSearch" value="${esc(state.bf.q || '')}" placeholder="Search words, reference or amount" aria-label="Search statement lines" autocomplete="off">` +
-    `<div class="sense-filter-bar" role="group" aria-label="Money in or out">` + [['', 'All'], ['in', 'Money in'], ['out', 'Money out']].map(([k, l]) =>
-      `<button type="button" class="sense-filter-pill${way === k ? ' active' : ''}" data-bf="way" data-way="${k}" aria-pressed="${way === k}">${l}</button>`).join('') + '</div></div>';
+  return `<div class="sbar"><label class="sb-search">${icon('search', 14)}<input type="search" id="bfSearch" value="${esc(state.bf.q || '')}" placeholder="Search words, reference or amount" aria-label="Search statement lines" autocomplete="off"></label>` +
+    `<div class="sb-seg" role="group" aria-label="Money in or out">` + [['', 'All'], ['in', 'Money in'], ['out', 'Money out']].map(([k, l]) =>
+      `<button type="button" data-bf="way" data-way="${k}" aria-pressed="${way === k}">${l}</button>`).join('') + '</div></div>';
 }
 
 function bfFeedLinesHtml() {

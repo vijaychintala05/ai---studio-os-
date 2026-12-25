@@ -433,6 +433,7 @@ def tick(holder: str, local_now: dt.datetime | None = None) -> list[dict]:
         from . import task_notices
         with SessionLocal() as db:
             task_notices.send_due_notices(db, local_now.date(), local_now.hour)
+            task_notices.send_task_reminders(db, local_now)
             from . import business_notices
             business_notices.send_all(db, local_now.date(), local_now.hour)
             db.commit()

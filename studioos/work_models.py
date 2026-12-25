@@ -48,6 +48,7 @@ class TaskLink(Base):
     successor_id: Mapped[int] = mapped_column(ForeignKey('tasks.id'), index=True)
     kind: Mapped[str] = mapped_column(String(12))
     link_type: Mapped[str] = mapped_column(String(20), default='finish_to_start')
+    lag_days: Mapped[int] = mapped_column(Integer, default=0, server_default='0')   # v114: wait days, working days; below zero = overlap
     created_by: Mapped[str] = mapped_column(String(100), default='')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -165,6 +166,15 @@ class ProjectDeliveryVersion(Base):
     snapshot: Mapped[dict] = mapped_column(JSON_TYPE)
     ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ProjectScheduleSetting(Base):
+    """v114: whether a project's client sees its schedule in the portal. No row means no: nothing is shown until a manager says so."""
+    __tablename__ = 'project_schedule_settings'
+    project_id: Mapped[int] = mapped_column(ForeignKey('projects.id'), primary_key=True)
+    client_schedule: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_by: Mapped[str] = mapped_column(String(100), default='')
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class ProjectWidgetOrder(Base):

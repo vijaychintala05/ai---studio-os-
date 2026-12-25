@@ -190,12 +190,6 @@ body{background:var(--page);color:var(--ink);font-family:var(--font);-webkit-fon
 .section-subtab:hover{background:var(--card);color:var(--ink)}
 .section-subtab:focus-visible{outline:2px solid var(--sense-amber);outline-offset:2px}
 .section-subtab[aria-current="page"]{background:var(--action);color:var(--action-ink);border-color:var(--action);font-weight:600}
-
-.tp-filter-strip{background:var(--card);border:var(--line-width) solid var(--line);border-radius:var(--radius-card);padding:var(--space-3) var(--space-4)}
-.tp-filter-toggle{min-height:36px;border-radius:var(--radius-pill);border:var(--line-width) solid var(--line);background:var(--card);color:var(--muted);font-weight:500;touch-action:manipulation}
-.tp-filter-toggle:hover{border-color:var(--edge);color:var(--ink);background:var(--subtle)}
-.tp-filter-toggle.active{background:var(--action);color:var(--action-ink);border-color:var(--action);font-weight:600}
-.tp-filter-select{height:34px;padding:0 10px;line-height:32px;border-radius:var(--radius-control);border:var(--line-width) solid var(--edge);background:var(--card);color:var(--ink)}
 select.form-input{min-height:44px;padding-top:6px;padding-bottom:6px;line-height:1.35}   /* as tall as a text box beside it */
 
 /* 8c. Split-Pane Approvals Inbox */
@@ -254,7 +248,6 @@ select.form-input{min-height:44px;padding-top:6px;padding-bottom:6px;line-height
 /* 10. Screens added from FRONTEND_GAPS_PLAN.md */
 .gk-result{font-family:var(--font-mono);background:var(--subtle);border:var(--line-width) solid var(--line);border-radius:var(--radius-control);padding:var(--space-3) var(--space-4)}
 .bf-list .panel{margin-bottom:var(--space-3)}
-
 
 /* ---- Work Hub, Visual Workflow Builder & Custom Views / Dashboards (strict CSP) ---- */
 .wh-role-banner {
@@ -471,8 +464,7 @@ select.form-input{min-height:44px;padding-top:6px;padding-bottom:6px;line-height
   bottom: 84px;
 }
 @media (pointer:coarse){
-  .section-subtab,.sense-filter-pill,.w-tab,.tp-filter-toggle,.fb-check{min-height:44px}
-  .tp-filter-select{height:44px;line-height:42px}
+  .section-subtab,.sense-filter-pill,.w-tab,.fb-check{min-height:44px}
 }
 
 /* Unified inline creation dialog (one source of truth for new client/vendor/project/account) */

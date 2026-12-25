@@ -250,9 +250,6 @@
 /* Full-page money lists (moneylists.js) */
 .ml-layout{display:grid;gap:var(--space-4);grid-template-columns:minmax(0,1fr)}
 .ml-list,.ml-pane{min-width:0}
-.ml-bar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);margin-bottom:var(--space-3)}
-.ml-search{flex:1 1 240px;max-width:420px;min-height:44px}
-.ml-filter-form{margin-bottom:var(--space-3)}
 .money-more-right{left:auto;right:0}
 .ml-summary{margin:0 0 var(--space-2);font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
 .ml-sort{
@@ -321,8 +318,7 @@
   .ml-split .ml-list{display:none}
 }
 @media (max-width:768px){
-  .ml-search{max-width:100%;flex-basis:100%}
-  .ml-bar .btn,.money-row-more>summary,.ml-pane .btn{min-height:44px}
+  .money-row-more>summary,.ml-pane .btn{min-height:44px}
   .ml-cols .money-more-menu{width:100%}
   /* Each row is a card: the name and the amount on the first line, the rest in small print below. */
   .ml-table,.ml-table tbody{display:block;min-width:0;width:100%}
@@ -422,7 +418,7 @@
 .coa-bar{display:grid;grid-template-columns:minmax(200px,340px) auto 1fr;align-items:center;gap:var(--space-3) var(--space-4);margin-bottom:var(--space-4)}
 .coa-bar .checkbox-row{margin:0;padding:0;border:0;background:none;white-space:nowrap}
 .coa-bar-do{display:flex;gap:var(--space-2);justify-self:end}
-.coa-bar .sense-filter-bar{grid-column:1/-1;margin:0}
+.coa-bar .sense-filter-bar{grid-column:1/-1;justify-self:start;margin:0}
 .coa-bar .money-more-menu{z-index:20}
 .coa-code{margin-left:var(--space-1);color:var(--muted);font-size:var(--fs-caption);font-weight:400;font-variant-numeric:tabular-nums}
 #mainContent .b-table .b-group td{background:transparent;color:var(--ink)}

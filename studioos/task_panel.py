@@ -25,8 +25,9 @@ from .db import (
 )
 from .time_models import TaskEstimate, TimeEntry
 from .work_models import ProjectStage, TaskLink, TaskStructure
+from . import reminder_core
 from .work_rules import active_links
-from .work_rules_core import CLOSED_TASK_STATUSES, validate_new_link
+from .work_rules_core import CLOSED_TASK_STATUSES, LINK_TYPES, still_holds, validate_new_link
 
 def _firm_today() -> dt.date:
     """The firm's calendar day (STUDIOOS_TIMEZONE, default India), not the server's UTC day."""
@@ -469,7 +470,9 @@ def _clean_dependencies(db: Session, raw, project_id: int | None, task_id: int |
             raise ValueError('The task this depends on was not found. It may have been deleted.')
         if project_id is not None and pred.project_id is not None and pred.project_id != project_id:
             raise ValueError('Dependencies must be within the same project.')
-        if kind == 'hard' and start_date and pred.due_date and start_date < pred.due_date:
+        saved = next((l for l in existing_links if (l['predecessor_id'], l['successor_id'], l['kind']) == (pred_id, task_id, kind)), None)
+        plain = saved is None or (saved['link_type'] == LINK_TYPES[0] and saved['lag_days'] >= 0)   # an overlap or another link type may start earlier
+        if kind == 'hard' and plain and start_date and pred.due_date and start_date < pred.due_date:
             raise ValueError(
                 f'This task starts on {_readable_day(start_date)}, before "{pred.title}" is due on {_readable_day(pred.due_date)}. '
                 'Move the start date, or link the tasks as Warning instead of Blocks.'
@@ -700,6 +703,13 @@ def validate_task_data(db: Session, data: dict, *, is_update: bool = False,
     subtasks = _clean_subtasks(data.get('subtasks')) if 'subtasks' in data else []
     recurrence = _clean_recurrence(data.get('recurrence')) if 'recurrence' in data else None
     reminders = _clean_reminders(data.get('reminders')) if 'reminders' in data else None
+    if reminders:
+        # A reminder saved before StudioOS checked them stays editable around; a new one must be a day and time it can send.
+        kept = {str(r.get('when') if isinstance(r, dict) else r) for r in (existing_task.reminders or [])} if existing_task else set()
+        for entry in reminders:
+            trouble = reminder_core.problem(entry['when'], due_date or (existing_task.due_date if existing_task else ''))
+            if trouble and entry['when'] not in kept:
+                raise ValueError(trouble)
     type_fields = _clean_type_fields(task_type, data.get('type_fields')) if 'type_fields' in data else None
 
     stage_id = data.get('stage_id')
@@ -1118,7 +1128,7 @@ def task_runs(db, tasks):
         pred = predecessors.get(link['predecessor_id'])
         if not pred or pred.deleted_at or pred.project_id != successor.project_id:
             waits.setdefault(successor.id, []).append('Unavailable predecessor')
-        elif pred.status not in SUCCESSFUL_TASK_STATUSES:
+        elif pred.status not in SUCCESSFUL_TASK_STATUSES and (pred.status in CLOSED_TASK_STATUSES or still_holds(link, pred.status)):
             waits.setdefault(successor.id, []).append(pred.title)
     pending = {}
     for change,created in db.execute(select(ApprovalTicketItem.after_data,ApprovalTicket.created_at)

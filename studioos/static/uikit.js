@@ -280,3 +280,89 @@ function uiSheetReset(full = false) { uiSheetSet(full); }
     uiSheetSet(!document.getElementById('senseDrawer').classList.contains('is-full'));
   });
 }());
+
+// ------------------------------------------------------------------ filter bar
+/* One slim row above a list: search, one Filter button, and the switches that belong to the page. Everything that narrows the list
+   sits behind the Filter button; whatever is switched on shows under the row as a chip that removes it. The menu opens and closes
+   without drawing the page again, and stays open while a choice inside it does draw the page again. */
+const UI_BAR_OPEN = new Set(), UI_BAR_FLIP = new Set();      // FLIP: no room on the right, so the menu hangs from the button's right edge
+const uiFilterField = (label, control) => `<label class="sb-field"><span>${esc(label)}</span>${control}</label>`;
+function uiFilterMenu(id, count, body, label = 'Filter') {
+  const open = UI_BAR_OPEN.has(id);
+  return `<div class="sb-menu" data-sb-menu="${esc(id)}"><button type="button" class="sb-btn${count ? ' is-on' : ''}" data-sb-toggle="${esc(id)}" aria-expanded="${open}" aria-controls="sb-${esc(id)}">` +
+    `${icon('filter', 14)}<span>${esc(label)}</span>${count ? `<span class="sb-n" aria-label="${Number(count)} on">${Number(count)}</span>` : ''}</button>` +
+    `<div class="sb-pop${UI_BAR_FLIP.has(id) ? ' sb-flip' : ''}" id="sb-${esc(id)}" role="group" aria-label="${esc(label)}"${open ? '' : ' hidden'}>${body}</div></div>`;
+}
+// chips: [{label, value, attrs, tone}]. attrs are the data attributes the page listens for to switch that one filter off.
+function uiFilterChips(chips, clearAttrs, note = '') {
+  if (!chips.length) return '';
+  return `<div class="sb-chips" role="group" aria-label="Filters that are on">` + chips.map(c =>
+    `<button type="button" class="sb-chip${c.tone ? ` ${c.tone}` : ''}" ${c.attrs} aria-label="Remove filter: ${esc(c.label ? `${c.label} ${c.value}` : c.value)}">` +
+    `${c.label ? `<span class="sb-chip-k">${esc(c.label)}</span> ` : ''}<span class="sb-chip-v">${esc(c.value)}</span>${icon('close', 12)}</button>`).join('') +
+    `<button type="button" class="sb-clear" ${clearAttrs}>Clear filters</button>${note ? `<span class="sb-note" aria-live="polite">${esc(note)}</span>` : ''}</div>`;
+}
+function uiFilterSet(id, open) {
+  UI_BAR_OPEN[open ? 'add' : 'delete'](id);
+  const menu = document.querySelector(`[data-sb-menu="${id}"]`);
+  if (!menu) return;
+  const pop = menu.querySelector('.sb-pop');
+  pop.hidden = !open;
+  if (open) {
+    UI_BAR_FLIP.delete(id);
+    pop.classList.remove('sb-flip');
+    if (pop.getBoundingClientRect().right > document.documentElement.clientWidth - 8) { UI_BAR_FLIP.add(id); pop.classList.add('sb-flip'); }
+  }
+  menu.querySelector('.sb-btn').setAttribute('aria-expanded', String(open));
+}
+(function uiFilterWiring() {
+  if (typeof document === 'undefined' || !document.addEventListener) return;
+  document.addEventListener('click', e => {
+    const toggle = e.target.closest?.('[data-sb-toggle]'), inside = e.target.closest?.('[data-sb-menu]')?.dataset.sbMenu;
+    [...UI_BAR_OPEN].filter(id => id !== inside).forEach(id => uiFilterSet(id, false));
+    if (toggle) uiFilterSet(toggle.dataset.sbToggle, !UI_BAR_OPEN.has(toggle.dataset.sbToggle));
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || !UI_BAR_OPEN.size) return;
+    const id = [...UI_BAR_OPEN].pop(), menu = document.querySelector(`[data-sb-menu="${id}"]`);
+    uiFilterSet(id, false);
+    if (menu) { e.stopPropagation(); menu.querySelector('.sb-btn').focus(); }
+  }, true);
+  // A choice in the menu usually draws the page again: put the keyboard back on the same control.
+  document.addEventListener('change', e => {
+    const el = e.target, menu = el.closest?.('[data-sb-menu]')?.dataset.sbMenu, name = el.getAttribute?.('aria-label') || el.name;
+    if (!menu || !name) return;
+    setTimeout(() => {
+      if (el.isConnected) return;
+      const same = [...document.querySelectorAll(`[data-sb-menu="${menu}"] :is(select,input)`)].find(x => (x.getAttribute('aria-label') || x.name) === name);
+      same?.focus({preventScroll: true});
+    }, 0);
+  });
+})();
+
+/* On a phone no table scrolls sideways: one that is too wide becomes a block for each row, with the column name beside each value.
+   The layout is .w-table-stack in theme.css, which a wider screen ignores. */
+function uiStackWideTables(root) {
+  root.querySelectorAll('.w-table-wrap > .w-table:not(.w-table-stack)').forEach(table => {
+    const wrap = table.parentElement;
+    if (!wrap.clientWidth || wrap.scrollWidth <= wrap.clientWidth + 1) return;
+    if (!['auto', 'scroll'].includes(getComputedStyle(wrap).overflowX)) return;      // it has a phone layout of its own
+    const names = [...(table.tHead?.rows[0]?.cells || [])];
+    if (!names.length || names.some(th => th.colSpan > 1)) return;
+    [...table.tBodies, ...(table.tFoot ? [table.tFoot] : [])].forEach(part => [...part.rows].forEach(row => {
+      let at = 0;
+      [...row.cells].forEach(cell => {
+        const name = names[at]?.textContent.trim();
+        if (name && cell.colSpan === 1 && !cell.dataset.label) cell.dataset.label = name;
+        at += cell.colSpan;
+      });
+    }));
+    table.classList.add('w-table-stack');
+  });
+}
+if (typeof window !== 'undefined' && window.matchMedia && typeof MutationObserver === 'function' && document.body) {
+  const phone = window.matchMedia('(max-width: 599px)');
+  let waiting = 0;
+  const fit = () => { if (phone.matches && !waiting) waiting = requestAnimationFrame(() => { waiting = 0; uiStackWideTables(document.body); }); };
+  new MutationObserver(fit).observe(document.body, {childList: true, subtree: true});
+  window.addEventListener('resize', fit);
+}

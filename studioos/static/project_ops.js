@@ -29,7 +29,7 @@ function projectWorkspace(d, tabs, active, panel) {
   const jump = (key, name) => !d.as_role && navCanOpen('workmgmt') ?
     `<button type="button" data-ops-work="${key}">${name}</button>` : '';
   const groups = [
-    ['Plan', link('tasks') + link('progress') + link('rules') + jump('milestones', 'Schedule'), ['tasks', 'progress', 'rules']],
+    ['Plan', link('tasks') + link('schedule') + link('progress') + link('rules') + jump('milestones', 'Milestones'), ['tasks', 'schedule', 'progress', 'rules']],
     ['Design & files', link('files') + link('selection') + link('drawing_pin') + jump('drawings', 'Drawings'), ['files', 'selection', 'drawing_pin']],
     ['Site', link('site') + link('handover') + link('warranty') + link('service_case') + jump('rfiboq', 'Questions & quantities'), ['site', 'handover', 'warranty', 'service_case']],
     ['Costs', link('money') + link('scope_change'), ['money', 'scope_change']],

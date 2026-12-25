@@ -119,8 +119,8 @@ html{scrollbar-gutter:stable}
 .cx-more>summary{cursor:pointer;color:var(--link);font-weight:600;min-height:44px;display:flex;align-items:center}
 .cx-f-label .req-star{margin-left:2px}
 
-/* Phone audit F19/F20: below 480 px a stacked time table shows each row as a card, one labelled line per value. */
-@media (max-width:480px){
+/* Phone audit F19/F20: on a phone a stacked table shows each row as a card, one labelled line per value. */
+@media (max-width:599px){
   .w-table-stack{display:block}
   .w-table-stack thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
   .w-table-stack tbody,.w-table-stack tr{display:block}

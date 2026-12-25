@@ -47,6 +47,7 @@ def test_failed_my_work_never_presents_an_unverified_list(admin, browser, width,
         page.locator('[data-shell-tab="home"]' if phone else '.nav-link[data-section="home"]').click()
         page.get_by_role("button", name="Open My work", exact=True).click()
         if failure == "switch_project":
+            page.locator('[data-sb-toggle="mywork"]').click()     # the project choice sits in the Filter menu
             selector = page.get_by_label("Filter by project")
             selector.select_option(str(projects[0]))
             expect(page.get_by_role("button", name=title, exact=True)).to_be_visible()

@@ -142,6 +142,7 @@ class MilestoneIn(BaseModel):
     status: str = Field(default='planned')
     progress_pct: int = Field(default=0, ge=0, le=100)
     depends_on_id: int | None = None
+    stage_id: int | None = None      # follow a project stage: progress and expected finish then come from its tasks
 
 
 class MilestonePatch(BaseModel):
@@ -152,6 +153,39 @@ class MilestonePatch(BaseModel):
     phase: str | None = Field(default=None, max_length=80)
     start_date: str | None = Field(default=None, max_length=10)
     target_date: str | None = Field(default=None, max_length=10)
+    stage_id: int | None = None      # 0 stops following a stage
+
+
+def _milestone_stage(db, project_id, stage_id):
+    from .work_models import ProjectStage
+    if not stage_id:
+        return None
+    stage = db.get(ProjectStage, stage_id)
+    if stage is None or stage.deleted_at or stage.project_id != project_id:
+        raise HTTPException(422, 'Choose a stage from this project.')
+    return stage_id
+
+
+def _with_stages(db, rows: list[dict]) -> list[dict]:
+    """A milestone that follows a stage shows that stage's real progress and expected finish instead of typed ones."""
+    from .schedule_core import day
+    from .schedule_rules import stage_progress
+    from .work_models import ProjectStage
+    wanted = {r['stage_id'] for r in rows if r['stage_id']}
+    names = dict(db.execute(select(ProjectStage.id, ProjectStage.name).where(ProjectStage.id.in_(wanted or {-1}), ProjectStage.deleted_at.is_(None))).all())
+    found = {pid: stage_progress(db, pid) for pid in {r['project_id'] for r in rows if r['stage_id'] in names}}
+    for r in rows:
+        r['stage_name'], r['expected_finish'], r['days_late'] = names.get(r['stage_id'], ''), '', None
+        live = found.get(r['project_id'], {}).get(r['stage_id']) if r['stage_name'] else None
+        if live is None:
+            continue
+        r.update(progress_pct=live['progress_pct'], expected_finish=live['expected_finish'])
+        if r['status'] != 'delayed' or live['status'] == 'done':
+            r['status'] = live['status']
+        target, expected = day(r['target_date']), day(live['expected_finish'])
+        if target and expected:
+            r['days_late'] = max(0, (expected - target).days)
+    return rows
 
 
 def _milestone_dict(m: ProjectMilestone, pnames: dict[int, str]) -> dict:
@@ -159,6 +193,7 @@ def _milestone_dict(m: ProjectMilestone, pnames: dict[int, str]) -> dict:
         'id': m.id, 'project_id': m.project_id, 'project_name': pnames.get(m.project_id, ''),
         'title': m.title, 'phase': m.phase, 'start_date': m.start_date, 'target_date': m.target_date,
         'status': m.status, 'progress_pct': m.progress_pct, 'depends_on_id': m.depends_on_id,
+        'stage_id': m.stage_id,
     }
 
 
@@ -176,7 +211,12 @@ def list_milestones(project_id: int | None = None, user: User = Depends(current_
         q = q.where(ProjectMilestone.project_id.not_in(gone))
     pnames = {p.id: p.name for p in db.scalars(select(Project))}
     rows = list(db.scalars(q.order_by(ProjectMilestone.target_date, ProjectMilestone.id)))
-    return {'milestones': [_milestone_dict(m, pnames) for m in rows]}
+    from .work_models import ProjectStage
+    stages = select(ProjectStage).where(ProjectStage.deleted_at.is_(None)).order_by(ProjectStage.position, ProjectStage.id)
+    if project_id is not None or allowed is not None:
+        stages = stages.where(ProjectStage.project_id.in_({project_id} if project_id is not None else allowed or {-1}))
+    return {'milestones': _with_stages(db, [_milestone_dict(m, pnames) for m in rows]),
+            'stages': [{'id': s.id, 'name': s.name, 'project_id': s.project_id} for s in db.scalars(stages)]}
 
 
 def build_milestone(db, user, v):
@@ -196,6 +236,7 @@ def build_milestone(db, user, v):
         project_id=v.project_id, title=v.title.strip(), phase=phase,
         start_date=start, target_date=target,
         status=v.status, progress_pct=v.progress_pct, depends_on_id=v.depends_on_id, created_by=user.id,
+        stage_id=_milestone_stage(db, v.project_id, v.stage_id),
     )
     return m
 
@@ -209,7 +250,7 @@ def create_milestone(v: MilestoneIn, user: User = Depends(permit(*WORK_WRITE_ROL
     db.commit()
     db.refresh(m)
     pnames = {p.id: p.name for p in db.scalars(select(Project))}
-    return {'milestone': _milestone_dict(m, pnames)}
+    return {'milestone': _with_stages(db, [_milestone_dict(m, pnames)])[0]}
 
 
 def patch_milestone(db, user, m, v):
@@ -234,6 +275,8 @@ def patch_milestone(db, user, m, v):
     if v.start_date is not None or v.target_date is not None:
         _check_milestone_dates(start, target)
         m.start_date, m.target_date = start, target
+    if v.stage_id is not None:
+        m.stage_id = _milestone_stage(db, m.project_id, v.stage_id)
     return m
 
 
@@ -247,7 +290,7 @@ def update_milestone(milestone_id: int, v: MilestonePatch, user: User = Depends(
     add_audit(db, 'update', 'milestone', m.id, 'Updated milestone', actor=user.username)
     db.commit()
     pnames = {p.id: p.name for p in db.scalars(select(Project))}
-    return {'milestone': _milestone_dict(m, pnames)}
+    return {'milestone': _with_stages(db, [_milestone_dict(m, pnames)])[0]}
 
 
 @router.get('/other-review')

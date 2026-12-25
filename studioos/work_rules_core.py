@@ -16,8 +16,12 @@ from .validators import day_or_none
 
 LINK_KINDS = ('hard', 'soft', 'related', 'duplicate')
 PRECEDENCE_KINDS = ('hard', 'soft')            # these have a direction, so a loop through them is refused
+# What a link holds: the later task's start or finish, against the earlier task's finish or start.
+LINK_TYPES = ('finish_to_start', 'start_to_start', 'finish_to_finish', 'start_to_finish')
+MAX_LAG_DAYS = 365                             # wait days on a link, in working days (below zero = overlap)
 MAX_LINKS_PER_TASK = 25
 CLOSED_TASK_STATUSES = ('done', 'closed', 'cancelled')
+NOT_STARTED_STATUSES = ('open',)
 SUCCESSFUL_TASK_STATUSES = frozenset(CLOSED_TASK_STATUSES) - {'cancelled'}
 # The one task priority list. 'Urgent' is the word the old create form used; it means Critical and is still accepted.
 TASK_PRIORITIES = ('Low', 'Medium', 'High', 'Critical')
@@ -87,17 +91,32 @@ def validate_new_link(active_links, predecessor, successor, kind, *, max_links=M
 NOT_WAITING = tuple(CLOSED_TASK_STATUSES) + ('deleted',)
 
 
+def still_holds(link, status):
+    """Whether a link still holds the later task back, from the earlier task's status. A link from the earlier task's
+    finish holds until that task is finished; a link from its start holds only until it has begun."""
+    if status in NOT_WAITING:
+        return False
+    return link.get('link_type') not in ('start_to_start', 'start_to_finish') or status in NOT_STARTED_STATUSES
+
+
+def check_link_terms(link_type, lag_days):
+    if link_type not in LINK_TYPES:
+        raise ValueError('Choose how the two tasks are linked: after it finishes, after it starts, finish together, or finish after it starts.')
+    if type(lag_days) is not int or abs(lag_days) > MAX_LAG_DAYS:
+        raise ValueError(f'Wait days must be a whole number up to {MAX_LAG_DAYS}. Use a minus for an overlap.')
+
+
 def blocking_open_predecessors(task_id, active_links, status_of):
-    """Hard predecessors of task_id that are not yet closed. status_of: {task_id: status}."""
+    """Hard predecessors of task_id that still hold it. status_of: {task_id: status}."""
     return sorted(link['predecessor_id'] for link in active_links
                   if link['successor_id'] == task_id and link['kind'] == 'hard'
-                  and status_of.get(link['predecessor_id'], 'open') not in NOT_WAITING)
+                  and still_holds(link, status_of.get(link['predecessor_id'], 'open')))
 
 
 def warning_open_predecessors(task_id, active_links, status_of):
     return sorted(link['predecessor_id'] for link in active_links
                   if link['successor_id'] == task_id and link['kind'] == 'soft'
-                  and status_of.get(link['predecessor_id'], 'open') not in NOT_WAITING)
+                  and still_holds(link, status_of.get(link['predecessor_id'], 'open')))
 
 
 def check_can_close(task_id, active_links, status_of, titles=None):
@@ -107,20 +126,23 @@ def check_can_close(task_id, active_links, status_of, titles=None):
         raise ValueError('This task cannot be closed while earlier tasks it depends on are still open: ' + ', '.join(names))
 
 
-def check_can_start(task_id, start_date, active_links, due_of, status_of):
-    """A hard finish-to-start link refuses a start before the earlier task is due. Returns the date shift needed (days)."""
+def check_can_start(task_id, start_date, active_links, due_of, status_of, after_wait=None):
+    """A hard finish-to-start link refuses a start before the earlier task is due. Returns the date shift needed (days).
+    after_wait(date, days) adds a link's wait days on the studio's calendar; without it they are not counted."""
     if not start_date:
         return 0
     start = _date(start_date, 'Start date')
     latest = None
     for link in active_links:
-        if link['successor_id'] != task_id or link['kind'] != 'hard':
+        if link['successor_id'] != task_id or link['kind'] != 'hard' or link.get('link_type', LINK_TYPES[0]) != LINK_TYPES[0]:
             continue
         if status_of.get(link['predecessor_id'], 'open') in NOT_WAITING:
             continue
         due = due_of.get(link['predecessor_id'], '')
         if due:
             d = _date(due, 'Due date')
+            if after_wait and link.get('lag_days'):
+                d = after_wait(d, link['lag_days'])
             latest = d if latest is None or d > latest else latest
     if latest is not None and start < latest:
         shift = (latest - start).days + 1
@@ -360,8 +382,9 @@ def validate_template_definition(defn):
         raise ValueError('links must be a list')
     existing = []
     for i, link in enumerate(links):
-        if not isinstance(link, dict) or set(link) != {'pred', 'succ', 'kind'}:
+        if not isinstance(link, dict) or set(link) - {'link_type', 'lag_days'} != {'pred', 'succ', 'kind'}:
             raise ValueError('Each link needs pred, succ and kind')
+        check_link_terms(link.get('link_type', LINK_TYPES[0]), link.get('lag_days', 0))
         if link['pred'] not in task_keys or link['succ'] not in task_keys:
             raise ValueError('A link names a task that does not exist')
         validate_new_link(existing, link['pred'], link['succ'], link['kind'])

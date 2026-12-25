@@ -260,12 +260,16 @@
 /api/work-mgmt/tasks
 /api/work-mgmt/tasks/export.csv
 /api/work-queue
+/api/work/projects/{project_id}/performance
+/api/work/projects/{project_id}/schedule
+/api/work/projects/{project_id}/schedule.csv
 /api/work/projects/{project_id}/structure
 /api/work/recycle
 /api/work/templates
 /api/work/transitions
 /api/work/workflows
 /api/work/workflows/{key}/available
+/api/work/workload
 /health
 /mcp
 /portal-api/chat
@@ -278,6 +282,7 @@
 /portal-api/money/invoices/{invoice_id}/pdf
 /portal-api/money/receipts/{receipt_id}/pdf
 /portal-api/passkey/status
+/portal-api/schedule
 /portal-api/ui/
 /portal-api/ui/{name}
 /sw.js

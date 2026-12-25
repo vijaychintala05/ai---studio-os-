@@ -80,6 +80,7 @@ async function wmLoadAll() {
     if (pid) opts.projects = (opts.projects || []).filter(p => Number(p.id) === Number(pid));
     state.wm.options = opts;
     state.wm.milestones = ms.milestones || [];
+    state.wm.stages = ms.stages || [];
     state.wm.capacity = cap.capacity || [];
     state.wm.drawings = drw.drawings || [];
     state.wm.rfis = rfi.rfis || [];
@@ -98,6 +99,15 @@ async function wmLoadAll() {
     render();
   }
 }
+
+// A milestone may follow one of its project's stages: its progress and expected finish then come from that stage's tasks.
+const wmStageChoices = projectId => [['0', 'None: I update it myself'], ...(state.wm.stages || []).filter(s => Number(s.project_id) === Number(projectId)).map(s => [String(s.id), s.name])];
+const wmStageOpts = projectId => wmStageChoices(projectId).map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
+document.addEventListener('change', e => {
+  if (e.target.id !== 'wmMsProj' || !$('wmMsStage')) return;
+  $('wmMsStage').innerHTML = wmStageOpts(e.target.value);
+  $('wmMsStage').dispatchEvent(new Event('change', {bubbles: true}));
+});
 
 function wmProjectOpts() {
   return (state.wm.options.projects || [])
@@ -154,7 +164,8 @@ const WM_NEW = {
   milestone: {id: 'wmMilestoneForm', title: 'New milestone', save: 'Add milestone', body: tax => `
     ${fcLead('wmMsTitle', 'Milestone', 'name="title" required maxlength="200"', {placeholder: 'Milestone, e.g. Design sign-off'})}
     <div class="fc-chips">${wmProjectChip('wmMsProj')}${wmPickChip('wmMsPhase', 'Phase', 'scope', 'phase', wmOptions(tax.milestone_phases, 'Design'))}
-      ${wmDateChip('wmMsStart', 'Start date', 'start_date')}${wmDateChip('wmMsTarget', 'Target date', 'target_date', {due: true})}</div>`},
+      ${wmDateChip('wmMsStart', 'Start date', 'start_date')}${wmDateChip('wmMsTarget', 'Target date', 'target_date', {due: true})}
+      ${wmPickChip('wmMsStage', 'Follows stage', 'done', 'stage_id', wmStageOpts((state.wm.options.projects || [])[0]?.id))}</div>`},
   rfi: {id: 'wmRfiForm', title: 'New RFI or submittal', save: 'Save RFI', body: () => `
     ${fcLead('wmRfiTitle', 'Subject', 'name="title" required maxlength="240"')}
     <div class="fc-chips">${wmProjectChip('wmRfiProj')}
@@ -217,8 +228,8 @@ function wmMilestonesTab() {
   const mRows = (state.wm.milestones || []).map(m => `
     <tr>
       <td><strong>${esc(m.title)}</strong><div class="muted">${esc(m.project_name)} · ${esc(m.phase)}</div></td>
-      <td>${esc(wmDay(m.start_date))} → ${esc(wmDay(m.target_date))}</td>
-      <td>${WM_CAN_WRITE() ? wmStatusSelect('milestones', m.id, m.status, (state.wm.options.taxonomy || {}).milestone_statuses || [])
+      <td>${esc(wmDay(m.start_date))} → ${esc(wmDay(m.target_date))}${m.expected_finish && m.status !== 'done' ? `<div class="${m.days_late ? 'pl-late' : 'muted'}">Expected ${esc(wmDay(m.expected_finish))}${m.days_late ? `, ${Number(m.days_late)} day${m.days_late === 1 ? '' : 's'} late` : ''}</div>` : ''}</td>
+      <td>${m.stage_name ? `<span class="badge">${esc(wmWord(m.status))}</span><div class="muted">Follows ${esc(m.stage_name)}</div>` : WM_CAN_WRITE() ? wmStatusSelect('milestones', m.id, m.status, (state.wm.options.taxonomy || {}).milestone_statuses || [])
         : `<span class="badge">${esc(wmWord(m.status))}</span>`}</td>
       <td>${Number(m.progress_pct)}%</td>
       <td>${wmEditButton('milestones', m)}</td>
@@ -234,7 +245,7 @@ function wmMilestonesTab() {
 
   return wmEditPanel(['milestones']) + `
     <section class="panel section-gap">
-      <div class="panel-head"><h2>Project Schedule & Milestones</h2>${canWrite ? wmAddButton('milestone', 'New milestone') : ''}</div>
+      <div class="panel-head"><h2>Milestones</h2>${canWrite ? wmAddButton('milestone', 'New milestone') : ''}</div>
       <div class="panel-body">
         ${mRows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Milestone</th><th>Dates</th><th>Status</th><th>Progress</th><th></th></tr></thead><tbody>${mRows}</tbody></table></div>` : '<p class="muted">No milestones yet.</p>'}
       </div>
@@ -359,6 +370,7 @@ function workMgmtView() {
   const tabs = [
     ['drawings', 'Drawings'],
     ['milestones', 'Milestones & Capacity'],
+    ...(roleIn('PEOPLE_INSIGHT_ROLES') ? [['workload', 'Weekly workload']] : []),
     ['rfiboq', 'RFIs & BOQ'],
     ['tasksleave', 'Tasks & Leave'],
     ...(roleIn('APPROVER_ROLES') ? [['otherreview', 'Other review']] : []),
@@ -369,6 +381,7 @@ function workMgmtView() {
   let body = '';
   if (state.wm.tab === 'drawings') body = wmDrawingsTab();
   else if (state.wm.tab === 'milestones') body = wmMilestonesTab();
+  else if (state.wm.tab === 'workload' && roleIn('PEOPLE_INSIGHT_ROLES')) body = wlView();
   else if (state.wm.tab === 'rfiboq') body = wmRfiBoqTab();
   else if (state.wm.tab === 'otherreview') body = wmOtherReviewTab();
   else body = wmTasksLeaveTab();
@@ -489,6 +502,7 @@ document.addEventListener('submit', async e => {
           phase: String(f.get('phase') || 'Design').trim(),
           start_date: String(f.get('start_date') || '') || null,
           target_date: String(f.get('target_date') || '') || null,
+          stage_id: Number(f.get('stage_id') || 0) || null,
         }),
       });
       e.target.closest('dialog')?.close();
@@ -573,6 +587,7 @@ const WM_EDIT = {
     ['phase', 'Phase', 'select', '', () => wmTax('milestone_phases').map(p => [p, p])],
     ['start_date', 'Start date', 'date', ''],
     ['target_date', 'Target date', 'date', ''],
+    ['stage_id', 'Follows stage', 'select', '', () => wmStageChoices(wmEditRecord()?.project_id)],
     ['progress_pct', 'Progress (%)', 'number', 'min="0" max="100" step="1"'],
   ]},
   drawings: {list: 'drawings', what: d => `drawing ${d.drawing_no}`, url: id => `/api/work-mgmt/drawings/${id}`, fields: [
@@ -601,6 +616,7 @@ const WM_EDIT = {
 // What the form shows for a saved field: rupees for the BOQ rate, the stored value otherwise.
 function wmEditValue(kind, rec, name) {
   if (kind === 'boq' && name === 'rate_rupees') return String(Number(rec.rate_paise || 0) / 100);
+  if (name === 'stage_id') return String(Number(rec.stage_id || 0));
   if (name === 'progress_pct') return String(Number(rec.progress_pct || 0));
   const v = rec[name];
   return v === null || v === undefined ? '' : String(v);
