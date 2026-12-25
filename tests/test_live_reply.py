@@ -234,3 +234,29 @@ def test_the_fixed_part_of_the_instructions_can_be_reused_by_claude(monkeypatch)
     blocks = providers._claude_system('m', prompt, agent_chat.CHANGES_BELOW)
     assert ''.join(b['text'] for b in blocks) == prompt
     assert blocks[0]['cache_control'] and 'Today is' not in blocks[0]['text'] and 'cache_control' not in blocks[1]
+
+
+def test_a_savepoint_does_not_lock_the_turn_for_the_whole_answer(admin):
+    """On PostgreSQL the lock blocked the live text, the heartbeat and Stop until the AI had finished."""
+    seen = []
+
+    class Session:
+        nested = True
+
+        def in_nested_transaction(self):
+            return self.nested
+
+        def execute(self, statement):
+            seen.append(statement)
+            return self
+
+        def first(self):
+            return None
+
+    session, check = Session(), turn_worker._commit_guard('turn', 'worker')
+    check(session)
+    assert seen == []
+    session.nested = False
+    with pytest.raises(turn_worker.TurnStopped):       # the real commit is still checked
+        check(session)
+    assert len(seen) == 1

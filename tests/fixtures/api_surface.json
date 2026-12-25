@@ -434,6 +434,7 @@
   "PUT /api/projects/{project_id}/members",
   "POST /api/chat/forget",
   "POST /api/chat/feedback",
+  "PATCH /api/chat/sessions/{session_id}",
   "POST /api/chat/voice",
   "GET /api/chat/alerts",
   "POST /api/chat/alerts",
@@ -690,7 +691,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 620,
+ "route_count": 621,
  "routes": [
   {
    "dependencies": [],
@@ -3163,6 +3164,18 @@
     "GET"
    ],
    "path": "/api/chat/sessions",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "change_session",
+   "methods": [
+    "PATCH"
+   ],
+   "path": "/api/chat/sessions/{session_id}",
    "status_code": null
   },
   {

@@ -324,7 +324,7 @@ function cxAlerts() {
 /* What to ask first, from what is on the person's plate now. Counts come from the task list this page already holds, so
    they are the same numbers the Tasks screen shows. */
 function cxStarters() {
-  const role = state.user?.role, out = [];
+  const out = [];
   const project = state.scope?.project_id ? state.scope.name : '';
   const today = localTodayIso(), closed = closedTaskStatuses();
   const open = (state.tasks || []).filter(t => !closed.includes(t.status) && (!project || Number(t.project_id) === Number(state.scope.project_id)));
@@ -334,7 +334,7 @@ function cxStarters() {
   if (late.length) out.push({label: `What is overdue${on}?`, hint: `${late.length} ${late.length === 1 ? 'task is' : 'tasks are'} past the due date`, icon: 'overdue'});
   else out.push({label: 'What needs my attention today?', icon: 'overdue'});
   out.push({label: `What is due in the next 7 days${on}?`, icon: 'calendar'});
-  if (['admin', 'manager', 'accounts'].includes(role)) out.push({label: project ? `Show the budget for ${project}` : 'Which invoices are overdue?', icon: 'payment'});
+  if (roleIn('MONEY_READ_ROLES')) out.push({label: project ? `Show the budget for ${project}` : 'Which invoices are overdue?', icon: 'payment'});
   else out.push({label: 'Show my projects', icon: 'projects'});
   if (!project && isApprover()) out.push({label: 'What is waiting for my approval?', icon: 'inbox'});
   return out.slice(0, 4);
