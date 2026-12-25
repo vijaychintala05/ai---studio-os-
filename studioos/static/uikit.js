@@ -338,3 +338,31 @@ function uiFilterSet(id, open) {
     }, 0);
   });
 })();
+
+/* On a phone no table scrolls sideways: one that is too wide becomes a block for each row, with the column name beside each value.
+   The layout is .w-table-stack in theme.css, which a wider screen ignores. */
+function uiStackWideTables(root) {
+  root.querySelectorAll('.w-table-wrap > .w-table:not(.w-table-stack)').forEach(table => {
+    const wrap = table.parentElement;
+    if (!wrap.clientWidth || wrap.scrollWidth <= wrap.clientWidth + 1) return;
+    if (!['auto', 'scroll'].includes(getComputedStyle(wrap).overflowX)) return;      // it has a phone layout of its own
+    const names = [...(table.tHead?.rows[0]?.cells || [])];
+    if (!names.length || names.some(th => th.colSpan > 1)) return;
+    [...table.tBodies, ...(table.tFoot ? [table.tFoot] : [])].forEach(part => [...part.rows].forEach(row => {
+      let at = 0;
+      [...row.cells].forEach(cell => {
+        const name = names[at]?.textContent.trim();
+        if (name && cell.colSpan === 1 && !cell.dataset.label) cell.dataset.label = name;
+        at += cell.colSpan;
+      });
+    }));
+    table.classList.add('w-table-stack');
+  });
+}
+if (typeof window !== 'undefined' && window.matchMedia && typeof MutationObserver === 'function' && document.body) {
+  const phone = window.matchMedia('(max-width: 599px)');
+  let waiting = 0;
+  const fit = () => { if (phone.matches && !waiting) waiting = requestAnimationFrame(() => { waiting = 0; uiStackWideTables(document.body); }); };
+  new MutationObserver(fit).observe(document.body, {childList: true, subtree: true});
+  window.addEventListener('resize', fit);
+}

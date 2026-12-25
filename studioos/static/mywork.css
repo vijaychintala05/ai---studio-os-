@@ -30,7 +30,7 @@
 .mw-above-note{margin:0;font-size:var(--fs-small)}
 
 /* Sections as one line of tabs, so the list starts higher. Scrolls sideways on narrow screens. */
-.mw-kpis{display:flex;gap:var(--space-1);overflow-x:auto;border-bottom:var(--line-width) solid var(--line);margin-bottom:var(--space-3)}
+.mw-kpis{display:flex;flex-wrap:wrap;gap:0 var(--space-1);border-bottom:var(--line-width) solid var(--line);margin-bottom:var(--space-3)}
 .mw-kpi{flex:none;display:flex;align-items:baseline;gap:var(--space-2);padding:var(--space-3);border:0;border-bottom:2px solid transparent;background:transparent;color:var(--muted);font:inherit;font-size:13px;white-space:nowrap;cursor:pointer;touch-action:manipulation}
 .mw-kpi:hover{color:var(--ink)}
 .mw-kpi:focus-visible{outline:2px solid var(--sense-amber);outline-offset:-2px}

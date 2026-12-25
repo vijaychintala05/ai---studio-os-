@@ -141,8 +141,9 @@ input[type="checkbox"],input[type="radio"]{width:18px;height:18px;accent-color:v
   font:inherit;font-size:13px;font-weight:500;white-space:nowrap;cursor:pointer;touch-action:manipulation;transition:color .14s ease,background-color .14s ease}
 .sb-seg button:hover{color:var(--ink)}
 .sb-seg button:is([aria-selected="true"],[aria-pressed="true"]){background:var(--card);color:var(--ink);font-weight:600;box-shadow:0 0 0 1px var(--edge)}
-.sb-seg-scroll{overflow-x:auto;scrollbar-width:none}
-.sb-seg-scroll::-webkit-scrollbar{display:none}
+.sb-seg-scroll{flex-wrap:wrap;height:auto;min-height:var(--sb-h)}
+.sb-seg-scroll button{height:calc(var(--sb-h) - 4px)}
+@media (max-width:599px){.sb-seg.sb-seg-scroll{gap:0}.sb-seg.sb-seg-scroll button{padding:0 5px}}
 .sb-count{color:var(--muted);font-size:12px;font-weight:500;font-variant-numeric:tabular-nums}
 .sb-views button:not([aria-pressed="true"]){padding:0 8px}
 .sb-views button:not([aria-pressed="true"])>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}

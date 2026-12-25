@@ -1060,6 +1060,7 @@ const TP_KANBAN_COLUMNS = [
 
 const tpViewPrefs = {
   globalView: (typeof localStorage !== 'undefined' && localStorage.getItem(TP_VIEW_KEY)) || 'list',
+  folded: new Set(), // stages folded away on a narrow board
   globalScope: 'all', // 'all' | 'project' | 'personal'
   projectView: (typeof localStorage !== 'undefined' && localStorage.getItem(TP_PP_VIEW_KEY)) || 'list',
   filters: {
@@ -1460,6 +1461,18 @@ function tpRenderTimeline(list, {showProject}) {
   return html;
 }
 
+// On a narrow screen the stages are bands down the page, and this folds one away. On a wide screen it is hidden.
+function tpLaneFoldHtml(col, folded) {
+  return `<button type="button" class="tp-kanban-fold" data-tp-fold="${col.key}" aria-expanded="${!folded}" aria-label="Show ${esc(col.label)} tasks"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 5l4 4 4-4"/></svg></button>`;
+}
+
+function tpFoldLane(key, folded) {
+  if (folded) tpViewPrefs.folded.add(key); else tpViewPrefs.folded.delete(key);
+  const col = document.querySelector(`#mainContent .tp-kanban-col[data-kanban-col="${key}"]`);
+  col?.classList.toggle('tp-lane-folded', folded);
+  col?.querySelector('.tp-kanban-fold')?.setAttribute('aria-expanded', String(!folded));
+}
+
 function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAct = false, canDelete = false, view: viewOverride = null, scope: scopeOverride = null} = {}) {
   const view = viewOverride || (context === 'project' ? tpViewPrefs.projectView : tpViewPrefs.globalView);
   const scope = scopeOverride || (context === 'global' ? tpViewPrefs.globalScope : 'all');
@@ -1491,16 +1504,17 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
 
   if (view === 'kanban') {
     const statuses = new Set(list.map(t => tpFilterStatus(t.status)));
+    const folded = tpViewPrefs.folded;
     const finished = key => TP_NON_COMPLETION.some(s => s.key === key);
     const cols = [...TP_KANBAN_COLUMNS, ...TP_NON_COMPLETION.filter(s => statuses.has(s.key))].map(col => {
       const items = list.filter(t => tpFilterStatus(t.status) === col.key);
-      return `<section class="tp-kanban-col ${finished(col.key) ? '' : tpStatusToneClass(col.key)}" data-kanban-col="${col.key}"${finished(col.key) ? '' : ' data-tp-drop="1"'} aria-label="${esc(col.label)}">
-        <div class="tp-kanban-head"><span class="tp-status-dot" aria-hidden="true"></span><span class="tp-kanban-name">${esc(col.label)}</span><span class="tp-kanban-count">${items.length}</span></div>
+      return `<section class="tp-kanban-col ${folded.has(col.key) ? 'tp-lane-folded ' : ''}${finished(col.key) ? '' : tpStatusToneClass(col.key)}" data-kanban-col="${col.key}"${finished(col.key) ? '' : ' data-tp-drop="1"'} aria-label="${esc(col.label)}">
+        <div class="tp-kanban-head"><span class="tp-status-dot" aria-hidden="true"></span><span class="tp-kanban-name">${esc(col.label)}</span><span class="tp-kanban-count">${items.length}</span>${tpLaneFoldHtml(col, folded.has(col.key))}</div>
         ${items.map(t => tpTaskCardHtml(t, {showProject: context === 'global', canAct, showMove: true})).join('')}
         <div class="tp-kanban-empty"${items.length ? ' hidden' : ''}>No tasks</div>
       </section>`;
     }).join('');
-    return bar + `<div class="tp-kanban">${cols}</div>`;
+    return bar + `<div class="tp-board-fit"><div class="tp-kanban">${cols}</div></div>`;
   }
 
   if (view === 'card') {
@@ -1537,6 +1551,8 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
 }
 
 document.addEventListener('click', e => {
+  const fold = e.target.closest && e.target.closest('[data-tp-fold]');
+  if (fold) { tpFoldLane(fold.dataset.tpFold, fold.getAttribute('aria-expanded') === 'true'); return; }
   const vb = e.target.closest && e.target.closest('[data-tp-view]');
   if (vb) {
     const v = vb.dataset.tpView;

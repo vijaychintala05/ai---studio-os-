@@ -403,9 +403,8 @@
   font-weight: 600;
 }
 
-.tp-list-wrap .data-table {
-  min-width: 860px;
-}
+.tp-list-wrap { container: tp-list / inline-size; }
+.tp-list-wrap .data-table :is(th, td) { padding-inline: 10px; }
 
 .tp-list-wrap .data-table th,
 .tp-list-wrap .data-table td {
@@ -413,7 +412,7 @@
 }
 
 .tp-col-task {
-  min-width: 260px;
+  min-width: 200px;
   width: 34%;
 }
 
@@ -425,7 +424,7 @@
 }
 
 .tp-col-project {
-  min-width: 150px;
+  min-width: 110px;
   width: 18%;
 }
 
@@ -449,13 +448,14 @@
   white-space: nowrap;
 }
 
+/* The board never scrolls sideways: the stages share the width it has, and when that is too little they stack as bands. */
+.tp-board-fit { container: tp-board / inline-size; }
 .tp-kanban {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(204px, 1fr);
-  gap: 12px;
-  padding: 14px;
-  overflow-x: auto;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px;
   align-items: stretch;
 }
 
@@ -637,11 +637,25 @@
   .tp-kanban-col, .tp-task-card { transition: none !important; }
   .tp-task-card.tp-card-landed { animation: none; }
 }
-@media (max-width: 599px) {
-  .tp-kanban { grid-auto-columns: 82%; scroll-snap-type: x proximity; scroll-padding-left: 14px; }
-  .tp-kanban-col { scroll-snap-align: start; }
-  .tp-kanban-live { scroll-snap-type: none; }
+/* Too narrow for columns side by side (a phone, a tablet, a small laptop): one full-width band for each stage. */
+.tp-kanban-fold { display: none; }
+@container tp-board (max-width: 899px) {
+  .tp-kanban { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); }
+  .tp-kanban-col, .tp-kanban-col[class*="tp-tone-"] { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); align-items: start; min-height: 0; }
+  .tp-kanban-col > :is(.tp-kanban-head, .tp-kanban-empty) { grid-column: 1 / -1; }
+  .tp-kanban-empty { padding: 10px 6px; }
+  .tp-kanban-head { position: relative; min-height: 32px; padding: 0 4px; }
+  .tp-kanban-fold { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; }
+  .tp-kanban-fold::after { content: ""; position: absolute; inset: -6px 0; }                /* the whole heading can be tapped */
+  .tp-kanban-fold svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform 160ms var(--ease-arch); }
+  .tp-kanban-fold[aria-expanded="false"] svg { transform: rotate(-90deg); }
+  .tp-kanban-fold:focus-visible { outline: 2px solid var(--sense-amber); }
+  .tp-lane-folded > :not(.tp-kanban-head) { display: none !important; }
 }
+@container tp-board (max-width: 1079px) {
+  .tp-kanban:has(> :nth-child(6)) { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) { .tp-kanban-fold svg { transition: none; } }
 
 .tp-move-select {
   font-size: 0.78rem;
@@ -655,7 +669,7 @@
 /* Timeline View (CSP-safe SVG Gantt track, zero inline styles) */
 .tp-timeline-wrap {
   padding: 14px;
-  overflow-x: auto;
+  container: tp-timeline / inline-size;
 }
 
 .tp-timeline-header {
@@ -676,6 +690,18 @@
   flex-wrap: wrap;
 }
 
+/* Too narrow for the bar beside its task: the bar goes under it, and the dates above stay in line with the bars. */
+@container tp-timeline (max-width: 759px) {
+  .tp-timeline-table :is(thead, tbody, tr, th, td) { display: block; }
+  .tp-timeline-table :is(.tp-tl-info-col, .tp-tl-track-col) { width: auto; min-width: 0; }
+  .tp-timeline-table th.tp-tl-info-col { display: none; }
+  .tp-timeline-table th.tp-tl-track-col { padding-inline: 0; }
+  .tp-timeline-table td { padding: 8px 0 4px; border: 0; overflow-wrap: anywhere; }
+  .tp-timeline-table td.tp-tl-track-col { padding: 0 0 10px; }
+  .tp-timeline-table tbody tr { border-bottom: 1px solid var(--line); }
+}
+@container tp-timeline (max-width: 479px) { .tp-tl-ticks span:nth-child(even) { display: none; } }
+
 .tp-tl-swatch {
   display: inline-block;
   width: 10px;
@@ -695,7 +721,6 @@
 .tp-timeline-table {
   width: 100%;
   border-collapse: collapse;
-  min-width: 720px;
 }
 
 .tp-timeline-table th,
@@ -716,12 +741,10 @@
 
 .tp-tl-info-col {
   width: 34%;
-  min-width: 230px;
 }
 
 .tp-tl-track-col {
   width: 66%;
-  min-width: 420px;
 }
 
 .tp-tl-ticks {
@@ -1430,8 +1453,8 @@ tr[data-record-type="task"]:focus-visible,
   flex: 0 0 auto;
 }
 
-/* Visual audit M6, M7: below 900 px the seven-column list is one card per task, so no column is cut. */
-@media (max-width: 900px) {
+/* Visual audit M6, M7: when the list has under 900 px the seven-column list is one card per task, so no column is cut. */
+@container tp-list (max-width: 899px) {
   .tp-list-wrap .data-table { display: block; min-width: 0; }
   .tp-list-wrap .data-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .tp-list-wrap .data-table tbody { display: block; }
@@ -1440,6 +1463,9 @@ tr[data-record-type="task"]:focus-visible,
   .tp-list-wrap .data-table td { display: block; width: auto; min-width: 0; border: 0; padding: 0; white-space: normal; }
   .tp-list-wrap .data-table td[data-label]::before { content: attr(data-label); display: block; color: var(--muted); font-size: var(--fs-caption); }
   .tp-list-wrap .data-table td.tp-col-task { grid-column: 1 / -1; }
+}
+@container tp-list (min-width: 600px) and (max-width: 899px) {
+  .tp-list-wrap .data-table tr { grid-template-columns: repeat(6, minmax(0, auto)); justify-content: space-between; }
 }
 /* Visual audit L8: the four priority chips stay on one line. */
 .tp-priority-group { flex-wrap: nowrap; gap: 4px; }

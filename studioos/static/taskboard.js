@@ -52,6 +52,7 @@ function tpBoardPlace(id, status) {
   const records = tpTaskRecords(id);
   if (!card || !col || !records.length) return false;
   records.forEach(t => { t.status = status; });
+  tpFoldLane(status, false);                                                     // a folded stage opens, so the card can be seen
   const context = document.querySelector('#mainContent [data-tp-view]')?.dataset.tpCtx || 'global';
   const held = card.classList.contains('tp-card-source');
   const fresh = document.createElement('template');
@@ -178,7 +179,7 @@ function tpDragMeasure(d) {
   const r = d.board.getBoundingClientRect(), sx = d.board.scrollLeft, sy = window.scrollY;
   d.area = {left: r.left, right: r.right, top: r.top + sy, bottom: r.bottom + sy, sx, sy, max: d.board.scrollWidth - d.board.clientWidth};
   d.cols = [...d.board.querySelectorAll('.tp-kanban-col[data-tp-drop]')].filter(el => el.dataset.kanbanCol !== d.from)
-    .map(el => { const c = el.getBoundingClientRect(); return {el, left: c.left + sx, right: c.right + sx}; });
+    .map(el => { const c = el.getBoundingClientRect(); return {el, left: c.left + sx, right: c.right + sx, top: c.top + sy, bottom: c.bottom + sy}; });
 }
 
 const tpDragAsk = d => { if (!d.frame) d.frame = requestAnimationFrame(tpDragPaint); };
@@ -192,7 +193,7 @@ function tpDragPaint() {
   d.ghost.style.transform = `translate3d(${d.x - d.dx}px,${d.y - d.dy}px,0)${d.still ? '' : ' rotate(2deg)'}`;
   const a = d.area, y = d.y + a.sy;
   const over = d.x >= a.left && d.x <= a.right && y >= a.top && y <= a.bottom;
-  const col = over ? d.cols.find(c => d.x + a.sx >= c.left && d.x + a.sx <= c.right)?.el || null : null;
+  const col = over ? d.cols.find(c => d.x + a.sx >= c.left && d.x + a.sx <= c.right && y >= c.top && y <= c.bottom)?.el || null : null;
   if (col !== d.col) {
     d.col?.classList.remove('tp-col-over');
     col?.classList.add('tp-col-over');

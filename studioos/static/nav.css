@@ -383,9 +383,9 @@ body.chat-mode .section-tabs,body.chat-mode .section-subtabs{display:none}
   .page.has-settings-index #mainContent table.sales-register,
   .page.has-settings-index #mainContent table.sales-register tbody {display:block;min-width:0;width:100%}
   .page.has-settings-index #mainContent table.sales-register thead {position:absolute;clip-path:inset(100%)}
-  .page.has-settings-index #mainContent table.sales-register tbody tr:not([hidden]) {display:block;padding:12px 0;border-bottom:1px solid var(--line)}
-  .page.has-settings-index #mainContent table.sales-register tbody :is(td,th) {display:flex;justify-content:space-between;align-items:baseline;gap:8px;white-space:normal;overflow-wrap:anywhere;padding:5px 0;border:0;text-align:right}
-  .page.has-settings-index #mainContent table.sales-register tbody :is(td,th)::before {content:attr(data-label);color:var(--muted);font:normal 13px var(--font);flex-shrink:0}
+  .page.has-settings-index #mainContent table.sales-register tbody tr:not([hidden]):not(.sales-quote-row) {display:block;padding:12px 0;border-bottom:1px solid var(--line)}
+  .page.has-settings-index #mainContent table.sales-register tbody tr:not(.sales-quote-row) :is(td,th) {display:flex;justify-content:space-between;align-items:baseline;gap:8px;white-space:normal;overflow-wrap:anywhere;padding:5px 0;border:0;text-align:right}
+  .page.has-settings-index #mainContent table.sales-register tbody tr:not(.sales-quote-row) :is(td,th)::before {content:attr(data-label);color:var(--muted);font:normal 13px var(--font);flex-shrink:0}
   .page.has-settings-index #mainContent table.sales-register [data-label="Actions"]::before {display:none}
   .page.has-settings-index #mainContent table.sales-register thead {width:1px;height:1px;overflow:hidden}
   .page.has-settings-index #mainContent table.sales-register .money-row-actions {min-width:0;flex-wrap:wrap}

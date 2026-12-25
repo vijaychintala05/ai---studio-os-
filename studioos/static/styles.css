@@ -339,7 +339,8 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 .w-table th,.w-table td{padding:7px 9px;border-bottom:var(--line-width) solid var(--line);text-align:left;vertical-align:top;white-space:normal;overflow-wrap:anywhere}
 /* Keep words intact in horizontal scrollers. Stacked rows still wrap to the phone. */
 @media (max-width:600px){
-  .w-table-wrap .w-table:not(.w-table-stack) :is(th,td){overflow-wrap:break-word}
+  .w-table-wrap .w-table:not(.w-table-stack) :is(th,td){overflow-wrap:break-word;padding:6px 5px}
+  .w-table-wrap .w-table:not(.w-table-stack) th{letter-spacing:0;text-transform:none}
 }
 .w-table th{background:var(--sel);font-weight:600;color:var(--muted);overflow-wrap:normal}   /* a heading never breaks inside a word; the frame scrolls */
 .w-qs,.w-entries{margin:4px 0 0;padding-left:18px;font-size:14px}
@@ -438,7 +439,7 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 @media (max-width:600px){.b-table td,.b-table th{white-space:normal}}
 
 /* v0.10.0 Work screen: records, links, reports, packs */
-.g-tabs{display:flex;gap:6px;margin:0 0 14px;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.g-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}
 .g-tab{border:var(--line-width) solid var(--line);background:transparent;border-radius:999px;padding:7px 14px;min-height:44px;font:inherit;cursor:pointer;white-space:nowrap;color:inherit}
 .g-tab.active{background:var(--action);color:var(--action-ink);border-color:var(--action)}
 .g-chips{display:flex;flex-direction:column;gap:8px;margin:0 0 14px}
