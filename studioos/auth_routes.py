@@ -549,6 +549,11 @@ class ActiveIn(BaseModel):
     reason: str = Field(min_length=5,max_length=300)
 
 
+class RoleIn(BaseModel):
+    role: str = Field(min_length=3,max_length=30)
+    reason: str = Field(min_length=5,max_length=300)
+
+
 class PasswordResetIn(BaseModel):
     new_password: str = Field(min_length=12,max_length=200)
 
@@ -576,6 +581,19 @@ def set_user_active(user_id:int,v:ActiveIn,user:User=Depends(permit('admin')),db
     ended=0 if v.active else end_user_sessions(db,target.id)
     add_audit(db,'activate' if v.active else 'deactivate','user',target.id,
               f"{'Reactivated' if v.active else 'Deactivated'} {target.username}: {v.reason}",actor=user.username)
+    db.commit();return {**user_dict(target),'sessions_ended':ended}
+
+
+@router.patch('/api/users/{user_id}/role')
+def set_user_role(user_id:int,v:RoleIn,user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
+    """The owner moves a person to another role. They are signed out, so the new role starts at their next sign-in."""
+    target=_managed_user(db,user_id,user)
+    if v.role not in ROLES:raise HTTPException(400,'Choose a role from the list')
+    if v.role=='admin':raise HTTPException(403,'The admin role is reserved for the existing owner account')
+    if target.role==v.role:raise HTTPException(409,'They already have this role')
+    before,target.role=target.role,v.role
+    ended=end_user_sessions(db,target.id)
+    add_audit(db,'role','user',target.id,f'Role of {target.username} changed from {before} to {v.role}: {v.reason}',actor=user.username)
     db.commit();return {**user_dict(target),'sessions_ended':ended}
 
 

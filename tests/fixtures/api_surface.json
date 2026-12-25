@@ -446,6 +446,7 @@
   "GET /api/users",
   "POST /api/users",
   "PATCH /api/users/{user_id}/active",
+  "PATCH /api/users/{user_id}/role",
   "POST /api/users/{user_id}/reset-password",
   "POST /api/auth/change-password",
   "GET /api/projects/{project_id}/members",
@@ -715,7 +716,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 640,
+ "route_count": 641,
  "routes": [
   {
    "dependencies": [],
@@ -7602,6 +7603,19 @@
     "POST"
    ],
    "path": "/api/users/{user_id}/reset-password",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "set_user_role",
+   "methods": [
+    "PATCH"
+   ],
+   "path": "/api/users/{user_id}/role",
    "status_code": null
   },
   {

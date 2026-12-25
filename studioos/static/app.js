@@ -663,9 +663,15 @@ async function askCloseAccount(id){const u=(state.users||[]).find(x=>x.id===id)|
  const typed=await askFields(`Close ${personNamed(id)}’s account`,`<p>They are signed out everywhere and can’t sign in again.</p>${open.length?`<p><strong>${open.length} open task${open.length===1?'':'s'}</strong> stay${open.length===1?'s':''} in their name: ${open.slice(0,5).map(t=>esc(t.title)).join('; ')}${open.length>5?`; and ${open.length-5} more`:''}. Give ${open.length===1?'it':'them'} to somebody else in Tasks.</p>`:'<p>They have no open tasks.</p>'}
   <label class="field"><span>Why is the account being closed?</span><textarea class="form-input" name="reason" rows="2" maxlength="300" required></textarea></label>`,'Close account',v=>v.reason.trim().length<5?'Write at least 5 characters.':'');
  return typed?typed.reason:null;}
+// What a new role changes is said before it is chosen: which projects they see, and that they sign in again.
+async function askNewRole(id){const u=(state.users||[]).find(x=>x.id===id)||{};
+ const roles=['manager','architect','site_engineer','accounts','viewer'].filter(r=>r!==u.role);
+ return askFields(`Change ${personNamed(id)}’s role`,`<p>Now: <strong>${esc(roleDisplayLabel(u.role))}</strong>. They are signed out, and the new role starts when they sign in again. Managers and accounts see every project; the other roles see only the projects they are added to.</p>
+  <label class="field"><span>New role</span><select class="form-input" name="role" required><option value="">Choose a role</option>${roles.map(r=>`<option value="${r}">${esc(roleDisplayLabel(r))}</option>`).join('')}</select></label>
+  <label class="field"><span>Why is it changing?</span><textarea class="form-input" name="reason" rows="2" maxlength="300" required></textarea></label>`,'Change role',v=>!v.role?'Choose the new role.':v.reason.trim().length<5?'Write at least 5 characters.':'');}
 function peopleButton(p){return isAdmin()?`<button class="btn btn-secondary btn-sm" data-action="project-members" data-id="${Number(p.id)}">People</button>`:'';}
 function userActions(x){if(x.role==='admin'||x.id===state.user?.id)return '<span class="muted">Owner</span>';
- return `<div class="row-actions"><button class="btn btn-secondary btn-sm" data-action="user-edit-details" data-id="${Number(x.id)}">Change details</button><button class="btn btn-secondary btn-sm" data-action="user-toggle" data-id="${Number(x.id)}" data-active="${x.active?'1':'0'}">${x.active?'Close account':'Open account again'}</button>`+
+ return `<div class="row-actions"><button class="btn btn-secondary btn-sm" data-action="user-edit-details" data-id="${Number(x.id)}">Change details</button><button class="btn btn-secondary btn-sm" data-action="user-role" data-id="${Number(x.id)}">Change role</button><button class="btn btn-secondary btn-sm" data-action="user-toggle" data-id="${Number(x.id)}" data-active="${x.active?'1':'0'}">${x.active?'Close account':'Open account again'}</button>`+
   `<button class="btn btn-secondary btn-sm" data-action="reset-password" data-id="${Number(x.id)}">Reset password</button>`+
   `<button class="btn btn-secondary btn-sm" data-passkey-link="${Number(x.id)}">Sign-in link</button>`+
   `<button class="btn btn-secondary btn-sm" data-passkey-recover="${Number(x.id)}">Lost device</button>`+
@@ -1442,6 +1448,8 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
    notify('Salary sent to your Inbox. Approve it to set the hourly cost.');await refresh();
   }catch(err){notify(err.message,true);}return;
  }
+ if(a==='user-role'){const id=Number(b.dataset.id),want=await askNewRole(id);if(!want)return;
+  try{const done=await api('/api/users/'+id+'/role',{method:'PATCH',body:JSON.stringify({role:want.role,reason:want.reason.trim()})});notify(`${personNamed(id)} is now ${roleDisplayLabel(done.role)}. They sign in again to use it.`);await refresh();}catch(err){notify(err.message,true);}return;}
  if(a==='user-edit-details'){if(typeof peOpenPerson==='function'){if(state.gk?.ui)state.gk.ui.pePersonSection='edit';peOpenPerson(b.dataset.id);}return;}   // the person's record has the same fields as Add person, filled in
  if(['project-members','reset-password','user-toggle','user-reset-2fa','dismiss-codes','cancel-2fa-setup'].includes(a)){
   try{

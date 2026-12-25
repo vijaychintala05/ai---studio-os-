@@ -48,7 +48,7 @@ from . import record_types as rtypes
 from . import chart_of_accounts as coa
 from . import chain
 from .db import RecordType
-from .access import (visible_project_ids, can_access_project, require_project_access, filter_projects,
+from .access import (person_keys, visible_project_ids, can_access_project, require_project_access, filter_projects,
                      sees_all_projects, ALL_PROJECT_ROLES, can_access_task, task_visible)
 
 @asynccontextmanager
@@ -1423,8 +1423,9 @@ def transition_task(task_id: int, v: TaskTransitionIn, user: User = Depends(perm
     t = db.get(Task, task_id)
     if not t or t.deleted_at or not can_access_task(db, user, t):
         raise HTTPException(404, 'Task not found')
-    if t.project_id is not None and user.role not in ('admin', 'manager', 'architect', 'site_engineer'):
-        raise HTTPException(403, 'You do not have permission to update this project task.')
+    own = str(t.assignee or '').strip().lower() in person_keys(user)
+    if t.project_id is not None and user.role not in ('admin', 'manager', 'architect', 'site_engineer') and not own:
+        raise HTTPException(403, 'Only the person this task is given to can change it from this role.')
     target = v.status
     if target not in ('in_review', t.status):
         from .tickets import waiting_task_status
