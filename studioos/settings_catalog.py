@@ -92,8 +92,10 @@ SETTINGS: tuple[Setting, ...] = (
        default=30000, low=5000, high=200000, unit='bytes'),
     _s('ai_max_output_tokens', 'ai', 'Longest AI reply', 'The most the AI may write back in one reply.', kind='int', edit=PANEL,
        env='STUDIOOS_MAX_OUTPUT_TOKENS', default=1800, low=200, high=8000, unit='tokens'),
-    _s('ai_prompt_cache', 'ai', 'Reuse Claude\'s prompt cache', 'Repeat questions to Claude cost less. Needs cache prices for '
+    _s('ai_prompt_cache', 'ai', 'Reuse Claude\'s prompt cache', 'Repeat questions to Claude are quicker and cost less. Needs cache prices for '
        'the model on the server.', kind='bool', edit=PANEL, env='STUDIOOS_CLAUDE_PROMPT_CACHE', default=False),
+    _s('ai_quick_claude', 'ai', 'Quicker Claude answers', 'Claude thinks less before each chat reply. Faster and cheaper, but it may ask '
+       'more questions or miss a detail in a long request. For Claude 5 models.', kind='bool', edit=PANEL, env='STUDIOOS_CLAUDE_QUICK', default=False),
     _s('ai_brief', 'ai', 'AI summary on My work', 'Each person\'s My work page gets a short AI-written summary of their day.',
        kind='bool', edit=PANEL, config_key='mywork_ai_brief', default=False),
     _s('ai_brief_calls_per_day', 'ai', 'AI summaries a person can ask for each day', 'Limits how often the My work summary is '
@@ -152,14 +154,12 @@ SETTINGS: tuple[Setting, ...] = (
        edit=PANEL, env='STUDIOOS_AGENT_DRAFTS', default=False),
     _s('chat_cards', 'chat', 'Cards in chat', 'Answers come as cards with buttons instead of plain text.', kind='bool',
        edit=PANEL, env='STUDIOOS_CHAT_CARDS', default=False),
-    _s('chat_tools', 'chat', 'Lookups in chat', 'The chat may look up records before it answers (Groq models).', kind='bool',
+    _s('chat_tools', 'chat', 'Lookups in chat', 'The chat may look up records before it answers (OpenAI models).', kind='bool',
        edit=PANEL, env='STUDIOOS_CHAT_TOOLS', default=True),
     _s('chat_max_tool_rounds', 'chat', 'Lookups per question', 'How many lookups the chat may make for one question.',
        kind='int', edit=PANEL, env='STUDIOOS_MAX_TOOL_ROUNDS', default=4, low=1, high=8),
     _s('chat_conversation', 'chat', 'Talk-it-through replies', 'The chat may answer in a conversation instead of only '
        'drafting.', kind='bool', edit=PANEL, env='STUDIOOS_CHAT_CONVERSATION', default=False),
-    _s('chat_voice', 'chat', 'Voice notes in chat', 'People can speak a message. Needs the paid AI master switch on the server.',
-       kind='bool', edit=PANEL, env='STUDIOOS_CHAT_VOICE', default=False),
     _s('chat_bill_photos', 'chat', 'Read bill photos in chat', 'A supplier bill photo sent in the chat is read by the AI '
        'and drafted as a supplier bill for approval. The photo itself goes to the AI provider.', kind='bool', edit=PANEL,
        default=True, note='Needs the paid AI master switch on the server and an AI that '

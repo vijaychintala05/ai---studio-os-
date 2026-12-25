@@ -281,7 +281,7 @@ def test_a_pdf_bill_sends_its_text_not_a_picture():
     parts = body['messages'][0]['content']
     assert len(parts) == 1 and '<bill>' in parts[0]['text'] and 'FX-1' in parts[0]['text']
     with pytest.raises(bill_photo.NotRead):
-        bill_photo.request_body('groq', 'fictional-model', ('text', 'x'), 800)
+        bill_photo.request_body('fictional-provider', 'fictional-model', ('text', 'x'), 800)
 
 
 # ------------------------------------------------------------------ the draft card

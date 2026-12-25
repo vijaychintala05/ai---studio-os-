@@ -65,7 +65,6 @@ def run_loop(provider, replies, executor=None, max_rounds=4):
 @pytest.mark.parametrize('provider,call,text', [
     ('claude', anthropic_call, anthropic_text),
     ('openai', openai_call, openai_text),
-    ('groq', openai_call, openai_text),
     ('gemini', gemini_call, gemini_text),
 ])
 def test_one_tool_then_answer(provider, call, text):
@@ -111,18 +110,12 @@ def test_the_loop_stops_at_the_round_limit_and_forbids_calls_on_the_last_round()
 
 @pytest.mark.parametrize('provider,call,check', [
     ('openai', openai_call, lambda b: b['tool_choice'] == 'none'),
-    ('groq', openai_call, lambda b: b['tool_choice'] == 'none'),
     ('gemini', gemini_call, lambda b: b['toolConfig']['functionCallingConfig']['mode'] == 'NONE'),
 ])
 def test_other_providers_forbid_calls_on_the_last_round(provider, call, check):
     replies = [call('describe_data', {}) for _ in range(2)]
     _, script, _ = run_loop(provider, replies, max_rounds=2)
     assert check(json.loads(script.bodies[-1]))
-
-
-def test_groq_is_sent_to_groq_not_to_openai():
-    assert ADAPTERS['groq'].url.startswith('https://api.groq.com/')
-    assert ADAPTERS['openai'].url.startswith('https://api.openai.com/')
 
 
 def test_every_tool_call_gets_a_result_even_beyond_the_per_round_limit():

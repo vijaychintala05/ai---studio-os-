@@ -23,7 +23,7 @@ COMPOSE = '''services:
       - "8001:8000"
     environment:
       STUDIOOS_ADMIN_PASSWORD: "fictional-admin-password-1"
-      GROQ_API_KEY: "fictional-key-not-real"
+      OPENAI_API_KEY: "fictional-key-not-real"
       STUDIOOS_CHAT_CONVERSATION: "true"
 
   backup:

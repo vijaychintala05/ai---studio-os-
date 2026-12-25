@@ -6,7 +6,7 @@ unmetered provider-side features, misconfigured rates and upstream billing canno
 be controlled by this application. Do not call it a provider billing ceiling.
 """
 from __future__ import annotations
-import os, sqlite3, math, json, threading, time, random, contextvars
+import os, sqlite3, json, threading, time, random, contextvars
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -342,20 +342,6 @@ def _reserve_row(provider, model, reserve_micro, limits, ctx=None):
         db.close()
 
 
-def _audio_cost(seconds):
-    # Groq bills at least 10 seconds and the plan reserves whole seconds.
-    rounded = max(10, math.ceil(seconds))
-    return _micro(Decimal(rounded) * _positive_decimal('STUDIOOS_WHISPER_USD_PER_HOUR') / 3600)
-
-
-def reserve_audio(provider, model, seconds):
-    return _reserve(provider, model, _audio_cost(seconds))
-
-
-def settle_audio(callid, seconds):
-    return _with_retry(lambda: _settle_cost(callid, None, None, '', audio_seconds=seconds))
-
-
 def settle(callid,input_tokens,output_tokens,raw_output, *, cache_read=0, cache_write=0):
     return _with_retry(lambda: _settle_cost(callid, input_tokens, output_tokens, raw_output,
                                           cache_read=cache_read, cache_write=cache_write))
@@ -365,25 +351,22 @@ def _elapsed(created):
     return max(0, round((datetime.now(timezone.utc) - datetime.fromisoformat(created)).total_seconds() * 1000))
 
 
-def _settle_cost(callid, input_tokens, output_tokens, raw_output, *, audio_seconds=None, cache_read=0, cache_write=0):
+def _settle_cost(callid, input_tokens, output_tokens, raw_output, *, cache_read=0, cache_write=0):
     db=_db()
     try:
         db.execute('BEGIN IMMEDIATE')
         old=db.execute('SELECT provider,model,reserved_micro,created_at FROM ai_calls WHERE id=?',(callid,)).fetchone()
         if old is None:raise RuntimeError('Missing usage reservation')
         provider, model, reserved, created = old
-        if audio_seconds is None:
-            rates = model_prices(provider, model)
-            if cache_write and 'cache_write' not in rates:
-                raise RuntimeError('AI cache write usage was not priced; retained the full reservation')
-            regular = input_tokens - cache_read - cache_write
-            cost = (Decimal(regular) * rates['input']
-                    + Decimal(cache_read) * rates.get('cache_read', rates['input'])
-                    + Decimal(cache_write) * rates.get('cache_write', rates['input'])
-                    + Decimal(output_tokens) * rates['output'])
-            actual = _micro(cost / 1_000_000)
-        else:
-            actual = _audio_cost(audio_seconds)
+        rates = model_prices(provider, model)
+        if cache_write and 'cache_write' not in rates:
+            raise RuntimeError('AI cache write usage was not priced; retained the full reservation')
+        regular = input_tokens - cache_read - cache_write
+        cost = (Decimal(regular) * rates['input']
+                + Decimal(cache_read) * rates.get('cache_read', rates['input'])
+                + Decimal(cache_write) * rates.get('cache_write', rates['input'])
+                + Decimal(output_tokens) * rates['output'])
+        actual = _micro(cost / 1_000_000)
         # Retain the larger authorization if usage unexpectedly exceeds reserve;
         # flag this clearly for operator inspection.
         db.execute('UPDATE ai_calls SET charged_micro=?, reserved_micro=?, input_tokens=?, output_tokens=?, status=?,raw_output=?,elapsed_ms=? WHERE id=?',

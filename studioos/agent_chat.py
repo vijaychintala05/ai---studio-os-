@@ -62,7 +62,7 @@ _V2_RULES = (
 '- Why a project is late: use explain_delay, then say in plain words which tasks are overdue or waiting on an earlier task. Never guess a reason the records do not show.\n- Questions about a procedure (SOP): use find_sop and answer only from what it returns. Name the SOP code, title and version. Use current approved SOPs only. For draft procedures direct the person to the SOP screen. The lookup holds no steps and no unapproved SOPs, so never say that no SOP or step is saved: say what you could read and that they can open it in Records.\n- What a client owes: use client_balance. If it returns a question (which company or which client), ask the person exactly that and wait. Never choose a company yourself. Say the company with the amount.\n'
 )
 _V2_DRAFT_RULES = (
-'- An expense (for example "add an expense of 2,500 for cement at Harbour House"): for a small site expense use draft_action with site_expense_draft; otherwise open the costs form. If a tool asks which company, ask the person and wait.\n- Say a draft is ready only after a propose_ or draft_action tool answered that it is. StudioOS adds the draft number itself; never write one.\n'
+'- For a personal task, or a reminder for the person themselves, send personal as true and no project_id; never ask which project it is for.\n- An expense (for example "add an expense of 2,500 for cement at Harbour House"): for a small site expense use draft_action with site_expense_draft; otherwise open the costs form. If a tool asks which company, ask the person and wait.\n- Say a draft is ready only after a propose_ or draft_action tool answered that it is. StudioOS adds the draft number itself; never write one.\n'
 )
 _SHORT = "- Keep answers short, in plain English, with a small table when it helps."
 _NEVER = "- Never say something was saved, posted or approved."
@@ -76,7 +76,8 @@ Write, rewrite, translate or brainstorm directly. Do not look up data for ordina
 A new topic leaves unfinished drafts alone. Use history to resolve references only. Ask which draft when several fit.
 For StudioOS facts, figures, dates and procedures use authorized results from this turn only. If empty or unavailable,
 say what could not be verified. Label general advice. Lead with the conclusion, then scope and evidence.
-For approved leave use approved_leave. To draft personal leave open request_own_leave.\nFor a data query use describe_data first, then query.
+For approved leave use approved_leave.
+To draft personal leave open request_own_leave.\nFor a data query use describe_data first, then query.
 """ + rules.replace(_SHORT, _V2_RULES + '- Keep replies concise. Use a table when it helps.')
 
 
@@ -354,6 +355,10 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             forms = {tool['name']: tool for tool in agent_drafts.strip_internal(agent_drafts.tools_for(user))}
             if forms:
                 tools.append(agent_drafts.open_form_tool(user, forms))
+            opened = [agent_drafts.tool_name(key) for key in agent_drafts.forms_asked_for(message)
+                      if agent_drafts.tool_name(key) in forms]
+            if opened:
+                system += f'\n- {opened[0]} is already open for this message: call it directly, without open_form.'
             action = agent_drafts.action_tool(user)
             if action:
                 tools.append(action)
@@ -363,6 +368,8 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
                 tools.append(batch)
                 if distribution := agent_workflows.distribution_tool(user):
                     tools.append(distribution)
+            if opened:      # last, so the tools before it are the same in every message
+                tools.append({**forms[opened[0]], 'opened': True})
             max_rounds = agent_loop.V2_MAX_ROUNDS_WITH_FORMS
             system += role_note(user, bool(forms or action)) if cards_enabled() else CARDS_OFF_NOTE
             system += _day_note() + _named_note(db, user, message, masker)
@@ -444,6 +451,9 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
                 return json.dumps(proposed, ensure_ascii=False)
             return base(name, args)
 
+        if provider == 'claude':        # Claude's thinking counts towards this limit, so it gets the whole limit the owner set
+            from .providers import max_output_tokens
+            max_tokens = max(max_tokens, max_output_tokens())
         text = agent_loop.run(
             adapter, model=model, system=system, question=question, tools=tools,
             execute=execute, post=post, key=key, max_tokens=max_tokens, max_rounds=max_rounds,

@@ -14,7 +14,7 @@ PROJECT = 'Fictional Routing Villa'
 
 
 def _chat(client, message):
-    r = write(client, 'post', '/api/chat', {'message': message, 'session_id': '', 'provider': 'groq'})
+    r = write(client, 'post', '/api/chat', {'message': message, 'session_id': '', 'provider': 'openai'})
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -83,7 +83,7 @@ def test_a_viewer_cannot_add_a_defect(admin, monkeypatch):
     add_user(admin, 'fictional.route.viewer', 'viewer')
     viewer = client_for('fictional.route.viewer')
     monkeypatch.setattr(M, 'extract', _ai([_note('quality_issue', description='cracked tile')]))
-    r = write(viewer, 'post', '/api/chat', {'message': f'Cracked tile at {PROJECT}', 'session_id': '', 'provider': 'groq'})
+    r = write(viewer, 'post', '/api/chat', {'message': f'Cracked tile at {PROJECT}', 'session_id': '', 'provider': 'openai'})
     assert not [kind for kind, _ in _items() if kind == 'metadata_record']
     assert r.status_code in (200, 403, 422)
 

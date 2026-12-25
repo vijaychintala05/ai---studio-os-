@@ -135,6 +135,11 @@ def friendly_ai_error(error) -> str:
     low = raw.casefold()
     m = re.search(r'http (\d{3})', low)
     code = int(m.group(1)) if m else 0
+    if 'credit_balance_too_low' in low:
+        return f'The AI account has run out of credit ({raw}). Ask the Admin to add credit with the AI provider.'
+    if code == 400:
+        return (f'The AI service could not process this request ({raw}). Try again, or say it in a shorter way. '
+                'You can also use the New menu.')
     if code in (401, 403):
         return f'The AI service refused the key ({raw}). Check the key for this AI under Settings, AI providers, or in the server settings.'
     if code == 404:
@@ -193,8 +198,7 @@ def rate_wait(headers, text, spent=0.0):
 
 def _post_json(url, headers, body):
     payload = json.dumps(body).encode()
-    # A named client: Groq's firewall refuses Python's default one (HTTP 403, code 1010), which made every Groq chat fail
-    # while the Settings "test the key" button (which names itself) passed.
+    # A named client: some providers' firewalls refuse Python's default one with HTTP 403.
     req = request.Request(url, data=payload, method="POST", headers={"Content-Type":"application/json", "User-Agent": CLIENT_NAME, **headers})
     waited = 0.0
     for attempt in range(RATE_TRIES):
@@ -202,13 +206,15 @@ def _post_json(url, headers, body):
             with request.urlopen(req, timeout=25) as resp:
                 return json.loads(resp.read().decode())
         except error.HTTPError as e:
-            # Keep only the provider's short error code (for example tool_use_failed), never its message: the person and the loop
-            # can then tell "the model's tool call was malformed" from "the request itself was bad".
+            # Keep only the provider's short error code (Claude calls it the type, for example invalid_request_error), never its
+            # message, which can repeat what the person wrote.
             code = said = ''
             try:
                 said = e.read().decode()
                 fields = json.loads(said).get('error')
-                value = fields.get('code') if isinstance(fields, dict) else None
+                value = (fields.get('code') or fields.get('type')) if isinstance(fields, dict) else None
+                if 'credit balance is too low' in str((fields or {}).get('message') if isinstance(fields, dict) else ''):
+                    value = 'credit_balance_too_low'      # Claude reports an empty account as a plain "bad request"
                 if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,40}', value):
                     code = f' ({value})'
             except Exception:
@@ -546,14 +552,11 @@ def _extract(message, projects, provider, context=None, parties=None, costs=None
     from . import chat_figures
 
     original_message = message
-    groq = resolve_credentials('groq') if provider == 'groq' else None
-    if groq and model_override:
-        groq = (groq[0], model_override, groq[2])
     lookup_tools = []
-    if use_lookups and lookup_identity is not None and records is not None and groq:
+    if use_lookups and lookup_identity is not None and records is not None:
         from . import chat_lookups, chat_tool_loop
 
-        if chat_tool_loop.enabled(provider, groq[1]):
+        if chat_tool_loop.enabled(provider):
             from types import SimpleNamespace
 
             lookup_tools = chat_lookups.definitions(SimpleNamespace(role=lookup_identity[1]))
@@ -652,24 +655,11 @@ def _extract(message, projects, provider, context=None, parties=None, costs=None
                 {'Authorization':f'Bearer {key}'},body,
                 lambda r:r['choices'][0]['message']['content'],
                 lambda r:_provider_usage('openai', r))
-    if provider == "groq":
-        key, model, _ = groq
-        if not key: raise RuntimeError("GROQ_API_KEY is not configured on the server")
-        body={'model':model,'temperature':0,'max_completion_tokens':max_output_tokens(),
-              'messages':[{'role':'system','content':prompt},
-                          {'role':'user','content':user_turn(message)}],
-              'response_format':{'type':'json_object'}}
-        # The gpt-oss models think before answering: keep that short and out of the reply.
-        if model.startswith('openai/gpt-oss'): body.update(reasoning_effort='low',include_reasoning=False)
-        return masked_request('groq',model,prompt,message,GROQ_URL,
-                {'Authorization':f'Bearer {key}','User-Agent':'StudioOS'},body,
-                lambda r:r['choices'][0]['message']['content'],
-                lambda r:_provider_usage('groq', r))
     if provider == "claude":
         key, model, _ = resolve_credentials("claude")
         model = model_override or model
         if not key:raise RuntimeError('ANTHROPIC_API_KEY is not configured on the server')
-        body={'model':model,'max_tokens':max_output_tokens(),'system':_claude_system(model, prompt),
+        body={'model':model,'max_tokens':max_output_tokens(),'system':_claude_system(model, prompt),**claude_speed(model),
               'messages':[{'role':'user','content':user_turn(message)}]}
         return masked_request('claude',model,prompt,message,'https://api.anthropic.com/v1/messages',
                {'x-api-key':key,'anthropic-version':'2023-06-01'},body,
@@ -696,15 +686,29 @@ def _provider_usage(provider, response):
     return _usage(provider, response.get('usageMetadata' if provider == 'gemini' else 'usage') or {})
 
 
-def _claude_system(model, prompt):
+def _switch(key, env):
     from .settings_catalog import saved_value
-    cache_on = saved_value('ai_prompt_cache')
-    if not (cache_on if cache_on is not None else os.getenv('STUDIOOS_CLAUDE_PROMPT_CACHE', '').casefold() == 'true'):
-        return prompt
+    saved = saved_value(key)
+    return saved if saved is not None else os.getenv(env, '').strip().casefold() == 'true'
+
+
+def claude_cache_on(model) -> bool:
+    """Claude may reuse the fixed part of a request: the switch is on and the server knows what reuse costs."""
+    if not _switch('ai_prompt_cache', 'STUDIOOS_CLAUDE_PROMPT_CACHE'):
+        return False
     from .ai_usage import model_prices
 
-    prices = model_prices('claude', model)
-    if not {'cache_read', 'cache_write'} <= prices.keys():
+    return {'cache_read', 'cache_write'} <= model_prices('claude', model).keys()
+
+
+def claude_speed(model) -> dict:
+    """The request setting for "Quicker Claude answers": less private thinking before each reply. Older Claude models refuse it."""
+    takes_it = re.match(r'claude-(?:haiku-5-5|(?:sonnet|opus|fable)-5)', str(model or ''))
+    return {'output_config': {'effort': 'low'}} if takes_it and _switch('ai_quick_claude', 'STUDIOOS_CLAUDE_QUICK') else {}
+
+
+def _claude_system(model, prompt):
+    if not claude_cache_on(model):
         return prompt
     fixed, separator, rest = prompt.partition('Known projects:')
     if not separator:
@@ -712,8 +716,6 @@ def _claude_system(model, prompt):
     return [{'type': 'text', 'text': fixed, 'cache_control': {'type': 'ephemeral'}},
             {'type': 'text', 'text': separator + rest}]
 
-
-GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions'
 
 # The one list of AI providers. Everything else (key names, labels, default and suggested models, the Settings screen,
 # the model-routing admin and the live-provider checks) is read from here, so adding a provider is one entry.
@@ -728,8 +730,6 @@ PROVIDERS = {
     'gemini': {'label': 'Google Gemini', 'key_env': 'GEMINI_API_KEY', 'model_env': 'GEMINI_MODEL', 'key_placeholder': 'AIza...',
                'default_model': 'gemini-3.5-flash',
                'suggested_models': ('gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite')},
-    'groq': {'label': 'Groq', 'key_env': 'GROQ_API_KEY', 'model_env': 'GROQ_MODEL', 'key_placeholder': 'gsk_...',
-             'default_model': 'openai/gpt-oss-120b', 'suggested_models': ('openai/gpt-oss-120b', 'openai/gpt-oss-20b')},
 }
 DEMO_LABEL = 'Offline Demo Parser'
 DEFAULT_MODELS = {key: value['default_model'] for key, value in PROVIDERS.items()}
@@ -737,6 +737,14 @@ SUGGESTED_MODELS = {key: value['suggested_models'] for key, value in PROVIDERS.i
 ENV_KEY_NAMES = {key: value['key_env'] for key, value in PROVIDERS.items()}
 ENV_MODEL_NAMES = {key: value['model_env'] for key, value in PROVIDERS.items()}
 PROVIDER_LABELS = {'demo': DEMO_LABEL, **{key: value['label'] for key, value in PROVIDERS.items()}}
+
+
+def chosen_provider(db) -> str:
+    """The AI picked in Settings, else the server's own setting. One that StudioOS no longer supports counts as none ('demo')."""
+    from .db import Config
+    row = db.get(Config, 'provider')
+    chosen = row.value if row else os.getenv('STUDIOOS_PROVIDER', 'demo')
+    return chosen if chosen in PROVIDERS else 'demo'
 
 
 def _mask_key(key: str | None) -> str:
@@ -805,7 +813,7 @@ def provider_status(provider: str, db=None) -> dict:
 def save_provider_config(db, provider: str, api_key: str | None, model: str | None) -> dict:
     """Persist API key (sealed via secret_box when configured) and optional model in Config."""
     if provider not in ENV_KEY_NAMES:
-        raise ValueError('Choose OpenAI, Claude, Gemini, or Groq.')
+        raise ValueError('Choose OpenAI, Claude or Gemini.')
     from .db import Config
     from . import secret_box
     clean_key = (api_key or '').strip()
@@ -833,7 +841,7 @@ def save_provider_config(db, provider: str, api_key: str | None, model: str | No
 def clear_provider_config(db, provider: str) -> dict:
     """Remove saved API key and model override for a provider."""
     if provider not in ENV_KEY_NAMES:
-        raise ValueError('Choose OpenAI, Claude, Gemini, or Groq.')
+        raise ValueError('Choose OpenAI, Claude or Gemini.')
     from .db import Config
     for k in (f'ai_key:{provider}', f'ai_model:{provider}'):
         row = db.get(Config, k)
@@ -895,17 +903,6 @@ def test_provider_connection(provider: str, db=None, timeout: int = 12) -> dict:
                 'messages': [{'role': 'user', 'content': 'Reply with OK'}],
             }
             req = request.Request(url, data=json.dumps(body).encode(), headers=headers, method='POST')
-            with request.urlopen(req, timeout=timeout) as resp:
-                data = json.loads(resp.read().decode())
-            ok = bool(data.get('choices'))
-        elif provider == 'groq':
-            headers = {'Authorization': f'Bearer {key}', 'Content-Type': 'application/json', 'User-Agent': 'StudioOS'}
-            body = {
-                'model': model,
-                'max_completion_tokens': 16,
-                'messages': [{'role': 'user', 'content': 'Reply with OK'}],
-            }
-            req = request.Request(GROQ_URL, data=json.dumps(body).encode(), headers=headers, method='POST')
             with request.urlopen(req, timeout=timeout) as resp:
                 data = json.loads(resp.read().decode())
             ok = bool(data.get('choices'))

@@ -120,7 +120,7 @@ function cxOpenDraft() {
   const card = [...state.messages].reverse().find(m => m.card)?.card;
   return card && !['committed', 'reversed'].includes(card.status) && (card.items || []).some(it => it.status === 'pending') ? card : null;
 }
-function cxCanSend() { return !state.thinking && !state.voiceStatus && (Boolean(String(state.draftText || '').trim()) || state.attachments.length > 0); }
+function cxCanSend() { return !state.thinking && (Boolean(String(state.draftText || '').trim()) || state.attachments.length > 0); }
 
 // Keep only unsent text and a boolean attachment reminder. File bytes and File objects stay in memory.
 function cxComposerContext() {
@@ -229,7 +229,7 @@ function assistant() {
       <button class="cx-icon-btn" data-action="cx-menu" aria-label="Menu" title="Menu">${cxIcon('menu', 18, '☰')}</button>
       <button class="cx-icon-btn" data-action="cx-history" aria-label="Past conversations" title="Past conversations">${cxIcon('history', 16, '')}<span>Chats</span></button>
       <div class="cx-bar-title" aria-label="Ask Studio" title="Ask Studio">Ask Studio${state.settings?.environment === 'test' ? ' <span class="cx-test">TEST COPY</span>' : ''}</div>
-      <button class="cx-icon-btn" data-action="new-conversation" aria-label="New conversation" title="New conversation" ${state.thinking || state.voiceStatus ? 'disabled' : ''}>${cxIcon('newChat', 16, '✎')}<span>New</span></button>
+      <button class="cx-icon-btn" data-action="new-conversation" aria-label="New conversation" title="New conversation" ${state.thinking ? 'disabled' : ''}>${cxIcon('newChat', 16, '✎')}<span>New</span></button>
     </div>
     ${scopeBar}
     ${cxAlerts()}
@@ -767,21 +767,95 @@ function cxFormLayout(item) {
 function cxCanOpenForm(item) {
   return item.status === 'pending' && (!item.revision || item.revision.status === 'open');
 }
-function cxItemForm(item, asks) { return cxCanOpenForm(item) ? cxFormFields(item, cxFormLayout(item), asks) : []; }
+function cxItemForm(item, asks) {
+  if (!cxCanOpenForm(item)) return [];
+  const personal = item.item_type === 'create_task' && item.after?.task_type === 'personal';   // no project, and its kind is settled
+  return cxFormFields(item, cxFormLayout(item), asks).filter(f => !(personal && ['project', 'task_type'].includes(f.key)));
+}
 
-function cxFormRow(item, field, index) {
-  const id = 'cx-form-' + index;
+// The pop-up form is built from the parts every current form uses (fields.js, compactform.js): what the entry is about
+// is written large at the top, short details are chips, and anything less common waits behind "Add detail".
+const CX_LEADS = ['title', 'name', 'values.title', 'amount_paise', 'slots.amount', 'note'];
+const CX_CHIP_ICONS = [[/project/, 'projects'], [/assignee|manager|owner/, 'me'], [/due_date/, 'overdue'], [/date/, 'calendar'],
+  [/vendor|supplier|client|party|payee/, 'vendor'], [/paid|payment|account|bank/, 'payment'], [/bill|invoice/, 'bill'],
+  [/categor|location/, 'pin'], [/compan|entity/, 'books']];
+
+function cxFormControl(item, field, id) {
   const name = `name="${esc(field.key)}"`;
   const listed = Array.isArray(field.choices) && !field.choices.length;
-  let input;
-  if (listed) input = `<select class="form-input" id="${id}" disabled><option>Nothing to choose from yet</option></select>`;
-  else if (field.party) input = contactControlHtml(field.party, {[field.key]: field.raw}, id).replace(/name="[^"]*"/, name);
-  else input = cxFieldInput(item, field, id).replace(/name="[^"]*"/, name);
-  if (field.required && !listed && !/ required[ >]/.test(input)) input = input.replace(name, name + ' required');
-  const check = field.marker === 'guessed' && !field.blank ? '<small class="muted">AI guess, please check</small>'
-    : field.marker === 'suggested' && !field.blank ? '<small class="muted">Same as last time, please check</small>'
-    : field.hint ? `<small class="muted">${esc(field.hint)}</small>` : '';
-  return `<div class="field"><label for="${id}">${esc(field.label)}${field.required ? '<span class="req-star" aria-hidden="true">*</span>' : ''}</label>${input}${check}</div>`;
+  let html;
+  if (listed) html = `<select class="form-input" id="${id}" disabled><option>Nothing to choose from yet</option></select>`;
+  else if (field.party) html = contactControlHtml(field.party, {[field.key]: field.raw}, id).replace(/name="[^"]*"/, name);
+  else html = cxFieldInput(item, field, id).replace(/name="[^"]*"/, name);
+  if (field.required && !listed && !/ required[ >]/.test(html)) html = html.replace(name, name + ' required');
+  const holder = document.createElement('template');
+  holder.innerHTML = html;
+  return holder.content.firstElementChild;
+}
+
+function cxFormLead(fields) {
+  for (const key of CX_LEADS) {
+    const field = fields.find(f => f.key === key);
+    if (field && !field.choices) return field;
+  }
+  return null;
+}
+
+function cxFormPart(item, field, id, {lead = false, detail = ''} = {}) {
+  const control = cxFormControl(item, field, id);
+  const label = esc(field.label), star = field.required || field.needed;
+  const money = field.type === 'money' || field.key.endsWith('_paise');
+  if (control.matches('input, textarea') && control.type !== 'date') {
+    // A setAttribute, not a property: the control goes into the page as markup.
+    control.setAttribute('placeholder', lead || !control.placeholder || money ? field.label : control.placeholder);
+  }
+  if (lead) {
+    control.classList.add('fc-title');
+    if (control.matches('textarea')) control.setAttribute('rows', '1');
+    return `<label class="sr-only" for="${id}">${label}</label><div class="fc-name${money ? ' fc-amount' : ''}">${money ? '<span class="fc-rupee" aria-hidden="true">₹</span>' : ''}${control.outerHTML}${star ? '<span class="req-star" aria-hidden="true">*</span>' : ''}</div>`;
+  }
+  if (control.matches('textarea')) {
+    if (detail) return fcFold(detail, field.label, `<label class="sr-only" for="${id}">${label}</label>${control.outerHTML}`);
+    control.classList.add('fc-brief');
+    control.setAttribute('rows', '1');
+    return `<label class="sr-only" for="${id}">${label}</label>${control.outerHTML}`;
+  }
+  const date = control.type === 'date', select = control.matches('select');
+  const tone = field.key === 'priority' ? tpPriorityToneClass(field.raw) : '';
+  return fieldChip({id, label: label + (star ? ' <span class="req-star">*</span>' : ''), control: control.outerHTML, detail, tone,
+    kind: date ? 'date' : select ? 'select' : 'text', prefix: date || control.disabled, due: field.key === 'due_date', clear: date,
+    icon: field.key === 'priority' ? '' : CX_CHIP_ICONS.find(([test]) => test.test(field.key))?.[1] || 'draft'});
+}
+
+function cxFormBody(item, fields) {
+  const later = field => field.blank && !field.required && !field.asked && !field.near && (field.more || field.marker === 'empty');
+  const top = cxFormLead(fields);
+  const chips = [], briefs = [], folds = [], tray = [];
+  let lead = '';
+  fields.forEach((field, index) => {
+    const id = 'cx-form-' + index;
+    if (field === top) { lead = cxFormPart(item, field, id, {lead: true}); return; }
+    const detail = later(field) ? 'cx-' + index : '';
+    const html = cxFormPart(item, field, id, {detail});
+    (html.includes('class="fchip') ? chips : detail ? folds : briefs).push(html);
+    if (detail) tray.push([detail, field.label, 'draft', false]);
+  });
+  const named = marker => fields.filter(f => f.marker === marker && !f.blank).map(f => f.label);
+  const notes = [['AI guess, please check', named('guessed')], ['Same as last time, please check', named('suggested')]]
+    .filter(([, labels]) => labels.length).map(([words, labels]) => `${words}: ${labels.join(', ')}.`)
+    .concat(fields.filter(f => f.hint).map(f => `${f.label}: ${f.hint}`));
+  return `<div class="fc">${lead}${briefs.join('')}<div class="fc-chips">${chips.join('')}</div>
+    ${notes.map(text => `<p class="tp-hint">${esc(text)}</p>`).join('')}${folds.join('')}
+    ${tray.length ? `<div class="fc-bar"><span class="fc-adds">${fcTrayButton()}</span></div>${fcTray(tray)}` : ''}</div>`;
+}
+
+// Bring a detail that is put away in the tray back onto the form, so the person can see what needs correcting.
+function cxFormShowDetail(form, control) {
+  const part = control.closest('[data-fc-detail]');
+  if (!part) return;
+  fcOpen.add(part.dataset.fcDetail);
+  fcPicked(form, part.dataset.fcDetail, true);
+  if (part.classList.contains('fchip')) part.hidden = false; else part.classList.add('is-open');
 }
 
 // After a form closes, bring what to press next into view: Approve, or the form still to fill in.
@@ -797,8 +871,7 @@ async function cxOpenForm(cardId, itemId) {
   if (!item || !cxCanOpenForm(item) || state.thinking) return;
   const session = state.session, thread = state.sessionId;
   const url = item.revision ? '/api/ai/drafts/' + encodeURIComponent(item.revision.id) : '';
-  const dialog = cxDialog(item.title || 'Draft', document.body);   // outside the chat, so a refresh behind it cannot wipe what is typed
-  dialog.classList.add('cx-form-panel');
+  const dialog = cxFormDialog(item.title || 'Draft');
   const section = dialog.querySelector('section');
   const current = () => session === state.session && thread === state.sessionId;
   const active = () => dialog.open && current();
@@ -857,11 +930,10 @@ async function cxOpenForm(cardId, itemId) {
 
 // A shortcut ("Log an expense") opens its form at once. Closing it leaves nothing behind; OK makes the draft and shows its card.
 async function cxOpenQuickForm(kind, projectId = state.scope?.project_id) {
-  if (state.thinking || state.voiceStatus) return;
+  if (state.thinking) return;
   const session = state.session, thread = state.sessionId;
   const label = CX_SAMPLES.find(sample => sample.form === kind)?.label || 'New entry';
-  const dialog = cxDialog(label, document.body);
-  dialog.classList.add('cx-form-panel');
+  const dialog = cxFormDialog(label);
   const section = dialog.querySelector('section');
   const current = () => session === state.session && thread === state.sessionId;
   const active = () => dialog.open && current();
@@ -891,14 +963,13 @@ async function cxOpenQuickForm(kind, projectId = state.scope?.project_id) {
 function cxShowForm(dialog, item, fields, active, save, reconcile = null) {
   const section = dialog.querySelector('section');
   if (!fields.length) throw new Error('Open the change request to edit this draft.');
-  const rows = fields.map((field, index) => ({field, html: cxFormRow(item, field, index)}));
-  const later = ({field}) => field.blank && !field.required && !field.asked && !field.near && (field.more || field.marker === 'empty');
-  const first = rows.filter(row => !later(row)), more = rows.filter(later);
-  section.innerHTML = `<form><div class="form-grid">${first.map(row => row.html).join('')}</div>
-    ${more.length ? `<details class="cx-more"><summary>More details (optional)</summary><div class="form-grid">${more.map(row => row.html).join('')}</div></details>` : ''}
+  fcStart();
+  section.innerHTML = `<form novalidate><div class="fc-fields">${cxFormBody(item, fields)}</div>
     <p class="notice fail" role="alert" tabindex="-1" hidden></p>
     <p class="cx-fine">OK puts these details on the card. Nothing is saved until you approve it there.</p>
-    <div class="cx-actions"><button type="submit" class="btn btn-primary">OK</button><button type="button" class="btn btn-secondary" data-cx-check hidden>Check latest draft</button><button type="button" class="btn btn-secondary" data-cx-close>Cancel</button></div></form>`;
+    <div class="modal-actions"><button type="button" class="btn btn-secondary" data-cx-close>Cancel</button><button type="button" class="btn btn-secondary" data-cx-check hidden>Check latest draft</button><button type="submit" class="btn btn-primary">OK</button></div></form>`;
+  section.querySelector('form').prepend(dialog.querySelector('.modal-head'));   // one scrolling form, its heading and buttons always in view
+  fcMount(dialog);
   const form = section.querySelector('form'), ok = form.querySelector('[type="submit"]'), problem = form.querySelector('[role="alert"]');
   const values = () => Object.fromEntries(new FormData(form));
   const before = values();
@@ -906,17 +977,24 @@ function cxShowForm(dialog, item, fields, active, save, reconcile = null) {
     problem.textContent = text;
     problem.hidden = false;
     const control = key && form.elements.namedItem(key);
-    if (control) { control.closest('details')?.setAttribute('open', ''); control.focus(); } else problem.focus();
+    if (control) { cxFormShowDetail(form, control); control.focus(); } else problem.focus();
   };
   const check = form.querySelector('[data-cx-check]'), close = form.querySelector('[data-cx-close]');
   close.onclick = () => dialog.close();
-  // A detail folded away under "More details" is opened when it needs correcting, so the person can see why OK did nothing.
-  form.addEventListener('invalid', event => event.target.closest('details')?.setAttribute('open', ''), true);
+  form.addEventListener('invalid', event => cxFormShowDetail(form, event.target), true);
+  form.addEventListener('change', event => {   // the priority chip wears the colour of the priority chosen
+    if (event.target.name !== 'priority') return;
+    const chip = event.target.closest('.fchip');
+    chip.classList.remove(...[...chip.classList].filter(name => name.startsWith('tp-tone-')));
+    const tone = tpPriorityToneClass(event.target.value);
+    if (tone) chip.classList.add(tone);
+  });
   form.addEventListener('submit', async event => {
     event.preventDefault();
     event.stopPropagation();
     if (!active() || ok.disabled) return;
     problem.hidden = true;
+    if (!checkEntryForm(form)) return;   // names what is missing, the way every other form does
     const got = cxFormChanges(item, fields, before, values());
     if (got.error) { fail(got.error, got.key); return; }
     ok.disabled = true;
@@ -1057,8 +1135,6 @@ function cxFieldInput(item, f, id) {
 
 function cxComposer() {
   const speech = window.SpeechRecognition || window.webkitSpeechRecognition;
-  const serverVoice = state.settings?.chat_voice && navigator.mediaDevices?.getUserMedia && window.MediaRecorder
-    && window.AudioContext && window.OfflineAudioContext;
   const openCard = cxOpenDraft();
   const placeholder = openCard && !openCard.items.some(item => item.revision)
     ? "Say what to change" : 'Message Ask Studio';
@@ -1084,17 +1160,6 @@ function cxComposer() {
         : `<button class="cx-send" type="submit" id="chatSend" aria-label="Send" ${cxCanSend() ? '' : 'disabled'}>${cxIcon('send', 20, '↑')}</button>`}
     </form>
     <div class="cx-composer-hint" aria-hidden="true"><span>Enter to send · Shift+Enter for new line</span><span>Attach bills or photos to draft entries</span></div>
-    ${serverVoice ? cxVoicePreviewHtml() : ''}
-    ${serverVoice ? `<div class="cx-voice">
-      <label for="cxVoiceLanguage">Voice language hint</label>
-      <select class="form-input" id="cxVoiceLanguage" ${state.voiceStatus ? 'disabled' : ''}>
-        ${[['', 'Auto'], ['en', 'English'], ['hi', 'Hindi'], ['te', 'Telugu']].map(([value, label]) =>
-          `<option value="${value}" ${(state.voiceLanguage || '') === value ? 'selected' : ''}>${label}</option>`).join('')}
-      </select>
-      <button class="btn btn-secondary btn-sm" type="button" data-action="cx-voice" ${state.voiceStatus === 'Recording' || (!state.voiceStatus && !state.thinking && !state.listening && !cxActiveVoicePreview()) ? '' : 'disabled'}>${state.voiceStatus === 'Recording' ? 'Finish recording' : 'Record for transcription'}</button>
-      ${state.voiceStatus ? `<span role="status">${esc(state.voiceStatus)}</span>
-        <button class="btn btn-secondary btn-sm" type="button" data-action="cx-voice-cancel">Cancel voice</button>` : ''}
-    </div>` : ''}
   </div>`;
 }
 
@@ -1223,6 +1288,20 @@ function cxDialog(title, parent = $('cx')) {
     if (event.target.closest('[data-view],[data-action]')) dialog.close();
   });
   parent.append(dialog);
+  dialog.showModal();
+  return dialog;
+}
+
+// The box a draft's form opens in: the same one as every current form. It sits outside the chat, so a refresh behind it
+// cannot wipe what is typed.
+function cxFormDialog(title) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'modal fc-dialog cx-form-panel';
+  dialog.setAttribute('aria-label', title);
+  dialog.innerHTML = `<div class="modal-head"><h3>${esc(title)}</h3><button type="button" class="icon-btn" data-fc-shut aria-label="Close" title="Close">${cxIcon('close', 18, '×')}</button></div><section></section>`;
+  dialog.querySelector('[data-fc-shut]').onclick = () => dialog.close();
+  dialog.addEventListener('close', () => dialog.remove(), {once: true});
+  document.body.append(dialog);
   dialog.showModal();
   return dialog;
 }
@@ -1880,7 +1959,7 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
   const v = String(content ?? '').trim();
   const attached = revision ? [] : retryFiles ? retryFiles.slice() : state.attachments.slice();
   const files = attached.map(a => (a && a.file ? a.file : a));
-  if ((!v && !files.length) || state.thinking || state.voiceStatus) return;
+  if ((!v && !files.length) || state.thinking) return;
   if (state.cxPendingFileReminder && !files.length) {
     notify('Reattach the file or remove its reminder before sending.', true);
     return;
@@ -2045,140 +2124,7 @@ async function restoreConversation() {
 }
 
 let recognition = null;
-let voiceCapture = null;
-
-function cxVoiceContext() {
-  return JSON.stringify([state.session, state.sessionId, state.scope?.project_id,
-    typeof tpState === 'undefined' ? null : tpState.activeTaskId]);
-}
-
-function cxActiveVoicePreview() {
-  return state.voicePreview?.context === cxVoiceContext() ? state.voicePreview : null;
-}
-
-function cxStageVoice(text, context) {
-  if (context !== cxVoiceContext() || typeof text !== 'string' || !text.trim()) return false;
-  state.voicePreview = {context, text: text.trim()};
-  return true;
-}
-
-function cxUseVoicePreview() {
-  const preview = cxActiveVoicePreview();
-  if (!preview || state.thinking || !preview.text.trim()) return false;
-  state.draftText = [state.draftText, preview.text.trim()].filter(Boolean).join(' ');
-  state.voicePreview = null;
-  return true;
-}
-
-function cxVoicePreviewHtml() {
-  const preview = cxActiveVoicePreview();
-  if (!preview) return '';
-  return `<section class="cx-voice-preview" aria-label="Review voice transcript">
-    <label for="cxVoiceTranscript">Review voice transcript</label>
-    <textarea id="cxVoiceTranscript" class="form-input" rows="3">${esc(preview.text)}</textarea>
-    <div class="row-actions">
-      <button type="button" class="btn btn-primary btn-sm" data-action="cx-voice-insert">Add to message</button>
-      <button type="button" class="btn btn-secondary btn-sm" data-action="cx-voice-discard">Discard transcript</button>
-    </div>
-  </section>`;
-}
-
-function cxCancelVoice() {
-  if (!voiceCapture) return;
-  const capture = voiceCapture;
-  voiceCapture = null;
-  capture.cancelled = true;
-  clearTimeout(capture.timer);
-  capture.controller.abort();
-  if (capture.recorder?.state === 'recording') capture.recorder.stop();
-  capture.stream?.getTracks().forEach(track => track.stop());
-}
-
-async function cxVoiceWav(blob) {
-  const native = new AudioContext();
-  let decoded;
-  try {
-    decoded = await native.decodeAudioData(await blob.arrayBuffer());
-  } finally {
-    await native.close();
-  }
-  const rate = 16000;
-  const frameCount = Math.min(rate * 30, Math.floor(decoded.duration * rate));
-  if (frameCount < rate / 4) throw new Error('Record at least a quarter second.');
-  const converter = new OfflineAudioContext(1, frameCount, rate);
-  const source = converter.createBufferSource();
-  source.buffer = decoded;
-  source.connect(converter.destination);
-  source.start();
-  const samples = (await converter.startRendering()).getChannelData(0);
-  const bytes = new DataView(new ArrayBuffer(44 + samples.length * 2));
-  const tag = (offset, text) => [...text].forEach((letter, index) => bytes.setUint8(offset + index, letter.charCodeAt(0)));
-  tag(0, 'RIFF'); bytes.setUint32(4, bytes.byteLength - 8, true); tag(8, 'WAVE');
-  tag(12, 'fmt '); bytes.setUint32(16, 16, true); bytes.setUint16(20, 1, true); bytes.setUint16(22, 1, true);
-  bytes.setUint32(24, rate, true); bytes.setUint32(28, rate * 2, true); bytes.setUint16(32, 2, true); bytes.setUint16(34, 16, true);
-  tag(36, 'data'); bytes.setUint32(40, samples.length * 2, true);
-  samples.forEach((sample, index) => bytes.setInt16(44 + index * 2, Math.max(-1, Math.min(1, sample)) * 32767, true));
-  return new Blob([bytes], {type: 'audio/wav'});
-}
-
-async function cxRecordVoice() {
-  if (voiceCapture?.recorder?.state === 'recording') {
-    voiceCapture.recorder.stop();
-    return;
-  }
-  if (voiceCapture || state.thinking || cxActiveVoicePreview()) return;
-  const context = cxVoiceContext();
-  const language = state.voiceLanguage || '';
-  if (!await askConfirm('Groq will receive this recording to turn it into text. StudioOS does not store the audio. Avoid speaking private details. You can review the text before sending it.', 'Start recording')
-      || context !== cxVoiceContext() || voiceCapture || state.thinking || cxActiveVoicePreview()) return;
-  const capture = {controller: new AbortController()};
-  voiceCapture = capture;
-  state.voiceStatus = 'Opening microphone…';
-  render();
-  try {
-    capture.stream = await navigator.mediaDevices.getUserMedia({audio: true});
-    if (capture.cancelled || context !== cxVoiceContext()) { capture.stream.getTracks().forEach(track => track.stop()); return; }
-    const recorder = new MediaRecorder(capture.stream);
-    capture.recorder = recorder;
-    const chunks = [];
-    const recorded = new Promise((resolve, reject) => {
-      recorder.addEventListener('dataavailable', event => { if (event.data.size) chunks.push(event.data); });
-      recorder.addEventListener('error', () => reject(new Error('Could not record audio.')));
-      recorder.addEventListener('stop', () => resolve(new Blob(chunks, {type: recorder.mimeType})));
-    });
-    recorder.start();
-    capture.timer = setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, 29_500);
-    state.voiceStatus = 'Recording';
-    render();
-    const audio = await recorded;
-    clearTimeout(capture.timer);
-    capture.stream.getTracks().forEach(track => track.stop());
-    if (capture.cancelled || context !== cxVoiceContext()) return;
-    state.voiceStatus = 'Transcribing…';
-    render();
-    const body = await cxVoiceWav(audio);
-    if (capture.cancelled || context !== cxVoiceContext()) return;
-    const reply = await api('/api/chat/voice', {method: 'POST', body, signal: capture.controller.signal,
-      headers: {'Content-Type': 'audio/wav', 'X-StudioOS-Language': language}});
-    if (!capture.cancelled && context === cxVoiceContext() && !cxStageVoice(reply.text, context)) {
-      notify('No speech was detected. Try another recording.', true);
-    }
-  } catch (error) {
-    if (context === cxVoiceContext() && !capture.cancelled) {
-      notify(error.message || 'Voice input could not finish. Try the browser microphone or type your message.', true);
-    }
-  } finally {
-    if (voiceCapture === capture) {
-      cxCancelVoice();
-      state.voiceStatus = '';
-      render();
-      ($('cxVoiceTranscript') || $('chatInput'))?.focus();
-    }
-  }
-}
-
 async function toggleMic() {
-  if (state.voiceStatus) return;
   const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!Speech) return;
   if (state.listening && recognition) { recognition.stop(); return; }
@@ -2208,7 +2154,6 @@ document.addEventListener('click', async e => {
   const b = e.target.closest('[data-action^="cx-"],[data-action="new-conversation"]');
   if (!b) return;
   const a = b.dataset.action;
-  if (state.voiceStatus && ['new-conversation', 'cx-history', 'cx-open-session'].includes(a)) return;
   if (a === 'new-conversation') { e.stopImmediatePropagation(); if (state.thinking) return; cxForgetComposer(); cxOpeningSession++; state.sessionId = ''; state.messages = []; state.draftText = ''; cxClearAttachments(); state.historyOpen = false; state.memoryForgotten = false; try { sessionStorage.removeItem('studioos-chat-id'); } catch (x) {} if (!cxIsActive()) state.view = 'assistant'; render(); return; }
   e.stopImmediatePropagation();
   if (state.thinking && ['cx-history','cx-open-session'].includes(a)) return;
@@ -2230,22 +2175,6 @@ document.addEventListener('click', async e => {
       state.keepScroll = true;
       render();
       document.querySelector('[data-action="cx-alerts"]')?.focus();
-      return;
-    }
-    if (a === 'cx-voice') { await cxRecordVoice(); return; }
-    if (a === 'cx-voice-cancel') {
-      cxCancelVoice();
-      state.voiceStatus = '';
-      render();
-      $('chatInput')?.focus();
-      return;
-    }
-    if (a === 'cx-voice-insert' || a === 'cx-voice-discard') {
-      if (a === 'cx-voice-insert') {
-        if (!cxUseVoicePreview()) { notify('Enter some transcript text before adding it.', true); return; }
-      } else state.voicePreview = null;
-      render();
-      $('chatInput')?.focus();
       return;
     }
     if (a === 'cx-source') {
@@ -2468,14 +2397,7 @@ document.addEventListener('submit', async e => {
 }, true);
 
 document.addEventListener('input', e => {
-  if (e.target.id === 'cxVoiceTranscript') {
-    const preview = cxActiveVoicePreview();
-    if (preview) preview.text = e.target.value;
-    return;
-  }
-  if (e.target.id === 'cxVoiceLanguage') {
-    state.voiceLanguage = e.target.value;
-  } else if (e.target.id === 'chatInput') {
+  if (e.target.id === 'chatInput') {
     state.draftText = e.target.value;
     cxStoreComposer();
     sizeInput();

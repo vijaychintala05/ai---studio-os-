@@ -481,7 +481,7 @@ class Screen:
 def test_admin_can_view_ai_usage_and_save_a_priced_model(admin, browser, ai, monkeypatch):
     make_records(admin)
     monkeypatch.setenv('STUDIOOS_MODEL_RATES', json.dumps({
-        'groq:fictional-fast': {'input': '0.10', 'output': '0.20'},
+        'openai:fictional-fast': {'input': '0.10', 'output': '0.20'},
     }))
     context = browser.new_context(viewport={'width': 430, 'height': 900}, service_workers='block')
     try:
@@ -861,41 +861,6 @@ def test_chat_stages_a_photo_for_project_approval(admin, browser, tmp_path, monk
         expect(page.get_by_text('I drafted filing this attachment', exact=False)).to_be_visible()
         assert admin.get('/api/documents').json() == []
         assert not screen.errors
-
-
-def test_voice_review_can_be_edited_and_added_without_sending(admin, browser, ai, monkeypatch):
-    from studioos import chat_voice
-
-    monkeypatch.setenv('STUDIOOS_CHAT_VOICE', 'true')
-    monkeypatch.setenv('STUDIOOS_WHISPER_USD_PER_HOUR', '0.36')
-
-    async def provider(_key, data, hint):
-        assert hint == 'hi'
-        _, seconds = chat_voice.canonical_audio(data)
-        return {'text': 'Fictional voice note for review', 'duration': seconds}
-
-    monkeypatch.setattr(chat_voice, 'transcribe', provider)
-    with browser.new_context(permissions=['microphone'], service_workers='block') as context:
-        screen = Screen(context, admin)
-        page = screen.page
-        page.get_by_label('Voice language hint').select_option('hi')
-        page.get_by_role('button', name='Record for transcription').click()
-        page.get_by_role('button', name='Start recording').click()
-        finish = page.get_by_role('button', name='Finish recording')
-        expect(finish).to_be_visible()
-        # The server requires a minimum recording length.
-        page.wait_for_timeout(750)
-        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/chat/voice') as voice:
-            finish.click()
-        assert voice.value.ok, voice.value.text()
-        transcript = page.locator('#cxVoiceTranscript')
-        expect(transcript).to_have_value('Fictional voice note for review')
-        expect(page.locator('#chatInput')).to_have_value('')
-        transcript.fill('Edited fictional voice note')
-        page.get_by_role('button', name='Add to message').click()
-        expect(page.locator('#chatInput')).to_have_value('Edited fictional voice note')
-        expect(page.locator('#cxVoiceTranscript')).to_have_count(0)
-        assert admin.get('/api/chat/sessions').json() == []
 
 
 def test_chat_search_source_opens_the_document_screen(admin, browser, ai, tmp_path, monkeypatch):
@@ -1690,9 +1655,10 @@ def test_chat_draft_is_filled_in_a_pop_up_form_then_approved_on_its_card(admin, 
         page.evaluate('render()')                                          # a refresh behind the form keeps what is typed
         expect(dialog.get_by_label('Project')).to_have_value('Fictional form villa')
         dialog.get_by_label('Task title').fill('Check <b>tiles</b>')
-        dialog.get_by_label('Due date').fill('2030-05-06')
-        dialog.get_by_text('More details (optional)').click()
-        dialog.get_by_label('Description').fill('Count the broken ones')
+        dialog.get_by_label('Due date', exact=True).fill('2030-05-06')
+        dialog.get_by_role('button', name='Add detail').click()
+        dialog.locator('#fcTray').get_by_text('Description').click()
+        dialog.get_by_role('textbox', name='Description').fill('Count the broken ones')
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         dialog.get_by_role('button', name='OK').click()
         expect(dialog).to_have_count(0)
@@ -1766,7 +1732,7 @@ def test_chat_shortcut_opens_a_form_then_card_then_next_step(admin, browser, wid
 def test_chat_asks_which_day_and_takes_a_small_payee(admin, browser, monkeypatch, width):
     """"kal" is settled with one tap on the card, and a mistri is paid without making them a supplier."""
     books(admin)
-    monkeypatch.setattr('studioos.main.extract', lambda *a, **kw: {'intent': 'record_cost', 'provider': 'groq', 'questions': [], 'data': {
+    monkeypatch.setattr('studioos.main.extract', lambda *a, **kw: {'intent': 'record_cost', 'provider': 'openai', 'questions': [], 'data': {
         'project': 'Fictional Project A', 'amount_paise': 150000, 'title': 'Tiling', 'vendor': 'Raju Mistri', 'date': None}})
     with browser.new_context(service_workers='block', viewport={'width': width, 'height': 844}) as context:
         screen = Screen(context, admin)
@@ -1818,7 +1784,7 @@ def test_chat_adds_a_new_supplier_from_the_card_and_holds_approve(admin, browser
     """Approve appears only once the expense can be saved, the form's questions are not asked again, and nothing covers the card."""
     books(admin)
     monkeypatch.setattr('studioos.main.extract', lambda *a, **kw: {
-        'intent': 'record_cost', 'provider': 'groq', 'questions': ['What payment mode was used?'], 'data': {
+        'intent': 'record_cost', 'provider': 'openai', 'questions': ['What payment mode was used?'], 'data': {
             'project': 'Fictional Project A', 'amount_paise': 1500000, 'title': 'Tiling', 'vendor': 'Raju Mistri', 'date': None}})
     with browser.new_context(service_workers='block', viewport={'width': width, 'height': 640}) as context:
         screen = Screen(context, admin)
@@ -1895,8 +1861,9 @@ def test_chat_supplier_form_keeps_the_person_in_the_form_when_the_server_refuses
         dialog = page.get_by_role('dialog')
         dialog.get_by_label('Supplier name').fill('Fictional Tile House')
         dialog.get_by_label('Phone').fill('9800000011')
-        dialog.get_by_text('More details (optional)').click()
-        dialog.get_by_label('Payment terms (days)').fill('15')
+        dialog.get_by_role('button', name='Add detail').click()
+        dialog.locator('#fcTray').get_by_text('Payment terms (days)').click()
+        dialog.get_by_role('spinbutton', name='Payment terms (days)').fill('15')
         page.route('**/api/tickets/items/*', lambda route: route.fulfill(status=422, json={'detail': 'Fictional refusal.'}))
         dialog.get_by_role('button', name='OK').click()
         expect(dialog.get_by_role('alert')).to_contain_text('Fictional refusal.')

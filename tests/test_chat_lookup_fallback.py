@@ -17,7 +17,7 @@ def lookups_on(ai, monkeypatch):
     monkeypatch.setenv('STUDIOOS_CHAT_TOOLS', 'true')      # the shared fixture turns lookups off
 
 
-USAGE = {'x_groq': {'usage': {'prompt_tokens': 900, 'completion_tokens': 40}}}
+USAGE = {'x_openai': {'usage': {'prompt_tokens': 900, 'completion_tokens': 40}}}
 SECRET = 'PROVIDER-MESSAGE-MUST-NOT-LEAK'
 
 
@@ -31,7 +31,7 @@ def good(text):
 
 
 def failed_lookup():
-    return Reply(error=f'Groq returned HTTP 400: {SECRET} Asha Made Up raw text')
+    return Reply(error=f'OpenAI returned HTTP 400: {SECRET} Asha Made Up raw text')
 
 
 def chat_text(client, message):
@@ -63,7 +63,7 @@ def test_the_failed_first_call_keeps_its_full_reservation_and_both_calls_are_met
 
 def test_if_the_retry_also_fails_the_person_gets_a_plain_message_without_provider_text(admin, ai, monkeypatch):
     make_records(admin)
-    sent = use_provider(monkeypatch, failed_lookup(), Reply(error='Groq returned HTTP 500'))
+    sent = use_provider(monkeypatch, failed_lookup(), Reply(error='OpenAI returned HTTP 500'))
     text = chat_text(admin, 'what are the chart of accounts available')
     assert len(sent) == 2                                                               # one retry, never more
     assert 'AI provider error' in text
@@ -73,7 +73,7 @@ def test_if_the_retry_also_fails_the_person_gets_a_plain_message_without_provide
 def test_the_reason_is_shown_when_there_is_nothing_to_retry(admin, ai, monkeypatch):
     make_records(admin)
     monkeypatch.setenv('STUDIOOS_CHAT_TOOLS', 'false')                                  # no lookups, so no second chance
-    sent = use_provider(monkeypatch, Reply(error='Groq returned HTTP 429: rate limit reached'))
+    sent = use_provider(monkeypatch, Reply(error='OpenAI returned HTTP 429: rate limit reached'))
     text = chat_text(admin, 'how are things?')
     assert len(sent) == 1 and 'busy or its limit' in text
     assert SECRET not in text

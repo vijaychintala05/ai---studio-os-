@@ -177,7 +177,7 @@ def test_the_ai_provider_list_is_defined_once(admin):
     from studioos import ai_experience_admin, main, providers
 
     real = set(providers.PROVIDERS)
-    assert real == {'openai', 'claude', 'gemini', 'groq'}
+    assert real == {'openai', 'claude', 'gemini'}
     assert set(providers.ENV_KEY_NAMES) == set(providers.ENV_MODEL_NAMES) == set(providers.DEFAULT_MODELS) == real
     assert set(providers.SUGGESTED_MODELS) == real and set(main.PROVIDER_KEYS) == real | {'demo'}
     assert set(ai_experience_admin.LIVE_PROVIDERS) == real

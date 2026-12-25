@@ -176,7 +176,7 @@ def test_the_offline_reader_takes_the_amount_and_what_it_was_for():
 
 def model_says(monkeypatch, intent, data, questions=()):
     monkeypatch.setattr('studioos.main.extract', lambda *a, **kw: {
-        'intent': intent, 'data': data, 'questions': list(questions), 'provider': 'groq'})
+        'intent': intent, 'data': data, 'questions': list(questions), 'provider': 'openai'})
 
 
 def drafted(reply):

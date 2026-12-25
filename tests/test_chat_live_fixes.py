@@ -7,7 +7,7 @@ import json
 from studioos import providers
 
 
-def test_chat_ai_calls_name_the_client_so_groq_does_not_refuse_them(monkeypatch):
+def test_chat_ai_calls_name_the_client_so_a_firewall_does_not_refuse_them(monkeypatch):
     seen = {}
 
     class Reply(io.BytesIO):
@@ -22,8 +22,8 @@ def test_chat_ai_calls_name_the_client_so_groq_does_not_refuse_them(monkeypatch)
         return Reply(json.dumps({'choices': []}).encode())
 
     monkeypatch.setattr(providers.request, 'urlopen', fake_urlopen)
-    providers._post_json('https://api.groq.com/openai/v1/chat/completions', {'Authorization': 'Bearer fictional'}, {})
-    assert seen['agent'] == 'StudioOS'       # Python's own default is refused by Groq with HTTP 403
+    providers._post_json('https://api.openai.com/v1/chat/completions', {'Authorization': 'Bearer fictional'}, {})
+    assert seen['agent'] == 'StudioOS'       # Python's own default is refused by some firewalls (HTTP 403)
 
 
 def test_a_reply_that_promises_a_draft_but_made_none_is_not_shown(admin, monkeypatch):
@@ -78,7 +78,7 @@ def test_the_agent_is_told_what_the_persons_role_cannot_do():
 
 
 def test_a_form_opened_on_the_last_lookup_round_can_still_be_proposed(admin, world, scripted, monkeypatch):  # noqa: F811
-    """Found with a live model (Groq returned HTTP 400 "Tool choice is none, but model called a tool"): three lookups and
+    """Found with a live model (it returned HTTP 400 "Tool choice is none, but model called a tool"): three lookups and
     open_form used the 5 rounds a message gets, so the proposal round was switched off. One extra round is granted
     when a form has just been opened."""
     from studioos.db import ApprovalTicket, SessionLocal
@@ -208,7 +208,7 @@ def test_the_last_request_tells_the_model_tools_are_off():
 
 
 def test_a_provider_refusal_on_the_last_request_gives_the_plain_limit_message():
-    """The model asked for yet another lookup on the last request and Groq answered HTTP 400. The person should read the
+    """The model asked for yet another lookup on the last request and the provider answered HTTP 400. The person should read the
     plain "limit of lookups" sentence, not "AI provider returned HTTP 400"."""
     from types import SimpleNamespace
 

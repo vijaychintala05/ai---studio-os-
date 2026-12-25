@@ -12,7 +12,7 @@ from studioos.db import ApprovalTicket, SessionLocal
 from studioos.main import app
 from tests.conftest import approved_form, write
 
-MODEL = 'openai/gpt-oss-120b'
+MODEL = 'gpt-4o-mini'
 STAFF_PASSWORD = 'fictional-site-pass-81'
 QUESTION = 'Could you tell me how things are going overall, in your own words?'
 
@@ -34,15 +34,15 @@ class _FakeResponse:
 
 @pytest.fixture
 def ai(admin, monkeypatch, tmp_path):
-    """Groq switched on with a fake network. ai['answer'] is what the model says; ai['sent'] is what it received."""
-    for name, value in {'GROQ_API_KEY': 'gsk-fictional-key', 'STUDIOOS_ALLOW_LIVE_AI': 'true', 'STUDIOOS_ENV': 'test',
+    """OpenAI switched on with a fake network. ai['answer'] is what the model says; ai['sent'] is what it received."""
+    for name, value in {'OPENAI_API_KEY': 'sk-fictional-key', 'STUDIOOS_ALLOW_LIVE_AI': 'true', 'STUDIOOS_ENV': 'test',
                         'STUDIOOS_RATE_MODEL': MODEL, 'STUDIOOS_INPUT_USD_PER_1M': '0.15',
                         'STUDIOOS_OUTPUT_USD_PER_1M': '0.60', 'STUDIOOS_DAILY_USD_CAP': '5.00',
                         'STUDIOOS_CHAT_CONVERSATION': 'true',
                         'STUDIOOS_CHAT_TOOLS': 'false',  # Exercise the single-call fallback with these recordings.
                         'STUDIOOS_AI_USAGE_DB': str(tmp_path / 'usage.sqlite3')}.items():
         monkeypatch.setenv(name, value)
-    for name in ('GROQ_MODEL', 'STUDIOOS_LIVE_TEST_ONLY', 'STUDIOOS_MAX_PROMPT_BYTES'):
+    for name in ('OPENAI_MODEL', 'STUDIOOS_LIVE_TEST_ONLY', 'STUDIOOS_MAX_PROMPT_BYTES'):
         monkeypatch.delenv(name, raising=False)
     state = {'answer': {'intent': 'answer', 'reply': 'Things look steady.'}, 'sent': []}
 
@@ -63,7 +63,7 @@ def make_records(admin):
         ids.append(r.json()['id'])
         t = approved_form(admin, 'post', '/api/tasks', {'project_id': ids[-1], 'title': f'Order tiles for {name}'})
         assert t.status_code == 200, t.text
-    assert write(admin, 'post', '/api/settings/provider', {'provider': 'groq'}).status_code == 200
+    assert write(admin, 'post', '/api/settings/provider', {'provider': 'openai'}).status_code == 200
     return ids
 
 

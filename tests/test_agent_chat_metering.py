@@ -119,8 +119,6 @@ def test_metered_chat_respects_a_lower_configured_limit(admin, world, metered, m
 @pytest.mark.parametrize(('provider', 'reply'), [
     ('openai', {'choices': [{'message': {'content': 'Fictional answer.'}}],
                 'usage': {'prompt_tokens': 100, 'completion_tokens': 20}}),
-    ('groq', {'choices': [{'message': {'content': 'Fictional answer.'}}],
-              'usage': {'prompt_tokens': 100, 'completion_tokens': 20}}),
     ('gemini', {'candidates': [{'content': {'parts': [{'text': 'Fictional answer.'}]}}],
                 'usageMetadata': {'promptTokenCount': 100, 'candidatesTokenCount': 20}}),
 ])

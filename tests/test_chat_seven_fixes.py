@@ -194,7 +194,7 @@ def test_each_of_several_entries_from_the_ai_gets_the_day_and_is_asked_once(admi
     vendor(admin)
     rows = [{'intent': 'record_cost', 'data': {'project': PROJECT, 'amount_paise': paise, 'title': title, 'vendor': 'ABC Fictional Suppliers', 'date': TODAY}}
             for title, paise in (('Cement', 500000), ('Sand', 200000))]
-    monkeypatch.setattr('studioos.main.extract', lambda *a, **kw: {'intent': 'record_cost', 'data': {}, 'items': rows, 'questions': [], 'provider': 'groq'})
+    monkeypatch.setattr('studioos.main.extract', lambda *a, **kw: {'intent': 'record_cost', 'data': {}, 'items': rows, 'questions': [], 'provider': 'openai'})
     reply = chat(admin, f'{PROJECT}: kal cement 5000, sand 2000 from ABC Fictional Suppliers')
     assert [i['after']['date'] for i in items(reply)] == [YESTERDAY, YESTERDAY]
     asks = [a for a in reply['ask'] if a['field'] == 'date']

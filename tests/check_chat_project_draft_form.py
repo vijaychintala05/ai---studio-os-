@@ -56,8 +56,16 @@ p.textContent='PASS '+screen.width;
 
 @pytest.mark.parametrize('width', [360, 390])
 def test_project_chat_draft_edits_original_card(browser, width):
-    script = Path(__file__).resolve().parents[1] / 'studioos' / 'static' / 'chat.js'
-    source = HTML.replace('<script src=chat.js></script>', '<script>' + script.read_text() + '</script>')
+    static = Path(__file__).resolve().parents[1] / 'studioos' / 'static'
+    parts = [(static / name).read_text() for name in ('format.js', 'fields.js', 'compactform.js')]   # what the pop-up form is built from
+    for name, helper in (('forms.js', 'function checkEntryForm('), ('taskpanel.js', 'function tpPriorityToneClass('),
+                         ('taskpanel.js', 'function tpDueInfo(')):
+        text = (static / name).read_text()
+        start = text.index(helper)
+        parts.append(text[start:text.index('\n}\n', start) + 3])
+    parts.append("function localTodayIso(){return '2026-11-10'}")
+    parts.append((static / 'chat.js').read_text())
+    source = HTML.replace('<script src=chat.js></script>', ''.join(f'<script>{part}</script>' for part in parts))
     with browser.new_context(viewport={'width': width, 'height': 820}, has_touch=True, is_mobile=True) as ctx:
         page = ctx.new_page()
         page.set_content(source)
