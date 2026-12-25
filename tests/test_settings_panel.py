@@ -204,7 +204,7 @@ def test_ai_limits_follow_the_saved_values(admin, monkeypatch):
     with pytest.raises(RuntimeError, match='output limit'):
         ai_usage.reserve('demo', 'demo', 'short', 901)
     write(admin, 'put', '/api/settings/all/chat_tools', {'value': False})
-    assert chat_tool_loop.enabled('groq', next(iter(chat_tool_loop.MODELS))) is False
+    assert chat_tool_loop.enabled('openai') is False
     write(admin, 'put', '/api/settings/all/chat_cards', {'value': True})
     assert chat_query.enabled() is True
     write(admin, 'put', '/api/settings/all/chat_max_tool_rounds', {'value': 2})
@@ -222,11 +222,8 @@ def test_a_saved_off_switch_beats_the_server_file(admin, monkeypatch):
     assert chat_converse.enabled() is True
 
 
-def test_live_voice_still_needs_the_server_master_switch(admin, monkeypatch):
-    from studioos import chat_voice
+def test_the_live_ai_master_switch_stays_on_the_server(admin, monkeypatch):
     monkeypatch.delenv('STUDIOOS_ALLOW_LIVE_AI', raising=False)
-    write(admin, 'put', '/api/settings/all/chat_voice', {'value': True})
-    assert chat_voice.enabled() is False
     assert setting(admin, 'ai_live')['edit'] == 'server'
 
 

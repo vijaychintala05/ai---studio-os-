@@ -13,8 +13,8 @@ def fictional_chat(tmp_path_factory):
     ledger = tmp_path_factory.mktemp('chat-eval') / 'usage.sqlite3'
     with pytest.MonkeyPatch.context() as env:
         for key, value in {
-            'GROQ_API_KEY': 'fictional provider key',
-            'GROQ_MODEL': MODEL,
+            'OPENAI_API_KEY': 'fictional provider key',
+            'OPENAI_MODEL': MODEL,
             'STUDIOOS_RATE_MODEL': MODEL,
             'STUDIOOS_INPUT_USD_PER_1M': '0.15',
             'STUDIOOS_OUTPUT_USD_PER_1M': '0.60',
@@ -125,7 +125,7 @@ def test_claude_evaluation_uses_checked_transport_without_network(fictional_chat
         assert list(evaluate(case, people, ids, live=True)) == [('answers', 'answers', [])]
         assert len(seen) == 1 and 'system' in seen[0]
     finally:
-        assert write(people['admin'], 'post', '/api/settings/provider', {'provider': 'groq'}).status_code == 200
+        assert write(people['admin'], 'post', '/api/settings/provider', {'provider': 'openai'}).status_code == 200
 
 
 @pytest.mark.parametrize('status,reply,message,expected', [

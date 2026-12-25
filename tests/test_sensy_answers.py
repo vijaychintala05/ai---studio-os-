@@ -246,3 +246,42 @@ def test_a_draft_is_never_described_as_saved(said, shown):
 ])
 def test_saying_it_is_saved_with_no_draft_is_corrected(said, claim):
     assert (agent_pilot.NO_DRAFT_NOTE in agent_pilot.without_false_claim(said, False)) is claim
+
+
+# ---- true statements about what was looked up (seen with a live model on an empty StudioOS) ------------------------------------
+
+def test_the_model_is_told_its_earlier_replies_come_without_their_lookups(admin, world, model, drafts):  # noqa: F811
+    """It said "I never checked your records" about an answer it had looked up, because history holds only the words."""
+    replies, bodies = model
+    replies.extend([_text('Nothing is due.'), _text('Good morning.')])
+    first = _ask(admin, 'Say hello')
+    _ask(admin, 'Remind me to call the tile supplier tomorrow', first['session_id'])
+    assert 'Never say you did not check' in json.dumps(bodies[-1]['system'])
+
+
+@pytest.mark.parametrize('role, sees_all', [('admin', True), ('architect', False)])
+def test_an_empty_result_is_blamed_on_access_only_when_access_could_be_the_reason(role, sees_all):
+    from types import SimpleNamespace
+    note = agent_chat.reach_note(SimpleNamespace(role=role))
+    assert ('never suggest an access or setup problem' in note) is sees_all
+
+
+def test_an_empty_register_shows_no_empty_table(admin, world, model, drafts):  # noqa: F811
+    from studioos import agent_workflows
+    replies, bodies = model
+    replies.extend([_call(agent_workflows.REGISTER, {'register': 'milestones'}), _text('No milestones are recorded yet.')])
+    reply = _ask(admin, 'Show the milestones in all projects')
+    assert 'No milestones' in json.dumps(reply) and not reply.get('blocks')
+    assert '0 found' in json.dumps(bodies[-1]['messages'])       # the model is still told that there are none
+
+
+def test_the_instructions_ask_for_everything_at_once_and_never_send_the_owner_elsewhere():
+    """Seen live: several turns to draft one expense, the owner told to ask someone with owner access, and "it's going
+    slowly" about a project with no work recorded."""
+    from types import SimpleNamespace
+
+    prompt = agent_chat.system_prompt(drafts=True)
+    assert 'missing required details together, never optional ones' in prompt and 'one short question at a time' not in prompt
+    assert 'Do not judge progress where nothing is recorded' in prompt and 'includes overdue' in prompt
+    assert 'owner' in agent_chat.reach_note(SimpleNamespace(role='admin'))
+    assert 'owner' not in agent_chat.reach_note(SimpleNamespace(role='architect'))

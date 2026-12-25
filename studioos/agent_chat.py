@@ -304,6 +304,28 @@ def role_note(user, has_forms: bool) -> str:
             "of asking for details or promising to do it. Never say you can do something you have no form for.")
 
 
+def reach_note(user) -> str:
+    """What an empty result means for this person, so the owner of a new studio is not told to check their access."""
+    from .access import sees_all_projects
+    if sees_all_projects(user):
+        return ('\n- This person sees every project. No result means nothing is recorded: '
+                'never suggest an access or setup problem.'
+                + (' They are the owner, with all access: never mention needing owner or manager access.' if user.role == 'admin' else ''))
+    return ('\n- This person sees only their own projects. No result means nothing is recorded in those.')
+
+
+# Left out, in this order, only when a request would pass the size limit. Looking up, asking and drafting stay.
+SPARE_TOOLS = ('find_sop', 'books_performance', 'books_ageing', 'project_team_capacity', 'approved_leave', 'explain_delay',
+               'find_project_documents', 'propose_task_distribution', 'propose_bulk_task_reassignment', 'sample',
+               'client_balance', 'project_work_register', 'books_report', 'show', 'propose_work_hub_change')
+_SIZE_MARGIN = 500      # the reuse marks added after this check
+
+
+def _fits(body: dict) -> bool:
+    from .ai_usage import max_prompt_bytes
+    return len(json.dumps(body, ensure_ascii=False).encode('utf-8')) <= max_prompt_bytes() - _SIZE_MARGIN
+
+
 def answer(db, user, message: str, provider: str, *, model: str, key: str, post, max_tokens: int = 1200,
            sink: dict | None = None, source_id: str = '', message_id: int = 0, history: dict | None = None, live=None,
            mentioned=(), files: str = ''):
@@ -347,7 +369,7 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             tools.append(agent_workflows.PERFORMANCE_TOOL)
         changes = drafts_enabled() and not only_reading
         system = system_prompt(drafts=changes) + masker.mask(tables_note(ws))
-        system += _guidance_for_turn(db, user, masker)
+        system += reach_note(user) + _guidance_for_turn(db, user, masker)
         forms = {}
         max_rounds = agent_loop.MAX_ROUNDS_WITH_FORMS
         reserve = None
@@ -357,6 +379,10 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             forms = {tool['name']: tool for tool in agent_drafts.strip_internal(agent_drafts.tools_for(user))}
             if forms:
                 tools.append(agent_drafts.open_form_tool(user, forms))
+            opened = [agent_drafts.tool_name(key) for key in agent_drafts.forms_asked_for(message)
+                      if agent_drafts.tool_name(key) in forms]
+            if opened:
+                system += f'\n- {opened[0]} is already open: call it directly, without open_form.'
             action = agent_drafts.action_tool(user)
             if action:
                 tools.append(action)
@@ -366,6 +392,8 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
                 tools.append(batch)
                 if distribution := agent_workflows.distribution_tool(user):
                     tools.append(distribution)
+            if opened:      # last, so the tools before it are the same in every message
+                tools.append({**forms[opened[0]], 'opened': True})
             max_rounds = agent_loop.V2_MAX_ROUNDS_WITH_FORMS
             system += role_note(user, bool(forms or action)) if cards_enabled() else CARDS_OFF_NOTE
             reserve = _is_proposal_tool
@@ -395,7 +423,7 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
                     result = agent_workflows.performance(db, user, args, sink, message)
                 else:
                     result = agent_workflows.read_register(db, user, args, sink)
-                if 'columns' in result:
+                if result.get('columns') and result.get('rows'):      # an empty table tells the person nothing
                     from .agent_blocks import table
                     block = table(result, result['title'])
                     if block not in sink.setdefault('blocks', []):
@@ -428,7 +456,12 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
                         sink['blocks'].append(block)
                 return json.dumps({'untrusted_records': masker.mask_values(result)}, ensure_ascii=False, default=str)
             if name == agent_drafts.OPEN_FORM:
-                return json.dumps(agent_drafts.open_forms(args, forms, tools))
+                opened_form = agent_drafts.open_forms(args, forms, tools)
+                if 'costs_and_payments' in str(opened_form.get('status')):
+                    opened_form['accounts'] = masker.mask_values(agent_drafts.expense_accounts(db, user))
+                elif '_sales_' in str(opened_form.get('status')):
+                    opened_form['accounts'] = masker.mask_values(agent_drafts.sales_accounts(db))
+                return json.dumps(opened_form, ensure_ascii=False)
             if name == agent_reports.TOOL:
                 args, problem = restore_args(masker, args)
                 if problem:
@@ -459,11 +492,14 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
                 return json.dumps(proposed, ensure_ascii=False)
             return base(name, args)
 
+        if provider == 'claude':        # Claude's thinking counts towards this limit, so it gets the whole limit the owner set
+            from .providers import max_output_tokens
+            max_tokens = max(max_tokens, max_output_tokens())
         text = agent_loop.run(
             adapter, model=model, system=system, question=question, tools=tools,
             execute=execute, post=post, key=key, max_tokens=max_tokens, max_rounds=max_rounds,
             reserve=reserve, earlier=earlier_turns(masker, history, _history_room(system, tools, question)),
-            question_back=question_back)
+            question_back=question_back, fits=_fits, spare=SPARE_TOOLS)
         # The reply also passes agent_pilot's own guard, which adds a note; this one covers what that guard misses.
         noted = agent_pilot.without_false_claim(text, False) != text
         if drafts_enabled() and not noted:

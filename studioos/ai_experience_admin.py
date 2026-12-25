@@ -1,7 +1,6 @@
 """Admin view of metered usage and opt-in routing for the selected provider."""
 from datetime import datetime, timedelta, timezone
 import json
-import os
 import re
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -15,7 +14,7 @@ from .security import permit
 
 router = APIRouter(prefix='/api/settings/ai-experience')
 ADMIN = permit('admin')
-from .providers import PROVIDERS as _PROVIDERS
+from .providers import PROVIDERS as _PROVIDERS, chosen_provider
 
 LIVE_PROVIDERS = tuple(_PROVIDERS)   # every real provider; the offline demo parser is not one
 MODEL_NAME = re.compile(r'[A-Za-z0-9._:/-]{1,120}')
@@ -63,11 +62,6 @@ def model_for(db, provider, message, *, has_attachment=False):
     return None
 
 
-def _provider(db):
-    row = db.get(Config, 'provider')
-    return row.value if row else os.getenv('STUDIOOS_PROVIDER', 'demo')
-
-
 def _operation_summary(db, since):
     from .ai_turn_models import AiTurn
 
@@ -92,7 +86,7 @@ def _operation_summary(db, since):
 
 @router.get('')
 def quality(_user: User = Depends(ADMIN), db=Depends(get_db)):
-    provider = _provider(db)
+    provider = chosen_provider(db)
     from .time_rules import studio_today, studio_zone   # the last seven studio days, as the AI usage day counts
     start = studio_today() - timedelta(days=6)
     recent = ChatFeedback.created_at >= datetime.combine(start, datetime.min.time(), studio_zone()).astimezone(timezone.utc)
@@ -122,7 +116,7 @@ def quality(_user: User = Depends(ADMIN), db=Depends(get_db)):
 
 @router.post('/routing')
 def save_routing(value: RoutingIn, user: User = Depends(ADMIN), db=Depends(get_db)):
-    provider = _provider(db)
+    provider = chosen_provider(db)
     choices = set(available_models(provider))
     route = {'fast_model': value.fast_model.strip(), 'strong_model': value.strong_model.strip()}
     if any(model and model not in choices for model in route.values()):

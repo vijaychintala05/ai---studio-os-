@@ -83,7 +83,7 @@ def test_v2_approved_document_links_and_text_are_hidden_after_permission_revocat
     monkeypatch.setenv('STUDIOOS_CHAT_V2', 'true')
     monkeypatch.setenv('STUDIOOS_INTAKE_DIR', str(tmp_path / 'fictional-intake'))
     first, second = make_records(admin)
-    # make_records picks Groq for the legacy fixtures; this test speaks the scripted Claude format.
+    # make_records picks OpenAI for the legacy fixtures; this test speaks the scripted Claude format.
     assert write(admin, 'post', '/api/settings/provider', {'provider': 'claude'}).status_code == 200
     member = add_user(admin, 'fictional.proof.reader', 'architect')
     path = f'/api/projects/{first}/members'

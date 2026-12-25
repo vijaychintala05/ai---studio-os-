@@ -936,12 +936,13 @@ def test_work_register_reads_every_visible_project_when_none_is_named(admin, wor
     """It used to ask "Which project should I look up?" before looking at all. Sensy now looks first."""
     from studioos.agent_workflows import REGISTER
 
-    replies, _ = model
+    replies, bodies = model
     replies.extend([_call(REGISTER, {'register': 'rfis'}), _text('No RFIs are recorded.')])
     result = _ask(admin, 'Show RFIs.')
     assert not result.get('questions')
-    assert result['blocks'][0]['title'] == 'RFIs and submittals · all projects'
-    assert result['blocks'][0]['columns'][0] == 'Project'
+    looked_up = json.dumps(bodies[-1]['messages'], ensure_ascii=False)
+    assert 'RFIs and submittals · all projects' in looked_up and '0 found in' in looked_up
+    assert not result.get('blocks')         # there are none, and an empty table is not shown
 
 
 def test_the_register_across_projects_never_reads_a_project_the_person_is_not_on(admin, world, model, drafts, monkeypatch):
@@ -1193,3 +1194,182 @@ def test_work_preview_links_only_recorded_dependencies_and_rechecks_access(admin
         assert denied.status_code in (403, 404, 422)
         assert 'Fictional inspection' not in denied.text
         assert admin.get(path, params=params).status_code == 409
+
+
+def test_a_studio_account_expense_is_sent_to_the_costs_form_not_to_petty_cash(admin, one_company, model, drafts):  # noqa: F811
+    """Seen live: "paid from the studio account" went to the site expense, which only knows petty cash and own pocket,
+    and Sensy told the owner to have a petty cash account set up."""
+    project_id, _ = _lake_house()
+    replies, bodies = model
+    args = _expense_args(project_id)
+    args['fields']['personal_payment'] = False
+    replies.append(_call('draft_action', args, 'a1'))
+    replies.append(_text('Noted.'))
+    _ask(admin, 'add an expense of 2,500 for cement at Fictional Lake House, paid from the studio account by UPI')
+    told = _told(bodies[1]) if '_told' in globals() else bodies[1]['messages'][-1]['content'][-1]['content']
+    assert 'open_form costs_and_payments' in told
+    from studioos import chat_structured_drafts as structured
+    assert 'record_cost' in structured.OPERATIONS['costs_and_payments']
+
+
+def test_numbers_and_yes_no_sent_as_text_are_saved_as_numbers_and_yes_no(drafts):  # noqa: F811
+    """Seen live: the model sent "250000" and "false" to the costs form; they were saved as text, so the card showed no
+    amount, and "false" reads as yes."""
+    from studioos import chat_structured_drafts as structured
+
+    _, payload, _, _ = structured.prepare('costs_and_payments', {
+        'operation': 'record_cost',
+        'project_id': '1', 'amount_paise': '250000', 'paid_through_id': '3', 'personal_payment': 'false',
+        'no_vendor': 'true', 'no_vendor_name': '2024', 'date': '2026-12-25'}, 'm1', agent=True)
+    assert payload['amount_paise'] == 250000 and payload['project_id'] == 1 and payload['paid_through_id'] == 3
+    assert payload['personal_payment'] is False and payload['no_vendor'] is True
+    assert payload['no_vendor_name'] == '2024' and payload['date'] == '2026-12-25'
+
+
+def test_the_same_change_is_not_drafted_twice_unless_another_one_is_asked_for(admin, one_company, model, drafts):  # noqa: F811
+    """Seen live: the same reminder asked three times left three identical drafts waiting."""
+    project_id, _ = _lake_house()
+    replies, _bodies = model
+    ask = 'add an expense of 2,500 for cement at Fictional Lake House, paid from my pocket'
+
+    def once(words):
+        replies.append(_call('draft_action', _expense_args(project_id), 'a1'))
+        replies.append(_text('Your expense is ready to check.'))
+        return _ask(admin, words)
+
+    first = once(ask)
+    before = _counts()
+    second = once(ask)
+    assert 'already waiting for approval' in second['reply'] and f'#{first["ticket_id"]}' in second['reply']
+    assert not second.get('item_id') and _counts() == before
+    third = once('add another expense of 2,500 for cement at Fictional Lake House, paid from my pocket')
+    assert third.get('item_id') and third['item_id'] != first['item_id']
+
+
+def test_an_expense_card_shows_no_internal_codes(admin, one_company, model, drafts):  # noqa: F811
+    project_id, _ = _lake_house()
+    replies, _bodies = model
+    replies.append(_call('draft_action', _expense_args(project_id), 'a1'))
+    replies.append(_text('Ready.'))
+    out = _ask(admin, 'add an expense of 2,500 for cement at Fictional Lake House, paid from my pocket')
+    keys = {f['key'] for f in out['preview']['items'][0]['fields']}
+    assert not keys & {'request_key', 'idempotency_key', 'site_expense', 'no_vendor'}
+    assert {'amount_paise', 'project_id'} <= keys
+
+
+@pytest.mark.parametrize('switch, expected', [('', False), ('true', True)])
+def test_the_draft_card_says_whether_it_may_be_approved_from_chat(admin, one_company, model, drafts, monkeypatch, switch, expected):  # noqa: F811
+    monkeypatch.setenv('STUDIOOS_CHAT_APPROVE', switch)
+    project_id, _ = _lake_house()
+    replies, _bodies = model
+    replies.append(_call('draft_action', _expense_args(project_id), 'a1'))
+    replies.append(_text('Ready.'))
+    out = _ask(admin, 'add an expense of 2,500 for cement at Fictional Lake House, paid from my pocket')
+    assert out['preview']['chat_approve'] is expected and out['preview']['can_approve'] is True
+
+
+def test_an_expense_that_needs_a_saved_supplier_is_not_drafted_without_one(admin, one_company, drafts):  # noqa: F811
+    """Seen live: ₹2,500 was drafted with "No supplier", looked ready, and was refused only when approved."""
+    from studioos import agent_drafts
+    project_id, _ = _lake_house()
+    args = {'operation': 'record_cost', 'project_id': project_id, 'amount_paise': 250_000, 'no_vendor': True,
+            'no_vendor_name': 'Fictional Cement Traders', 'personal_payment': False, 'date': '2026-12-25'}
+    with SessionLocal() as db:
+        owner = db.scalar(select(User).where(User.role == 'admin'))
+        refused = agent_drafts.propose('costs_and_payments', dict(args), owner, 'm1', {}, db=db)
+        assert 'needs a saved supplier' in refused['error'] and 'Fictional Cement Traders' in refused['error']
+        allowed = agent_drafts.propose('costs_and_payments', {**args, 'amount_paise': 10_000}, owner, 'm2', {}, db=db)
+        assert 'saved supplier' not in str(allowed)
+
+
+@pytest.mark.parametrize('amount, drafted', [(10_000, 'no_vendor'), (250_000, 'suggested_vendor_name')])
+def test_a_new_supplier_name_on_an_expense_never_gives_a_card_that_approval_refuses(admin, one_company, model, drafts, amount, drafted):  # noqa: F811
+    """Seen live: the costs form drafted "New supplier: ...", showed Approve, and approving always refused it. A small
+    amount becomes "No supplier"; a larger one is drafted but says what is needed and is not offered for approval."""
+    project_id, _ = _lake_house()
+    with SessionLocal() as db:
+        bank = db.scalar(select(GLAccount.id).where(GLAccount.kind == 'bank'))
+        expense = db.scalar(select(GLAccount.id).where(GLAccount.kind == 'expense'))
+    replies, _bodies = model
+    replies.extend([_call('open_form', {'forms': ['costs_and_payments']}, 'o1'),
+                    _call('propose_costs_and_payments', {
+                        'project_id': project_id, 'amount_paise': amount, 'date': '2026-12-25',
+                        'paid_through_id': bank, 'expense_account_id': expense,
+                        'suggested_vendor_name': 'Fictional Cement Traders'}, 'p1'),
+                    _text('Ready to check.')])
+    out = _ask(admin, 'record a cement cost for Fictional Lake House from the bank, to Fictional Cement Traders')
+    item = out['preview']['items'][0]
+    assert drafted in item['after']
+    if drafted == 'no_vendor':
+        assert item['after']['no_vendor_name'] == 'Fictional Cement Traders' and not item.get('problems')
+        assert 'suggested_vendor_name' not in item['after']
+    else:
+        assert 'Add Fictional Cement Traders as a supplier' in item['problems'][0]
+
+
+
+def test_after_a_change_is_saved_the_same_chat_says_plainly_to_start_a_new_one(admin, one_company, model, drafts):  # noqa: F811
+    """Seen live: "Conversation already finalized ... Could you send the corrected or missing details?" One chat holds one
+    change request."""
+    project_id, _ = _lake_house()
+    replies, _bodies = model
+    replies.extend([_call('draft_action', _expense_args(project_id), 'a1'), _text('Ready.')])
+    first = _ask(admin, 'add an expense of 2,500 for cement at Fictional Lake House, paid from my pocket')
+    fingerprints = {str(i['id']): i['review_fingerprint'] for i in first['preview']['items']}
+    saved = write(admin, 'post', f'/api/tickets/{first["ticket_id"]}/approve-and-save',
+                  {'review_fingerprints': fingerprints, 'confirmed': []})
+    assert saved.status_code == 200, saved.text
+    replies.extend([_call('draft_action', _expense_args(project_id, 100_000), 'a2'), _text('Ready.')])
+    again = _ask(admin, 'add an expense of 1,000 for sand at Fictional Lake House, paid from my pocket', first['session_id'])
+    assert 'Start a new chat' in again['reply'] and 'finalized' not in again['reply'] and 'missing details' not in again['reply']
+    assert not again.get('item_id')
+
+
+def test_opening_the_costs_form_brings_the_paying_accounts_with_it(admin, one_company, model, drafts):  # noqa: F811
+    """Seen live: the model ran out of lookups searching for the bank and expense accounts, and drafted nothing."""
+    replies, bodies = model
+    replies.extend([_call('open_form', {'forms': ['costs_and_payments']}, 'o1'), _text('Which project?')])
+    _ask(admin, 'add an expense of 2,500 for cement, paid from the studio bank account')
+    with SessionLocal() as db:
+        bank = db.scalar(select(GLAccount).where(GLAccount.kind == 'bank'))
+        opened = bodies[1]['messages'][-1]['content'][-1]['content']
+        assert '"paid_through"' in opened and bank.name in opened and f'"id": {bank.id}' in opened
+        assert '"expense_account_id"' in opened
+
+
+@pytest.mark.parametrize('said, expected', [
+    ('Only Loss of pay can be asked for', 'Only Loss of pay can be asked for. No record changed.'),
+    ('Which company is this for?', 'Which company is this for? No record changed.')])
+def test_a_refusal_reads_as_two_sentences(said, expected):
+    """Seen live: "... can be asked for No record changed." """
+    from studioos.main import _nothing_changed
+    assert _nothing_changed(said) == expected
+
+
+def test_opening_a_sales_form_brings_the_company_and_its_sales_accounts(admin, one_company, model, drafts):  # noqa: F811
+    """Seen live: the invoice stopped because the model could not find the income account in its lookups."""
+    replies, bodies = model
+    replies.extend([_call('open_form', {'forms': ['draft_sales_invoice']}, 'o1'), _text('Which client?')])
+    _ask(admin, 'make a sales invoice for the design fee')
+    opened = bodies[1]['messages'][-1]['content'][-1]['content']
+    assert '"income"' in opened and '"receivable"' in opened and '"entity_id"' in opened
+    with SessionLocal() as db:
+        for account in db.scalars(select(GLAccount).where(GLAccount.kind.in_(('income', 'debtor')))):
+            assert account.name in opened
+
+
+def test_an_invoice_card_reads_in_plain_words(admin, one_company):  # noqa: F811
+    """Seen live: "Client id", "Ar account id", lines as raw code and blank optional fields listed as still to fill in."""
+    from studioos import chat_ux
+    from studioos.main import _internal_field
+
+    assert chat_ux.FIELD_LABELS['client_id'] == 'Client' and chat_ux.FIELD_LABELS['ar_account_id'] == 'Receivable account'
+    said = chat_ux.format_value('lines', [{'income_account_id': 6, 'description': 'Design fee', 'quantity': 1,
+                                           'rate_paise': 10_000_000, 'tax_rate_bps': 0}])
+    assert said == 'Design fee · 1 × ₹1,00,000 · GST 0%'
+    for key in ('note', 'place_of_supply', 'time_entry_ids', 'retention_paise', 'expense_ids'):
+        assert _internal_field('sales_invoice', key, {key: None})
+    assert not _internal_field('sales_invoice', 'note', {'note': 'Thank you'})
+    assert chat_ux.FIELD_LABELS['deposit_account_id'] == 'Paid into' and chat_ux.FIELD_LABELS['tds_paise'] == 'TDS'
+    assert chat_ux.format_value('receipt_date', '2026-12-25') == '25 Dec 2026'
+    assert _internal_field('sales_receipt', 'tds_paise', {'tds_paise': 0})

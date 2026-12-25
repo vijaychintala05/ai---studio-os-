@@ -45,13 +45,13 @@ GEMINI = [
     {'candidates': [{'content': {'parts': [{'functionCall': {'name': 'query', 'args': {'sql': 'SELECT 1'}},
                                             'thoughtSignature': 'keep-me'}]}, 'finishReason': 'STOP'}],
      'usageMetadata': {'promptTokenCount': 40, 'candidatesTokenCount': 9}}]
-STREAMS = {'claude': CLAUDE, 'openai': OPENAI, 'groq': OPENAI, 'gemini': GEMINI}
+STREAMS = {'claude': CLAUDE, 'openai': OPENAI, 'gemini': GEMINI}
 
 
 @pytest.mark.parametrize('provider', sorted(STREAMS))
 def test_a_stream_becomes_the_same_reply_as_an_ordinary_request(provider):
     said = []
-    reply = provider_stream.read(provider, _lines(*STREAMS[provider], done=provider in ('openai', 'groq')), said.append)
+    reply = provider_stream.read(provider, _lines(*STREAMS[provider], done=provider == 'openai'), said.append)
     turn = ADAPTERS[provider].parse(reply)
     assert ''.join(said) == turn.text == 'Let me look. ₹'
     assert [(c.name, c.args) for c in turn.calls] == [('query', {'sql': 'SELECT 1'})]
@@ -68,7 +68,7 @@ def test_a_stream_that_breaks_off_is_never_taken_for_an_answer(provider):
 
 def test_a_refusal_in_the_middle_keeps_the_code_the_loop_and_the_person_need():
     with pytest.raises(RuntimeError, match=r'HTTP 400 \(tool_use_failed\)'):
-        provider_stream.read('groq', _lines({'error': {'code': 'tool_use_failed', 'message': 'private text'}}), lambda _: None)
+        provider_stream.read('openai', _lines({'error': {'code': 'tool_use_failed', 'message': 'private text'}}), lambda _: None)
     with pytest.raises(RuntimeError, match='HTTP 429') as caught:
         provider_stream.read('claude', _lines({'type': 'error', 'error': {'type': 'overloaded_error', 'message': 'private text'}}),
                              lambda _: None)
@@ -79,7 +79,7 @@ def test_each_provider_is_asked_for_a_stream_in_its_own_way():
     url, body = provider_stream.request_for('gemini', 'https://x/models/m:generateContent', {'a': 1})
     assert url.endswith(':streamGenerateContent?alt=sse') and body == {'a': 1}
     assert provider_stream.request_for('claude', 'u', {})[1] == {'stream': True}
-    assert provider_stream.request_for('groq', 'u', {})[1]['stream_options'] == {'include_usage': True}
+    assert provider_stream.request_for('openai', 'u', {})[1]['stream_options'] == {'include_usage': True}
 
 
 # ---- the whole path: a stored turn, shown while it runs ----------------------------------------------------------------
