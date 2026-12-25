@@ -97,6 +97,7 @@ a,.link-btn,.cx-link{color:var(--link)}
 .site-note{display:block;margin-top:4px}.site-note-line{display:block;overflow-wrap:anywhere}
 .modal form{display:flex;flex-direction:column;max-height:88vh}
 #modalFields{overflow-y:auto;max-height:62vh;padding-right:4px}
+.modal{background:var(--card)}   /* the same ground as the buttons’ strip, so no band shows behind them */
 .modal-actions{position:sticky;bottom:0;background:var(--card);padding-top:12px;margin-top:16px;border-top:var(--line-width) solid var(--line)}
 .approval-meta{margin:2px 0 10px;color:var(--muted);font-size:var(--fs-caption)}
 .approval-card p{color:var(--muted)}
@@ -157,3 +158,8 @@ html{scrollbar-gutter:stable}
 .dialog-facts { margin: 0; padding-inline-start: 1.1rem; display: grid; gap: var(--space-2); }
 /* What stands under the change itself (Approve, take back, history) keeps clear of the panel's edge. */
 #ticketReview>.panel-body{padding:var(--space-4) var(--space-4) var(--space-5)}
+
+/* The quote panel holds its own content, so it brings its own edge. */
+.modal.sales-quote-dialog{padding:var(--space-5)}
+.sales-quote-dialog>:is(.modal-head,p,dl,.w-table-wrap){margin-bottom:var(--space-3)}
+.sales-quote-dialog .modal-actions{background:none;padding:0;margin:var(--space-3) 0 0}

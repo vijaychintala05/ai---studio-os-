@@ -126,7 +126,7 @@ function ovBody(kind) {
     const sections = o.role ? `<h3 class="w-sub">Their menu</h3><ul>${areas}</ul>` + (o.sections ? `<h3 class="w-sub">What they see in ${esc(state.scope.name)}</h3><ul>${o.sections.map(s => `<li>${esc(s)}</li>`).join('')}</ul>
       <button type="button" class="btn btn-primary" data-ov="role-open">Open the project as they see it</button>` : '') : '';
     return `<p class="muted">See StudioOS as another role would. Nothing is changed.</p>` +
-      `<div class="ov-chips">${OV_ROLES.map(r => `<button type="button" class="ov-chip" data-ov="role" data-value="${r}" aria-pressed="${o.role === r}">${esc(r.replace('_', ' '))}</button>`).join('')}</div>` +
+      `<div class="ov-chips">${OV_ROLES.map(r => `<button type="button" class="ov-chip" data-ov="role" data-value="${r}" aria-pressed="${o.role === r}">${esc(roleDisplayLabel(r))}</button>`).join('')}</div>` +
       (sections || '<p class="muted">Choose a role.</p>') + (state.scope ? '' : '<p class="muted">To see a project as they see it, open the project first.</p>');
   }
   return '';

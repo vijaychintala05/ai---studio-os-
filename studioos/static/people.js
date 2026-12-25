@@ -595,7 +595,7 @@ function peLeaveFields(v, profile, fallbackYear, userId) {
     gkInput('Reason (optional)', 'reason', 'maxlength="300"', 'text', v.reason || '');
 }
 const peShiftMonth = (ym, by) => { const [y, m] = ym.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + by, 1)); return d.toISOString().slice(0, 7); };
-const peMonthBar = ym => `<p>${gkButton('month', '← Earlier', `data-month="${peShiftMonth(ym, -1)}"`)} <strong>${esc(ym)}</strong> ${gkButton('month', 'Later →', `data-month="${peShiftMonth(ym, 1)}"`)}</p>`;
+const peMonthBar = ym => `<p>${gkButton('month', '← Earlier', `data-month="${peShiftMonth(ym, -1)}"`)} <strong>${esc(dayText(ym + '-01').replace(/^\d+ /, ''))}</strong> ${gkButton('month', 'Later →', `data-month="${peShiftMonth(ym, 1)}"`)}</p>`;
 const peNum = n => (n === null || n === undefined) ? '' : esc(String(Number(n)));
 
 function peBalances(b) {
@@ -702,7 +702,7 @@ function peLeaveView() {
   const claims = reqs && !reqs.gkError ? reqs.claims || {} : {};
   const claimRows = [...(claims.approved || []).map(c => [c, 'Approved, awaiting payout']), ...(claims.pending || []).map(c => [c, 'Waiting for approval']), ...(claims.rejected || []).map(c => [c, 'Sent back']),
     ...(claims.paid || []).map(c => [c, 'Paid'])];
-  const claimList = gkStackTable(['Date', 'Amount', 'Note', 'Status'], claimRows.map(([c, s]) => [esc(c.date), esc(gkRs(c.amount_paise)), esc(c.note), esc(s)]),
+  const claimList = gkStackTable(['Date', 'Amount', 'Note', 'Status'], claimRows.map(([c, s]) => [esc(dayText(c.date)), esc(gkRs(c.amount_paise)), esc(c.note), esc(s)]),
     'No staff expense claims.') + `<p><button type="button" class="cx-link" data-view="myclaims">Open My claims</button></p>`;
   const toDecide = reqs && !reqs.gkError && reqs.can_decide ? gkStackTable(['Name', 'Request', 'From', 'To', 'Reason', ''], (reqs.to_decide || []).map(r => [
     peOpen(r.user_id, r.name), esc(peRequestWhat(r)), esc(dayText(r.kind === 'attendance' ? r.date : r.from_date)), esc(r.kind === 'attendance' ? '' : dayText(r.to_date)),

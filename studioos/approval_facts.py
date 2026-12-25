@@ -384,7 +384,7 @@ def _invoice_sums(db, item, d):
     from .sales_invoices import round_nearest_rupee_paise
     value, tax = line_sums(item)
     total, rounding = round_nearest_rupee_paise(value + tax)
-    return [('Value before GST', inr(value)), ('GST', inr(tax)), *([('Rounding adjustment', inr(rounding))] if rounding else []), ('Total', inr(total))]
+    return [('Before GST', inr(value)), ('GST', inr(tax)), *([('Rounding', inr(rounding))] if rounding else []), ('Total', inr(total))]
 
 
 EXTRA = {
@@ -422,10 +422,10 @@ def facts(db: Session, item, shown: dict | None = None, review: dict | None = No
             out += [(label(k), str(v)) for k, v in value.items() if v not in (None, '')]
             continue
         words = value_words(db, key, value, shown)
-        if words not in (None, ''):
+        if words not in (None, '') and not (key == 'rounding_paise' and value == 0):
             out.append((label(key), words))
     seen, tidy = set(), []
-    for pair in (out + extra if item.item_type == 'people_leave_request' else extra + out):
+    for pair in (out + extra if item.item_type in ('people_leave_request', 'sales_invoice') else extra + out):
         if pair[0] not in seen or pair[0] in ('On the bank statement', 'In the books'):
             seen.add(pair[0])
             tidy.append(pair)

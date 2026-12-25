@@ -78,7 +78,7 @@ def test_a_task_request_reads_in_words_and_an_invoice_adds_up(admin):
         invoice = Row(item_type='sales_invoice', before_data=None, after_data={'supply_type': 'intra', 'lines': [
             {'description': 'Fictional wardrobe', 'quantity': 1, 'rate_paise': 98_765, 'tax_rate_bps': 1800}]})
         said = {f['label']: f['value'] for f in facts(db, invoice)}
-        assert said['GST'] == '₹177.78' and said['Rounding adjustment'] == '-₹0.43' and said['Total'] == '₹1,165' and line_total(invoice) == 116_500
+        assert said['GST'] == '₹177.78' and said['Rounding'] == '-₹0.43' and said['Total'] == '₹1,165' and line_total(invoice) == 116_500
         update = Row(item_type='update_task', before_data={'id': 1, 'title': 'Fictional drawing', 'status': 'blocked'},
                      after_data={'id': 1, 'title': 'Fictional drawing', 'project': 'Fictional Flat', 'status': 'done'})
         said = {f['label']: f['value'] for f in facts(db, update)}

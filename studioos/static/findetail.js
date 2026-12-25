@@ -251,7 +251,7 @@ function claimsView() {
       `<div class="sense-kpi-grid"><div class="sense-kpi"><div class="sense-kpi-label">Owed to you (approved)</div><div class="sense-kpi-val">${esc(gkRs(c.owed_paise))}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Pending approval</div><div class="sense-kpi-val">${count()}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Paid back (recent)</div><div class="sense-kpi-val">${count()}</div></div></div>` +
-      gkPanel('Approved — awaiting payout', '', gkTable(['Date', 'What for', 'Amount'], c.claims.map(x => [esc(x.date), esc(x.note || ''), esc(gkRs(x.amount_paise))]), 'Nothing is owed to you right now.')) +
+      gkPanel('Approved — awaiting payout', '', gkTable(['Date', 'What for', 'Amount'], c.claims.map(x => [esc(dayText(x.date)), esc(x.note || ''), esc(gkRs(x.amount_paise))]), 'Nothing is owed to you right now.')) +
       gkPanel('Claim history', '', historyState);
   }
   const pending = h.pending || [];
@@ -265,10 +265,10 @@ function claimsView() {
     `<div class="sense-kpi"><div class="sense-kpi-label">Pending approval</div><div class="sense-kpi-val">${esc(gkRs(pendingTotal))}</div></div>` +
     `<div class="sense-kpi"><div class="sense-kpi-label">Paid back (recent)</div><div class="sense-kpi-val">${esc(gkRs(paidTotal))}</div></div>` +
     `</div>` +
-    gkPanel('Approved — awaiting payout', '', gkTable(['Date', 'What for', 'Amount'], c.claims.map(x => [esc(x.date), esc(x.note || ''), esc(gkRs(x.amount_paise))]), 'Nothing is owed to you right now.')) +
-    gkPanel('Pending approval', '', gkTable(['Date', 'What for', 'Amount', 'Status'], pending.map(x => [esc(x.date), esc(x.note || ''), esc(gkRs(x.amount_paise)), pill('Pending #' + Number(x.ticket_id), 'warn')]), 'No claims waiting for approval.')) +
-    (rejected.length ? gkPanel('Returned / rejected', '', gkTable(['Date', 'What for', 'Amount', 'Reviewer note'], rejected.map(x => [esc(x.date), esc(x.note || ''), esc(gkRs(x.amount_paise)), esc(x.reason || 'No note provided')]), '')) : '') +
-    gkPanel('Paid history', '', gkTable(['Expense date', 'Paid on', 'What for', 'Amount'], paid.map(x => [esc(x.date), esc(x.payment_date || ''), esc(x.note || ''), esc(gkRs(x.amount_paise))]), 'No reimbursements paid yet.'));
+    gkPanel('Approved — awaiting payout', '', gkTable(['Date', 'What for', 'Amount'], c.claims.map(x => [esc(dayText(x.date)), esc(x.note || ''), esc(gkRs(x.amount_paise))]), 'Nothing is owed to you right now.')) +
+    gkPanel('Pending approval', '', gkTable(['Date', 'What for', 'Amount', 'Status'], pending.map(x => [esc(dayText(x.date)), esc(x.note || ''), esc(gkRs(x.amount_paise)), pill('Pending #' + Number(x.ticket_id), 'warn')]), 'No claims waiting for approval.')) +
+    (rejected.length ? gkPanel('Returned / rejected', '', gkTable(['Date', 'What for', 'Amount', 'Reviewer note'], rejected.map(x => [esc(dayText(x.date)), esc(x.note || ''), esc(gkRs(x.amount_paise)), esc(x.reason || 'No note provided')]), '')) : '') +
+    gkPanel('Paid history', '', gkTable(['Expense date', 'Paid on', 'What for', 'Amount'], paid.map(x => [esc(dayText(x.date)), esc(x.payment_date ? dayText(x.payment_date) : ""), esc(x.note || ''), esc(gkRs(x.amount_paise))]), 'No reimbursements paid yet.'));
 }
 
 gkScreen('myclaims', {title: 'My claims', view: claimsView,

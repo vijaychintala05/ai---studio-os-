@@ -2052,7 +2052,7 @@ def test_my_work_open_record_hands_off_the_selected_task(admin, browser, width):
         title = drawer.locator('#senseDrawerTitle')
         close = drawer.get_by_role('button', name='Close panel')
         status = drawer.locator('.tp-drawer-hero .tp-status-pill')
-        action = drawer.get_by_role('button', name='3. In review', exact=True)
+        action = drawer.get_by_role('button', name='In review', exact=True)
 
         # One panel, not two: the task opens with everything about it.
         activate(selected)

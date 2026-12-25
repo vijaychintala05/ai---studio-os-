@@ -126,6 +126,13 @@ function tpDependencyChoices(tasks, d) {
   return (tasks || []).filter(t => Number(t.id) !== self && !taken.has(Number(t.id)));
 }
 
+// Blocked needs its reason, wherever the status is changed from. Null if cancelled.
+function tpAskBlocked() {
+  return requestDialog('What is stopping this task?', {initial: '', type: 'textarea', required: true, maxLength: 300, action: 'Mark blocked',
+    hint: 'Say what it waits for. It is added to the task’s discussion.', validate: value => (value.trim().length < 3 ? 'Say what is stopping it.' : '')})
+    .then(value => (value === null ? null : value.trim()));
+}
+
 function tpRoleLabel(role) {
   return TP_ROLE_LABELS[role] || (role ? String(role).replaceAll('_', ' ') : 'Team member');
 }
@@ -1677,10 +1684,9 @@ document.addEventListener('click', async e => {
   const nextStatus = stepBtn.dataset.tpTransition;
   const evidence = nextStatus === 'in_review' ? tpReviewEvidence() : {};
   if (nextStatus === 'blocked') {
-    const why = await requestDialog('What is stopping this task?', {type: 'textarea', required: true, maxLength: 300, action: 'Mark blocked',
-      hint: 'Say what it waits for. It is added to the task’s discussion.', validate: value => (value.trim().length < 3 ? 'Say what is stopping it.' : '')});
+    const why = await tpAskBlocked();
     if (why === null) return;
-    evidence.note = why.trim();
+    evidence.note = why;
   }
   stepBtn.disabled = true;
   try {
@@ -1993,7 +1999,12 @@ function tpMentionTyped(box) {
   return m ? {text: m[1].toLowerCase(), start: before.length - m[1].length - 1} : null;
 }
 function tpMentionPaint(box) {
-  const at = tpMentionTyped(box), found = at ? peopleChoices().map(([name]) => name).filter(name => name.toLowerCase().includes(at.text) && name.toLowerCase() !== at.text.trim()).slice(0, 6) : [];
+  const at = tpMentionTyped(box), people = tpState.options?.people;
+  if (at && !people && !tpState.optionsAsked) {                          // only the owner has the team list already loaded
+    tpState.optionsAsked = true;
+    tpLoadOptions().then(() => { if (box.isConnected) tpMentionPaint(box); }).catch(() => { tpState.optionsAsked = false; });
+  }
+  const found = at ? (people || []).map(p => p.display_name).filter(name => name.toLowerCase().includes(at.text) && name.toLowerCase() !== at.text.trim()).slice(0, 6) : [];
   let list = $('tpMentionList');
   if (!found.length) { list?.remove(); return; }
   if (!list) {

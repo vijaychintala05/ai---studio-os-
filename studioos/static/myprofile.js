@@ -69,7 +69,7 @@
     const form = el('form', 'form-grid');
     const name = field(form, 'Their name', 'invite_name', ''); const email = field(form, 'Their email', 'invite_email', '', 'email');
     const wrap = el('div', 'field'); const label = el('label', '', 'Role'); const role = el('select', 'form-input'); role.id = 'mp-role'; label.htmlFor = role.id;
-    for (const r of ['viewer', 'site_engineer', 'architect', 'accounts', 'manager']) { const o = el('option', '', r.replace('_', ' ')); o.value = r; role.appendChild(o); }
+    for (const r of ['viewer', 'site_engineer', 'architect', 'accounts', 'manager']) { const o = el('option', '', roleDisplayLabel(r)); o.value = r; role.appendChild(o); }
     wrap.append(label, role); form.appendChild(wrap);
     const send = el('button', 'btn btn-primary', 'Send invitation'); send.type = 'submit'; form.appendChild(send);
     name.required = true; email.required = true;
