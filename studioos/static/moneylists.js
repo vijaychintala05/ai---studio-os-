@@ -181,12 +181,12 @@ const mlCount = (def, n) => `${n} ${n === 1 ? def.one : def.many}`;
 
 function mlTable(kind, all) {
   const def = ML_LISTS[kind], st = mlState(kind), base = mlBase(kind, all), rows = mlShown(kind, all);
-  const pills = `<div class="sense-filter-bar ml-views" role="group" aria-label="Show">` + def.views.map(([key, label, test]) => {
+  const pills = `<div class="sbar ml-sub"><div class="sb-seg sb-seg-scroll" role="group" aria-label="Show">` + def.views.map(([key, label, test]) => {
     const n = base.filter(test).length;
-    return key && !n && st.view !== key ? '' : `<button type="button" class="sense-filter-pill${st.view === key ? ' active' : ''}" data-gk-click="mlView" data-id="${esc(key)}" aria-pressed="${st.view === key}">${esc(label)} (${n})</button>`;
+    return key && !n && st.view !== key ? '' : `<button type="button" data-gk-click="mlView" data-id="${esc(key)}" aria-pressed="${st.view === key}">${esc(label)} (${n})</button>`;
   }).join('') + '</div>';
   const total = def.amount ? ` · Total ${mlRs(rows.reduce((sum, x) => sum + Number(x[def.amount] || 0), 0))}` : '';
-  const summary = `<p class="ml-summary" aria-live="polite">${esc(mlCount(def, rows.length) + total)}</p>`;
+  const summary = `<p class="ml-summary" aria-live="polite">${esc(mlCount(def, rows.length) + total)}</p></div>`;
   if (!rows.length) return pills + summary + `<div class="ml-none"><p>${esc(all.length ? `No ${def.many} match these filters.` : state.scope?.project_id && kind === 'expenses' ? 'No expenses recorded for this project.' : def.empty)}</p>${all.length ? gkButton('mlClear', 'Clear filters') : ''}</div>`;
   const cols = def.columns.filter(c => (st.open && def.pane ? ['date', 'vendor', 'amount_paise'].includes(c.key) : st.cols.includes(c.key)));
   const headCell = c => {
@@ -212,14 +212,15 @@ function mlControls(kind, all) {
   }).join('');
   const dates = !def.date ? '' : gkSelect('Dates', 'period', ML_PERIODS, st.period, 'data-gk-change="mlPeriod"') + (st.period === 'custom'
     ? gkInput('From', 'from', 'data-gk-change="mlDates"', 'date', st.from) + gkInput('To', 'to', 'data-gk-change="mlDates"', 'date', st.to) : '');
-  const used = Object.values(st.pick).filter(Boolean).length + (st.period ? 1 : 0);
+  const chips = [
+    ...(st.period ? [{label: 'Dates', value: st.period === 'custom' ? [st.from && dayText(st.from), st.to && dayText(st.to)].filter(Boolean).join(' to ') || 'Own dates' : (ML_PERIODS.find(([k]) => k === st.period) || [])[1] || st.period, attrs: 'data-gk-click="mlDrop" data-id="period"'}] : []),
+    ...def.filters.filter(f => st.pick[f.key]).map(f => ({label: f.label, value: st.pick[f.key], attrs: `data-gk-click="mlDrop" data-id="${esc(f.key)}"`})),
+  ];
   const cols = def.columns.map(c => `<label class="checkbox-row"><input type="checkbox" data-gk-change="mlCol" data-id="${esc(c.key)}"${st.cols.includes(c.key) ? ' checked' : ''}> <span>${esc(c.label)}</span></label>`).join('');
-  const shut = !st.filtersOpen || (st.open && def.pane);                  // beside an open expense there is no room for them
-  const toggle = choices || dates ? gkButton('mlFilters', `Filters${used ? ` (${used})` : ''}`, `aria-expanded="${!shut}"`) : '';
-  const filters = toggle && !shut ? `<div class="g-form ml-filter-form">${dates}${choices}</div>` : '';
-  return `<div class="ml-bar"><input type="search" class="form-input ml-search" data-ml-search aria-label="Search ${esc(def.many)}" placeholder="${esc(def.amount ? 'Search by name, words or amount' : 'Search by name, phone or GSTIN')}" value="${esc(st.q)}" autocomplete="off">` + toggle +
-    `<details class="money-more ml-cols" data-ml-details="colsOpen"${st.colsOpen ? ' open' : ''}><summary class="btn btn-secondary btn-sm">Columns</summary><div class="money-more-menu money-more-right">${cols}</div></details>` +
-    gkButton('mlExport', 'Download as CSV') + '</div>' + filters;
+  return `<div class="sbar"><label class="sb-search">${icon('search', 14)}<input type="search" data-ml-search aria-label="Search ${esc(def.many)}" placeholder="${esc(def.amount ? 'Search by name, words or amount' : 'Search by name, phone or GSTIN')}" value="${esc(st.q)}" autocomplete="off"></label>` +
+    (choices || dates ? uiFilterMenu(`ml-${kind}`, chips.length, `<div class="sb-fields">${dates}${choices}</div>`) : '') +
+    `<div class="sb-end"><details class="money-more ml-cols" data-ml-details="colsOpen"${st.colsOpen ? ' open' : ''}><summary class="btn btn-secondary btn-sm">Columns</summary><div class="money-more-menu money-more-right">${cols}</div></details>` +
+    gkButton('mlExport', 'Download as CSV') + '</div></div>' + uiFilterChips(chips, 'data-gk-click="mlClear"');
 }
 
 /* A cell that begins with = + - @ would run as a formula when the file is opened in a spreadsheet, so it is kept as words. */
@@ -344,8 +345,7 @@ const ML_CLICKS = {
   mlView: el => { mlState(mlKindNow()).view = el.dataset.id; },
   mlSort: el => { const st = mlState(mlKindNow()), key = el.dataset.id; st.sort = [key, st.sort[0] === key ? -st.sort[1] : ML_LISTS[mlKindNow()].columns.find(c => c.key === key).num || key.includes('date') ? -1 : 1];
     setTimeout(() => document.querySelector(`.ml-sort[data-id="${key}"]`)?.focus(), 0); },
-  mlFilters: () => { const st = mlState(mlKindNow()); if (st.open && mlKindNow() === 'expenses') { mlOpenExpense(null); st.filtersOpen = true; } else st.filtersOpen = !st.filtersOpen;
-    setTimeout(() => document.querySelector('[data-gk-click="mlFilters"]')?.focus(), 0); },
+  mlDrop: el => { const st = mlState(mlKindNow()); if (el.dataset.id === 'period') Object.assign(st, {period: '', from: '', to: ''}); else st.pick[el.dataset.id] = ''; },
   mlClear: () => { Object.assign(mlState(mlKindNow()), {q: '', view: '', period: '', from: '', to: '', pick: {}}); },
   mlRetry: () => gkForget('ml:'), mlExport: mlDownload,
   mlPaneView: el => { mlState('expenses').mode = el.dataset.id; setTimeout(() => document.querySelector(`.ml-pane-views [data-id="${el.dataset.id}"]`)?.focus(), 0); },

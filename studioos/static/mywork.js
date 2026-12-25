@@ -387,7 +387,7 @@ function myworkView() {
   ).join('')}</div>`;
 
   const periodPills = MW_PERIODS.map(([key, label]) =>
-    `<button type="button" class="mw-pill" data-mw-period="${esc(key)}" aria-pressed="${mw.period === key}">${esc(label)}</button>`
+    `<button type="button" data-mw-period="${esc(key)}" aria-pressed="${mw.period === key}">${esc(label)}</button>`
   ).join('');
 
   const projOpts = `<option value="">All projects</option>` + (d.projects || []).map(p =>
@@ -400,28 +400,24 @@ function myworkView() {
   const changedBadge = d.changed_count > 0
     ? `<span class="tag ai">${Number(d.changed_count)} updated since your last visit</span>`
     : '';
-  const clearBtn = mwHasFilters() ? `<button type="button" class="mw-clear-btn" data-mw="clear-filters">Clear filters</button>` : '';
+  const subOpts = [['all', 'All statuses'], ['open', 'Not started'], ['in_progress', 'In progress'], ['in_review', 'In review'], ['blocked', 'Blocked'], ['waiting', 'Waiting']];
+  const byStatus = !inPlan && mw.section === 'assigned';
+  const menu = '<div class="sb-fields">' +
+    (byStatus ? uiFilterField('Status', `<select class="form-input" id="mwSubFilter" aria-label="Filter assigned status">${subOpts.map(([k, l]) => `<option value="${esc(k)}"${mw.assignedSub === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`) : '') +
+    uiFilterField('Project', `<select class="form-input" id="mwProjectFilter" aria-label="Filter by project">${projOpts}</select>`) +
+    uiFilterField('Work type', `<select class="form-input" id="mwTypeFilter" aria-label="Filter by work type">${typeOpts}</select>`) + '</div>';
+  const chips = [
+    ...(byStatus && mw.assignedSub !== 'all' ? [{label: 'Status', value: subOpts.find(([k]) => k === mw.assignedSub)?.[1] || mw.assignedSub, attrs: 'data-mw-off="assignedSub"'}] : []),
+    ...(mw.projectId ? [{label: 'Project', value: (d.projects || []).find(p => String(p.id) === String(mw.projectId))?.name || 'Chosen project', attrs: 'data-mw-off="projectId"'}] : []),
+    ...(mw.workType ? [{label: 'Type', value: MW_TYPE_LABELS[mw.workType] || mw.workType, attrs: 'data-mw-off="workType"'}] : []),
+  ];
+  if (!inPlan && mw.period !== 'all') chips.unshift({label: 'Due', value: (MW_PERIODS.find(([k]) => k === mw.period) || [])[1] || mw.period, attrs: 'data-mw-period="all"'});
 
-  const assignedSubSelect = !inPlan && mw.section === 'assigned'
-    ? `<select class="mw-select" id="mwSubFilter" aria-label="Filter assigned status">` +
-      [['all', 'All statuses'], ['open', 'Not started'], ['in_progress', 'In progress'], ['in_review', 'In review'], ['blocked', 'Blocked'], ['waiting', 'Waiting']].map(([k, l]) =>
-        `<option value="${esc(k)}"${mw.assignedSub === k ? ' selected' : ''}>${esc(l)}</option>`
-      ).join('') + `</select>` : '';
-
-  const toolbar = `<section class="mw-toolbar" aria-label="My work controls">
-    <div class="mw-toolbar-left">
-      ${inPlan ? '<span class="mw-toolbar-hint">All open work, most urgent first</span>' : `
-      <span class="mw-toolbar-label" id="mwDueLabel">Due</span>
-      <div class="mw-pills" role="group" aria-labelledby="mwDueLabel">${periodPills}</div>`}
-      ${changedBadge}
-    </div>
-    <div class="mw-toolbar-right">
-      ${assignedSubSelect}
-      <select class="mw-select" id="mwProjectFilter" aria-label="Filter by project">${projOpts}</select>
-      <select class="mw-select" id="mwTypeFilter" aria-label="Filter by work type">${typeOpts}</select>
-      ${clearBtn}
-    </div>
-  </section>`;
+  const toolbar = `<section class="sbar" aria-label="My work controls">
+    ${inPlan ? '<span class="sb-note">All open work, most urgent first</span>' : `<div class="sb-seg sb-seg-scroll" role="group" aria-label="Due">${periodPills}</div>`}
+    ${uiFilterMenu('mywork', chips.filter(c => c.label !== 'Due').length, menu)}
+    ${changedBadge}
+  </section>${uiFilterChips(chips, 'data-mw="clear-filters"')}`;
 
   if (!matches) {
     const status = mw.loading ? '<div class="loading" role="status">Loading work for these filters…</div>' : '';
@@ -543,6 +539,13 @@ document.addEventListener('click', async e => {
   if (viewBtn) {
     state.mywork.view = viewBtn.dataset.mwView;
     await mwRefetch();
+    return;
+  }
+  const offBtn = e.target.closest('[data-mw-off]');
+  if (offBtn) {
+    const key = offBtn.dataset.mwOff;
+    state.mywork[key] = key === 'assignedSub' ? 'all' : '';
+    if (key === 'assignedSub') render(); else await mwRefetch();
     return;
   }
   const perBtn = e.target.closest('[data-mw-period]');

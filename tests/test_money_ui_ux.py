@@ -51,7 +51,7 @@ def test_books_sales_banking_reports_ledger_usability_hooks():
 
     sales = _read('sales.js')
     assert 'class="money-toolbar"' in sales
-    assert 'class="money-filter-row"' in sales
+    assert 'class="sbar"' in sales                 # search and status share the app's one filter row
     assert 'class="money-row-actions"' in sales
     assert 'class="money-total-bar"' in sales
 

@@ -376,9 +376,9 @@ function salesRegister(book) {
     ? [['all', 'All'], ['posted', 'Posted'], ['reversed', 'Reversed']]
     : [['all', 'All'], ['unpaid', 'Unpaid'], ['overdue', 'Overdue'], ['part_paid', 'Part-paid'], ['paid', 'Paid'], ['reversed', 'Reversed']];
   const filt = book.statusFilter || 'all';
-  const controls = `<div class="money-filter-row"><input class="form-input money-search-input" type="search" name="sales_search" placeholder="Search by number, client, or project…" value="${esc(book.q || '')}" aria-label="Search ${book.tab}">` +
-    `<div class="sense-filter-bar" role="group" aria-label="Filter by status">` +
-    filterChoices.map(([k, l]) => `<button type="button" class="sense-filter-pill${filt === k ? ' active' : ''}" data-sales-filter="${k}" aria-pressed="${filt === k}">${esc(l)}</button>`).join('') + `</div></div>`;
+  const controls = `<div class="sbar"><label class="sb-search">${icon('search', 14)}<input type="search" name="sales_search" placeholder="Search by number, client or project" value="${esc(book.q || '')}" aria-label="Search ${book.tab}"></label>` +
+    `<div class="sb-seg sb-seg-scroll" role="group" aria-label="Filter by status">` +
+    filterChoices.map(([k, l]) => `<button type="button" data-sales-filter="${k}" aria-pressed="${filt === k}">${esc(l)}</button>`).join('') + `</div></div>`;
   const panelTitle = book.tab === 'quotes' ? 'Quotes' : book.tab === 'credits' ? 'Credit notes' : 'Invoices';
   return stats + salesSetupNotice(book) + pendingBanner + tabs + salesPanel(panelTitle, controls + `<div data-sales-table>${salesRegisterTableHtml(book)}</div>`);
 }

@@ -162,6 +162,17 @@ function peAttention(people) {
       (isAdmin() ? gkButton('reviewCheckins', 'Check-ins') : '') + '<button class="btn btn-secondary" data-view="tickets">Change requests</button></div>');
 }
 
+function peDirectoryBar(teams, options) {
+  const ui = state.gk.ui;
+  const filters = [['peTeam', 'Team', 'All teams', teams.map(t => [t.key, t.name])], ['peState', 'Today', 'All states', options('work_state_name')],
+    ['peStatus', 'Status', 'All statuses', options('status_label')]];
+  const chips = filters.filter(([key]) => ui[key]).map(([key, label, , items]) =>
+    ({label, value: items.find(([k]) => k === ui[key])?.[1] || ui[key], attrs: `data-gk-click="dropPeople" data-key="${key}"`}));
+  return `<div class="sbar"><label class="sb-search">${icon('search', 14)}<input type="search" id="peSearch" aria-label="Search people" placeholder="Search name, job or code" value="${esc(ui.peSearch || '')}"></label>` +
+    uiFilterMenu('people', chips.length, '<div class="sb-fields">' + filters.map(([key, label, all, items]) => uiFilterField(label, peFilter(all, key, items))).join('') + '</div>') +
+    `<button type="button" class="sb-toggle" data-gk-click="sortPeople" aria-pressed="${Boolean(ui.peSort)}">Sort A–Z</button></div>` + uiFilterChips(chips, 'data-gk-click="clearPeople"');
+}
+
 function pePeopleView() {
   const ui = state.gk.ui;
   if (!peCanBrowse()) {
@@ -184,10 +195,8 @@ function pePeopleView() {
       ' left the firm but can still sign in. Switch their login off under Settings, Team and roles.</div>' : '') +
     gkSections('peSection', [
       ['directory', 'Directory', () => gkPanel(team?.name || 'Directory', '', (team ? peWorkload(team, true) : '') + nudge +
-        `<div class="pe-tools"><input type="search" class="form-input" id="peSearch" aria-label="Search people" placeholder="Search name, job or code" value="${esc(ui.peSearch || '')}">` +
-        filter + peFilter('All states', 'peState', options('work_state_name')) + peFilter('All statuses', 'peStatus', options('status_label')) +
-        gkButton('sortPeople', ui.peSort ? 'Default order' : 'Sort A–Z') + gkButton('clearPeople', 'Clear') +
-        '</div><div id="peRows">' + peRoster(people) + '</div>')],
+        peDirectoryBar(teams, options) +
+        '<div id="peRows">' + peRoster(people) + '</div>')],
       ['teams', 'Teams', () => peTeams(data, teams)],
       ['org', 'Org chart', () => gkPanel('Org chart', 'Who reports to whom today.', peOrgChart(shown))],
       ['workload', 'Workload', () => filter + peWorkload(team)],
@@ -244,6 +253,7 @@ gkScreen('people', {
     editPerson: el => { state.gk.ui.pePersonSection = 'edit'; peOpenPerson(el.dataset.id); },
     toggleTeam: () => { delete state.gk.ui.peTeamDraft; state.gk.ui.peCreating = !state.gk.ui.peCreating; },
     clearPeople: peClearFilters,
+    dropPeople: el => { delete state.gk.ui[el.dataset.key]; },
     sortPeople: () => { state.gk.ui.peSort = !state.gk.ui.peSort; },
     viewTeam: el => {
       peClearFilters();
