@@ -140,11 +140,19 @@ document.addEventListener('click', e => {
   }
   if (e.target.closest?.('[data-flow-return]') && flowReturn) { const go = flowReturn.go; flowReturn = null; go(); }
 }, true);
-onAfterRender(() => {
+// Money screens draw their own content once their figures arrive, so the line is put back whenever the page is drawn again.
+let flowReturnWatch = null;
+function flowReturnLine() {
   const main = document.getElementById('mainContent');
-  if (!flowReturn || flowReturn.session !== state.session || flowReturn.view !== state.view || !main || main.querySelector('[data-flow-return]')) return;
+  if (!main) return;
+  if (!flowReturnWatch && typeof MutationObserver === 'function') {
+    flowReturnWatch = new MutationObserver(flowReturnLine);
+    flowReturnWatch.observe(main, {childList: true});
+  }
+  if (!flowReturn || flowReturn.session !== state.session || flowReturn.view !== state.view || main.querySelector('[data-flow-return]')) return;
   main.insertAdjacentHTML('afterbegin', `<div class="flow-return"><button type="button" class="btn btn-secondary btn-sm" data-flow-return>← Back to ${esc(flowReturn.label)}</button></div>`);
-});
+}
+onAfterRender(flowReturnLine);
 function flowBack(y, loading) {
   if (!y) return;
   window.scrollTo(0, y);

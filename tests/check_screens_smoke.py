@@ -1326,6 +1326,24 @@ def test_inbox_badge_matches_waiting_requests_with_parked_information(admin, bro
         context.close()
 
 
+def test_a_money_screen_opened_from_settings_leads_back(admin, browser):
+    """The line stays after the figures arrive and the screen draws itself again."""
+    context = browser.new_context(service_workers='block', viewport={'width': 1440, 'height': 900})
+    try:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('allsettings')
+        page.locator('#sectionTabs summary').filter(has_text=re.compile(r'^\s*Books\s*$')).click()
+        page.locator('#sectionTabs').get_by_role('button', name='Chart of accounts', exact=True).click()
+        expect(page.get_by_role('heading', name='Chart of accounts')).to_be_visible()
+        page.wait_for_load_state('networkidle')
+        page.get_by_role('button', name='Back to Settings').click()
+        expect(page.get_by_role('heading', name='All settings')).to_be_visible()
+        assert not screen.errors, sorted(screen.errors)
+    finally:
+        context.close()
+
+
 def test_delete_and_restore_task_through_the_recycle_bin(admin, browser):
     project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Recovery Site'}).json()
     title = 'Fictional Site Safety Checklist'
