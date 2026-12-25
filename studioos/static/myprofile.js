@@ -81,7 +81,10 @@
         .catch(e => { note.textContent = e.message; });
     });
     const rows = el('div', 'invite-waiting');
-    body.append(form, note, shown, rows);
+    // The form is folded on a phone, where the list of people below it is what most visits are for.
+    const fold = el('details', 'invite-fold'); fold.open = !window.matchMedia('(max-width: 740px)').matches;
+    fold.append(el('summary', 'btn btn-secondary', 'Invite someone'), form);
+    body.append(fold, note, shown, rows);
     const list = items => {
     rows.replaceChildren();
     if (items.length) rows.appendChild(el('h3', 'w-sub', 'Waiting for them to join'));

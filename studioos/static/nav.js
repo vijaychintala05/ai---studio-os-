@@ -84,7 +84,7 @@ const NAV_SECTIONS = [
 // The headings of the Settings list, in the order they are shown.
 const NAV_SETTINGS_GROUPS = ['People', 'Work', 'AI', 'Records', 'Documents', 'System'];
 // Screens that have no tab of their own but belong to a section (so the menu still shows where you are).
-const NAV_BELONGS = {party: 'money', expenses: 'money', bills: 'money', paid: 'money', contacts: 'money', project: 'projects', person: 'people'};
+const NAV_BELONGS = {party: 'money', expenses: 'money', bills: 'money', orders: 'money', paid: 'money', contacts: 'money', project: 'projects', person: 'people'};
 // Screens reached from the top bar or the account block, not from a section.
 const NAV_EXTRA = [
   {view: 'assistant', label: 'Ask Sensy', words: 'chat ai question assistant sensy studio'},

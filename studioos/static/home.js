@@ -347,7 +347,7 @@ const HOME_FEED_ICONS = {cost: 'bill', task: 'task', project: 'projects'};
 function homeFeed(limit = 3) {
   const list = (state.activity || []).filter(a => !ACTIVITY_BOOKKEEPING.has(a.action)).slice(0, limit);
   return `<ul class="hm-feed">${list.map(a => `<li><span class="hm-ico">${icon(HOME_FEED_ICONS[a.entity_type] || 'overdue', 16)}</span>
-    <span class="hm-feed-text">${esc(a.plain || plainChangeCopy(a.description))}<small>${esc(a.actor)}</small></span><time datetime="${esc(a.created_at)}">${esc(homeAgo(a.created_at))}</time></li>`).join('')}</ul>`;
+    <span class="hm-feed-text">${esc(a.plain || plainChangeCopy(a.description))}<small>${esc(a.who || a.actor)}</small></span><time datetime="${esc(a.created_at)}">${esc(homeAgo(a.created_at))}</time></li>`).join('')}</ul>`;
 }
 
 // Project health with stage and spend beside each name. Spend only shows when the person may see money.

@@ -38,7 +38,7 @@ function acDays(list) {
   }
   return days.map(d => `<section class="ac-day"><h2>${esc(acDayName(d.day))}</h2><ol>` + d.rows.map(([a, at]) => {
     const words = a.words.charAt(0).toUpperCase() + a.words.slice(1) + (a.count > 1 ? ` × ${a.count}` : '');
-    return `<li class="activity-row ac-row"><time datetime="${esc(a.created_at)}">${esc(at)}</time><div class="ac-what"><span>${esc(words)}</span>${a.words !== a.description ? `<details><summary>Audit details</summary><p>${esc(a.description)}</p></details>` : ''}</div><span class="ac-who">${esc(a.actor)}</span></li>`;
+    return `<li class="activity-row ac-row"><time datetime="${esc(a.created_at)}">${esc(at)}</time><div class="ac-what"><span>${esc(words)}</span>${a.words !== a.description ? `<details><summary>Audit details</summary><p>${esc(a.description)}</p></details>` : ''}</div><span class="ac-who">${esc(a.who || a.actor)}</span></li>`;
   }).join('') + '</ol></section>').join('');
 }
 

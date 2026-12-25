@@ -16,7 +16,7 @@
 .auth-emblem{width:58px;height:58px;background:var(--action);border-radius:15px;display:grid;place-items:center;font-size:28px;font-weight:850;color:white;letter-spacing:-4px;margin-bottom:38px}.auth-emblem span{color:var(--info)}
 .auth-kicker{font-size:13px;font-weight:800;letter-spacing:1.8px;color:var(--muted)}.auth-card h1{font-size:30px;color:var(--ink);letter-spacing:-.9px;margin:12px 0}.auth-card p{color:var(--muted);font-size:13px;margin:0 0 33px}
 .auth-card form{display:grid;gap:10px}.auth-card form[hidden]{display:none}.auth-card label{font-size:13px;font-weight:700;color:var(--muted);margin-top:7px}.auth-card input{height:47px;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:0 14px;outline:0;color:var(--ink)}.auth-card input:focus{border-color:var(--action);box-shadow:0 0 0 3px var(--sel)}
-.auth-submit{margin-top:14px;width:100%;height:46px;font-size:13px;justify-content:space-between;padding:0 17px}.auth-error{font-size:13px;color:var(--bad);min-height:17px}.auth-foot{font-size:13px;color:var(--muted);margin-top:45px;line-height:1.5}
+.auth-submit{margin-top:14px;width:100%;height:46px;font-size:13px;justify-content:center;gap:10px;padding:0 17px}.auth-error{font-size:13px;color:var(--bad);min-height:17px}.auth-foot{font-size:13px;color:var(--muted);margin-top:45px;line-height:1.5}
 .auth-art{padding:72px;background:radial-gradient(ellipse at 85% 15%,#445ca5 0%,transparent 39%),linear-gradient(142deg,#101e37,#172a51 65%,#253d73);color:white;display:flex;flex-direction:column;justify-content:center;gap:20px;position:relative;overflow:hidden}
 .auth-art::after{content:'';width:480px;height:480px;border-radius:50%;border:1px solid #ffffff1c;position:absolute;right:-100px;bottom:-220px;box-shadow:0 0 0 90px #ffffff07,0 0 0 200px #ffffff04}
 .auth-art-kicker{color:#9eadd7;letter-spacing:2.2px;font-size:13px;font-weight:800}.auth-art-title{font-size:clamp(37px,4.7vw,74px);font-weight:800;letter-spacing:-2.5px;line-height:1.08;position:relative;z-index:1}.auth-art-title em{font-style:normal;color:#9bacff}.auth-art-caption{color:#b9c7e1;font-size:13px;letter-spacing:.4px}.auth-layer.hidden+.shell{display:flex}
@@ -140,6 +140,16 @@
  .team-table tbody{display:block}
  .team-table td[data-label="Name"]{display:block;text-align:left}
  .team-table td[data-label="Name"]::before{content:none}
+}
+/* On a phone each person is one line until it is pressed, so a team of twenty is two screens and not fourteen. */
+.team-more{display:none}
+@media (max-width:640px){
+ .team-table tbody tr{padding:4px 0}
+ .team-table td[data-label="Name"]{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}
+ .team-more{display:inline-flex;align-items:center;gap:6px;min-height:44px}
+ .team-more::after{content:'';width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg)}
+ .team-more[aria-expanded="true"]::after{transform:rotate(-135deg)}
+ .team-table tr:not(.is-open) td:not([data-label="Name"]),.team-table tr:not(.is-open) td[data-label="Name"]>.muted,.team-table tr:not(.is-open) [data-action="set-salary"],.team-table tr:not(.is-open) td details{display:none}
 }
 @media (min-width:900px) and (max-width:1279px){
  .team-table tbody{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -461,6 +471,9 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 .g-picker{margin-top:6px;display:flex;gap:6px;flex-wrap:wrap}
 .g-picker select{max-width:100%}
 .g-form{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px 16px}
+/* A form's button has its own row at the end, and a group of fields inside a form takes the whole width. */
+.g-form>.g-form-end,.g-form>.g-form,.g-form>fieldset,.g-form>p{grid-column:1/-1}
+.panel+.sense-filter-bar{margin-top:var(--space-4)}
 /* .g-field is the older wrapped-label form of .field: same spacing and label look, so both read alike. New forms use fieldRow() (fields.js). */
 .g-field{display:flex;flex-direction:column;gap:7px;min-width:0}
 .g-field>span{font-size:13px;font-weight:750;color:var(--muted)}
@@ -829,3 +842,10 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 .form-problem{color:var(--bad);font-weight:600;margin:var(--space-2) 0 0}
 .site-report-photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:var(--space-2);margin-top:var(--space-3)}
 .site-report-photos img{display:block;width:100%;height:120px;object-fit:cover;border-radius:var(--radius-control)}
+.invite-fold>summary{width:max-content;list-style:none;min-height:44px}
+.invite-fold[open]>summary{margin-bottom:var(--space-3)}
+@media (min-width:741px){.invite-fold>summary{display:none}}
+.invite-link{display:grid;gap:var(--space-2);grid-template-columns:minmax(0,1fr) auto;margin-block:var(--space-3)}
+.invite-link[hidden]{display:none}
+.invite-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);padding-block:var(--space-2);border-top:1px solid var(--line)}
+.invite-row>span{flex:1 1 200px;overflow-wrap:anywhere}

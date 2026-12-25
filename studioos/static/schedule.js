@@ -2,7 +2,7 @@
    planned against actual) and the weekly workload. Every sum and rule comes from the server (schedule_core.py);
    this file only draws it. Nothing is saved except through a change request that a person approves. */
 state.sc = {plan: null, source: null, loading: false, error: '', zoom: '', baseline: 0, perf: null, perfOpen: false, dialog: null};
-state.wl = {data: null, loading: false, error: '', open: null, weeks: 6};
+state.wl = {data: null, loading: false, error: '', open: null, weeks: typeof window !== 'undefined' && window.matchMedia?.('(max-width: 740px)').matches ? 1 : 6};
 
 const SC_ROW = 44, SC_HEAD = 44, SC_ZOOMS = [['day', 'Days', 26], ['week', 'Weeks', 11], ['month', 'Months', 4]];
 const SC_LINKS = [['finish_to_start', 'Starts after the first one finishes'], ['start_to_start', 'Starts after the first one starts'],
@@ -525,7 +525,7 @@ function wlView() {
   const rows = r.people.map(person => `<tr><th scope="row"><strong>${esc(person.name)}</strong><div class="muted">${scPlural(person.open_tasks, 'open task')}</div><div class="wl-extra">${extra(person)}</div></th>${person.weeks.map((w, i) => cell(person, w, i)).join('')}</tr>` +
     (wl.open?.person === person.id ? `<tr class="wl-open"><td colspan="${r.weeks.length + 1}">${wlTasks(r, person)}</td></tr>` : '')).join('');
   return `<section class="panel section-gap wl-panel"><div class="panel-head"><div><div class="panel-title">Weekly workload</div><div class="panel-sub">Estimated hours of open tasks, spread over their working days, against the hours each person can work. Leave and holidays are taken off.</div></div>` +
-    `<label class="sc-pick"><span>Show</span><select class="form-input" data-wl-weeks>${scOptions([[4, '4 weeks'], [6, '6 weeks'], [12, '12 weeks']], wl.weeks)}</select></label></div>` +
+    `<label class="sc-pick"><span>Show</span><select class="form-input" data-wl-weeks>${scOptions([[1, 'This week'], [4, '4 weeks'], [6, '6 weeks'], [12, '12 weeks']], wl.weeks)}</select></label></div>` +
     `<div class="panel-body"><div class="w-table-wrap wl-wrap"><table class="w-table wl-table"><thead><tr><th>Person</th>${r.weeks.map(w => `<th>${esc(dayText(w).replace(/ \d{4}$/, ''))}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div></div></section>` +
     (r.unassigned_count ? `<details class="panel sc-more"><summary>${scPlural(r.unassigned_count, 'task')} with nobody assigned</summary><div class="panel-body sc-list">${r.unassigned.map(t => wlTask(r, t)).join('')}</div></details>` : '');
 }

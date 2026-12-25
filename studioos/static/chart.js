@@ -4,7 +4,9 @@
    suggestions for improving the chart. Installing a standard opens a ticket in the chat;
    nothing here writes. Loaded after app.js, chat.js, waiting.js, connectors.js, universal.js. */
 
-Object.assign(state, {coa: null, coaEntity: null, coaLedger: null, coaLedgerFrom: '', coaLedgerTo: '', coaNature: 'all', coaShowAll: true, coaShowUnused: true, coaFormOpen: false, coaFilter: '', coaSearch: '', coaError: null, coaLoading: false});
+// On a phone the list starts with the accounts that hold something; the tick brings the rest.
+const uiPhone = () => typeof window !== 'undefined' && Boolean(window.matchMedia?.('(max-width: 740px)').matches);
+Object.assign(state, {coa: null, coaEntity: null, coaLedger: null, coaLedgerFrom: '', coaLedgerTo: '', coaNature: 'all', coaShowAll: !uiPhone(), coaShowUnused: !uiPhone(), coaFormOpen: false, coaFilter: '', coaSearch: '', coaError: null, coaLoading: false});
 
 const coaMoney = paiseText;
 

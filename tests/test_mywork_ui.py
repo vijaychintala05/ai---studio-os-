@@ -155,10 +155,10 @@ def test_work_detail_does_not_take_over_after_dismissal_or_another_selection(com
         notify = text => notices.push(text);
         const waiting = [];
         api = () => new Promise((resolve, reject) => waiting.push({{resolve, reject}}));
-        const before = mwOpenDetail('task:7');
+        const before = mwOpenDetail('approval:7');
         closeSenseDrawer();
         if ({json.dumps(completion)} === 'newer_detail') {{
-            const next = mwOpenDetail('task:8');
+            const next = mwOpenDetail('approval:8');
             waiting[1].resolve({{item: {{title: 'Fictional kitchen detail'}}}});
             await next;
         }}

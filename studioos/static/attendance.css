@@ -15,3 +15,11 @@
 @media (min-width:700px){.pe-week-day{grid-template-columns:90px 160px 160px}.pe-week-day label{grid-column:auto}}
 .pe-week-day label{display:flex;align-items:center;gap:var(--space-2);min-height:44px}
 .pe-week-day .form-input{min-width:0}
+/* A month of days: one line each. */
+.pe-day-list{list-style:none;margin:var(--space-3) 0 0;padding:0}
+.pe-day-list li{display:grid;grid-template-columns:96px minmax(0,1fr) auto;gap:var(--space-2);align-items:center;border-top:1px solid var(--line);padding:var(--space-2) 0}
+.pe-day-date{font-variant-numeric:tabular-nums}
+.pe-day-time{color:var(--muted);font-variant-numeric:tabular-nums}
+.pe-fix{margin-block:var(--space-3)}
+.pe-fix>summary{width:max-content;list-style:none;min-height:44px}
+.pe-fix[open]>summary{margin-bottom:var(--space-3)}

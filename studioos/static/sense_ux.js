@@ -29,12 +29,12 @@ const SENSE_NEW = [
   {group: 'Purchases', items: [
     {id: 'order-new', title: 'Purchase order', roles: 'ADMIN_ONLY', words: 'po supplier'},
     {id: 'bill', title: 'Supplier bill', roles: 'BOOKS_ROLES', words: 'purchase cost vendor'},
-    {id: 'books-expense', title: 'Expense', roles: 'BOOKS_ROLES', words: 'cost receipt purchase'},
+    {id: 'books-expense', title: 'Expense', roles: 'MONEY_WRITE_ROLES', words: 'cost receipt purchase'},
     {id: 'due', title: 'Supplier payment', roles: 'BOOKS_ROLES', words: 'pay bills due record payment'},
   ]},
   {group: 'Contacts and accounts', items: [
-    {id: 'client', title: 'Client', roles: 'BOOKS_ROLES', words: 'customer contact'},
-    {id: 'vendor', title: 'Supplier', roles: 'BOOKS_ROLES', words: 'vendor contact'},
+    {id: 'client', title: 'Client', roles: 'MONEY_WRITE_ROLES', words: 'customer contact'},
+    {id: 'vendor', title: 'Supplier', roles: 'MONEY_WRITE_ROLES', words: 'vendor contact'},
     {id: 'account', title: 'Bank or ledger account', roles: 'BOOKS_ROLES', words: 'chart cash card'},
     {id: 'transfer', title: 'Money transfer', roles: 'BOOKS_ROLES', words: 'move bank cash'},
     {id: 'journal', title: 'Manual journal', roles: 'BOOKS_ROLES', words: 'debit credit adjustment'},
@@ -172,6 +172,21 @@ function senseAccountFormHtml(opts) {
     `</div><div class="section-gap"><button type="submit" class="btn btn-primary">Send account for approval</button></div></form>`;
 }
 
+// A form that lives far down a page: wait until the page has drawn it, then bring it to the top and start in its first box.
+async function senseShowForm(selector) {
+  const session = state.session, view = state.view;
+  for (let i = 0; i < 50; i += 1) {
+    const form = document.querySelector('#mainContent')?.querySelector(selector);
+    if (state.session !== session || state.view !== view) return;
+    if (form) {
+      (form.closest('.panel') || form).scrollIntoView({block: 'start'});
+      form.querySelector('input:not([type="hidden"]), select, textarea')?.focus({preventScroll: true});
+      return;
+    }
+    await new Promise(done => setTimeout(done, 100));
+  }
+}
+
 async function senseOpenAction(actionId) {
   senseCloseQuickMenu();
   const item = SENSE_NEW.flatMap(g => g.items).find(it => it.id === actionId);
@@ -183,7 +198,12 @@ async function senseOpenAction(actionId) {
     return;
   }
   if (item?.sales) { salesStartNew(item.sales); return; }
-  if (actionId === 'time-new' || actionId === 'leave-new') { switchView(item.view); return; }
+  if (actionId === 'time-new' || actionId === 'leave-new') {
+    if (actionId === 'leave-new') state.gk.ui.peLeaveSection = 'mine';
+    switchView(item.view);
+    await senseShowForm(actionId === 'leave-new' ? 'form[data-gk-submit="ask"]' : 'form[data-time-entry]');
+    return;
+  }
   if (actionId === 'order-new') { await openPurchaseOrder(); return; }
   if (actionId === 'snag-new') { await swSnagNew(projectId); return; }
   const entryType = {'task-new': 'task', 'project-new': 'project', 'site-report': 'site', 'expense-new': 'siteexpense', 'person-new': 'user'}[actionId];

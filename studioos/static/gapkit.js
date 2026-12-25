@@ -70,7 +70,7 @@ function gkInput(label, name, extra = '', type = 'text', value = '') {
 }
 
 function gkForm(submit, fields, button, attrs = '') {
-  return `<form class="g-form" data-gk-submit="${esc(submit)}" ${attrs}>${fields}<div><button type="submit" class="btn btn-primary btn-sm">${esc(button)}</button></div></form>`;
+  return `<form class="g-form" data-gk-submit="${esc(submit)}" ${attrs}>${fields}<div class="g-form-end"><button type="submit" class="btn btn-primary btn-sm">${esc(button)}</button></div></form>`;
 }
 
 function gkButton(action, label, attrs = '', primary = false) {
