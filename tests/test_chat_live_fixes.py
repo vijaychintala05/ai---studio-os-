@@ -112,8 +112,8 @@ def _scripted_leave(replies, **fields):
     def tool(tool_name, **args):
         return {'content': [{'type': 'tool_use', 'id': f'l{len(replies)}', 'name': tool_name, 'input': args}]}
 
-    replies += [tool('open_form', forms=['people_leave_draft']),
-                tool('propose_people_leave_draft', **fields),
+    replies += [tool('open_form', forms=['request_own_leave']),
+                tool('propose_request_own_leave', **fields),
                 {'content': [{'type': 'text', 'text': 'Drafted. Please check the card below and approve it.'}]}]
 
 
@@ -127,7 +127,7 @@ def test_a_site_engineer_asks_for_leave_in_chat_and_a_manager_approves_it(admin,
     monkeypatch.setenv('STUDIOOS_CHAT_CARDS', 'true')
     replies, calls = scripted
     day = monday(Y, 3)
-    _scripted_leave(replies, operation='request_leave', leave_type='Casual', from_date=day.isoformat(),
+    _scripted_leave(replies, leave_type='Casual', from_date=day.isoformat(),
                     to_date=day.isoformat(), reason='Family function')
     r = write(team['site'], 'post', '/api/chat', {'message': 'I need casual leave on that Monday for a family function'})
     assert r.status_code == 200, r.text
@@ -153,7 +153,7 @@ def test_chat_leave_for_someone_else_is_refused_like_the_screen(admin, team, scr
     with SessionLocal() as db:
         before = db.query(ApprovalTicket).count()
     replies, calls = scripted
-    _scripted_leave(replies, operation='request_leave', leave_type='Casual', from_date=day.isoformat(),
+    _scripted_leave(replies, leave_type='Casual', from_date=day.isoformat(),
                     to_date=day.isoformat(), user_id=team['arch_id'])
     r = write(team['site'], 'post', '/api/chat', {'message': 'Book casual leave for the architect on that Monday'})
     assert r.status_code == 200, r.text
@@ -205,37 +205,6 @@ def test_the_last_request_tells_the_model_tools_are_off():
     assert [flag for _s, flag in systems] == [True, True, False]
     assert systems[-1][0].startswith('S') and 'tools are now switched off' in systems[-1][0]
     assert 'switched off' not in systems[0][0]
-
-
-def test_a_proposal_on_the_last_request_still_runs_for_openai_style_models():
-    """Found with gpt-oss on Groq: it asked for propose_ on the last request, which had tools off, and Groq answered
-    HTTP 400. On that request only propose_ tools stay callable."""
-    from types import SimpleNamespace
-
-    from studioos import agent_loop
-    from studioos.agent_providers import OpenAI
-
-    ran, seen_tools = [], []
-
-    class Adapter(OpenAI):
-        def request(self, model, system, messages, tools, max_tokens, allow_calls=True):
-            seen_tools.append(([t['name'] for t in tools], allow_calls))
-            return {}
-
-        def parse(self, reply):
-            if len(seen_tools) < 2:
-                return SimpleNamespace(calls=[SimpleNamespace(name='describe_data', args={})], text='')
-            return SimpleNamespace(calls=[SimpleNamespace(name='propose_x', args={'a': 1})], text='')
-
-        def append(self, messages, turn, results):
-            return messages
-
-    tools = [{'name': 'describe_data'}, {'name': 'propose_x'}]
-    text = agent_loop.run(Adapter(), model='m', system='S', question='q', tools=tools,
-                          execute=lambda n, a: ran.append(n) or '{}', post=lambda u, h, b: {}, key='k', max_rounds=2,
-                          closing_prefix='propose_', closing_text='DONE')
-    assert text == 'DONE' and ran == ['describe_data', 'propose_x']
-    assert seen_tools[-1] == (['propose_x'], True)
 
 
 def test_a_provider_refusal_on_the_last_request_gives_the_plain_limit_message():

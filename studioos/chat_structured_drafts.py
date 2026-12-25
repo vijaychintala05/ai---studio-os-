@@ -149,9 +149,7 @@ def _allowed(kind):
 def _operations_for(key):
     choices = OPERATIONS[key]
     if key == 'people_leave_draft':
-        from .ai_turns import enabled as chat_v2_enabled
-        if chat_v2_enabled():
-            return {name: schema for name, schema in choices.items() if name != 'request_leave'}
+        return {name: schema for name, schema in choices.items() if name != 'request_leave'}
     return choices
 
 

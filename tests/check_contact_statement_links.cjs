@@ -2,19 +2,15 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const context = vm.createContext({render() {}, document: {addEventListener() {}}, esc: String, pill: String});
-vm.runInContext(fs.readFileSync(require.resolve('../studioos/static/sense_ux.js'), 'utf8'), context);
-// A dual-role contact appears in both lists with the same party ID.
-vm.runInContext(`
-  SENSE_CONTACTS.clients = [{id: 42, name: 'Fictional Studio'}];
-  SENSE_CONTACTS.vendors = [{id: 42, name: 'Fictional Studio'}];
-`, context);
-for (const [kind, route, label] of [
-  ['client', '/api/sales/clients/42/statement.pdf', 'Client statement PDF'],
-  ['vendor', '/api/books/parties/42/statement.pdf', 'Supplier statement PDF'],
+// The Contacts page: each kind of contact links to its own statement.
+const context = vm.createContext({state: {}, esc: String, pill: String, paiseText: String});
+vm.runInContext(fs.readFileSync(require.resolve('../studioos/static/moneylists.js'), 'utf8').split('\nconst mlKind')[0], context);
+for (const [kind, routes] of [
+  ['client', ['/api/sales/clients/42/statement.pdf']],
+  ['vendor', ['/api/books/parties/42/statement.pdf']],
+  ['both', ['/api/books/parties/42/statement.pdf', '/api/sales/clients/42/statement.pdf']],
 ]) {
-  context.filter = kind;
-  const html = vm.runInContext('SENSE_CONTACTS.filter = filter; senseContactsBodyHtml()', context);
-  const links = [...html.matchAll(/href="([^"]+)"[^>]*>([^<]+)<\/a>/g)];
-  assert.deepEqual(links.map(match => match.slice(1)), [[route, label]]);
+  context.row = {id: 42, kind, name: 'Fictional Studio'};
+  const html = vm.runInContext("ML_LISTS.contacts.columns.find(c => c.key === 'statement').html(row)", context);
+  assert.deepEqual([...html.matchAll(/href="([^"]+)"/g)].map(match => match[1]), routes);
 }

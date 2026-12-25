@@ -29,6 +29,7 @@ def _fn(source, start, end):
 
 
 TP = _js('taskpanel.js')
+BOARD = _js('taskboard.js')   # moving a task from its status menu or by dragging
 DAYTEXT = _fn(_js('app.js'), 'function dayText', '\n')
 STUBS = '\n'.join([
     DAYTEXT,
@@ -51,7 +52,7 @@ def test_status_words_match_the_status_menu_and_name_cancelled_work():
     words = _run('', "['open', 'in_progress', 'blocked', 'in_review', 'done', 'cancelled', 'closed', 'odd'].map(tpStatusWord)")
     assert words == ['Not started', 'In progress', 'Blocked', 'In review', 'Done', 'Cancelled', 'Closed', 'Not started']
     assert 'statusWords(' not in _fn(TP, 'function tpStatusPillHtml', '\n}\n')
-    assert TP.count('notify(`Task moved to ${tpStatusWord(nextStatus)}.`);') == 2
+    assert (TP + BOARD).count('notify(`Task moved to ${tpStatusWord(nextStatus)}.`);') == 2
     assert '${esc(d.priority)} · ${esc(tpStatusWord(d.status))}' in TP
 
 
@@ -68,7 +69,7 @@ def test_timeline_uses_readable_days_and_never_ticks_a_cancelled_task():
 
 def test_task_list_shows_readable_days_and_no_menu_for_cancelled_work():
     views = _fn(TP, 'function tpRenderTaskViews', '\n}\n')
-    assert 'esc(dayText(start))' in views and 'pill(dayText(due), ' in views and 'esc(dayText(due))' in views
+    assert 'esc(dayText(start))' in views and 'tpDueChip(t)' in views and 'esc(due.day)' in views   # the chip and the full date
     assert "canAct && !t.workflow_step && !['cancelled', 'closed'].includes(String(t.status || '').toLowerCase())" in views
     card = _fn(TP, 'function tpTaskCardHtml', '\n}\n')
     assert 'const moveControl = canAct && !t.workflow_step && !finishedOtherwise' in card
@@ -82,8 +83,8 @@ def test_subtasks_are_listed_by_name_not_number():
 def test_every_request_the_task_drawer_opens_is_called_a_change_request():
     for old in ('Status change request #', 'approval ticket #', 'Checklist update request #',
                 'Task settings change request #', 'Stage task template request #', 'Template removal request #'):
-        assert old not in TP
-    assert TP.count('Change request #${res.ticket_id}') + TP.count('change request #${res.ticket_id}') >= 8
+        assert old not in TP + BOARD
+    assert (TP + BOARD).count('Change request #${res.ticket_id}') + TP.count('change request #${res.ticket_id}') >= 8
 
 
 def test_project_screens_name_requests_the_same_way_and_name_the_task():

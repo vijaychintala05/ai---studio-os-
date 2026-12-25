@@ -21,7 +21,7 @@
 .mw-focus-open:hover{color:var(--link)}
 .mw-focus-open:focus-visible{outline:2px solid var(--sense-amber);outline-offset:3px}
 .mw-focus-facts{margin:0;font-size:var(--fs-body);color:var(--muted);font-variant-numeric:tabular-nums}
-.mw-late{color:var(--warn);font-weight:600}
+.mw-late{color:var(--due-over);font-weight:600}
 .mw-focus-actions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);margin-top:var(--space-2)}
 .mw-focus-ask{margin-left:auto}
 .mw-focus-more{list-style:none;margin:var(--space-2) 0 0;padding:var(--space-3) 0 0;border-top:var(--line-width) solid var(--line);display:grid;gap:var(--space-1);font-size:var(--fs-small);color:var(--muted)}
@@ -70,11 +70,11 @@
 .mw-row{position:relative;display:flex;align-items:center;min-height:44px;border-bottom:var(--line-width) solid var(--line)}
 .mw-row:last-child{border-bottom:0}
 .mw-row::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:transparent}
-.mw-row--overdue::before{background:var(--bad)}
-.mw-row--blocked::before{background:var(--warn)}
+.mw-row--overdue::before{background:var(--due-over-edge)}
+.mw-row--blocked::before{background:var(--stage-blocked-edge)}
 .mw-row:hover,.mw-row:focus-within{background:var(--hover,var(--subtle))}
 .mw-row:has(.mw-row-main:focus-visible){background:var(--sel,var(--subtle));box-shadow:inset 3px 0 var(--primary,var(--ink))}
-.mw-row-main{flex:1;min-width:0;display:grid;grid-template-columns:16px 14px minmax(0,1fr) fit-content(260px) 96px;align-items:center;gap:10px;padding:6px 14px;border:0;background:transparent;text-align:left;font:inherit;color:inherit;cursor:pointer;min-height:44px}
+.mw-row-main{flex:1;min-width:0;display:grid;grid-template-columns:16px 14px minmax(0,1fr) fit-content(260px) 112px;align-items:center;gap:10px;padding:6px 14px;border:0;background:transparent;text-align:left;font:inherit;color:inherit;cursor:pointer;min-height:44px}
 .mw-row-main:focus-visible{outline:none}
 .mw-row-title{font-weight:500;font-size:var(--fs-body);color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mw-row-labels{display:contents}
@@ -83,8 +83,7 @@
 .mw-row-proj,.mw-row-type{border:var(--line-width) solid var(--line);border-radius:5px;padding:1px 7px}
 .mw-row-impact{color:var(--warn);font-weight:700}
 .mw-row-waiting{color:var(--muted)}
-.mw-row-due{font-size:12px;color:var(--muted);min-width:84px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-.mw-row-overdue{color:var(--bad);font-weight:700}
+.mw-row-due{font-size:12px;justify-self:end;font-variant-numeric:tabular-nums}
 .mw-row-actions{display:flex;gap:6px;align-items:center;padding-right:12px}
 .mw-row-actions .btn{background:var(--card)}
 .mw-row-actions .btn{min-height:32px;padding:0 10px;font-size:12px}
@@ -92,12 +91,12 @@
 .mw-st circle,.mw-st path{fill:none;stroke:currentColor;stroke-width:1.6}
 .mw-st-prog path,.mw-st-rev path{fill:currentColor}
 .mw-st .mw-st-dash{stroke-dasharray:2.4 2}
-.mw-st-prog{color:var(--warn)}.mw-st-rev{color:var(--info)}.mw-st-blk{color:var(--bad)}.mw-st-done{color:var(--ok)}
+.mw-st-todo,.mw-st-wait{color:var(--stage-open-edge)}.mw-st-prog{color:var(--stage-in_progress-edge)}.mw-st-rev{color:var(--stage-in_review-edge)}.mw-st-blk{color:var(--stage-blocked-edge)}.mw-st-done{color:var(--stage-done-edge)}
 .mw-prio{display:inline-flex;align-items:flex-end;gap:2px;height:12px;width:14px}
 .mw-prio i{display:block;width:3px;background:var(--track,var(--line))}
 .mw-prio i:nth-child(1){height:5px}.mw-prio i:nth-child(2){height:8px}.mw-prio i:nth-child(3){height:12px}
-.mw-prio i.on{background:var(--ink)}
-.mw-prio-critical i.on{background:var(--bad)}
+.mw-prio-low i.on{background:var(--prio-low-edge)}.mw-prio-medium i.on{background:var(--prio-medium-edge)}
+.mw-prio-high i.on{background:var(--prio-high-edge)}.mw-prio-critical i.on{background:var(--prio-critical-edge)}
 .mw-keys{margin:0;font-size:12px;color:var(--muted)}
 .mw-keys kbd{font:inherit;font-size:11px;border:var(--line-width) solid var(--line);border-radius:4px;padding:0 5px;background:var(--card)}
 .mw-page.studio-home{gap:0}

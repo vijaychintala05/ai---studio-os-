@@ -83,10 +83,6 @@ const NAV_SECTIONS = [
 
 // The headings of the Settings list, in the order they are shown.
 const NAV_SETTINGS_GROUPS = ['People', 'Work', 'AI', 'Records', 'Documents', 'System'];
-function navGroupTabs(tabs) {
-  return NAV_SETTINGS_GROUPS.map(name => ({name, tabs: tabs.filter(t => t.group === name)})).filter(g => g.tabs.length);
-}
-
 // Screens that have no tab of their own but belong to a section (so the menu still shows where you are).
 const NAV_BELONGS = {party: 'money', expenses: 'money', bills: 'money', paid: 'money', contacts: 'money', project: 'projects', person: 'people'};
 // Screens reached from the top bar or the account block, not from a section.
@@ -151,11 +147,6 @@ function navSubTabsFor(section, view, role, menu) {
 
 // The name a screen has in the sub-tab row: the screen's own name (as on its heading), not the tab's name again.
 const navSubLabel = t => t.sub || t.short || t.label;
-
-// The sections a role sees in the left menu: those with at least one screen it may open.
-function navSectionsFor(role, menu) {
-  return NAV_SECTIONS.filter(s => navTabsFor(s, role, menu).length > 0);
-}
 
 function navSectionOf(view, ntTab) {
   if (NAV_BELONGS[view]) return NAV_BELONGS[view];

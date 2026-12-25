@@ -5,64 +5,59 @@
    Zero inline styles or inline event handlers (strict CSP). Loaded after nav.js. */
 
 const SENSE_DRAWER = {open: false, kind: null, ticketId: null, generation: 0};
-const SENSE_CONTACTS = {filter: 'all', query: '', vendors: [], clients: []};
 const SENSE_AI = {thinking: false, messages: []};
 
-function senseQuickItemsForRole(role) {
-  const groups = [];
-  if (roleIn('BOOKS_ROLES', role)) {
-    groups.push({
-      label: 'Books & Purchases',
-      items: [
-        {id: 'books-expense', title: 'Record expense', hint: 'Receipt · GST · Billable'},
-        {id: 'bill', title: 'Supplier bill', hint: 'GST · TDS · PO'},
-        {id: 'due', title: 'Pay bills due', hint: 'Batch payment'},
-        {id: 'contacts', title: 'Contacts directory', hint: 'Suppliers · Clients'},
-        {id: 'vendor', title: 'New supplier', hint: 'GSTIN · PAN · TDS'},
-        {id: 'client', title: 'New client', hint: 'Billing profile'},
-        {id: 'account', title: 'New account / bank', hint: 'Chart of accounts'},
-        {id: 'transfer', title: 'Move money', hint: 'Bank / Cash'},
-        {id: 'journal', title: 'Manual journal', hint: 'Debit / Credit'},
-      ],
-    });
-  }
-  if (roleIn('MONEY_READ_ROLES', role)) {
-    groups.push({
-      label: 'Sales & Projects',
-      items: [
-        {id: 'sales-view', title: 'Sales quote or invoice', hint: 'Open Sales'},
-        {id: 'project-new', title: 'New project', hint: 'Studio project'},
-      ],
-    });
-  }
-  if (roleIn('SITE_EXPENSE_ROLES', role)) {
-    groups.push({
-      label: 'Studio & Site',
-      items: [
-        {id: 'site-report', title: 'Log site report', hint: 'Daily update'},
-        {id: 'expense-new', title: 'Record site expense', hint: 'Receipt / cost'},
-      ],
-    });
-  }
-  return groups;
+/* Everything a person can add, in one list: the + New menu, the search box and the phone's long-press sheet all read it.
+   Only things that open a form belong here; pages are found in the menu. roles: a named list from the server; view: a screen the person must be able to open. */
+const SENSE_NEW = [
+  {group: 'Work', items: [
+    {id: 'task-new', title: 'Task', roles: 'STAFF_WRITE_ROLES', words: 'to do job'},
+    {id: 'site-report', title: 'Site report', roles: 'SITE_UPDATE_ROLES', words: 'daily update progress log'},
+    {id: 'expense-new', title: 'Site expense', roles: 'SITE_EXPENSE_ROLES', words: 'receipt cost cash'},
+    {id: 'project-new', title: 'Project', roles: 'PROJECT_MANAGE_ROLES', words: 'job site studio'},
+    {id: 'time-new', title: 'Time entry', roles: 'TIME_LOG_ROLES', view: 'mytime', words: 'hours timesheet log'},
+    {id: 'leave-new', title: 'Leave request', view: 'leave', words: 'holiday off sick casual'},
+    {id: 'person-new', title: 'Person', roles: 'ADMIN_ONLY', words: 'staff login user employee team'},
+  ]},
+  {group: 'Sales', items: [
+    {id: 'quote-new', title: 'Quote', view: 'sales', sales: 'quote', words: 'estimate proposal'},
+    {id: 'invoice-new', title: 'Invoice', view: 'sales', sales: 'invoice', words: 'tax bill client'},
+    {id: 'receipt-new', title: 'Client payment', view: 'receipts', sales: 'receipt', words: 'receipt received money'},
+    {id: 'credit-new', title: 'Credit note', view: 'sales', sales: 'credit', words: 'refund return'},
+  ]},
+  {group: 'Purchases', items: [
+    {id: 'order-new', title: 'Purchase order', roles: 'ADMIN_ONLY', words: 'po supplier'},
+    {id: 'bill', title: 'Supplier bill', roles: 'BOOKS_ROLES', words: 'purchase cost vendor'},
+    {id: 'books-expense', title: 'Expense', roles: 'BOOKS_ROLES', words: 'cost receipt purchase'},
+    {id: 'due', title: 'Supplier payment', roles: 'BOOKS_ROLES', words: 'pay bills due record payment'},
+  ]},
+  {group: 'Contacts and accounts', items: [
+    {id: 'client', title: 'Client', roles: 'BOOKS_ROLES', words: 'customer contact'},
+    {id: 'vendor', title: 'Supplier', roles: 'BOOKS_ROLES', words: 'vendor contact'},
+    {id: 'account', title: 'Bank or ledger account', roles: 'BOOKS_ROLES', words: 'chart cash card'},
+    {id: 'transfer', title: 'Money transfer', roles: 'BOOKS_ROLES', words: 'move bank cash'},
+    {id: 'journal', title: 'Manual journal', roles: 'BOOKS_ROLES', words: 'debit credit adjustment'},
+  ]},
+];
+
+function senseNewGroups() {
+  const allowed = it => (!it.roles || roleIn(it.roles)) && (!it.view || navCanOpen(it.view));
+  return roleIn('STAFF_WRITE_ROLES')
+    ? SENSE_NEW.map(g => ({group: g.group, items: g.items.filter(allowed)})).filter(g => g.items.length) : [];
 }
 
 function senseRenderQuickMenu() {
   const menu = $('senseQuickNewMenu');
   const btn = $('senseQuickNewBtn');
   if (!menu || !btn) return;
-  const role = state.user?.role || '';
-  const groups = senseQuickItemsForRole(role);
-  const forms = typeof OV_NEW !== 'undefined' && OV_NEW.some(k => k.roles.includes(role));
-  btn.hidden = !groups.length && !forms;
+  const groups = senseNewGroups();
+  btn.hidden = !groups.length;
   if (btn.hidden) { menu.hidden = true; return; }
   menu.innerHTML = groups.map(g =>
-    `<div class="sense-quick-group">${esc(g.label)}</div>` +
-    g.items.map(it =>
-      `<button type="button" class="sense-quick-item" role="menuitem" data-sense-new="${esc(it.id)}">` +
-      `<span>${esc(it.title)}</span><span class="sense-quick-hint">${esc(it.hint)}</span></button>`
-    ).join('')
-  ).join('') + (forms ? '<button type="button" role="menuitem" class="sense-quick-item" data-sense-forms>All forms</button>' : '');
+    `<div class="sense-quick-set" role="group" aria-label="${esc(g.group)}"><div class="sense-quick-group" aria-hidden="true">${esc(g.group)}</div>` +
+    g.items.map(it => `<button type="button" class="sense-quick-item" role="menuitem" data-sense-new="${esc(it.id)}">${esc(it.title)}</button>`).join('') +
+    '</div>'
+  ).join('');
 }
 
 function senseCloseQuickMenu() {
@@ -178,15 +173,20 @@ function senseAccountFormHtml(opts) {
 
 async function senseOpenAction(actionId) {
   senseCloseQuickMenu();
+  const item = SENSE_NEW.flatMap(g => g.items).find(it => it.id === actionId);
+  if (item && !senseNewGroups().some(g => g.items.includes(item))) return;
+  // The project on screen is the default, then the one chosen at the top.
+  const projectId = (state.view === 'project' && state.pp?.id) || state.scope?.project_id;
   if (actionId === 'books-expense') {
-    if (typeof openBooksExpense === 'function') await openBooksExpense(state.scope?.project_id);
+    if (typeof openBooksExpense === 'function') await openBooksExpense(projectId);
     return;
   }
-  if (actionId === 'sales-view') { switchView('sales'); return; }
-  const entryType = {'project-new': 'project', 'site-report': 'site', 'expense-new': 'siteexpense'}[actionId];
+  if (item?.sales) { salesStartNew(item.sales); return; }
+  if (actionId === 'time-new' || actionId === 'leave-new') { switchView(item.view); return; }
+  if (actionId === 'order-new') { await openPurchaseOrder(); return; }
+  const entryType = {'task-new': 'task', 'project-new': 'project', 'site-report': 'site', 'expense-new': 'siteexpense', 'person-new': 'user'}[actionId];
   if (entryType) {
-    if (!senseQuickItemsForRole(state.user?.role).some(group => group.items.some(item => item.id === actionId))) return;
-    await modal(entryType, {projectId: state.scope?.project_id});
+    await modal(entryType, projectId ? {projectId} : {});
     return;
   }
   if (['expenses', 'bills', 'paid', 'contacts'].includes(actionId)) {   // full pages (moneylists.js)
@@ -373,11 +373,6 @@ render = function () {
 };
 
 document.addEventListener('click', async e => {
-  if (e.target.closest('[data-sense-forms]')) {
-    senseCloseQuickMenu();
-    ovOpen('newform');
-    return;
-  }
   const qBtn = e.target.closest('#senseQuickNewBtn');
   if (qBtn) {
     const menu = $('senseQuickNewMenu');
@@ -553,59 +548,6 @@ document.addEventListener('submit', async e => {
     await senseSendAiDrawerMessage(text);
   }
 });
-
-// ------------------------------------------------------------------ Unified Contacts Directory Drawer
-function senseContactsBodyHtml() {
-  const q = SENSE_CONTACTS.query.trim().toLowerCase();
-  const all = [
-    ...SENSE_CONTACTS.vendors.map(v => ({...v, kind: 'vendor'})),
-    ...SENSE_CONTACTS.clients.map(c => ({...c, kind: 'client'})),
-  ].filter(row => {
-    if (SENSE_CONTACTS.filter !== 'all' && row.kind !== SENSE_CONTACTS.filter) return false;
-    if (!q) return true;
-    return String(row.name || '').toLowerCase().includes(q) || String(row.gstin || '').toLowerCase().includes(q);
-  });
-  const filterBar = `<div class="sense-filter-bar">` +
-    [['all', 'All'], ['vendor', 'Suppliers'], ['client', 'Clients']].map(([k, l]) =>
-      `<button type="button" class="sense-filter-pill${SENSE_CONTACTS.filter === k ? ' active' : ''}" data-sense-cfilter="${k}">${l}</button>`
-    ).join('') +
-    `<label class="form-label" for="senseContactSearch">Filter by name or GSTIN</label>` +
-    `<input type="search" class="form-input" id="senseContactSearch" value="${esc(SENSE_CONTACTS.query)}">` +
-    `</div>`;
-  const rows = all.map(c => {
-    const client = c.kind === 'client';
-    const label = client ? 'Client' : 'Supplier';
-    const statementUrl = client
-      ? `/api/sales/clients/${Number(c.id)}/statement.pdf`
-      : `/api/books/parties/${Number(c.id)}/statement.pdf`;
-    return `<tr><td><button type="button" class="cx-link" data-sense-open-party="${Number(c.id)}">${esc(c.name)}</button></td>` +
-      `<td>${pill(label, client ? 'good' : 'warn')}</td>` +
-      `<td><span class="code-mono">${esc(c.gstin || c.state_code || '—')}</span></td>` +
-      `<td><a class="btn btn-secondary btn-sm" href="${statementUrl}" target="_blank" rel="noopener">${label} statement PDF</a></td></tr>`;
-  }).join('');
-  return filterBar + (rows
-    ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Name</th><th>Type</th><th>GSTIN / State</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
-    : '<p class="muted">No matching contacts yet.</p>');
-}
-
-async function senseOpenContactsDrawer() {
-  const foot = `<button type="button" class="btn btn-accent btn-sm" data-sense-new="vendor">+ New supplier</button>` +
-    `<button type="button" class="btn btn-secondary btn-sm" data-sense-new="client">+ New client</button>`;
-  openSenseDrawer('Contacts directory', 'Suppliers and clients with statements and profiles.', '<div class="loading">Loading contacts…</div>', foot, 'contacts');
-  try {
-    const [bOpts, sOpts] = await Promise.all([
-      api('/api/books/bill-options').catch(() => ({vendors: []})),
-      api('/api/sales/options').catch(() => ({clients: []})),
-    ]);
-    SENSE_CONTACTS.vendors = bOpts.vendors || [];
-    SENSE_CONTACTS.clients = sOpts.clients || [];
-    if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'contacts') {
-      $('senseDrawerBody').innerHTML = senseContactsBodyHtml();
-    }
-  } catch (err) {
-    notify(err.message, true);
-  }
-}
 
 // ------------------------------------------------------------------ Right-Side 5-Orb Ask StudioOS AI Drawer
 
@@ -898,12 +840,6 @@ document.addEventListener('click', async e => {
     if (ticketPageKey() !== previous) await refresh();
     return;
   }
-  const cf = e.target.closest('[data-sense-cfilter]');
-  if (cf) {
-    SENSE_CONTACTS.filter = cf.dataset.senseCfilter;
-    if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'contacts') $('senseDrawerBody').innerHTML = senseContactsBodyHtml();
-    return;
-  }
   const op = e.target.closest('[data-sense-open-party]');
   if (op) { closeSenseDrawer(); openParty(Number(op.dataset.senseOpenParty)); return; }
   const fillChip = e.target.closest('[data-sense-ai-fill]');
@@ -919,14 +855,3 @@ document.addEventListener('click', async e => {
   if (e.target.closest('[data-sense-full-chat]')) { closeSenseDrawer(); switchView('assistant'); }
 });
 
-document.addEventListener('input', e => {
-  if (e.target.id === 'senseContactSearch') {
-    SENSE_CONTACTS.query = e.target.value;
-    if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'contacts') {
-      const pos = e.target.selectionStart;
-      $('senseDrawerBody').innerHTML = senseContactsBodyHtml();
-      const inp = $('senseContactSearch');
-      if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
-    }
-  }
-});

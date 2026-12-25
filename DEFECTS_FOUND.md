@@ -31,7 +31,7 @@ Checked with made-up data only. "Fixed" means fixed on this branch with a test; 
 |---|---|---|
 | C1 | The "Set up company" button in chat does nothing. | Fixed |
 | C2 | Phone alerts cannot be switched on: the server file never passes the key to the app. | Fixed |
-| C3 | The new chat (V2) and its options cannot be switched on, for the same reason. | Fixed: can now be switched on in the server file. Still off until Vijay decides. Approving from chat is left out on purpose. |
+| C3 | The new chat (V2) and its options cannot be switched on, for the same reason. | Fixed. The new chat is now the only chat: the old one and its switch are removed. It shows each answer when it is complete, not word by word. Approving from chat stays off on purpose. |
 | C4 | Tags can be made but not put on entries. | Fixed |
 | C5 | No place to write the note a budget overrun asks for. | Fixed |
 | C6 | No form to set a stage or task budget, or to retire a budget. | Fixed |
@@ -49,5 +49,17 @@ Checked with made-up data only. "Fixed" means fixed on this branch with a test; 
 |---|---|---|
 | D1 | The text box on Automatic checks has no label for screen readers. | Fixed |
 | D2 | Backup-keeping and time-zone settings are shown as server settings, but the server file does not pass them on. | Fixed |
-| D3 | Unused leftover code in the screens. | Partly: six unused pieces removed. Those that existing tests still check were left alone. |
-| D4 | Two rarely used Admin editors still show raw code: editing a proposed data design, and editing a change request too complex for the ordinary form. Rejecting it and making a new request with the ordinary form avoids both. | Open |
+| D3 | Unused leftover code in the screens. | Fixed: the three old side panels (All bills, Payments made, Contacts), two menu helpers and the old chat code are removed. |
+| D4 | Two rarely used Admin editors still show raw code: editing a proposed data design, and editing a change request too complex for the ordinary form. | Fixed: both are ordinary forms with labelled boxes. A row of a list can be removed there; to add one, make a new request. |
+| D5 | A contact who is both a supplier and a client had only the client statement on the Contacts page. | Fixed: both statements. |
+| D6 | "new supplier" in the new chat asked the AI first, which costs money. | Fixed: StudioOS asks for the name itself. |
+
+## Later checks
+
+- **"Service not available" replies in the stress test:** all 10 were voice typing, which is switched off on the test server. That is the intended answer, not a fault.
+- **Live AI (Groq), made-up data:** a question about open tasks was answered correctly and a task was drafted for approval. The key used for this check allows 8,000 units a minute, and one step of a question uses about 4,500, so questions often ended with "the AI service is busy". Check the plan on the studio's own key. Google's service refused the key available here, so it was not checked.
+- **Email:** the app's test email and the client's sign-in code arrived at a stand-in mail server with encryption on. A real mail service was not used.
+- **Client portal:** a fictional client signed in with the emailed code on a phone-sized screen.
+- **No signal:** the "Working without signal" page opened with the saved site list.
+- **Still not checked:** a real phone, a real mail service, voice typing with a live key, and an installation on the real server.
+- **One older phone test** (`tests/check_phone_ask_search.py`) fails before and after these changes because it expects an earlier Home screen. It is not part of the automatic checks.

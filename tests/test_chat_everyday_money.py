@@ -8,7 +8,7 @@ import anyio
 import pytest
 from sqlalchemy import select
 
-from studioos import agent_chat, agent_loop, provider_stream, providers
+from studioos import agent_chat, agent_loop, providers
 from studioos.chart_of_accounts import local_today
 from studioos.chat_forms import kal_day
 from studioos.cost_question import read
@@ -306,33 +306,6 @@ def test_a_long_or_unknown_wait_is_told_at_once(monkeypatch, error):
     with pytest.raises(RuntimeError, match='HTTP 429'):
         providers._post_json('https://example.test', {}, {})
     assert waits == []
-
-
-def test_a_streamed_answer_waits_too(monkeypatch):
-    import httpx
-    seen, waits = [], []
-
-    def handler(request):
-        seen.append(1)
-        if len(seen) == 1:
-            return httpx.Response(429, headers={'retry-after': '2'}, text='{}')
-        return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"hello"}}]}\n\ndata: [DONE]\n\n')
-
-    real = httpx.AsyncClient
-    monkeypatch.setattr(provider_stream.httpx, 'AsyncClient', lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
-
-    async def nap(seconds):
-        waits.append(seconds)
-
-    async def preview(text):
-        pass
-
-    async def run():
-        with monkeypatch.context() as patch:
-            patch.setattr(provider_stream.anyio, 'sleep', nap)
-            return await provider_stream.read_stream('groq', 'https://example.test', {}, {}, preview)
-
-    assert anyio.run(run)[0] == 'hello' and waits == [2.5]
 
 
 # ---- assistant mode

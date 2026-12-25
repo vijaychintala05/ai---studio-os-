@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import re
 import socket
-from threading import Thread
+from threading import Event, Thread
 import time
 from urllib.parse import parse_qs, urlsplit
 
@@ -13,11 +13,12 @@ import pytest
 import uvicorn
 from studioos import intake_core, intake_wiring
 from studioos.ai_usage import last_call
-from studioos.db import SessionLocal, SiteReport, User
+from studioos import providers, turn_worker
+from studioos.db import ChatMessage, SessionLocal, SiteReport, User
 
 from .conftest import approved_form, write
 from .test_chat_conversation_mode import ai, make_records, tickets  # noqa: F401  (fixture)
-from .test_chat_stream import ProviderBody, groq_delta, use_provider
+from .provider_replies import Reply, use_provider
 from .test_chat_search import upload as upload_search_document
 from .test_intake_document_files import PNG as CHAT_PHOTO
 from .test_m3_ui_reports import post_example_invoice
@@ -241,8 +242,7 @@ def test_compact_shell_navigation(admin, browser, width):
         expect(page.locator('#ovQuery')).to_be_visible()
         page.keyboard.press('Escape')
         page.locator('#senseQuickNewBtn').click()
-        page.get_by_role('menuitem', name='All forms').click()
-        expect(page.locator('[data-ov="new"]').first).to_be_visible()
+        expect(page.locator('#senseQuickNewMenu').get_by_role('menuitem', name='Task', exact=True)).to_be_in_viewport()
         page.keyboard.press('Escape')
         if width < 600:
             page.locator('[data-shell-tab="projects"]').click()
@@ -398,8 +398,7 @@ def test_chat_company_followup_reopens_and_opens_chart(admin, browser, monkeypat
         page.locator('#chatInput').fill(company)
         page.locator('#chatSend').click()
         expect(page.locator('.cx-msg.ai').last.get_by_text(account, exact=False)).to_be_visible()
-        page.get_by_role('button', name='Past conversations').click()
-        page.locator('[data-action="cx-open-session"]').first.click()
+        page.locator('[data-action="cx-open-session"]').first.click()      # a wide screen keeps past chats beside the chat
         expect(page.locator('.cx-msg.ai').last.get_by_text(account, exact=False)).to_be_visible()
         page.locator('.cx-msg.ai').last.get_by_role('button', name='Open Chart of accounts').click()
         expect(page.locator('#mainContent').get_by_text('Chart of accounts', exact=False).first).to_be_visible()
@@ -656,20 +655,10 @@ def test_work_mgmt_rfi_draft_survives_status_recovery_and_pending_save(admin, br
         assert not screen.errors, sorted(screen.errors)
 
 
-RECORD_CHAT_STREAMS = """
-(() => {
-  const original = window.fetch.bind(window);
-  window.__chatStreams = [];
-  window.fetch = async (input, init) => {
-    const response = await original(input, init);
-    const url = typeof input === 'string' ? input : input.url;
-    if (new URL(url, location.href).pathname === '/api/chat/stream') {
-      response.clone().text().then(text => window.__chatStreams.push(text), () => {});
-    }
-    return response;
-  };
-})();
-"""
+@pytest.fixture(autouse=True)
+def _chat_turns_run_in_the_request(monkeypatch):
+    """The test server has no background chat worker, so a sent message is answered inside its own request."""
+    monkeypatch.setenv('STUDIOOS_TURN_WORKER', 'inline')
 
 
 def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser, ai, monkeypatch):
@@ -684,12 +673,9 @@ def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser,
         '| --- | --- |\n'
         '| Cabinet | <img src=x onerror=alert(2)> |'
     )}
-    body = ProviderBody(
-        groq_delta(json.dumps(recording)), {'usage': {'prompt_tokens': 900, 'completion_tokens': 45}}, '[DONE]',
-    )
-    use_provider(monkeypatch, body)
+    reply_text = Reply(json.dumps(recording), usage=(900, 45))
+    use_provider(monkeypatch, reply_text)
     with browser.new_context(service_workers='block') as context:
-        context.add_init_script(RECORD_CHAT_STREAMS)
         screen = Screen(context, admin)
         page = screen.page
         page.locator('#chatInput').fill('Could you give me a quick update?')
@@ -720,13 +706,8 @@ def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser,
             '| Cabinets | Review samples |\n'
             '| Tiling | Confirm colour |'
         )
-        body.events = (groq_delta(json.dumps(recording)), *body.events[1:])
+        reply_text.text = json.dumps(recording)
         page.get_by_role('button', name='Regenerate', exact=True).click()
-        # Read the streamed reply inside the page. Asking the browser's debugging channel for a streamed response body
-        # afterwards is unreliable (Chromium may already have dropped it: "No data found for resource").
-        page.wait_for_function('window.__chatStreams.length >= 2')
-        events = page.evaluate('window.__chatStreams[window.__chatStreams.length - 1]')
-        assert '"replaced_messages"' in events, events
         expect(page.get_by_role('button', name='Regenerate', exact=True)).to_be_visible()
         expect(page.get_by_text('Two tasks are waiting on the finish schedule.')).to_be_visible()
         expect(page.locator('.cx-msg.ai .cx-text')).to_have_count(1)
@@ -735,8 +716,9 @@ def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser,
         page.locator('#chatInput').fill('Could you give me a revised update?')
         page.locator('#chatSend').click()
         expect(page.get_by_role('button', name='Regenerate', exact=True)).to_be_visible()
-        expect(page.get_by_text('Could you give me a quick update?', exact=True)).to_have_count(0)
-        expect(page.get_by_text('Could you give me a revised update?', exact=True)).to_be_visible()
+        thread = page.locator('#chatMessages')      # the side list keeps the conversation's first words as its title
+        expect(thread.get_by_text('Could you give me a quick update?', exact=True)).to_have_count(0)
+        expect(thread.get_by_text('Could you give me a revised update?', exact=True)).to_be_visible()
         assert not screen.errors
         if screenshot_dir := os.environ.get('STUDIOOS_CHAT_SCREENSHOT_DIR'):
             expect(page.get_by_text('Feedback saved.', exact=True)).to_be_hidden(timeout=7000)
@@ -750,8 +732,15 @@ def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser,
 def test_chat_stops_a_live_reply_over_plain_http(admin, browser, ai, monkeypatch):
     make_records(admin)
     give_email(admin)
-    body = ProviderBody(groq_delta('{"intent":"answer","reply":"Here is the fictional'), pause=True)
-    use_provider(monkeypatch, body)
+    use_provider(monkeypatch, Reply('{"intent":"answer","reply":"Here is the fictional answer."}'))
+    release, answer = Event(), providers._post_json
+
+    def held(*args):
+        release.wait(20)
+        return answer(*args)
+
+    monkeypatch.setattr(providers, '_post_json', held)
+    monkeypatch.setenv('STUDIOOS_TURN_WORKER', 'thread')
     before = tickets()
 
     with socket.socket() as listener:
@@ -762,6 +751,7 @@ def test_chat_stops_a_live_reply_over_plain_http(admin, browser, ai, monkeypatch
         ))
         thread = Thread(target=server.run, kwargs={'sockets': [listener]}, daemon=True)
         thread.start()
+        turn_worker.start()
         try:
             deadline = time.monotonic() + 5
             while not server.started and time.monotonic() < deadline:
@@ -781,27 +771,23 @@ def test_chat_stops_a_live_reply_over_plain_http(admin, browser, ai, monkeypatch
                 page.locator('#chatInput').fill('Could you advise on the plan?')
                 expect(page.locator('#chatSend')).to_be_enabled()
                 page.locator('#chatSend').click()
-                expect(page.locator('#cxStreamText')).to_have_text('Here is the')
                 page.get_by_role('button', name='Stop', exact=True).click()
+                release.set()
                 expect(page.get_by_text('Reply stopped', exact=True)).to_be_visible()
                 expect(page.locator('#chatInput')).to_be_enabled()
-            deadline = time.monotonic() + 5
-            while last_call()['status'] == 'reserved' and time.monotonic() < deadline:
-                time.sleep(0.01)
-            assert body.closed
             assert tickets() == before
-            assert last_call()['status'] == 'unknown_billing'
+            expect_no_reply = [m for m in SessionLocal().query(ChatMessage).all() if 'fictional answer' in (m.content or '')]
+            assert not expect_no_reply
         finally:
+            release.set()
+            turn_worker.stop()
             server.should_exit = True
             thread.join(timeout=5)
 
 
 def test_chat_financial_reply_shows_verified_figures_and_source(admin, browser, ai, monkeypatch):
     make_records(admin)
-    use_provider(monkeypatch, ProviderBody(
-        groq_delta('{"intent":"query_budget","data":{"project":"Fictional Lake House"}}'),
-        {'usage': {'prompt_tokens': 900, 'completion_tokens': 45}}, '[DONE]',
-    ))
+    use_provider(monkeypatch, Reply('{"intent":"query_budget","data":{"project":"Fictional Lake House"}}', usage=(900, 45)))
     with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as context:
         screen = Screen(context, admin)
         page = screen.page
@@ -825,13 +811,11 @@ def test_forget_chat_keeps_the_visible_conversation(admin, browser):
         page.locator('#chatInput').fill(message)
         page.locator('#chatSend').click()
         expect(page.get_by_role('button', name='Regenerate', exact=True)).to_be_visible()
-        page.get_by_role('button', name='Past conversations').click()
         page.get_by_role('button', name='Forget this chat', exact=True).click()
         page.get_by_role('dialog').filter(has_text='Stop using this chat as memory?').get_by_role(
             'button', name='Continue', exact=True).click()
         expect(page.get_by_text('Memory is off for this chat.', exact=True)).to_be_visible()
-        page.get_by_role('button', name='Close', exact=True).click()
-        expect(page.get_by_text(message, exact=True)).to_be_visible()
+        expect(page.locator('#chatMessages').get_by_text(message, exact=True)).to_be_visible()
         assert not screen.errors
 
 
@@ -912,18 +896,14 @@ def test_chat_search_source_opens_the_document_screen(admin, browser, ai, tmp_pa
     document = save(admin, propose(admin, 'intake_file_accept', {
         'intake_id': item, 'project_id': project, 'name': 'Fictional tile agreement',
     }))['id']
-    request = {'choices': [{'delta': {'tool_calls': [{'index': 0, 'id': 'call_search', 'type': 'function',
-                'function': {'name': 'search_records', 'arguments': '{"query":"kitchen tile samples"}'}}]}}]}
-    usage = {'x_groq': {'usage': {'prompt_tokens': 900, 'completion_tokens': 45}}}
-    calls = iter((ProviderBody(request, usage, '[DONE]'),
-                  ProviderBody(groq_delta('{"intent":"answer","reply":"We chose matte gray."}'), usage, '[DONE]')))
-    use_provider(monkeypatch, lambda: next(calls))
+    use_provider(monkeypatch, Reply(calls=[('call_search', 'search_records', '{"query":"kitchen tile samples"}')]),
+                 Reply('{"intent":"answer","reply":"We chose matte gray."}'))
     with browser.new_context(service_workers='block') as context:
         screen = Screen(context, admin)
         page = screen.page
         page.locator('#chatInput').fill('What did we agree about the kitchen tile samples?')
         page.locator('#chatSend').click()
-        source = page.get_by_role('button', name='Source: Fictional tile agreement')
+        source = page.locator('#chatMessages').get_by_role('button', name='Source: Fictional tile agreement')
         expect(source).to_be_visible()
         source.click()
         expect(page.locator(f'[data-record-type="document"][data-record-id="{document}"]')).to_be_focused()
@@ -1216,6 +1196,32 @@ def test_quick_create_opens_forms_and_chat_clear_forgets_scope(admin, browser):
         assert not screen.errors, sorted(screen.errors)
     finally:
         context.close()
+
+
+def test_every_new_menu_item_opens_its_own_form(admin, browser):
+    books(admin)
+    forms = {
+        'task-new': '#entryDialog.tp-dialog', 'site-report': '#f-work_done', 'expense-new': '#se-photo', 'project-new': '#f-name',
+        'time-new': '#mainContent form', 'leave-new': '#mainContent form', 'person-new': '#f-username',
+        'quote-new': '[data-sales-form="quote"]', 'invoice-new': '[data-sales-form="invoice"]',
+        'receipt-new': '[data-sales-form="receipt"]', 'credit-new': '[data-sales-form="credit"]',
+        'order-new': '#uPurchaseOrderForm', 'bill': '#bkBillForm', 'books-expense': '#moneyEntryForm',
+        'due': '#senseDrawerBody', 'client': '#senseClientForm', 'vendor': '#bkVendorForm', 'account': '#senseAccountForm',
+        'transfer': '#bkTransferForm', 'journal': '#bkJournalForm',
+    }
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.on('dialog', lambda dialog: dialog.accept())
+        screen.open_view('home')
+        assert page.evaluate("SENSE_NEW.flatMap(g => g.items.map(i => i.id)).sort()") == sorted(forms)
+        for item, form in forms.items():
+            screen.open_view('home')
+            page.locator('#senseQuickNewBtn').click()
+            page.locator(f'#senseQuickNewMenu [data-sense-new="{item}"]').click()
+            expect(page.locator(form).first, item).to_be_visible()
+            page.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close()); closeSenseDrawer()")
+        assert not screen.errors, sorted(screen.errors)
 
 
 def test_inbox_hides_review_controls_from_a_manager_without_item_permission(admin, browser):
@@ -1631,9 +1637,6 @@ def test_firm_task_card_is_literal_and_can_draft_at_phone_width(admin, browser, 
         'project_id': project['id'], 'title': title, 'assignee': 'admin', 'due_date': '2000-01-01',
     })
     assert task.status_code == 200, task.text
-    stream = write(admin, 'post', '/api/chat/stream', {'message': 'What tasks are open for me?'})
-    assert 'event: result' in stream.text, stream.text
-    assert 0 <= stream.text.find('event: record_cards') < stream.text.index('event: result')
     with browser.new_context(service_workers='block', viewport={'width': 390, 'height': 844}) as context:
         screen = Screen(context, admin)
         page = screen.page
@@ -1996,7 +1999,7 @@ def test_a_manager_sees_only_the_sign_in_link_buttons_on_the_portal_screen(admin
             screen = Screen(context, manager)
             page = screen.page
             page.evaluate('(id) => openProject(id)', pid)
-            page.get_by_text('Files & Portal', exact=True).click()
+            project_page(page, 'Files & Portal')
             page.get_by_text('Sign-in links', exact=True).click()
             expect(page.get_by_role('button', name='Sign-in link', exact=True)).to_be_visible()
             expect(page.get_by_role('button', name='Lost device')).to_be_visible()
@@ -2127,7 +2130,7 @@ def test_reopened_site_expense_requires_confirming_lost_receipt(
 
         def open_expense():
             page.locator('#senseQuickNewBtn').tap()
-            page.get_by_role('menuitem', name='Record site expense', exact=False).tap()
+            page.get_by_role('menuitem', name='Site expense', exact=True).tap()
             form = page.get_by_role('dialog', name='Site expense')
             expect(form.locator('#se-photo')).to_be_visible()
             return form
@@ -2401,7 +2404,7 @@ def test_project_site_report_shows_without_reload(admin, browser):
         dialog.get_by_role('button', name='Save site report', exact=True).click()
         expect(dialog).not_to_be_visible()
         expect(page.get_by_text(note, exact=False)).to_be_visible()
-        page.get_by_role('tab', name='Site & Snags', exact=False).click()
+        project_page(page, 'Site & Snags')
         expect(page.get_by_text(note, exact=False)).to_be_visible()
         assert not screen.errors, sorted(screen.errors)
 
@@ -2421,7 +2424,7 @@ def test_report_header_actions_fit_inside_the_view(admin, browser, width):
         assert page.evaluate('document.documentElement.scrollWidth') <= width
         if width == 320:
             page.locator('#senseQuickNewBtn').click()
-            expect(page.locator('#senseQuickNewMenu').get_by_text('New supplier', exact=True)).to_be_in_viewport()
+            expect(page.locator('#senseQuickNewMenu').get_by_role('menuitem', name='Task', exact=True)).to_be_in_viewport()
         assert not screen.errors, sorted(screen.errors)
 
 
@@ -3050,6 +3053,19 @@ def test_approvals_decision_inbox_toasts_search_and_sheet(admin, browser):
         expect(page.locator('.ov-sheet.is-full')).to_have_count(0)
 
 
+def project_page(page, name, selector=None):
+    """Open one page of a project the way a person does: the phone menu, or the group it sits in, then the page."""
+    menu = page.locator('.ops-menu')
+    menu.wait_for(state='attached')
+    target = page.locator(selector or '[role=tab]').filter(has_text=re.compile('^' + re.escape(name)))
+    if menu.locator('> summary').is_visible():
+        if not menu.evaluate('el => el.open'):
+            menu.locator('> summary').click()
+    else:
+        page.locator('.ops-group').filter(has=target).locator('.ops-group-name').click()
+    page.locator('.ops-nav').locator(target).click()
+
+
 @pytest.mark.parametrize('width', [390, 1366])
 def test_project_operations_walkthrough(admin, browser, width):
     from tests.test_v017_work_rules_app import project_with_tasks, save
@@ -3067,7 +3083,7 @@ def test_project_operations_walkthrough(admin, browser, width):
         page.get_by_text(p['name'], exact=True).first.click()
         expect(page.locator('.ops-grid')).to_be_visible()
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-        page.get_by_role('tab', name='Rooms & trades').click()
+        project_page(page, 'Rooms & trades')
         page.get_by_text('Kitchen · 0/1').click()
         page.locator('[data-ops-task]').first.click()
         page.locator('[data-ops-propose] [name=comment]').fill('Checked the finish')
@@ -3118,7 +3134,7 @@ def test_operations_task_creation_and_scope(admin, browser, width):
         dialog.get_by_role('button', name='Save task').click()
         expect(dialog).not_to_be_visible()
         expect(page.locator('.ops-grid')).to_contain_text('0 of 1 tasks')
-        page.locator('[data-ops-work=drawings]').click()
+        project_page(page, 'Drawings', '[data-ops-work=drawings]')
         page.locator('#wmDrwProj').wait_for(state='attached')
         expect(page.locator('#wmDrwProj option:not([value="__quickadd__"])')).to_have_count(1)
         expect(page.locator('#wmDrwProj')).to_have_value(str(p['id']))
@@ -3141,7 +3157,7 @@ def test_operations_place_drawing_pin(admin, browser, tmp_path, monkeypatch):
         page = screen.page
         screen.open_view('projects')
         page.get_by_text(p['name'], exact=True).first.click()
-        page.get_by_role('tab', name='Drawing pins').click()
+        project_page(page, 'Drawing pins')
         page.locator('[data-ops-new=drawing_pin]').click()
         dialog = page.locator('#entryDialog')
         dialog.get_by_label('Task title', exact=False).fill('Review counter height')
@@ -3294,7 +3310,7 @@ def test_delivery_directory(admin, browser, width):
         page = screen.page
         screen.open_view('projects')
         page.get_by_text(p['name'], exact=True).first.click()
-        page.get_by_role('tab', name='Rooms & trades').click()
+        project_page(page, 'Rooms & trades')
         page.get_by_text('Add a room or trade', exact=True).click()
         form = page.locator('[data-delivery=work_area]').first
         form.locator('[name=name]').fill('Pantry')
@@ -3313,7 +3329,7 @@ def test_delivery_service_case(admin, browser, width):
         page = screen.page
         screen.open_view('projects')
         page.get_by_text(p['name'], exact=True).first.click()
-        page.get_by_role('tab', name='Warranties').click()
+        project_page(page, 'Warranties')
         page.locator('[data-coverage]').select_option('Active')
         expect(page.locator('[data-service]')).not_to_be_visible()
         page.locator('[data-coverage]').select_option('Expired')
@@ -3386,7 +3402,7 @@ def test_delivery_variation_paise(admin, browser):
         page = screen.page
         screen.open_view('projects')
         page.get_by_text(p['name'], exact=True).first.click()
-        page.get_by_role('tab', name='Scope changes').click()
+        project_page(page, 'Scope changes')
         page.get_by_text('Commercial review', exact=False).first.click()
         form = page.locator('[data-delivery=work_variation]')
         form.locator('[name=delta]').fill('-1.01')
@@ -3409,12 +3425,10 @@ def test_rules_project_screen(admin,browser,width):
         page=s.page
         s.open_view('projects')
         page.get_by_text(p['name'],exact=True).first.click()
-        page.get_by_role('tab',name='Rooms & trades').click()
+        project_page(page, 'Rooms & trades')
         for name,kind in [('Set task weights','weights'),('Assign matching records','bulk'),('Create a rule','rule')]:
             if kind=='rule':
-                if width<960 and not page.locator('.ops-menu').evaluate('el => el.open'):
-                    page.locator('.ops-menu > summary').click()
-                page.get_by_role('tab',name='Project rules').click()
+                project_page(page, 'Project rules')
             page.get_by_text(name,exact=True).click()
             form=page.locator(f'[data-delivery=work_{kind}]').first
             if kind=='weights':
@@ -3438,7 +3452,7 @@ def test_rules_photo_queue(admin,browser):
         page=s.page
         s.open_view('projects')
         page.get_by_text('Fictional Oak',exact=True).first.click()
-        page.locator('.ops-nav [data-tab=site]').click()
+        project_page(page, 'Site & Snags')
         path=f'**/api/snags/{rid}/photos'
         page.route(path,lambda route:route.abort('internetdisconnected'))
         with page.expect_file_chooser() as choice:
@@ -3471,6 +3485,29 @@ def test_rules_personal_order(admin,browser):
                 page.get_by_role('button',name='Save order').click()
             expect(page.locator('.ops-grid button').first).to_contain_text('Open tasks')
             assert not s.errors,sorted(s.errors)
+
+
+def test_a_background_redraw_keeps_open_project_sections(admin, browser):
+    """A refresh in the background must not close what a person has open, or lose what they typed there."""
+    from tests.test_v017_work_rules_app import project_with_tasks
+    p, _ = project_with_tasks(admin, 1, 'Fictional Rowan')
+    with browser.new_context(viewport={'width': 390, 'height': 900}, service_workers='block') as context:
+        screen = Screen(context, admin, timeout=12000)
+        page = screen.page
+        page.evaluate('(id) => openProject(id)', p['id'])
+        menu = page.locator('.ops-menu')
+        menu.locator('> summary').click()
+        page.get_by_text('My widget order', exact=True).click()
+        first = page.locator('[data-widget-order] input').first
+        first.fill('2')
+        page.evaluate('() => { render(); }')
+        expect(menu).to_have_attribute('open', '')
+        expect(first).to_be_visible()
+        expect(first).to_have_value('2')
+        expect(first).to_be_focused()
+        project_page(page, 'Files & Portal')   # choosing a page still closes the menu
+        expect(menu).not_to_have_attribute('open', '')
+        assert not screen.errors, sorted(screen.errors)
 
 
 def test_rules_offline_retention(admin,browser):
@@ -3557,9 +3594,7 @@ def test_project_template_picker(admin, browser, width):
         page.reload()
         screen.open_view('projects')
         page.get_by_text('Fictional kitchen', exact=True).first.click()
-        if not page.locator('.ops-menu').evaluate('el => el.open'):
-            page.locator('.ops-menu > summary').click()
-        page.locator('.ops-nav [data-tab=tasks]').click()
+        project_page(page, 'Tasks')
         expect(page.locator('.ops-body')).to_contain_text('Measure kitchen')
         expect(page.locator('.ops-body')).to_contain_text('Draw layout')
         assert not screen.errors, sorted(screen.errors)
@@ -4064,3 +4099,88 @@ def test_long_references_and_large_sales_amounts_stay_readable_on_a_phone(admin,
             expect(page.locator('#mainContent .sales-register tbody').get_by_text(number).first).to_be_visible()
             assert page.evaluate(fits, width) == []
             assert not screen.errors, sorted(screen.errors)
+
+
+def test_a_change_with_a_list_is_edited_in_ordinary_boxes(admin, browser):
+    """A task template's checklist used to be edited as raw code."""
+    made = write(admin, 'post', '/api/tasks/templates', {'name': 'Fictional skirting check', 'title': 'Check the skirting',
+                                                          'checklist': ['Level', 'Joints', 'Polish']})
+    assert made.status_code == 200, made.text
+    ticket = made.json()['ticket_id']
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('tickets')
+        page.locator(f'[data-action="open-ticket"][data-id="{ticket}"]').first.click()
+        page.get_by_role('button', name='Edit change', exact=True).click()
+        box = page.locator('#entryDialog')
+        expect(box.get_by_label('Value').first).to_have_value('Level')
+        assert box.locator('textarea').count() == 0      # no raw code anywhere
+        box.get_by_label('Value').nth(1).fill('Mitred joints')
+        box.get_by_role('group', name='Checklist 3').get_by_label('Remove this one').check()
+        box.get_by_role('button', name='Save changes').click()
+        expect(box).to_be_hidden()
+        assert not screen.errors, sorted(screen.errors)
+    after = admin.get(f'/api/tickets/{ticket}').json()['items'][0]['after']
+    assert after['checklist'] == ['Level', 'Mitred joints'] and after['title'] == 'Check the skirting'
+
+
+def test_a_proposed_design_is_edited_in_ordinary_boxes(admin, browser):
+    """The design of a new kind of record used to be edited as raw code."""
+    parked = write(admin, 'post', '/api/new-types/intake',
+                   {'text': 'Record fictional client site-visit feedback: date, who attended, rating out of 5, comments'})
+    assert parked.status_code == 200, parked.text
+    holding = parked.json()['holding_item']
+    before = holding['proposal']
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('newtypes')
+        page.locator(f'[data-action="open-new-type"][data-id="{holding["id"]}"]').click()
+        page.get_by_role('button', name='Edit design', exact=True).click()
+        box = page.locator('#entryDialog')
+        rating = box.get_by_role('group', name='Field: Rating')
+        rating.get_by_label('Description').fill('Fictional score from the client')
+        rating.get_by_label('Largest allowed').fill('10')
+        box.get_by_role('group', name='Field: Comments').get_by_label('Remove this one').check()
+        box.get_by_role('button', name='Save changes').click()
+        expect(box).to_be_hidden()
+        assert not screen.errors, sorted(screen.errors)
+    after = admin.get(f'/api/new-types/{holding["id"]}').json()['proposal']
+    fields = {f['name']: f for f in after['fields']}
+    assert fields['rating']['description'] == 'Fictional score from the client' and fields['rating']['max'] == 10
+    assert 'comments' not in fields and set(fields) == {f['name'] for f in before['fields']} - {'comments'}
+    assert [row['field'] for row in after['dictionary']] == [f['name'] for f in after['fields']]
+
+
+def test_people_team_flow(admin, browser):
+    from .test_people_phase1 import staff
+    employee, uid = staff(admin, 'fictional.lead', 'architect', department='Design')
+    try:
+        with browser.new_context(viewport={'width': 1280, 'height': 900}, service_workers='block') as context:
+            screen = Screen(context, admin, timeout=12000)
+            page = screen.page
+            screen.open_view('people')
+            page.get_by_role('tab', name='Teams', exact=True).click()
+            page.locator('[data-gk-click="toggleTeam"]').click()
+            form = page.locator('[data-gk-submit="createTeam"]')
+            form.locator('[name=name]').fill('Fictional Workshop')
+            form.locator('[name=lead_id]').select_option(str(uid))
+            form.locator('button[type=submit]').click()
+            page.get_by_role('button', name='Draft team', exact=True).click()
+            expect(page.locator('#senseDrawer')).to_contain_text('Fictional.Lead')
+            page.locator('#senseDrawer [data-sense-approve]').click()
+            expect(page.locator('.pe-grid')).to_contain_text('Fictional Workshop')
+            page.locator('[data-team^="team:"]').first.click()
+            expect(page.locator('#peRows')).to_contain_text('Fictional.Lead')
+            page.locator('#peRows [data-gk-click=openPerson]').first.click()
+            expect(page.locator('[name=peProfile]')).to_have_value(str(uid))
+            assert not screen.errors
+        with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as context:
+            screen = Screen(context, employee, timeout=12000)
+            screen.open_view('people')
+            expect(screen.page.locator('#mainContent h1')).to_contain_text('Fictional.Lead')
+            expect(screen.page.locator('[name=peProfile], #peSearch, .pe-grid')).to_have_count(0)
+            assert not screen.errors
+    finally:
+        employee.close()

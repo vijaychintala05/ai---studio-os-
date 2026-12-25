@@ -84,11 +84,9 @@ SYSTEM_V2 = _conversation_prompt(SYSTEM)
 SYSTEM_DRAFTS_V2 = _conversation_prompt(SYSTEM_DRAFTS).replace(_NEVER, _V2_DRAFT_RULES + _NEVER)
 
 
-def system_prompt(*, drafts: bool, v2: bool) -> str:
-    """The instructions for the agent. Only AI Chat V2 gets the pilot lines (explain_delay, find_sop, client_balance...)."""
-    if v2:
-        return SYSTEM_DRAFTS_V2 if drafts else SYSTEM_V2
-    return SYSTEM_DRAFTS if drafts else SYSTEM
+def system_prompt(*, drafts: bool) -> str:
+    """The instructions for the agent."""
+    return SYSTEM_DRAFTS_V2 if drafts else SYSTEM_V2
 
 
 def _guidance_for_turn(db, user, masker):
@@ -293,7 +291,6 @@ _CLAIMS_A_DRAFT = re.compile(
     r"(?:is|are|it(?:'|’)?s) ready (?:for you )?to (?:review|approve|check|confirm)|ready for you to (?:review|approve|check|confirm)|"
     r"(?:review|check) and (?:approve|confirm)|(?:approve|confirm) (?:it|this|them) (?:on|in|below|using) the (?:card|form)|"
     r"\b(?:has|have) been drafted\b|^\W*drafted\b|\bcard below\b|\bon the card\b)", re.I | re.M)
-DRAFTED_TEXT = 'I have drafted that for you. Please check the card below and approve it. Nothing is saved until you do.'
 NO_DRAFT_MADE = ("I have not drafted anything yet, so there is nothing to approve. Tell me the details again, or say "
                  "\"new supplier\" (or the name of the form), and I will draft it for you to check. No record changed.")
 
@@ -329,9 +326,8 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
 
     ``sink`` receives the person-facing side of the turn: ``blocks`` and, when drafts are on, ``proposals``."""
     adapter = ADAPTERS[provider]
-    from . import agent_workflows, ai_turns, work_hub_tickets
-    v2 = ai_turns.enabled()
-    ws = data_workspace.build(db, user, approved_sops_only=True) if v2 else data_workspace.build(db, user)
+    from . import agent_workflows, work_hub_tickets
+    ws = data_workspace.build(db, user, approved_sops_only=True)
     sink = sink if sink is not None else {}
     try:
         masker = Masker(_client_names(db, user))
@@ -341,16 +337,14 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
         report_tool = agent_reports.tool_for(user)
         if report_tool:
             tools.append(report_tool)
-        if v2:
-            from .roles import APPROVER_ROLES, WORK_ROLES, BOOKS_ROLES
-            tools.extend([*agent_pilot.tools_for(user, ws), agent_workflows.REGISTER_TOOL])
-            if user and user.role in APPROVER_ROLES and user.role in WORK_ROLES:
-                tools.append(agent_workflows.CAPACITY_TOOL)
-            if user and user.role in BOOKS_ROLES:
-                tools.append(agent_workflows.PERFORMANCE_TOOL)
-        system = system_prompt(drafts=drafts_enabled(), v2=v2)
-        if v2:
-            system += _guidance_for_turn(db, user, masker)
+        from .roles import APPROVER_ROLES, WORK_ROLES, BOOKS_ROLES
+        tools.extend([*agent_pilot.tools_for(user, ws), agent_workflows.REGISTER_TOOL])
+        if user and user.role in APPROVER_ROLES and user.role in WORK_ROLES:
+            tools.append(agent_workflows.CAPACITY_TOOL)
+        if user and user.role in BOOKS_ROLES:
+            tools.append(agent_workflows.PERFORMANCE_TOOL)
+        system = system_prompt(drafts=drafts_enabled())
+        system += _guidance_for_turn(db, user, masker)
         forms = {}
         max_rounds = agent_loop.MAX_ROUNDS
         reserve = None
@@ -363,19 +357,19 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             action = agent_drafts.action_tool(user)
             if action:
                 tools.append(action)
-            if v2 and (hub := work_hub_tickets.tool(user)):
+            if (hub := work_hub_tickets.tool(user)):
                 tools.append(hub)
-            if v2 and (batch := agent_workflows.bulk_tool(user)):
+            if (batch := agent_workflows.bulk_tool(user)):
                 tools.append(batch)
                 if distribution := agent_workflows.distribution_tool(user):
                     tools.append(distribution)
-            max_rounds = agent_loop.V2_MAX_ROUNDS_WITH_FORMS if v2 else agent_loop.MAX_ROUNDS_WITH_FORMS
+            max_rounds = agent_loop.V2_MAX_ROUNDS_WITH_FORMS
             system += role_note(user, bool(forms or action)) if cards_enabled() else CARDS_OFF_NOTE
             system += _day_note() + _named_note(db, user, message, masker)
-            reserve = _is_proposal_tool if v2 else None
+            reserve = _is_proposal_tool
 
         def execute(name, args):
-            if v2 and name in (agent_workflows.REGISTER, agent_workflows.CAPACITY, agent_workflows.PERFORMANCE):
+            if name in (agent_workflows.REGISTER, agent_workflows.CAPACITY, agent_workflows.PERFORMANCE):
                 args, problem = restore_args(masker, args)
                 if problem:
                     return json.dumps({'error': problem})
@@ -391,19 +385,19 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
                     if block not in sink.setdefault('blocks', []):
                         sink['blocks'].append(block)
                 return json.dumps({'untrusted_records': masker.mask_values(result)}, ensure_ascii=False, default=str)
-            if v2 and name == work_hub_tickets.TOOL and drafts_enabled():
+            if name == work_hub_tickets.TOOL and drafts_enabled():
                 args, problem = restore_args(masker, args)
                 if problem:
                     return json.dumps({'error': problem})
                 return json.dumps(masker.mask_values(work_hub_tickets.propose(db, user, args, sink)), ensure_ascii=False)
-            if v2 and name in (agent_workflows.BULK_REASSIGN, agent_workflows.DISTRIBUTE) and drafts_enabled():
+            if name in (agent_workflows.BULK_REASSIGN, agent_workflows.DISTRIBUTE) and drafts_enabled():
                 args, problem = restore_args(masker, args)
                 if problem:
                     return json.dumps({'error': problem})
                 handler = agent_workflows.distribute if name == agent_workflows.DISTRIBUTE else agent_workflows.draft_bulk
                 result = handler(db, user, args, source_id, sink)
                 return json.dumps(masker.mask_values(result), ensure_ascii=False)
-            if v2 and name in agent_pilot.READ_TOOLS:
+            if name in agent_pilot.READ_TOOLS:
                 args, problem = restore_args(masker, args)
                 if problem:
                     return json.dumps({'error': problem})
@@ -425,8 +419,7 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
                     return json.dumps({'error': problem})
                 result = agent_reports.run(db, user, args, message_id)
                 from . import chat_sources
-                if v2:
-                    chat_sources.note(sink, 'finance', 0, 'books_report')
+                chat_sources.note(sink, 'finance', 0, 'books_report')
                 return json.dumps({'untrusted_records': masker.mask_values(result)}, ensure_ascii=False)
             if name == agent_drafts.ACTION_TOOL and drafts_enabled():
                 args, problem = restore_args(masker, args)
@@ -448,17 +441,15 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
                         sink['corrected_day'] = (str(given), args['due_date'])
                 if unsure and len(sink.get('proposals') or []) > count and unsure in sink['proposals'][-1]['payload']:
                     sink['proposals'][-1]['unsure_day'] = unsure
-                return json.dumps(proposed, ensure_ascii=False) if v2 else json.dumps(proposed)
+                return json.dumps(proposed, ensure_ascii=False)
             return base(name, args)
 
         text = agent_loop.run(
             adapter, model=model, system=system, question=question, tools=tools,
             execute=execute, post=post, key=key, max_tokens=max_tokens, max_rounds=max_rounds,
-            reserve=reserve,
-            extra_round_after=agent_drafts.OPEN_FORM if not v2 and forms else None,
-            closing_prefix=agent_drafts.PREFIX if not v2 and forms else None, closing_text=DRAFTED_TEXT)
-        # With V2 the reply also passes agent_pilot's own guard, which adds a note; this one covers what that guard misses.
-        noted = v2 and agent_pilot.without_false_claim(text, False) != text
+            reserve=reserve)
+        # The reply also passes agent_pilot's own guard, which adds a note; this one covers what that guard misses.
+        noted = agent_pilot.without_false_claim(text, False) != text
         if drafts_enabled() and not noted and claims_a_draft_without_one(text, sink):
             text = NO_DRAFT_MADE
         if sink.get('corrected_day'):

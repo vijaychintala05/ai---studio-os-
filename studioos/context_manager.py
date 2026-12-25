@@ -95,8 +95,7 @@ def context_for_model(db, session, user_id, scope, *, exclude=()):
     if latest:q=q.where(ChatMessage.id>latest.through_message_id)
     items=db.scalars(q.order_by(ChatMessage.id.desc()).limit(RECENT_WINDOW)).all()
     summary=latest.summary if latest else ''
-    from . import ai_turns
-    if use_replies and ai_turns.enabled():
+    if use_replies:
         # A reply that used a record the person can no longer see is not fed back to the model (chat_sources).
         from . import chat_sources
         from .db import User

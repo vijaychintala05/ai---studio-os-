@@ -10,7 +10,6 @@ from studioos.db import SessionLocal, User
 from studioos.privacy_mask import Masker
 from tests.conftest import approved_form, write
 from tests.test_chat_conversation_mode import ai, ask, make_records, tickets  # noqa: F401 (fixture)
-from tests.test_chat_stream import ProviderBody, groq_delta, use_provider
 from tests.test_v0100_one_graph import add_user, client_for
 
 
@@ -150,24 +149,6 @@ def test_tool_loop_stops_before_an_unapproved_or_unfunded_call(admin, model_roun
     assert expected[stop] in reply
     assert usage_totals()['calls'] == (2 if stop == 'rounds' else 1)
     assert last_call()['status'] == 'settled' and tickets() == before
-
-
-def test_streamed_lookup_calls_are_assembled_before_the_answer(admin, model_rounds, monkeypatch):
-    make_records(admin)
-    event = {'choices': [{'delta': {'tool_calls': [
-        {'index': 0, 'id': 'call_first', 'type': 'function',
-         'function': {'name': 'list_open_tasks', 'arguments': '{"overdue_'}},
-    ]}}]}
-    more = {'choices': [{'delta': {'tool_calls': [
-        {'index': 0, 'function': {'arguments': 'only":true}'}},
-    ]}}]}
-    usage = {'x_groq': {'usage': {'prompt_tokens': 900, 'completion_tokens': 52}}}
-    calls = iter((ProviderBody(event, more, usage, '[DONE]'),
-                  ProviderBody(groq_delta('{"intent":"answer","reply":"No overdue tasks were found."}'), usage, '[DONE]')))
-    use_provider(monkeypatch, lambda: next(calls))
-    response = write(admin, 'post', '/api/chat/stream', {'message': 'Could you check what work is overdue?'})
-    assert 'No overdue tasks were found.' in response.text and 'event: answer' in response.text
-    assert 'call_first' not in response.text and usage_totals()['calls'] == 2
 
 
 def test_project_access_is_rechecked_between_model_rounds(admin, model_rounds):

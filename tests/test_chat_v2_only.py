@@ -1,5 +1,4 @@
-"""The new chat is the only chat: the server file fixes it on, and it never ends in a dead end the old chat avoided."""
-import re
+"""The new chat is the only chat, and it never ends in a dead end the old chat avoided."""
 from pathlib import Path
 
 from studioos import agent_chat, agent_loop
@@ -11,17 +10,15 @@ from .test_chat_everyday_money import PROJECT, books, chat
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_the_server_file_runs_only_the_new_chat():
-    compose = (ROOT / 'compose.yaml').read_text(encoding='utf-8')
-    assert re.search(r'^      STUDIOOS_CHAT_V2: "true"$', compose, re.M)
-    for name in ('env.live.example', 'env.test.example'):
-        assert 'STUDIOOS_CHAT_V2=' not in (ROOT / name).read_text(encoding='utf-8'), name
+def test_there_is_one_chat_and_no_switch_for_it():
+    for name in ('compose.yaml', 'env.live.example', 'env.test.example', 'studioos/ai_turns.py', 'studioos/main.py'):
+        assert 'STUDIOOS_CHAT_V2' not in (ROOT / name).read_text(encoding='utf-8'), name
+    assert '/api/chat/stream' not in (ROOT / 'studioos' / 'static' / 'chat.js').read_text(encoding='utf-8')
 
 
 def _agent_on(monkeypatch, answer):
-    for name in ('AGENT_CHAT', 'AGENT_DRAFTS', 'CHAT_CARDS', 'CHAT_V2'):
+    for name in ('AGENT_CHAT', 'AGENT_DRAFTS', 'CHAT_CARDS'):
         monkeypatch.setenv('STUDIOOS_' + name, 'true')
-    monkeypatch.setenv('STUDIOOS_TURN_WORKER', 'off')
     monkeypatch.setattr(agent_chat, 'answer', answer)
 
 
@@ -42,9 +39,8 @@ def test_new_chat_still_drafts_an_expense_when_the_assistant_fails(admin, script
 
 
 def test_new_chat_never_says_a_draft_is_ready_when_none_was_made(admin, scripted, monkeypatch):  # noqa: F811
-    for name in ('AGENT_CHAT', 'AGENT_DRAFTS', 'CHAT_CARDS', 'CHAT_V2'):
+    for name in ('AGENT_CHAT', 'AGENT_DRAFTS', 'CHAT_CARDS'):
         monkeypatch.setenv('STUDIOOS_' + name, 'true')
-    monkeypatch.setenv('STUDIOOS_TURN_WORKER', 'off')
     replies, _ = scripted
     replies.append({'content': [{'type': 'text', 'text': "Here's the draft: supplier Fictional Ceilings. "
                                                           'Ready for you to review and approve.'}]})
@@ -54,7 +50,6 @@ def test_new_chat_never_says_a_draft_is_ready_when_none_was_made(admin, scripted
 
 def test_new_chat_still_answers_whats_pending_when_the_assistant_fails(monkeypatch):
     from studioos import main, providers
-    monkeypatch.setenv('STUDIOOS_CHAT_V2', 'true')
 
     def fail(*a, **k):
         raise agent_loop.AgentError('no answer')

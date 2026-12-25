@@ -846,7 +846,7 @@ function saveSiteDraft(store,username,values){try{const kept={};for(const k of S
 function readSiteDraft(store,username){try{const raw=store.getItem(siteDraftKey(username));return raw?JSON.parse(raw):null;}catch(e){return null;}}
 function clearSiteDraft(store,username){try{store.removeItem(siteDraftKey(username));}catch(e){}}
 const IMMUTABLE_ITEM_KEYS=new Set(['id','idempotency_key','request_key','original_ticket_id','expected_digest','intake_id','record_type','record_id','expected','action','type_key','site_expense','expense_id','claim_id','receipt_intake_id','receipt_ids']);
-function itemFieldPlan(after){   // how each field of a proposed item is edited; null when it has nested data (the text editor is used then)
+function itemFieldPlan(after){   // how each field of a proposed item is edited; null when it has nested data (plainforms.js builds that form)
  const fields=[];for(const [k,v] of Object.entries(after||{})){if(['attachment_ids','receipt_ids'].includes(k)&&Array.isArray(v)){fields.push({key:k,kind:'readonly',value:v,display:v.length+(v.length===1?' file':' files')});continue;}
   if(k==='custom'&&v&&typeof v==='object'&&!Array.isArray(v)){
    for(const [key,value] of Object.entries(v))fields.push({key:'custom.'+key,kind:'text',value});
@@ -918,7 +918,7 @@ async function sharedReviewPlan(item) {
  if(leave && !Object.hasOwn(data,'half_day'))add({half_day:null});
  return plan;
 }
-function itemEditorMarkup(plan){const sel=(k,label,options,chosen)=>`<div class="field"><label for="ie-${esc(k)}">${esc(label)}</label><select class="form-input" id="ie-${esc(k)}" name="${esc(k)}">${options.map(([val,text])=>`<option value="${esc(val)}" ${String(val)===String(chosen)?'selected':''}>${esc(text)}</option>`).join('')}</select></div>`;
+function itemEditorMarkup(plan){if(plan.nested)return nestedMarkup(plan);const sel=(k,label,options,chosen)=>`<div class="field"><label for="ie-${esc(k)}">${esc(label)}</label><select class="form-input" id="ie-${esc(k)}" name="${esc(k)}">${options.map(([val,text])=>`<option value="${esc(val)}" ${String(val)===String(chosen)?'selected':''}>${esc(text)}</option>`).join('')}</select></div>`;
  const entity=state.itemEdit?.entity;const words=k=>k.replace(/_paise$/,'').replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
  const label=k=>(entity&&fieldMeta(entity,k)?.label)||words(k);   // a project, task or person field is named by the registry
  return plan.map(f=>{const k=f.key,v=f.value;
@@ -940,7 +940,7 @@ function itemEditorMarkup(plan){const sel=(k,label,options,chosen)=>`<div class=
   if(f.kind==='choice')return sel(k,(f.label||label(k))+(f.required?' *':''),[['',f.emptyLabel||'Choose…'],...f.options.map(o=>Array.isArray(o)?o:[o,o])],v??'');
   if(f.kind==='number'||f.kind==='optional-number')return `<div class="field"><label for="ie-${esc(k)}">${esc(fieldLabel)}</label><input class="form-input" id="ie-${esc(k)}" name="${esc(k)}" type="number" step="1" min="0" value="${esc(v??'')}"></div>`;
   return `<div class="field"><label for="ie-${esc(k)}">${esc(fieldLabel)}</label><input class="form-input" id="ie-${esc(k)}" name="${esc(k)}" type="text" value="${esc(v)}"></div>`;}).join('');}
-function collectItemEdit(plan,values){const after={};for(const f of plan){const k=f.key,raw=values[k];
+function collectItemEdit(plan,values){if(plan.nested)return collectNested(plan,values);const after={};for(const f of plan){const k=f.key,raw=values[k];
   if(k.startsWith('lines.')){
    const [,line,key]=k.split('.');
    const lines=after.lines??=[];
@@ -968,7 +968,7 @@ function collectItemEdit(plan,values){const after={};for(const f of plan){const 
   if(f.kind==='number'||f.kind==='optional-number'){const t=String(raw==null?'':raw).trim();if(!t&&f.kind==='optional-number'){after[k]=null;continue;}if(!/^[0-9]+$/.test(t))throw new Error('This field expects a whole number.');after[k]=Number(t);continue;}
   after[k]=raw==null?'':String(raw);}
  return after;}
-function openItemEditor(item,plan){if(plan&&typeof withRequiredFields==='function')plan=withRequiredFields(item,plan);if(plan&&typeof withContactFields==='function')plan=withContactFields(item,plan);const d=$('entryDialog');d.classList.remove('tp-dialog','pp-dialog');d.dataset.type='ticket-item';d.dataset.target=String(Number(item.id));state.itemEdit={id:item.id,plan,ticketId:state.ticketDetail?.id,entity:({create_project:'project',update_project:'project',create_task:'task',update_task:'task'})[item.item_type]};
+function openItemEditor(item,plan){if(plan&&!plan.nested&&typeof withRequiredFields==='function')plan=withRequiredFields(item,plan);if(plan&&!plan.nested&&typeof withContactFields==='function')plan=withContactFields(item,plan);const d=$('entryDialog');d.classList.remove('tp-dialog','pp-dialog');d.dataset.type='ticket-item';d.dataset.target=String(Number(item.id));state.itemEdit={id:item.id,plan,ticketId:state.ticketDetail?.id,entity:({create_project:'project',update_project:'project',create_task:'task',update_task:'task'})[item.item_type]};
  $('modalTitle').textContent='Edit proposed item';$('modalFields').innerHTML=`<div class="form-grid">${itemEditorMarkup(plan)}</div><p class="notice fail" id="ticketEditError" role="alert" tabindex="-1" hidden></p><p class="muted">After you save, the item has to be approved again.</p>`;$('saveEntry').textContent='Save changes';$('saveEntry').disabled=false;d.showModal();}
 function failedKeys(results,keys){return results.map((r,i)=>r.status==='rejected'?keys[i]:null).filter(Boolean);}   // which requests did not come back
 function refreshBanner(){if(!(state.refreshFailed||[]).length)return '';return `<div class="notice fail" id="refreshBanner"><span>Some information could not be refreshed, so what you see may be out of date.</span><button class="btn btn-secondary btn-sm" data-action="retry-refresh">Try again</button></div>`;}
@@ -1205,6 +1205,7 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
   values.personal_payment=values.site_payment==='personal';delete values.site_payment;
   values.vendor_id=Number(values.vendor_id)||null;values.receipt_id=Number(values.receipt_id)||null;
  }
+ if(type==='new-type-design'){await saveDesignEdit(values);return;}
  if(type==='ticket-item'){const btn=$('saveEntry');if(btn.disabled)return;const edit=state.itemEdit;const error=$('ticketEditError');error.hidden=true;try{const after=collectItemEdit(edit.plan,values);btn.disabled=true;await api('/api/tickets/items/'+Number(edit.id),{method:'PATCH',body:JSON.stringify({after,note:'Edited in change request review'})});d.close();state.ticketDetail=await api('/api/tickets/'+Number(edit.ticketId));await refresh();notify('Item updated. It needs approving again.');}catch(err){error.textContent=err.message;error.hidden=false;error.focus();}finally{btn.disabled=false;}return;}
  if(type==='members'||type==='reset-password'){try{
    if(type==='members'){const ids=new FormData(form).getAll('user_ids').map(Number);await api('/api/projects/'+Number(d.dataset.target)+'/members',{method:'PUT',body:JSON.stringify({user_ids:ids})});notify('Project people updated.');}
@@ -1242,7 +1243,7 @@ async function sendChat(content){
 // Delegated listeners survive rerenders.
 document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],[data-action],[data-prompt]');if(!b)return;if(b.dataset.view){switchView(b.dataset.view);return;}if(b.dataset.prompt){switchView('assistant');sendChat(b.dataset.prompt);return;}const a=b.dataset.action;
  if (a === 'books-expense') { await openMoneyEntry(state.budgetLedger?.data?.project_id); return; }
- if (a === 'books-order') { switchView('ledger'); await showPurchaseOrderForm(); return; }
+ if (a === 'books-order') { await openPurchaseOrder(); return; }
  if (a === 'books-payment') {
    if (isAdmin() || state.user?.role === 'accounts') { await openBooksDue(); return; }
    switchView('ledger');
@@ -1298,10 +1299,8 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
     if(!await askConfirm('Admin approval saves ONLY the schema design. No business table will be created. Proceed?'))return;
     await api(`/api/new-types/${id}/approve-structure`,{method:'POST',body:JSON.stringify({note:'The owner approved the design.'})});
    }else if(a==='edit-new-type'){
-    const h=state.newTypeDetail||await api('/api/new-types/'+id);
-    const edited=await askText('Edit the proposed design.',JSON.stringify(h.proposal||{},null,2));
-    if(edited===null)return;
-    await api(`/api/new-types/${id}/proposal`,{method:'PATCH',body:JSON.stringify({design:JSON.parse(edited),recompile:true})});
+    openDesignEditor(state.newTypeDetail||await api('/api/new-types/'+id));
+    return;
    }else{
     let action=a==='keep-new-type'?'keep':'reject';
     await api(`/api/new-types/${id}/${action}`,{method:'POST',body:JSON.stringify({note:'Reviewed in design review UI'})});
@@ -1412,11 +1411,7 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
     const session=state.session, ticketId=state.ticketDetail?.id;
     const plan=await sharedReviewPlan(item);
     if(session!==state.session||ticketId!==state.ticketDetail?.id)return;
-    if(plan){openItemEditor(item,plan);return;}
-    const raw=await askText('Edit proposed values. The change will need approval again.',JSON.stringify(item?.after||{},null,2),'Save changes');
-    if(raw===null)return;
-    let after=JSON.parse(raw);
-    await api('/api/tickets/items/'+itemId,{method:'PATCH',body:JSON.stringify({after,note:'Edited in change request review'})});
+    openItemEditor(item,plan||nestedPlan(item.after));return;
    } else {
     const op=a==='approve-ticket-item'?'approve':a==='return-item'?'return':a==='resubmit-item'?'resubmit':'reject';
     const note=(op==='resubmit'||(op==='approve'&&b.dataset.flowGo==='1'))?'':await askText(op==='return'?'What needs correcting?':op==='reject'?'Reason for rejection (optional)':'Reviewer note (optional)','',op==='return'?'Return for correction':op==='reject'?'Reject change':'Approve item');

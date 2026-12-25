@@ -143,6 +143,21 @@ console.log(JSON.stringify(['Undo FICT-REVERSE-300', 'INV/24-25/REVERSAL reverse
 
 
 @needs_node
+def test_dialog_preserves_free_text_references_without_rewording_its_prose():
+    got = node(r'''
+const source = require('node:fs').readFileSync('studioos/static/interaction.js', 'utf8');
+eval(source.slice(source.indexOf('function plainChangeCopy('), source.indexOf('\nfunction requestDialog(')));
+const refs = ['fictional reverse payment', 'lowercase, ref!', 'FICT-REVERSE-300', 'reverse / committed (ref)'];
+console.log(JSON.stringify(refs.map(ref => dialogCopy(['Why reverse ', {literal:ref}, '? Ticket reversed.']))));
+''')
+    assert got == ['Why undo ' + ref + '? change request undone.' for ref in
+                   ['fictional reverse payment', 'lowercase, ref!', 'FICT-REVERSE-300', 'reverse / committed (ref)']]
+    assert 'title.textContent = dialogCopy(message)' in (STATIC / 'interaction.js').read_text()
+    assert '{literal: ref}' in (STATIC / 'books.js').read_text()
+    assert '{literal: ref}' in (STATIC / 'docpreview.js').read_text()
+
+
+@needs_node
 def test_a_save_that_runs_out_of_time_says_it_may_already_be_saved():
     got = node(r'''
 const source = require('node:fs').readFileSync('studioos/static/app.js', 'utf8');
@@ -206,7 +221,7 @@ def test_no_approved_sop_is_not_reported_as_nothing_saved():
     from studioos import agent_chat, agent_pilot
     source = (ROOT / 'studioos' / 'agent_pilot.py').read_text()
     assert 'This does not mean none is ' in source and 'Never say that no step is saved.' in source
-    assert 'never say that no SOP or step is saved' in agent_chat.system_prompt(drafts=False, v2=True)
+    assert 'never say that no SOP or step is saved' in agent_chat.system_prompt(drafts=False)
     assert agent_pilot.FIND_SOP == 'find_sop'
 
 

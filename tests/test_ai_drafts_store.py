@@ -301,5 +301,3 @@ def test_discovery_uses_the_signed_in_roles_actions_and_screens(v2, monkeypatch)
             assert result['screens'] == screens_for(user)
             assert result['legacy'] == legacy_for(user)
             assert {a['key'] for a in result['actions'] if 'key' in a} == {a['key'] for a in actions_for(user)}
-    monkeypatch.setenv('STUDIOOS_CHAT_V2', 'false')
-    assert v2.get('/api/ai/config?discover=true').json() == {'v2': False}

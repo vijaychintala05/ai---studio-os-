@@ -65,14 +65,26 @@ def installed_packs(db: Session) -> dict:
     return {p.pack_key: p for p in db.scalars(select(UniversalPackInstall).order_by(UniversalPackInstall.id))}
 
 
+def report_catalog(db: Session) -> dict:
+    """``catalog`` plus what Site work keeps beside a snag, for questions, reports and chat lookups only (never forms)."""
+    from . import snag_facts
+    cat = catalog(db)
+    snag = cat['types'].get(snag_facts.SNAG)
+    if snag:
+        for field in snag_facts.REPORT_FIELDS:
+            snag['fields'].setdefault(field['name'], dict(field))     # a firm's own field of that name stays its own
+    return cat
+
+
 # ------------------------------------------------------------------ nodes and the resolver
 
 class Resolver:
     """Everything the report planner and the record page read, with the reader's access applied.
     Records the reader may not see are never returned; a link to one is simply not followed."""
 
-    def __init__(self, db: Session, user):
+    def __init__(self, db: Session, user, *, site: bool = False):
         self.db, self.user = db, user
+        self.site, self._site_facts = site, None   # reports and lookups also read what Site work keeps beside a snag
         self.pushed = {}            # v0.12.0: base type -> [(field, op, value)] the database applies first
         self.types = universal_types(db)
         self.allowed = visible_project_ids(db, user)
@@ -103,9 +115,28 @@ class Resolver:
         rt = self.types[rec.record_type]
         node = {'type': rec.record_type, 'id': rec.id, 'values': dict(u.readable_values(rt, self.user, rec.data) or {}), 'project_id': rec.project_id,
                 'label': f'{rt.title} #{rec.id}'}
+        if self.site:
+            self._add_site_facts(rt, rec, node['values'])
         self._nodes[key] = node
         node['label'] = self.label_of(rt, rec)
         return node
+
+    def _add_site_facts(self, rt, rec, values):
+        from . import snag_facts
+        if rec.record_type != snag_facts.SNAG:
+            return
+        if self._site_facts is None:
+            self._site_facts = snag_facts.facts(self.db)
+        side = self._site_facts.get(rec.id)
+        if not side:
+            return
+        own = {f['name'] for f in (rt.design or {}).get('runtime_fields', [])}
+        for field in snag_facts.REPORT_FIELDS:
+            if field['name'] not in own:
+                values[field['name']] = side[field['name']]
+        # Site work saves who must fix a snag beside the record. Reports by supplier count it too.
+        if values.get('supplier') is None and side['contractor_id'] and any(f['name'] == 'supplier' for f in u.readable_fields(rt, self.user)):
+            values['supplier'] = side['contractor_id']
 
     def label_of(self, rt, rec):
         design = rt.design or {}
@@ -154,7 +185,8 @@ class Resolver:
                 self._nodes[key]=None
                 return None
             x = db.get(Party, obj_id)
-            if x and not x.deleted_at and x.kind == ('client' if kind == 'system.client' else 'vendor'):
+            from .project_links import CLIENT_KINDS, VENDOR_KINDS
+            if x and not x.deleted_at and x.kind in (CLIENT_KINDS if kind == 'system.client' else VENDOR_KINDS):
                 node = {'values': {'name': x.name, 'trade': x.trade, 'gstin': x.gstin if kind == 'system.supplier' else ''},
                         'label': x.name}
         elif kind == 'system.document':
@@ -279,8 +311,8 @@ def _pushed_clause(db: Session, name, op, value):
 
 def run_report(db: Session, user, definition: dict) -> dict:
     from . import views_core as V
-    res = Resolver(db, user)
-    cat = catalog(db)
+    res = Resolver(db, user, site=True)
+    cat = report_catalog(db)
     cat['finance_only_fields'] = {
         (kind, name) for kind, spec in cat['types'].items() for name, field in spec['fields'].items()
         if not u.can_read_field(user, field)
@@ -616,7 +648,7 @@ def validate_item(db: Session, typ: str, d: dict, actor=None):
             raise ValueError('A report with this key already exists')
         from . import views_core as V
         try:
-            cat = catalog(db)
+            cat = report_catalog(db)
             V.checked(cat, d)
             if 'display' in d:
                 V.check_display(d['display'], d, cat)

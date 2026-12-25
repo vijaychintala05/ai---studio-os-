@@ -66,12 +66,36 @@ function ppSeverity(value) {
   return v ? v.charAt(0).toUpperCase() + v.slice(1).toLowerCase() : '—';
 }
 
+function ppSeverityTone(value) {
+  const v = String(value || '').trim().toLowerCase();
+  return 'tp-tone-' + (['critical', 'high', 'medium', 'low'].includes(v) ? v : 'medium');
+}
+
+// A site diary date: the day large, the month and year beside it.
+function ppDiaryDate(iso) {
+  const [day, ...rest] = dayText(iso).split(' ');
+  return `<time datetime="${esc(String(iso).slice(0, 10))}"><b>${esc(day)}</b><span>${esc(rest.join(' '))}</span></time>`;
+}
+
+// Spent, then ordered, against the approved budget. Drawn as an SVG so no inline style is needed (strict CSP).
+function ppBudgetBar(money) {
+  const budget = Number(money.approved_budget_paise ?? money.budget_paise) || 0;
+  const spent = Math.max(0, Number(money.cost_to_date_paise) || 0), ordered = Math.max(0, Number(money.committed_paise) || 0);
+  if (money.budget_undecided || !budget) return '';
+  const full = Math.max(budget, spent + ordered), left = budget - spent - ordered, x = n => (100 * n / full).toFixed(2);
+  const words = left >= 0 ? `${ppRs(left)} left to spend` : `${ppRs(-left)} over the budget`;
+  return `<div class="pp-budget"><p class="pp-budget-left${left < 0 ? ' over' : ''}">${esc(words)}</p>` +
+    `<svg class="pp-budget-bar" viewBox="0 0 100 10" preserveAspectRatio="none" role="img" aria-label="Spent ${esc(ppRs(spent))}, ordered ${esc(ppRs(ordered))}, budget ${esc(ppRs(budget))}">` +
+    `<rect class="b-spent" x="0" width="${x(spent)}" height="10"/><rect class="b-ordered" x="${x(spent)}" width="${x(ordered)}" height="10"/>${left < 0 ? `<rect class="b-limit" x="${x(budget)}" width="0.6" height="10"/>` : ''}</svg>` +
+    `<p class="pp-key"><span class="k-spent">Spent</span><span class="k-ordered">Ordered</span><span class="k-left">Left</span></p></div>`;
+}
+
 function ppSection(key, d) {
   if (key === 'tasks') {
     const canDelete = roleIn('PROJECT_MANAGE_ROLES');
     const canAct = roleIn('WORK_ROLES');
     const list = d.all_items || d.items || [];
-    const summary = `<p class="muted">${Number(d.open)} open · ${Number(d.overdue)} overdue · ${Number(d.done)} done</p>`;
+    const summary = `<p class="muted pp-task-sum">${Number(d.open)} open, ${Number(d.overdue)} overdue, ${Number(d.done)} done</p>`;
     if (typeof tpRenderTaskViews === 'function') {
       return summary + tpRenderTaskViews(list, {context: 'project', projectId: state.pp.id, canAct, canDelete});
     }
@@ -81,15 +105,16 @@ function ppSection(key, d) {
   }
   if (key === 'snags') {
     const canPhoto = roleIn('WORK_ROLES');
-    const rows = d.items.map(x => `<tr tabindex="-1" data-record-type="snag" data-record-id="${Number(x.id)}"><td>${esc(x.title)}<div class="pp-photos">${(x.photos || []).map(ph => `<a href="${esc(ph.url)}" target="_blank" rel="noopener"><img class="pp-photo" src="${esc(ph.url)}" alt="${esc(ph.slot || 'Photo')} photo of ${esc(x.title)}" width="64" height="64" loading="lazy"></a>`).join('')}</div>` +
-      `${canPhoto ? `<div class="pp-photo-add"><button type="button" class="btn btn-secondary btn-sm" data-pp="photo" data-id="${Number(x.id)}" data-slot="before">Photo before</button> <button type="button" class="btn btn-secondary btn-sm" data-pp="photo" data-id="${Number(x.id)}" data-slot="after">Photo after</button></div>` : ''}</td>` +
-      `<td>${esc(ppSeverity(x.severity))}</td><td>${x.due && String(x.due) < localTodayIso() ? pill(dayText(x.due), 'critical') + ' <span class="muted">Overdue</span>' : esc(x.due ? dayText(x.due) : '—')}</td></tr>`).join('');
-    const shownNote = Number(d.shown || d.items.length) < Number(d.open) ? ` · showing the ${Number(d.shown || d.items.length)} due soonest` : '';
-    return `<p class="muted">${Number(d.open)} open${shownNote}</p>` + (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Snag</th><th>Severity</th><th>Due</th></tr></thead><tbody>${rows}</tbody></table></div><input type="file" id="ppPhotoInput" class="newtype-file-input" accept="image/jpeg,image/png" capture="environment" aria-label="Choose a photo" hidden>` : empty('◇', 'No open snags', 'Defects raised on this project appear here until they are closed.'));
+    const rows = d.items.map(x => `<li class="pp-snag" tabindex="-1" data-record-type="snag" data-record-id="${Number(x.id)}"><div class="pp-snag-main"><strong>${esc(x.title)}</strong>` +
+      `<div class="pp-chips">${x.severity ? `<span class="tk ${ppSeverityTone(x.severity)}">${esc(ppSeverity(x.severity))}</span>` : ''}${x.due && String(x.due) < localTodayIso() ? pill(dayText(x.due), 'critical') + ' <span class="pl-late">Overdue</span>' : `<span class="muted">${x.due ? 'Due ' + esc(dayText(x.due)) : 'No due date'}</span>`}</div></div>` +
+      `<div class="pp-photos">${(x.photos || []).map(ph => `<a href="${esc(ph.url)}" target="_blank" rel="noopener"><img class="pp-photo" src="${esc(ph.url)}" alt="${esc(ph.slot || 'Photo')} photo of ${esc(x.title)}" width="64" height="64" loading="lazy"></a>`).join('')}</div>` +
+      `${canPhoto ? `<div class="pp-photo-add"><button type="button" class="btn btn-secondary btn-sm" data-pp="photo" data-id="${Number(x.id)}" data-slot="before">Photo before</button> <button type="button" class="btn btn-secondary btn-sm" data-pp="photo" data-id="${Number(x.id)}" data-slot="after">Photo after</button></div>` : ''}</li>`).join('');
+    const shownNote = Number(d.shown || d.items.length) < Number(d.open) ? `, showing the ${Number(d.shown || d.items.length)} due soonest` : '';
+    return (rows ? `<p class="muted">${Number(d.open)} open${shownNote}</p><ul class="pp-snags">${rows}</ul><input type="file" id="ppPhotoInput" class="newtype-file-input" accept="image/jpeg,image/png" capture="environment" aria-label="Choose a photo" hidden>` : empty('◇', 'No open snags', 'Defects raised on this project appear here until they are closed.'));
   }
   if (key === 'site') {
     const more = Number(d.total) > d.items.length ? `<p class="muted">Showing the latest ${d.items.length} of ${Number(d.total)} reports.</p>` : '';
-    return d.items.length ? `<ul class="w-entries">${d.items.map(r => `<li><strong>${esc(dayText(r.date))}</strong> ${esc(r.note)}</li>`).join('')}</ul>${more}` : empty('▧', 'No site reports yet', 'Site reports for this project appear here.');
+    return d.items.length ? `<ol class="pp-diary">${d.items.map(r => `<li>${ppDiaryDate(r.date)}<p>${esc(r.note)}</p></li>`).join('')}</ol>${more}` : empty('▧', 'No site reports yet', 'Site reports for this project appear here.');
   }
   if (key === 'money') {
     const canDerive = roleIn('PROJECT_MANAGE_ROLES');
@@ -109,52 +134,59 @@ function ppSection(key, d) {
       ? `<div class="section-gap"><div class="w-sub">Approved spending budget revision history</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th>Previous</th><th>Approved spending budget</th><th>Reason</th><th>Approved by</th></tr></thead><tbody>${d.budget_revisions.map(r => `<tr><td><strong>${esc(r.invoice_number)}</strong></td><td>${r.previous_budget_paise != null ? esc(ppRs(r.previous_budget_paise)) : 'Not decided'}</td><td><strong>${esc(ppRs(r.new_budget_paise))}</strong></td><td>${esc(r.reason || '—')}</td><td>${esc(r.approved_by || '—')}</td></tr>`).join('')}</tbody></table></div></div>`
       : '';
     const companyNotice = d.company_ready === false ? (d.books_ready === false ? `<div class="pp-reminder-banner"><strong>Books has no company yet.</strong> Site expenses can’t be sent until the company is set up in Books.${state.user?.role === 'admin' ? ' <div class="row-actions section-gap"><button type="button" class="btn btn-primary btn-sm" data-pp-books-setup="1">Set up the company in Books</button></div>' : ' Ask the owner to set it up.'}</div>` : `<div class="pp-reminder-banner"><strong>No company is chosen for this project.</strong> Choose one on the project before recording money.</div>`) : '';
-    const base = companyNotice + reminder + `<div class="pp-fin-grid">` +
+    const base = companyNotice + reminder + `<section class="pp-ledger"><h3>Budget</h3>${ppBudgetBar(d)}<div class="pp-fin-grid">` +
       `<div class="pp-fin-tile"><small>Client contract value${({estimated: ' (estimate)', finalised: ' (final)'})[d.contract_status] || ''}</small><strong>${esc(contractLabel)}</strong></div>` +
       `<div class="pp-fin-tile"><small>Approved spending budget</small><strong>${esc(budgetLabel)}</strong></div>` +
       `<div class="pp-fin-tile"><small>Actual costs incurred</small><strong>${esc(ppRs(d.cost_to_date_paise))}</strong><small>Books ${esc(ppRs(d.posted_cost_paise || 0))} · staff time ${esc(ppRs(d.staff_time_cost_paise || 0))}</small></div>` +
       `<div class="pp-fin-tile"><small>Committed costs (POs)</small><strong>${esc(ppRs(d.committed_paise || 0))}</strong></div>` +
       `<div class="pp-fin-tile"><small>Budget used</small><strong${overBudget ? ' class="sense-neg"' : ''}>${esc(utilLabel)}</strong>${overBudget ? '<small>Over the approved budget.</small>' : ''}</div>` +
       `<div class="pp-fin-tile"><small>Contract less known costs</small><strong>${esc(profitLabel)}</strong><small>Recorded and committed costs only. Not a profit forecast.</small></div>` +
-      `</div>` + deriveBtn + revs;
+      `</div>` + deriveBtn + `</section>`;
     const acc = state.pp.accounting;
-    if (!acc) return base;
+    if (!acc) return `<div class="pp-ledgers">${base}</div>` + revs;
     const netTone = (acc.pnl.net_profit_paise || 0) >= 0 ? 'sense-pos' : 'sense-neg';
-    const kpis = `<div class="sense-kpi-grid section-gap">` +
+    const kpis = `<section class="pp-ledger"><h3>Orders, bills and invoices</h3><div class="sense-kpi-grid">` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Ordered from suppliers (POs)</div><div class="sense-kpi-val">${esc(ppRs(acc.po_committed_paise))}</div><div class="sense-kpi-sub">Not yet billed ${esc(ppRs(acc.po_remaining_paise))}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Supplier bills</div><div class="sense-kpi-val">${esc(ppRs(acc.bills_total_paise))}</div><div class="sense-kpi-sub">Owed ${esc(ppRs(acc.bills_owed_paise))}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Invoiced to the client</div><div class="sense-kpi-val">${esc(ppRs(acc.invoiced_paise))}</div><div class="sense-kpi-sub">Collected ${esc(ppRs(acc.collected_paise))}${acc.tds_withheld_paise ? ` (received ${esc(ppRs(acc.received_paise))} + TDS ${esc(ppRs(acc.tds_withheld_paise))})` : ''}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Net profit in Books (invoiced less costs)</div><div class="sense-kpi-val ${netTone}">${esc(ppRs(acc.pnl.net_profit_paise))}</div><div class="sense-kpi-sub">Gross ${esc(ppRs(acc.pnl.gross_profit_paise))} · staff time ${esc(ppRs(acc.staff_time_paise || 0))}</div></div>` +
-      `</div>`;
+      `</div></section>`;
     // Projects and Cash (BOOKS_PROJECTS_GAPS): what came in, what went out, and what is still loose on this project.
     const c = acc.cash;
     const cashTone = c && c.cash_position_paise >= 0 ? 'sense-pos' : 'sense-neg';
-    const cashTiles = c ? `<div class="w-sub">Cash on this project</div><div class="sense-kpi-grid">` +
+    const cashTiles = c ? `<section class="pp-ledger"><h3>Cash on this project</h3><div class="sense-kpi-grid">` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Cash position (received less paid out)</div><div class="sense-kpi-val ${cashTone}">${esc(ppRs(c.cash_position_paise))}</div><div class="sense-kpi-sub">In ${esc(ppRs(c.cash_in_paise))} · out ${esc(ppRs(c.paid_out_paise))}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Owed by the client</div><div class="sense-kpi-val">${esc(ppRs(acc.receivable_paise))}</div><div class="sense-kpi-sub">Advance not yet used ${esc(ppRs(c.client_advances_unused_paise))}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Owed to suppliers</div><div class="sense-kpi-val">${esc(ppRs(c.owed_to_suppliers_paise))}</div><div class="sense-kpi-sub">Advanced, not yet billed ${esc(ppRs(c.supplier_advances_open_paise))}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Petty cash spent</div><div class="sense-kpi-val">${esc(ppRs(c.petty_cash_spent_paise))}</div><div class="sense-kpi-sub">Staff claims unpaid: ${Number(c.staff_claims_unpaid)} (${esc(ppRs(c.staff_claims_unpaid_paise))})</div></div>` +
-      `</div>` : '';
+      `</div></section>` : '';
     const poRows = (acc.purchase_orders || []).map(po =>
       `<tr><td><span class="code-mono">${esc(po.po_number)}</span>${po.attachments?.length ? approvalFiles(po) : ''}</td><td>${esc(ppPoBilling(po))}</td><td class="num">${esc(ppRs(po.amount_paise))}</td><td class="num">${esc(ppRs(po.remaining_paise))}</td><td><a class="btn btn-secondary btn-sm" href="/api/books/purchase-orders/${Number(po.id)}/pdf" target="_blank" rel="noopener">PO PDF</a></td></tr>`
     ).join('');
-    return base + kpis + cashTiles +
+    return `<div class="pp-ledgers">${base}<div>${kpis}${cashTiles}</div></div>` + revs +
       (poRows ? `<div class="w-sub">Purchase orders</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>PO</th><th>Billing</th><th>Ordered</th><th>Not yet billed</th><th></th></tr></thead><tbody>${poRows}</tbody></table></div>` : '');
   }
   if (key === 'files') {
     const total = Number(d.total ?? d.items.length);
     const allBtn = `<div class="row-actions section-gap">${total > d.items.length ? `<span class="muted">Showing the newest ${d.items.length} of ${total} files.</span> ` : ''}<button type="button" class="btn btn-secondary btn-sm" data-pp="all-files">See all in Documents</button></div>`;
-    return d.items.length ? `<ul class="w-entries">${d.items.map(f => `<li><a class="cx-link" href="/api/documents/${Number(f.id)}/file" target="_blank" rel="noopener">${esc(f.name)}</a> <span class="muted">${esc(String(f.type || '').toUpperCase())}</span></li>`).join('')}</ul>${allBtn}` : empty('▥', 'No files yet', 'Files in this project’s folder appear here once the folder is scanned.');
+    return d.items.length ? `<ul class="pp-files">${d.items.map(f => `<li><span class="pp-file-type">${esc(String(f.type || 'file').toUpperCase().slice(0, 4))}</span><a class="cx-link" href="/api/documents/${Number(f.id)}/file" target="_blank" rel="noopener">${esc(f.name)}</a></li>`).join('')}</ul>${allBtn}` : empty('▥', 'No files yet', 'Files in this project’s folder appear here once the folder is scanned.');
   }
   if (key === 'people') {
     const roleText = r => typeof tpRoleLabel === 'function' ? tpRoleLabel(r) : String(r || '').replaceAll('_', ' ');
-    const m = d.members.map(x => `<li>${esc(x.name)} <span class="muted">${esc(roleText(x.role))}${x.active === false ? ' · no longer active' : ''}</span></li>`).join('');
-    const o = d.open_tasks_by_person.map(x => `<li>${esc(x.name)}: ${Number(x.open)} open task${x.open === 1 ? '' : 's'}</li>`).join('');
-    const team = (m ? `<div class="w-sub">On this project</div><ul>${m}</ul>` : '') +
-      (o ? `<div class="w-sub">Open tasks by person</div><ul>${o}</ul>` : '');
+    const load = new Map(d.open_tasks_by_person.map(x => [x.name, Number(x.open)]));
+    const tasksText = n => `${n} open task${n === 1 ? '' : 's'}`;
+    const person = (name, detail, extra) => `<li><span class="pp-face" aria-hidden="true">${esc(ppInitials(name))}</span><span class="pp-who"><strong>${esc(name)}</strong><span class="muted">${esc(detail)}</span></span>${extra}</li>`;
+    const m = d.members.map(x => person(x.name, roleText(x.role) + (x.active === false ? ', no longer active' : ''), `<span class="muted">${load.get(x.name) ? tasksText(load.get(x.name)) : 'No open tasks'}</span>`)).join('');
+    const known = new Set(d.members.map(x => x.name));
+    const o = d.open_tasks_by_person.filter(x => !known.has(x.name)).map(x => person(x.name, 'Has tasks, not on the project team', `<span class="muted">${tasksText(Number(x.open))}</span>`)).join('');
+    const team = m || o ? `<h3>Team</h3><ul class="pp-people">${m}${o}</ul>` : '';
     return (team || '<p class="muted">Nobody is assigned yet.</p>') + ppContacts(d);
   }
   return '';
+}
+
+function ppInitials(name) {
+  return String(name || '').trim().split(/\s+/).slice(0, 2).map(w => w.charAt(0).toUpperCase()).join('');
 }
 
 function ppContacts(data) {
@@ -179,24 +211,44 @@ function ppContacts(data) {
   }
   const add = options?.length ? '<button type="button" class="btn btn-secondary btn-sm" data-pp="contact-add" aria-label="Add project contact">Add</button>' : '';
   const link = p => mayOpen ? `<button type="button" class="cx-link" data-bk="party" data-id="${Number(p.id)}">${esc(p.name)}</button>` : esc(p.name);
-  const client = data.client ? `<div class="w-sub section-gap">Client</div><ul class="w-entries"><li>${link(data.client)}</li></ul>` : '';
+  const client = data.client ? `<h3>Client</h3><ul class="pp-contacts"><li>${link(data.client)}</li></ul>` : '';
   const books = (data.books_suppliers || []).map(p => `<li>${link(p)} ${pill('In Books', 'gray')}</li>`).join('');
-  return client + `<div class="row-actions section-gap"><div class="w-sub">Suppliers &amp; consultants</div>${add}</div>` +
-    (rows || books ? `<ul class="w-entries">${rows}${books}</ul>` : '<p class="muted">No contacts linked.</p>') + form;
+  return client + `<div class="pp-sub-head"><h3>Suppliers &amp; consultants</h3>${add}</div>` +
+    (rows || books ? `<ul class="pp-contacts">${rows}${books}</ul>` : '<p class="muted">No suppliers or consultants on this project yet.</p>') + form;
 }
 
 // What is waiting on this project, worst first: late tasks, then tasks due soon, open snags and unfinished set-up.
 function ppAttention(d) {
-  const today = d.today, rows = [], canManage = roleIn('PROJECT_MANAGE_ROLES');
-  const row = (title, meta, action, late) => `<li><div class="pp-attn-main"><strong>${esc(title)}</strong><span${late ? ' class="pl-late"' : ''}>${esc(meta)}</span></div>${action}</li>`;
+  const today = d.today, rows = [];
+  const chip = item => typeof tpDueChip === 'function' ? tpDueChip(item) : `<span>${esc(plDue(item.due, today))}</span>`;
+  const row = (title, item, meta, action) => `<li><div class="pp-attn-main"><strong>${esc(title)}</strong><div class="pp-chips">${chip(item)}<span>${esc(meta)}</span></div></div>${action}</li>`;
   const button = (label, attrs) => `<button type="button" class="btn btn-secondary btn-sm" ${attrs}>${esc(label)}</button>`;
   (d.data?.tasks?.items || []).filter(t => t.overdue || (plDays(t.due, today) ?? 99) <= 7).forEach(t =>
-    rows.push(row(t.title, [plDue(t.due, today), t.assignee || 'Unassigned'].join(', '), button('Open task', `data-action="open-task-detail" data-id="${Number(t.id)}"`), t.overdue)));
+    rows.push(row(t.title, t, t.assignee || 'Unassigned', button('Open task', `data-action="open-task-detail" data-id="${Number(t.id)}"`))));
   (d.data?.snags?.items || []).forEach(x =>
-    rows.push(row(x.title, ['Snag', x.severity ? ppSeverity(x.severity) : '', plDue(x.due, today)].filter(Boolean).join(', '), button('See snag', 'data-pp="tab" data-tab="site"'), (plDays(x.due, today) ?? 0) < 0)));
-  (d.project?.pending_setup || []).forEach(item => rows.push(row(item.label, 'Pending project setup', canManage
-    ? (item.action === 'derive-budget' ? button('Set from invoice', `data-pp-derive-budget="${Number(d.project.id)}"`) : button('Update', 'data-pp="edit-details"')) : '', false)));
+    rows.push(row(x.title, {due: x.due}, x.severity ? `Snag, ${ppSeverity(x.severity).toLowerCase()} severity` : 'Snag', button('See snag', 'data-pp="tab" data-tab="site"'))));
   return rows.length ? `<ul class="pp-attn">${rows.join('')}</ul>` : '<p class="muted">Nothing is late or due this week.</p>';
+}
+
+// What is still missing from the project record. Kept apart from late work, so it never buries it.
+function ppSetup(d) {
+  const rows = [], canManage = roleIn('PROJECT_MANAGE_ROLES');
+  const button = (label, attrs) => `<button type="button" class="btn btn-secondary btn-sm" ${attrs}>${esc(label)}</button>`;
+  const row = (title, meta, action) => `<li><span class="pp-todo" aria-hidden="true"></span><strong>${esc(title)}</strong><span class="sr-only">${esc(meta)}</span>${action}</li>`;
+  (d.project?.pending_setup || []).forEach(item => rows.push(row(item.label, 'Pending project setup', canManage
+    ? (item.action === 'derive-budget' ? button('Set from invoice', `data-pp-derive-budget="${Number(d.project.id)}"`) : button('Update', 'data-pp="edit-details"')) : '')));
+  return rows.length ? `<ul class="pp-setup">${rows.join('')}</ul>` : '';
+}
+
+// The programme: every stage of the job in order, named, with the one it is in marked and the days left to the target date.
+function ppProgramme(p, stages, today) {
+  const list = stages || [], at = list.indexOf(p.stage);
+  if (at < 0) return '';
+  const days = p.end_date ? Math.round((Date.parse(p.end_date) - Date.parse(today)) / 86400000) : null;
+  const left = !Number.isFinite(days) || days === null ? '' : days < 0 ? `${-days} day${days === -1 ? '' : 's'} past the target date` : days === 0 ? 'Target date is today' : `${days} day${days === 1 ? '' : 's'} to the target date`;
+  return `<div class="pp-programme"><ol aria-label="Project stages">${list.map((s, i) =>
+    `<li class="${i < at ? 'done' : i === at ? 'here' : 'next'}"${i === at ? ' aria-current="step"' : ''}><span>${esc(s)}</span></li>`).join('')}</ol>` +
+    `<p><span class="pp-stage-count">Stage ${at + 1} of ${list.length}</span>${left ? `<span class="${days < 0 ? 'pl-late' : ''}">${esc(left)}</span>` : ''}</p></div>`;
 }
 
 function ppOverviewPanel(d, blocker) {
@@ -204,19 +256,20 @@ function ppOverviewPanel(d, blocker) {
   const panel = (title, body, extra = '', gap = false) => `<section class="panel${gap ? ' section-gap' : ''}"><div class="panel-head"><div class="panel-title">${title}</div>${extra}</div><div class="panel-body">${body}</div></section>`;
   const more = (label, tab) => `<button type="button" class="btn btn-secondary btn-sm" data-pp="tab" data-tab="${tab}">${label}</button>`;
   const line = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
-  const moneyPanel = money ? panel('Money', '<dl class="pp-money">' +
+  const moneyPanel = money ? panel('Money', ppBudgetBar(money) + '<dl class="pp-money">' +
     line('Approved spending budget', money.budget_undecided ? 'Not decided' : esc(ppRs(money.approved_budget_paise ?? money.budget_paise))) +
     line('Spent so far', esc(ppRs(money.cost_to_date_paise))) +
     line('Ordered, not yet billed', esc(ppRs(money.committed_paise || 0))) +
     (acc ? line('Invoiced to client', esc(ppRs(acc.invoiced_paise))) + line('Collected', esc(ppRs(acc.collected_paise))) + (acc.tds_withheld_paise ? line('Received in bank', esc(ppRs(acc.received_paise))) + line('TDS withheld by clients', esc(ppRs(acc.tds_withheld_paise))) : '') : '') +
     '</dl>', more('Accounting', 'money')) : '';
   const sitePanel = d.data?.site ? panel('Latest from site', report
-    ? `<p class="muted">${esc(plDate(report.date))}</p><p>${esc(report.note)}</p>` : '<p class="muted">No site report yet.</p>', more('Site and snags', 'site'), Boolean(moneyPanel)) : '';
-  const people = d.data?.people ? panel('People', ppSection('people', d.data.people), '', true) : '';
+    ? `<ol class="pp-diary"><li>${ppDiaryDate(report.date)}<p>${esc(report.note)}</p></li></ol>` : '<p class="muted">No site report yet.</p>', more('Site and snags', 'site')) : '';
+  const people = d.data?.people ? panel('People', ppSection('people', d.data.people)) : '';
+  const setup = d.data?.tasks || d.data?.snags ? ppSetup(d) : '', setupPanel = setup ? panel('Finish setting up', setup) : '';
   const left = d.data?.tasks || d.data?.snags ? panel('Needs attention', blocker + ppAttention(d), d.data?.tasks ? more('All tasks', 'tasks') : '') : '';
-  const right = moneyPanel + sitePanel + people;
-  if (!left) return `<div>${right}</div>`;
-  return right ? `<div class="pp-columns"><div>${left}</div><div>${right}</div></div>` : left;
+  const right = moneyPanel + people;
+  if (!left) return `<div class="pp-stack">${right}${sitePanel}</div>`;
+  return right ? `<div class="pp-columns"><div class="pp-stack">${left}${sitePanel}${setupPanel}</div><div class="pp-stack">${right}</div></div>` : `<div class="pp-stack">${left}${sitePanel}${setupPanel}</div>`;
 }
 
 function ppView() {
@@ -229,7 +282,7 @@ function ppView() {
   const d = state.pp.data, p = d.project, [hl, tone] = PP_HEALTH[d.health.status] || [d.health.status, 'gray'];
   const blocker = d.health.blocking && d.health.status === 'at_risk' ? `<p class="muted">Blocking: ${esc(d.health.blocking.title)} (${esc(d.health.blocking.reason)})</p>` : '';
   const portalPanel = typeof paProjectPanel === 'function' ? paProjectPanel(p.id) : '';       // "Client portal" (staff roles only; portal_admin.js)
-  const chat = state.pp.chat ? `<section class="panel section-gap" id="pp-chat"><div class="panel-head"><div><div class="panel-title">Team chat</div><div class="panel-sub">Everyone on this project reads this. Messages are not edited or deleted.</div></div><button type="button" class="btn btn-secondary btn-sm" data-pp="chat-refresh">Refresh</button></div><div class="panel-body">` +
+  const chat = state.pp.chat ? `<section class="panel" id="pp-chat"><div class="panel-head"><div><div class="panel-title">Team chat</div><div class="panel-sub">Everyone on this project reads this. Messages are not edited or deleted.</div></div><button type="button" class="btn btn-secondary btn-sm" data-pp="chat-refresh">Refresh</button></div><div class="panel-body">` +
     (state.pp.chat.messages.length ? `<div class="pp-chat-list">${state.pp.chat.messages.map(m => {
       const mine = state.user && Number(m.user_id) === Number(state.user.id);
       return `<div class="pp-chat-msg${mine ? ' pp-chat-me' : ''}"><div class="pp-chat-bubble"><div class="pp-chat-meta"><strong>${esc(mine ? 'You' : m.author)}</strong> <span>${esc(time(m.created_at))}</span></div><div class="pp-chat-body">${esc(m.body)}</div></div></div>`;
@@ -266,7 +319,7 @@ function ppView() {
     bodyPanel = `<section class="panel" id="pp-tasks"><div class="panel-head"><div class="panel-title">Tasks</div></div><div class="panel-body">${ppSection('tasks', d.data.tasks)}</div></section>`;
   } else if (activeTab === 'site') {
     bodyPanel = (d.sections.includes('snags') ? `<section class="panel" id="pp-snags"><div class="panel-head"><div class="panel-title">Snags</div></div><div class="panel-body">${ppSection('snags', d.data.snags)}</div></section>` : '') +
-      (d.sections.includes('site') ? `<section class="panel section-gap" id="pp-site"><div class="panel-head"><div class="panel-title">Site reports</div></div><div class="panel-body">${ppSection('site', d.data.site)}</div></section>` : '');
+      (d.sections.includes('site') ? `<section class="panel" id="pp-site"><div class="panel-head"><div class="panel-title">Site reports</div></div><div class="panel-body">${ppSection('site', d.data.site)}</div></section>` : '');
   } else if (activeTab === 'money') {
     bodyPanel = `<section class="panel" id="pp-money"><div class="panel-head"><div class="panel-title">Money &amp; Accounting</div></div><div class="panel-body">${ppSection('money', d.data.money)}</div></section>`;
   } else if (activeTab === 'files') {
@@ -284,17 +337,41 @@ function ppView() {
     (d.sections.includes('site') && may(['admin', 'manager', 'site_engineer']) ? '<button type="button" class="btn btn-secondary" data-pp="add-report">Add site report</button>' +
       '<button type="button" class="btn btn-secondary" data-pp="add-expense">Add site expense (up to ₹5,000)</button>' : '');
   const fact = (label, value) => value ? `<div class="pp-fact">${label}<b>${value}</b></div>` : '';
-  const top = `<div class="pp-top"><button type="button" class="pp-back" data-pp="all">All projects</button>
-    ${!d.as_role && typeof automationShortcut === 'function' ? automationShortcut('runs') : ''}` +
+  const switcher = (state.projects || []).length > 1 ? `<select class="form-input pp-switch" aria-label="Switch project" data-ops-switch>${state.projects.map(x =>
+    `<option value="${Number(x.id)}"${Number(x.id) === Number(p.id) ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>` : '';
+  const facts = activeTab !== 'overview' ? '' : `<div class="pp-facts">${fact('Client', client)}${fact(fieldLabel('project', 'location'), esc(p.location || ''))}${fact(fieldLabel('project', 'manager'), esc(p.manager || ''))}` +
+    `${fact(fieldLabel('project', 'end_date'), p.end_date ? esc(plDate(p.end_date)) : '')}${fact(fieldLabel('project', 'project_code'), esc(p.project_code || ''))}${fact('Company', esc(p.company_name || ''))}</div>`;
+  const top = `<header class="pp-top"><div class="pp-trail"><button type="button" class="pp-back" data-pp="all">All projects</button>${switcher}` +
+    `<span class="pp-trail-end">${!d.as_role && typeof automationShortcut === 'function' ? automationShortcut('runs') : ''}${canEditDetails ? '<button type="button" class="pp-back" data-pp="edit-details">Edit project details</button>' : ''}</span></div>` +
     `<div class="pp-title-row"><div class="pp-title"><h1>${esc(p.name)}</h1>${d.data?.tasks && !(d.data.tasks.open + d.data.tasks.done) ? '' : pill(hl, tone)}</div><div class="pp-actions">${actions}</div></div>` +
-    `<div class="pp-facts">${plStageLine(p.stage, d.stages)}${fact('Client', client)}${fact(fieldLabel('project', 'location'), esc(p.location || ''))}${fact(fieldLabel('project', 'manager'), esc(p.manager || ''))}` +
-    `${fact(fieldLabel('project', 'end_date'), p.end_date ? esc(plDate(p.end_date)) : '')}${fact(fieldLabel('project', 'project_code'), esc(p.project_code || ''))}${fact('Company', esc(p.company_name || ''))}` +
-    `<div class="pp-edit">${canEditDetails ? '<button type="button" class="pp-back" data-pp="edit-details">Edit project details</button>' : ''}</div></div></div>`;
-  if (typeof projectWorkspace !== 'function') return top + tabBar + bodyPanel;
+    `${ppProgramme(p, d.stages, d.today)}${facts}</header>`;
+  const page = inner => `<div class="pp-page" data-tab-open="${activeTab}">${inner}</div>`;
+  if (typeof projectWorkspace !== 'function') return page(top + tabBar + bodyPanel);
   if (activeTab === 'overview') bodyPanel = projectWidgets(d) + bodyPanel;
   if (activeTab === 'team') bodyPanel = '<section class="panel panel-body">' + ppSection('people', d.data.people) + '</section>';
   if (activeTab === 'progress' || operationNames[activeTab]) bodyPanel = projectRegister(d, activeTab);
-  return top + projectWorkspace(d, tabs, activeTab, bodyPanel);
+  return page(top + projectWorkspace(d, tabs, activeTab, bodyPanel));
+}
+
+// A redraw of the same project page (a background refresh, for example) keeps the sections a person has open,
+// and what they typed in the widget order form. Opening another page or project starts fresh.
+let ppDrawn = {};
+function ppKeepOpen(draw) {
+  const {id, tab, data} = state.pp;
+  const same = ppDrawn.id === id && ppDrawn.tab === tab;
+  const name = el => el.querySelector(':scope > summary')?.textContent;
+  const sections = () => [...document.querySelectorAll('#mainContent .pp-page details')];
+  const before = same ? sections().map(el => ({name: name(el), open: el.open})) : [];
+  const form = same && ppDrawn.data === data ? document.querySelector('#mainContent details[open] > [data-widget-order]') : null;
+  const focused = form?.contains(document.activeElement) ? document.activeElement : null;
+  draw();
+  ppDrawn = {id, tab, data};
+  for (const el of sections()) {
+    const at = before.findIndex(old => old.name === name(el));
+    if (at >= 0) el.open = before.splice(at, 1)[0].open;
+  }
+  if (form) document.querySelector('#mainContent [data-widget-order]')?.replaceWith(form);
+  focused?.focus({preventScroll: true});
 }
 
 const _ppRender = render;
@@ -302,7 +379,7 @@ render = function () {
   if (state.view !== 'project') { _ppRender(); return; }
   document.body.classList.remove('chat-mode');
   updateIdentity();
-  $('mainContent').innerHTML = ppView().replace(/STUDIOOS \/ [A-Z]+/, 'STUDIOOS / PROJECT');
+  ppKeepOpen(() => { $('mainContent').innerHTML = ppView().replace(/STUDIOOS \/ [A-Z]+/, 'STUDIOOS / PROJECT'); });
   $('breadcrumb').textContent = state.pp.data ? state.pp.data.project.name : 'Project';
   document.querySelectorAll('.nav-link').forEach(b => b.classList.toggle('active', b.dataset.view === 'projects'));
   const chatList = document.querySelector('.pp-chat-list');

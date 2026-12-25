@@ -72,7 +72,7 @@ def test_metered_chat_lookup_then_draft_saves_only_after_approval(admin, world, 
     user_id = _admin_id()
 
     def lookup_and_open(body):
-        assert not any(t['name'].startswith('propose_') for t in body['tools'])
+        assert 'propose_project_members_admin' not in {t['name'] for t in body['tools']}     # not before the form is opened
         return [_tool('query', {'sql': "SELECT id FROM projects WHERE name = 'Fictional Lake House'"}, 't2'),
                 _tool('open_form', {'forms': ['project_members_admin']}, 't3')]
 

@@ -1,6 +1,6 @@
 """AI Chat V2 turn API: send a message once, then read what happened as often as needed (a dropped phone connection loses nothing).
 
-Everything here answers 404 until ``STUDIOOS_CHAT_V2=true``. See CHAT_V2_PLAN.md."""
+See CHAT_V2_PLAN.md."""
 from __future__ import annotations
 
 import asyncio
@@ -22,17 +22,11 @@ SSE_POLL_SECONDS = 1.0      # how often a live connection looks for new events
 SSE_SECONDS = 25            # one connection lasts this long; the browser reconnects with Last-Event-ID
 
 
-def _on() -> None:
-    if not ai_turns.enabled():
-        raise HTTPException(404, 'Not found.')
-
-
 @router.get('/api/ai/config')
 def chat_config(user: User = Depends(current_user), discover: bool = False):
-    """Lets the page ask, without an error, whether the new chat is switched on. Always 200 for a signed-in person."""
-    enabled = ai_turns.enabled()
-    if not enabled or not discover:
-        return {'v2': enabled}
+    """With discover=true, the actions and screens this person may search. ``v2`` stays for pages left open across an upgrade."""
+    if not discover:
+        return {'v2': True}
     from .chat_actions import actions_for, legacy_for, screens_for
     from .chat_capabilities import CAPABILITIES
     actions = [{'key': action['key'], 'label': action['label'], 'kind': action['kind'],
@@ -67,7 +61,6 @@ def _wrap(call):
 
 @router.post('/api/ai/turns', status_code=202)
 def send_turn(v: TurnIn, user: User = Depends(current_user), db: Session = Depends(_db)):
-    _on()
     raw = v.model_dump()
     client_id = raw.pop('client_request_id')
     turn, created = _wrap(lambda: ai_turns.create_turn(db, user, raw, client_id))
@@ -85,13 +78,11 @@ def send_turn(v: TurnIn, user: User = Depends(current_user), db: Session = Depen
 
 @router.get('/api/ai/turns/{turn_id}')
 def read_turn(turn_id: str, user: User = Depends(current_user), db: Session = Depends(_db)):
-    _on()
     return _summary(_wrap(lambda: ai_turns.get_turn(db, user, turn_id)))
 
 
 @router.post('/api/ai/turns/{turn_id}/cancel')
 def cancel_turn(turn_id: str, user: User = Depends(current_user), db: Session = Depends(_db)):
-    _on()
     return _summary(_wrap(lambda: ai_turns.cancel(db, user, turn_id)))
 
 
@@ -101,7 +92,6 @@ async def read_events(turn_id: str, request: Request, after_seq: int = Query(0, 
     """Events after ``after_seq`` (or the ``Last-Event-ID`` the browser sends on reconnect).
 
     ``Accept: text/event-stream`` keeps the connection for a while and sends new events as they arrive; otherwise one JSON page."""
-    _on()
     if last_event_id and last_event_id.isdigit():
         after_seq = max(after_seq, int(last_event_id))
 

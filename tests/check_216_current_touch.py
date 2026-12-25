@@ -7,7 +7,8 @@ from studioos.db import SessionLocal,SalesReceipt,SalesInvoice,GLAccount,Registe
 from studioos.sales_receipts import invoice_outstanding
 
 @pytest.mark.parametrize('width',[360,390])
-def test_short_invoice_reply_keeps_receipt(admin,browser,width):
+def test_short_invoice_reply_keeps_receipt(admin,browser,width,monkeypatch):
+    monkeypatch.setenv("STUDIOOS_TURN_WORKER", "inline")
     entity=post_example_invoice(admin)
     with SessionLocal() as db:
         inv=db.scalar(select(SalesInvoice).where(SalesInvoice.entity_id==entity)); iid=inv.id
