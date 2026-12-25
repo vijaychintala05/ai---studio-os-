@@ -616,8 +616,10 @@ function senseRenderAskDrawer() {
   if (!body) return;
   const focusedInput = body.querySelector('#chatInput:focus');
   const caret = focusedInput?.selectionStart;
+  const place = state.keepScroll ? $('chatMessages')?.scrollTop : 0;
   body.innerHTML = senseAiDrawerBodyHtml();
   if (typeof afterChatRender === 'function') afterChatRender();
+  if (place) $('chatMessages')?.scrollTo({top: place, behavior: 'instant'});
   if (!focusedInput) return;
   const input = body.querySelector('#chatInput');
   if (!input) return;
