@@ -2467,7 +2467,7 @@ _TRACKED = frozenset({
     'finance_expense_lines',
     'project_milestones', 'drawing_revisions', 'project_rfis', 'boq_items', 'leave_requests',
     'site_settings', 'site_snags', 'site_snag_events', 'site_check_templates', 'site_checks', 'site_check_answers',
-    'site_report_details', 'site_photos',
+    'site_report_details', 'site_report_workers', 'site_report_lines', 'site_photos',
     'drawing_site_use', 'drawing_use_log', 'drawing_pins', 'drawing_pin_reviews', 'drawing_lineups', 'photo_markups',
     'announcements', 'announcement_acks',
     'people_checkins', 'people_checkin_evidence', 'people_checkin_decisions',

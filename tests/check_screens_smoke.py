@@ -335,10 +335,10 @@ def test_home_site_actions_open_the_forms_and_send_a_photo_to_inbox(browser, sit
         screen.open_view('home')
         page = screen.page
         actions = page.get_by_role('region', name='Site actions')
-        for label, field in (('Log site report', 'Work done today'), ('Record expense', 'What was it for?')):
+        for label, field in (('Log site report', 'Work done'), ('Record expense', 'What was it for?')):
             page.get_by_role('button', name='Quick actions', exact=True).click()
             actions.get_by_role('button', name=label, exact=True).click()
-            expect(page.locator('#entryDialog').get_by_role('textbox', name=field, exact=False)).to_be_visible()
+            expect(page.locator('dialog[open]').get_by_role('textbox', name=field, exact=False)).to_be_visible()
             page.keyboard.press('Escape')
         with page.expect_file_chooser() as chooser:
             page.get_by_role('button', name='Quick actions', exact=True).click()
@@ -1193,7 +1193,7 @@ def test_quick_create_opens_forms_and_chat_clear_forgets_scope(admin, browser):
         page.wait_for_function('Boolean(state.projectFormOptions?.companies.length && state.projects?.length)')
         dialog = page.locator('#entryDialog')
         for action, field in (
-            ('project-new', '#f-name'), ('site-report', '#f-work_done'), ('expense-new', '#se-photo'),
+            ('project-new', '#f-name'), ('expense-new', '#se-photo'),
         ):
             page.locator('#senseQuickNewBtn').click()
             page.locator(f'#senseQuickNewMenu [data-sense-new="{action}"]').click()
@@ -1217,7 +1217,7 @@ def test_every_new_menu_item_opens_its_own_form(admin, browser):
     install_pack(admin, 'work')                                 # snags are saved as the Work pack's issue record
     approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Snag House'})
     forms = {
-        'task-new': '#entryDialog.tp-dialog', 'site-report': '#f-work_done', 'expense-new': '#se-photo', 'project-new': '#f-name', 'snag-new': '#swSheet #sw-title',
+        'task-new': '#entryDialog.tp-dialog', 'site-report': '#swSheet #sw-report-project', 'expense-new': '#se-photo', 'project-new': '#f-name', 'snag-new': '#swSheet #sw-title',
         'time-new': '#mainContent form', 'leave-new': '#mainContent form', 'person-new': '#f-username',
         'quote-new': '[data-sales-form="quote"]', 'invoice-new': '[data-sales-form="invoice"]',
         'receipt-new': '[data-sales-form="receipt"]', 'credit-new': '[data-sales-form="credit"]',
@@ -2322,23 +2322,21 @@ def test_site_engineer_saves_daily_report_once_at_phone_width(browser, site, wid
         screen.open_view('site')
         page = screen.page
         page.get_by_role('button', name='New site report', exact=False).tap()
-        form = page.get_by_role('dialog', name='New site report')
-        form.locator('[name=project_id]').select_option(str(project))
-        form.get_by_label('Work done today', exact=False).fill(note)
-        headcount = form.locator('input[name="people_on_site"]')
-        headcount.fill('2')
-        expect(headcount).to_have_value('2')
-        submit = form.get_by_role('button', name='Save site report', exact=True)
+        form = page.locator('#swSheet')
+        form.get_by_label('Work done', exact=True).fill(note)
+        form.get_by_label('How many', exact=True).fill('2')
+        form.get_by_label('Work planned', exact=True).fill('Fictional handles')
+        submit = form.get_by_role('button', name='Save report', exact=True)
         expect(submit).to_be_visible()
-        with page.expect_response(lambda res: urlsplit(res.url).path == '/api/site-reports'
+        with page.expect_response(lambda res: urlsplit(res.url).path == '/api/site/save'
                                   and res.request.method == 'POST') as posted:
             submit.tap()
-        assert posted.value.ok and posted.value.json()['state'] == 'committed'
-        expect(page.get_by_text('Site report saved.', exact=True)).to_be_visible()
+        assert posted.value.ok and posted.value.json()['saved'] is True
+        expect(page.get_by_text('Report saved.', exact=True)).to_be_visible()
         expect(form).to_be_hidden()
         submitted = posted.value.request.post_data_json
-        assert submitted['direct_save'] is True and submitted['request_key']
-        replay = write(engineer, 'post', '/api/site-reports', submitted)
+        assert submitted['request_key']
+        replay = write(engineer, 'post', '/api/site/save', submitted)
         assert replay.is_success
         assert replay.json()['ticket_id'] == posted.value.json()['ticket_id']
         matching = [entry for entry in engineer.get('/api/site-reports').json()
@@ -2411,14 +2409,12 @@ def test_project_site_report_shows_without_reload(admin, browser):
         screen.open_view('projects')
         page.get_by_text(name, exact=True).first.click()
         page.get_by_role('button', name='Add site report', exact=True).click()
-        dialog = page.locator('#entryDialog')
-        dialog.get_by_label('Work done today').fill(note)
-        dialog.get_by_label('People on site (number)').fill('0')
-        dialog.get_by_role('button', name='Materials received', exact=True).click()     # optional lines open on a tap
-        dialog.get_by_role('textbox', name='Materials received').fill('Fictional veneer')
-        dialog.get_by_role('button', name='Plan for tomorrow', exact=True).click()
-        dialog.get_by_role('textbox', name='Plan for tomorrow').fill('Review the measurements')
-        dialog.get_by_role('button', name='Save site report', exact=True).click()
+        dialog = page.locator('#swSheet')
+        dialog.get_by_label('Work done', exact=True).fill(note)
+        dialog.get_by_label('Nobody on site').check()
+        dialog.get_by_label('Materials received (optional)').fill('Fictional veneer')
+        dialog.get_by_label('Work planned', exact=True).fill('Review the measurements')
+        dialog.get_by_role('button', name='Save report', exact=True).click()
         expect(dialog).not_to_be_visible()
         expect(page.get_by_text(note, exact=False)).to_be_visible()
         project_page(page, 'Site & Snags')

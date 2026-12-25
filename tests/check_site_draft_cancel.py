@@ -3,6 +3,7 @@ import pytest
 from playwright.sync_api import expect
 
 from .check_screens_smoke import Screen, browser
+from .check_compact_site_forms import switch_off
 from .conftest import write
 from .test_snag_photos import png
 from .test_v025_site_expense_flow import site
@@ -12,10 +13,12 @@ from .test_v098_universal_accounting import finance_setup
 @pytest.mark.parametrize('width', [360, 390])
 @pytest.mark.parametrize('action,field', [('site-report', '#f-work_done'), ('expense-new', '#f-title')])
 def test_site_draft_cancel_with_scoped_project(admin, browser, site, width, action, field):
-    _, other, engineer, _, _ = site
+    mine, other, engineer, _, _ = site
     engineer_id = engineer.get('/api/auth/me').json()['user']['id']
     assert write(admin, 'put', f'/api/projects/{other}/members', {'user_ids': [engineer_id]}).status_code == 200
     finance_setup(admin)
+    switch_off(admin, mine)
+    switch_off(admin, other)                           # the plain report form is for a site without site work
     with browser.new_context(viewport={'width': width, 'height': 844}, has_touch=True,
                              is_mobile=True, service_workers='block') as context:
         screen = Screen(context, engineer)

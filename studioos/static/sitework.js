@@ -174,10 +174,14 @@ function swChecks(p) {
       <select class="form-input" data-sw-edit-list><option value="">Choose…</option>${p.checklists.map(t => `<option value="${Number(t.id)}">${esc(t.name)}</option>`).join('')}</select></label>` : ''}</div>` : ''}</section>
     <section class="sw-part"><h2>Done on this site</h2>${sw.waiting.newChecks ? `<p class="sw-note">${sw.waiting.newChecks} on this phone, not sent yet.</p>` : ''}${cards ? `<ul class="sw-list">${cards}</ul>` : '<p class="sw-none">None yet.</p>'}</section>`;
 }
+// Each part of a report on its own row, with its name in bold.
+const swNote = note => `<p>${String(note || '').split('\n').map(line => { const m = /^([A-Z][^:]{2,40}): (.*)$/.exec(line); return m ? `<strong>${esc(m[1])}</strong> ${esc(m[2])}` : esc(line); }).join('\n')}</p>`;
 function swReports(p) {
-  const rows = p.reports.map(r => `<li class="sw-report"><h3>${esc(dayText(r.date))}${r.by ? ` <span class="muted">${esc(r.by)}</span>` : ''}</h3><p>${esc(r.note)}</p>
+  const rows = p.reports.map(r => `<li class="sw-report"><h3>${esc(dayText(r.date))}${r.by ? ` <span class="muted">${esc(r.by)}</span>` : ''}</h3>${swNote(r.note)}
+    ${(r.plan || []).filter(x => x.needs_task).map(x => `<span class="sw-chips">${swChip('Needs a task: ' + x.text, 'warn')}</span>`).join('')}
     ${r.photos.length ? `<div class="sw-strip">${r.photos.map(ph => `<button type="button" class="sw-shot" data-sw="photo" data-url="${esc(ph.url)}" data-kind="site" data-id="${Number(ph.id)}">${swThumb(ph)}</button>`).join('')}</div>` : ''}
-    ${r.problems ? `<button type="button" class="btn btn-secondary" data-sw="snag-from-report" data-id="${Number(r.id)}">Make a snag from the problem</button>` : ''}</li>`).join('');
+    <div class="row-actions">${r.problems ? `<button type="button" class="btn btn-secondary" data-sw="snag-from-report" data-id="${Number(r.id)}">Make a snag from the problem</button>` : ''}
+    ${r.can_correct && r.workers ? `<button type="button" class="btn btn-secondary" data-sw="correct-report" data-id="${Number(r.id)}">Correct this report</button>` : ''}</div></li>`).join('');
   return `${sw.data.can_report ? `<div class="sw-actions"><button type="button" class="btn btn-primary sw-big" data-sw="new-report">${icon('report', 22)} Write today's report</button></div>` : ''}
     ${sw.waiting.reports ? `<p class="sw-note">${sw.waiting.reports} on this phone, not sent yet.</p>` : ''}<ul class="sw-list">${rows || '<li class="sw-none">No reports yet.</li>'}</ul>`;
 }
@@ -416,33 +420,217 @@ function swStepForm(id, step) {
 }
 
 // ------------------------------------------------------------------ the daily report
+const SW_TRADES = ['Carpenter', 'Electrician', 'Plumber', 'Painter', 'Mason', 'Tile layer', 'False ceiling', 'Polisher', 'Helper'];
+const SW_OUTCOMES = {done: 'Done', partly: 'Partly', not_done: 'Not done'};
 const swDraftKey = () => `studioos-sitework-report:${sw.owner}:${sw.pid}`;
 function swDraft(value) {   // a half-written report stays on this phone until it is saved
   try {
-    if (value === undefined) return JSON.parse(localStorage.getItem(swDraftKey()) || 'null') || {};
+    if (value === undefined) return swDraftShape(JSON.parse(localStorage.getItem(swDraftKey()) || 'null'));
     if (value) localStorage.setItem(swDraftKey(), JSON.stringify(value)); else localStorage.removeItem(swDraftKey());
   } catch (e) { /* storage unavailable */ }
-  return {};
+  return null;
 }
-function swReportForm() {
-  const v = swDraft(), today = localTodayIso();
-  const box = swSheet('Daily report', `${swInput('Date', 'date', `type="date" max="${today}" required`, v.date ?? today)}
-    ${swArea('Work done today', 'work_done', 'maxlength="4000" required placeholder="e.g. Ceiling framing finished in the living room"', v.work_done)}
-    ${swInput('People on site (number)', 'people', 'type="number" inputmode="numeric" min="0" max="9999" step="1" required', v.people)}
-    ${swPhotoPick('Take a photo')}
-    ${swArea('Delays or problems (optional)', 'problems', 'maxlength="2000"', v.problems)}${swArea('Materials received (optional)', 'materials', 'maxlength="2000"', v.materials)}
-    ${swArea('Plan for tomorrow (optional)', 'tomorrow', 'maxlength="2000"', v.tomorrow)}`, '<button type="submit" class="btn btn-primary sw-big">Save report</button>', async f => {
-    if (!f.date || f.date > localTodayIso()) { swFail('Choose today or an earlier date.', document.getElementById('sw-date')); return; }
-    if (!f.work_done.trim()) { swFail('Say what work was done today.', document.getElementById('sw-work_done')); return; }
-    if (!/^\d+$/.test(f.people)) { swFail('Enter the number of people on site.', document.getElementById('sw-people')); return; }
-    const data = {project_id: sw.pid, date: f.date, work_done: f.work_done.trim(), people: Number(f.people)};
-    for (const k of ['problems', 'materials', 'tomorrow']) if (f[k].trim()) data[k] = f[k].trim();
-    const key = swSheetKey, r = await swSave('report', data, key);
-    swDraft(null);
-    const waiting = await swSendPhotos({kind: 'report', id: r.id, key, title: 'Daily report ' + dayText(f.date)});
-    await swFinish(r, 'Report saved', waiting);
+let swRowNo = 0;
+let swReportStart = {};           // {report} when a saved report is being corrected
+const swMoreOf = (row, keys) => keys.some(k => row[k]) ? ' open' : '';
+const swDrop = words => `<button type="button" class="sw-close sw-row-drop" data-sw="row-drop" aria-label="${words}">${icon('close', 18)}</button>`;
+function swCell(label, n, key, value, attrs = '') {
+  return `<div class="field"><label for="swr-${n}-${key}">${label}</label><input class="form-input" id="swr-${n}-${key}" data-f="${key}" value="${esc(value ?? '')}" ${attrs}></div>`;
+}
+function swCellPick(label, n, key, rows, blank, value) {
+  const gone = value && !rows.some(r => String(r.id) === String(value));       // a finished task or an old room stays chosen on a correction
+  return `<div class="field"><label for="swr-${n}-${key}">${label}</label><select class="form-input" id="swr-${n}-${key}" data-f="${key}"><option value="">${blank}</option>${gone ? `<option value="${esc(value)}" selected>The one chosen before</option>` : ''}${rows.map(r =>
+    `<option value="${esc(r.id)}"${String(r.id) === String(value ?? '') ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>`;
+}
+function swLineRow(kind, row = {}) {   // one line of work: done today, or planned
+  const p = swProject(), n = ++swRowNo, plan = kind === 'plan', tasks = p.tasks || [];
+  const rooms = p.rooms.length ? swCellPick('Room', n, 'room_id', p.rooms, 'Choose a room…', row.room_id) : swCell('Where', n, 'place', row.place, 'maxlength="80"');
+  return `<div class="sw-row" data-row="${kind}"${row.plan_line_id ? ` data-line="${Number(row.plan_line_id)}"` : ''}><div class="sw-row-top"><div class="field"><label for="swr-${n}-text">${plan ? 'Work planned' : 'Work done'}</label>
+      <textarea class="form-input" id="swr-${n}-text" data-f="text" rows="1" maxlength="1000" placeholder="${plan ? 'e.g. Start wall tiling' : 'e.g. Ceiling framing finished'}">${esc(row.text || '')}</textarea></div>${swDrop(plan ? 'Remove this plan line' : 'Remove this work line')}</div>
+    <details class="sw-more"${swMoreOf(row, ['trade', 'room_id', 'place', 'task_id', 'workers_needed', 'materials_needed', 'needs_task'])}><summary>${plan ? 'Trade, room, workers, materials, task' : 'Trade, room, task'}</summary><div class="sw-cells">
+      ${swCell('Trade', n, 'trade', row.trade, 'maxlength="80" list="swTrades" autocomplete="off"')}${rooms}
+      ${plan ? swCell('Workers needed', n, 'workers_needed', row.workers_needed, 'type="number" inputmode="numeric" min="1" max="999" step="1"') + swCell('Materials needed', n, 'materials_needed', row.materials_needed, 'maxlength="400"') : ''}
+      ${tasks.length || row.task_id ? swCellPick('Task', n, 'task_id', tasks, 'No task', row.task_id) : ''}
+      ${plan ? `<label class="sw-tick"><input type="checkbox" data-f="needs_task"${row.needs_task ? ' checked' : ''}> Needs a task (a manager will see this)</label>` : ''}</div></details></div>`;
+}
+function swWorkerRow(row = {}) {
+  const p = swProject(), n = ++swRowNo;
+  return `<div class="sw-row sw-worker" data-row="worker">${swCell('Trade', n, 'trade', row.trade, 'maxlength="80" list="swTrades" autocomplete="off" placeholder="e.g. Carpenter"')}
+    ${swCell('How many', n, 'count', row.count, 'type="number" inputmode="numeric" min="1" max="999" step="1"')}${swDrop('Remove these workers')}
+    ${p.contractors.length || row.contractor_id ? swCellPick('Contractor', n, 'contractor_id', p.contractors, 'Not chosen', row.contractor_id) : ''}</div>`;
+}
+function swPlannedRow(line, row = {}) {   // a line of the last plan: how did it go?
+  const n = ++swRowNo, open = ['partly', 'not_done'].includes(row.outcome);
+  return `<fieldset class="sw-line" data-row="planned" data-line="${Number(line.id)}"><legend>${esc(line.text)}</legend>
+    ${[line.trade, line.place].some(Boolean) ? `<p class="muted">${esc([line.trade, line.place].filter(Boolean).join(' · '))}</p>` : ''}
+    <div class="sw-choice">${Object.entries(SW_OUTCOMES).map(([k, w]) => `<label><input type="radio" name="swo${n}" data-f="outcome" value="${k}"${row.outcome === k ? ' checked' : ''}><span>${w}</span></label>`).join('')}</div>
+    <div class="sw-line-more"${open ? '' : ' hidden'}>${swCell('Why', n, 'reason', row.reason, 'maxlength="400" placeholder="e.g. Tiles not delivered"')}
+      <button type="button" class="btn btn-secondary" data-sw="carry">Add to the next plan</button></div></fieldset>`;
+}
+// What is on the form now: read from the page, so the draft, the total and the save can never differ.
+function swReportRead() {
+  const form = $('swForm'), val = id => document.getElementById(id)?.value ?? '';
+  const rows = kind => [...form.querySelectorAll(`[data-row="${kind}"]`)].map(box => {
+    const row = box.dataset.line ? {plan_line_id: Number(box.dataset.line)} : {};
+    box.querySelectorAll('[data-f]').forEach(x => {
+      if (x.type === 'radio') { if (x.checked) row[x.dataset.f] = x.value; }
+      else if (x.type === 'checkbox') { if (x.checked) row[x.dataset.f] = true; }
+      else if (x.value.trim()) row[x.dataset.f] = ['room_id', 'task_id', 'contractor_id', 'count', 'workers_needed'].includes(x.dataset.f) ? Number(x.value) : x.value.trim();
+    });
+    return row;
   });
-  box.dataset.draft = '1';
+  return {date: val('sw-date'), planned: rows('planned'), work: rows('work'), workers: rows('worker'), nobody: !!$('swNobody')?.checked, materials: val('sw-materials').trim(), problems: val('sw-problems').trim(),
+    plan_date: val('sw-plan_date'), plan: rows('plan'), no_work: !!$('swNoWork')?.checked, no_work_reason: val('sw-no_work_reason').trim(), same_day: form.querySelector('[name="same_day"]:checked')?.value || ''};
+}
+const swReportDay = date => date === sw.data.today && swProject().next_day || (date ? addDaysIso(date, 1) : '');
+function swReportPlanned(date, v) {   // the plan lines this report has to answer
+  const p = swProject(), old = swReportStart.report, waiting = (p.open_plan || []).filter(x => x.planned_on < date && x.report_id !== old?.id);
+  const before = (old?.work || []).filter(x => x.plan_line_id).map(x => ({id: x.plan_line_id, text: x.text, trade: x.trade, place: x.place}));
+  return [...before, ...waiting].map(x => swPlannedRow(x, (v.planned || []).find(y => y.plan_line_id === x.id))).join('');
+}
+function swReportDate(v) {   // the parts that follow the date
+  const date = $('sw-date').value, planned = date ? swReportPlanned(date, v) : '', p = swProject();
+  $('swPlanned').innerHTML = planned ? `<h3>The last plan: how did it go?</h3>${planned}` : '';
+  const twice = date && !swReportStart.report && p.reports.find(r => r.date === date);
+  $('swTwice').innerHTML = twice ? `<fieldset class="sw-line"><legend>A report for ${esc(dayText(date))} is already saved${twice.by ? ' by ' + esc(twice.by) : ''}.</legend><div class="sw-choice">
+    ${twice.can_correct ? `<label><input type="radio" name="same_day" value="replace"${v.same_day === 'replace' ? ' checked' : ''}><span>Replace it</span></label>` : ''}<label><input type="radio" name="same_day" value="add"${v.same_day === 'add' ? ' checked' : ''}><span>Add another</span></label></div>
+    <p class="muted">With "Add another", count only workers who are not in the first report.</p></fieldset>` : '';
+}
+function swReportTotal() {
+  const none = $('swNobody').checked, total = swReportRead().workers.reduce((n, w) => n + (w.count || 0), 0);
+  $('swWorkers').hidden = none;
+  $('swTotal').textContent = none ? 'Total on site: 0' : `Total on site: ${total}`;
+  const off = $('swNoWork').checked;
+  $('swPlan').hidden = off;
+  $('swNoWorkWhy').hidden = !off;
+}
+// What the form says, as the data to save. Returns {data} or {why, at: a CSS selector}. Pure, tested with node.
+function swReportData(v, pid, today) {
+  const clean = (row, keys) => Object.fromEntries(keys.filter(k => row[k] !== undefined && row[k] !== '').map(k => [k, row[k]]));
+  const place = ['text', 'trade', 'room_id', 'place', 'task_id'], whole = n => Number.isInteger(n) && n >= 1 && n <= 999;
+  if (!v.date || v.date > today) return {why: 'Choose today or an earlier date.', at: '#sw-date'};
+  for (const x of v.planned) {
+    const at = `[data-row="planned"][data-line="${x.plan_line_id}"]`;
+    if (!x.outcome) return {why: 'Say how each planned line went.', at: at + ' input'};
+    if (x.outcome !== 'done' && !x.reason) return {why: 'Say why it is not finished.', at: at + ' [data-f="reason"]'};
+  }
+  const work = v.work.filter(x => x.text);
+  if (!work.length && !v.planned.length) return {why: 'Say what work was done today.', at: '[data-row="work"] textarea'};
+  const workers = v.nobody ? [] : v.workers.filter(x => x.trade || x.count !== undefined || x.contractor_id);
+  if (!v.nobody && !workers.length) return {why: 'Enter the workers on site, or tick "Nobody on site".', at: '[data-row="worker"] input'};
+  const bad = workers.find(x => !whole(x.count));
+  if (bad) return {why: `Enter how many ${bad.trade ? 'for ' + bad.trade : 'workers'}, from 1 to 999.`, at: '[data-row="worker"] [data-f="count"]'};
+  const plan = v.no_work ? [] : v.plan.filter(x => x.text);
+  if (v.no_work && !v.no_work_reason) return {why: 'Say why there is no work.', at: '#sw-no_work_reason'};
+  if (!v.no_work && !plan.length) return {why: 'Add the plan for the next day, or tick "No work".', at: '[data-row="plan"] textarea'};
+  if (plan.some(x => x.workers_needed !== undefined && !whole(x.workers_needed))) return {why: 'Enter the workers needed, from 1 to 999.', at: '[data-row="plan"] [data-f="workers_needed"]'};
+  if (!v.plan_date || v.plan_date <= v.date) return {why: 'Choose the day the plan is for, after the report date.', at: '#sw-plan_date'};
+  const data = {project_id: pid, date: v.date, plan_date: v.plan_date,
+    lines: [...v.planned.map(x => ({...clean(x, ['plan_line_id', 'outcome']), ...(x.outcome === 'done' ? {} : {reason: x.reason})})), ...work.map(x => clean(x, place))],
+    workers: workers.map(x => clean(x, ['trade', 'contractor_id', 'count'])), plan: plan.map(x => clean(x, [...place, 'workers_needed', 'materials_needed', 'needs_task', 'plan_line_id']))};
+  for (const k of ['materials', 'problems']) if (v[k]) data[k] = v[k];
+  if (v.no_work) data.no_work_reason = v.no_work_reason;
+  return {data};
+}
+const swTextLines = text => String(text || '').split('\n').map(x => x.trim().slice(0, 1000)).filter(Boolean).map(x => ({text: x}));
+// A draft from before the report had lines is opened as lines, so nothing typed is lost. Pure.
+function swDraftShape(v) {
+  if (!v || Array.isArray(v.work)) return v || null;
+  return {date: v.date, planned: [], work: swTextLines(v.work_done), workers: Number(v.people) > 0 ? [{count: Number(v.people)}] : [], nobody: String(v.people ?? '') === '0',
+    materials: v.materials || '', problems: v.problems || '', plan: swTextLines(v.tomorrow), no_work: false, no_work_reason: ''};
+}
+// A saved report as the form shows it, to correct it. Pure.
+function swReportAsForm(r) {
+  return {date: r.date, planned: r.work.filter(x => x.plan_line_id), work: r.work.length ? r.work.filter(x => !x.plan_line_id) : swTextLines(r.work_done || r.note), workers: r.workers.length ? r.workers : r.people > 0 ? [{count: r.people}] : [], nobody: r.people === 0,
+    materials: r.materials || '', problems: r.problems || '', plan_date: r.plan_date || '', plan: r.plan.length ? r.plan : swTextLines(r.tomorrow), no_work: !!r.no_work_reason, no_work_reason: r.no_work_reason || ''};
+}
+function swReportForm(report = null) {
+  swReportStart = {report};
+  const p = swProject(), today = localTodayIso(), v = (report ? swReportAsForm(report) : swDraft()) || {work: [], workers: [], plan: [], planned: []};
+  const date = v.date ?? today, last = p.reports.find(r => r.workers?.length && r.id !== report?.id);
+  const trades = [...new Set([...p.trades.map(t => t.name), ...SW_TRADES])];
+  const box = swSheet(report ? 'Correct this report' : 'Daily report', `${report ? '<p class="sw-note">The corrected report takes the place of the old one. The old one is kept in the history.</p>' : ''}
+    ${swInput('Date', 'date', `type="date" max="${today}" required`, date)}<div id="swTwice"></div>
+    <section class="sw-part" id="swPlanned"></section>
+    <section class="sw-part"><h3>Work done today</h3><div class="sw-rows" id="swWork">${(v.work.length ? v.work : [{}]).map(x => swLineRow('work', x)).join('')}</div>
+      <button type="button" class="btn btn-secondary" data-sw="row-add" data-kind="work">Add more work</button></section>
+    <section class="sw-part"><h3>Workers today</h3><label class="sw-tick"><input type="checkbox" id="swNobody"${v.nobody ? ' checked' : ''}> Nobody on site</label>
+      <div class="sw-part" id="swWorkers">${last && !report ? `<button type="button" class="btn btn-secondary" data-sw="same-workers">Same as ${esc(dayText(last.date))}</button>` : ''}
+        <div class="sw-rows" id="swWorkerRows">${(v.workers.length ? v.workers : [{}]).map(swWorkerRow).join('')}</div>
+        <button type="button" class="btn btn-secondary" data-sw="row-add" data-kind="worker">Add another trade</button></div>
+      <p class="sw-total" id="swTotal" role="status"></p></section>
+    <section class="sw-part"><h3>Photos, materials and problems</h3>${report?.photos.length ? '<p class="muted">Photos already on this report stay with it.</p>' : ''}${swPhotoPick('Take a photo')}
+      ${swArea('Materials received (optional)', 'materials', 'maxlength="2000"', v.materials)}${swArea('Delays or problems (optional)', 'problems', 'maxlength="2000"', v.problems)}</section>
+    <section class="sw-part"><h3>Plan for the next working day</h3>${swInput('Plan for', 'plan_date', 'type="date" required', v.plan_date || swReportDay(date))}
+      <label class="sw-tick"><input type="checkbox" id="swNoWork"${v.no_work ? ' checked' : ''}> No work that day</label>
+      <div id="swNoWorkWhy">${swInput('Why', 'no_work_reason', 'maxlength="400" placeholder="e.g. Holiday, or waiting for tiles"', v.no_work_reason)}</div>
+      <div class="sw-part" id="swPlan"><div class="sw-rows" id="swPlanRows">${(v.plan.length ? v.plan : [{}]).map(x => swLineRow('plan', x)).join('')}</div>
+        <button type="button" class="btn btn-secondary" data-sw="row-add" data-kind="plan">Add another line</button></div></section>
+    <datalist id="swTrades">${trades.map(t => `<option value="${esc(t)}"></option>`).join('')}</datalist>`, `<button type="submit" class="btn btn-primary sw-big">${report ? 'Save the corrected report' : 'Save report'}</button>`, async () => {
+    const now = swReportRead(), out = swReportData(now, sw.pid, localTodayIso());
+    if (out.why) { swFail(out.why, $('swForm').querySelector(out.at)); return; }
+    const twice = $('swTwice').querySelector('input');
+    if (twice && !now.same_day) { swFail('Say whether to replace the saved report or add another.', twice); return; }
+    const replaces = report || (now.same_day === 'replace' ? p.reports.find(r => r.date === now.date) : null);
+    if (replaces) out.data.replaces_id = replaces.id;
+    const key = swSheetKey, r = await swSave('report', out.data, key);
+    if (!report) swDraft(null);
+    const waiting = await swSendPhotos({kind: 'report', id: r.id, key, title: 'Daily report ' + dayText(now.date)});
+    await swFinish(r, report ? 'Corrected report saved' : 'Report saved', waiting);
+    if (state.user && state.view !== 'sitework') {                              // it was opened from another screen: show it there too
+      await refresh();
+      if (state.view === 'project' && state.pp?.id === sw.pid && await ppLoad(sw.pid)) render();
+    }
+  });
+  if (!report) box.dataset.draft = '1';
+  swReportDate(v);
+  swReportTotal();
+}
+// + New, Site report, and the buttons on the older screens. The project is never guessed: with several, it is asked first.
+// A site with site work switched off keeps the plain form: this returns false.
+async function swReportNew(projectId) {
+  await swLoad(Number(projectId) || null);
+  if (sw.error || !sw.data) return false;
+  const all = sw.data.projects, pick = chosen => all.length < 2 ? '' : swField('Project', 'report-project', `<select class="form-input" id="sw-report-project"><option value="">Choose a project…</option>${all.map(x =>
+    `<option value="${Number(x.id)}"${x.id === chosen ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`);
+  if (!projectId && all.length > 1) { swSheet('Daily report', pick(null), ''); $('sw-report-project').focus(); return true; }
+  if (!sw.data.project?.on) return false;
+  swReportForm();
+  $('sw-date').closest('.field').insertAdjacentHTML('beforebegin', pick(sw.pid));
+  return true;
+}
+function swReportTap(act, b) {
+  if (act === 'row-add') {
+    const kind = b.dataset.kind, into = $({work: 'swWork', worker: 'swWorkerRows', plan: 'swPlanRows'}[kind]);
+    into.insertAdjacentHTML('beforeend', kind === 'worker' ? swWorkerRow() : swLineRow(kind));
+    into.lastElementChild.querySelector('textarea,input').focus();
+  } else if (act === 'row-drop') {
+    const row = b.closest('.sw-row'), rows = row.parentElement, kind = row.dataset.row;
+    row.remove();
+    if (!rows.children.length) rows.insertAdjacentHTML('beforeend', kind === 'worker' ? swWorkerRow() : swLineRow(kind));
+    rows.querySelector('textarea,input').focus();
+  } else if (act === 'same-workers') {
+    const last = swProject().reports.find(r => r.workers?.length);
+    const live = new Set(swProject().contractors.map(c => c.id));                // a contractor who left the project is not filled in
+    $('swWorkerRows').innerHTML = last.workers.map(w => swWorkerRow({...w, contractor_id: live.has(w.contractor_id) ? w.contractor_id : null})).join('');
+    $('swWorkerRows').querySelector('[data-f="count"]').focus();
+  } else if (act === 'carry') {
+    const id = Number(b.closest('[data-line]').dataset.line), old = swReportStart.report;
+    const line = [...(swProject().open_plan || []), ...(old?.work || []).map(x => ({...x, id: x.plan_line_id}))].find(x => x.id === id);
+    if (!document.querySelector(`#swPlanRows [data-line="${id}"]`)) {
+      for (const row of [...$('swPlanRows').children]) if (!row.querySelector('[data-f="text"]').value.trim()) row.remove();
+      $('swPlanRows').insertAdjacentHTML('beforeend', swLineRow('plan', {...line, plan_line_id: id}));
+    }
+    $('swNoWork').checked = false;
+    b.disabled = true;
+    b.textContent = 'Added to the next plan';
+  } else return;
+  swReportChanged();
+}
+function swReportChanged() {
+  $('swSheet').dataset.edited = '1';
+  swReportTotal();
+  if ($('swSheet').dataset.draft) swDraft(swReportRead());
 }
 
 // ------------------------------------------------------------------ checklists
@@ -502,6 +690,8 @@ document.addEventListener('click', async e => {
     catch (err) { b.disabled = false; swFail(swWhy(err)); }
   }
   if (act === 'new-report') swReportForm();
+  if (act === 'correct-report') swReportForm(p.reports.find(x => x.id === id));
+  if (['row-add', 'row-drop', 'same-workers', 'carry'].includes(act)) swReportTap(act, b);
   if (act === 'snag') swSnagOpen(id);
   if (act === 'fix') swFixForm(Number($('swSheet').dataset.snag), !!$('swSheet').dataset.after);
   if (act === 'start-check') swCheckForm(p.checklists.find(t => t.id === id));
@@ -543,7 +733,13 @@ document.addEventListener('change', async e => {
   if (t.id === 'sw-severity') swSnagTone();
   if (t.id === 'swProject' && t.value) { sw.pid = Number(t.value); sw.data = null; swPaint(); swLoad(sw.pid); return; }
   if (t.matches?.('[data-sw-edit-list]') && t.value) { swListForm(swProject().checklists.find(x => x.id === Number(t.value))); t.value = ''; return; }
-  if (t.closest?.('.sw-line') && t.type === 'radio') t.closest('.sw-line').querySelector('.sw-line-more').hidden = t.value !== 'fail';
+  if (t.id === 'sw-report-project' && t.value) {        // the lines, workers and photos belong to one site: start that site's own form
+    if ($('swSheet').dataset.edited) notify('What you wrote for the other project is kept as its draft. Photos are not kept.');
+    if (!await swReportNew(t.value)) { await swSheetClose(true); await modal('site', {projectId: Number(t.value), plain: true}); }
+    return;
+  }
+  if (t.id === 'sw-date' && $('swTotal')) { const now = swReportRead(); swReportDate(now); $('sw-plan_date').value = swReportDay(t.value); swReportChanged(); }
+  if (t.closest?.('.sw-line') && t.type === 'radio') { const more = t.closest('.sw-line').querySelector('.sw-line-more'); if (more) more.hidden = !['fail', 'partly', 'not_done'].includes(t.value); }
   if (t.id !== 'swFile' && t.id !== 'swFiles') return;
   const files = [...t.files], {item, slot} = swFileFor, key = swSheetKey;
   t.value = '';
@@ -563,10 +759,7 @@ document.addEventListener('input', e => {
   const box = $('swSheet');
   box.dataset.edited = '1';
   $('swError').textContent = '';
-  if (box.dataset.draft && box.open && document.getElementById('sw-work_done')) {
-    const f = Object.fromEntries(new FormData(form));
-    swDraft({date: f.date, work_done: f.work_done, people: f.people, problems: f.problems, materials: f.materials, tomorrow: f.tomorrow});
-  }
+  if ($('swTotal')) swReportChanged();
 });
 document.addEventListener('submit', async e => {
   if (e.target.id !== 'swForm') return;

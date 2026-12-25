@@ -218,11 +218,11 @@ def test_the_new_tables_come_with_an_upgrade_of_an_older_database(admin):
     from sqlalchemy import inspect, text
 
     from studioos.migrations import LATEST_VERSION, apply_migrations
-    names = {'site_settings', 'site_snags', 'site_snag_events', 'site_check_templates', 'site_checks', 'site_check_answers', 'site_report_details', 'site_photos',
+    names = {'site_settings', 'site_snags', 'site_snag_events', 'site_check_templates', 'site_checks', 'site_check_answers', 'site_report_details', 'site_photos', 'site_report_workers', 'site_report_lines',
              'drawing_site_use', 'drawing_use_log', 'drawing_pins', 'drawing_pin_reviews', 'drawing_lineups', 'photo_markups'}
     fresh = {n: {c['name'] for c in inspect(engine).get_columns(n)} for n in names}
     with engine.begin() as conn:
-        for name in ('photo_markups', 'drawing_pin_reviews', 'drawing_pins', 'drawing_lineups', 'drawing_use_log', 'drawing_site_use', 'site_check_answers', 'site_checks', 'site_check_templates', 'site_snag_events', 'site_snags', 'site_settings', 'site_report_details', 'site_photos'):
+        for name in ('site_report_lines', 'site_report_workers', 'photo_markups', 'drawing_pin_reviews', 'drawing_pins', 'drawing_lineups', 'drawing_use_log', 'drawing_site_use', 'site_check_answers', 'site_checks', 'site_check_templates', 'site_snag_events', 'site_snags', 'site_settings', 'site_report_details', 'site_photos'):
             conn.execute(text(f'DROP TABLE {name}'))
         conn.execute(text('DELETE FROM schema_migrations WHERE version >= 108'))
     apply_migrations(engine)

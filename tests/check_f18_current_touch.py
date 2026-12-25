@@ -12,7 +12,7 @@ def test_browser_timeout_after_saved_report(fictional_site,browser,width):
         s.open_view('sitework')
         p.locator('[data-sw="new-report"]').tap()
         expect(p.locator('#swSheet[open]')).to_be_visible()
-        p.locator('#sw-work_done').fill(note);p.locator('#sw-people').fill('3')
+        p.get_by_label('Work done',exact=True).fill(note);p.get_by_label('How many',exact=True).fill('3');p.get_by_label('Work planned',exact=True).fill('Fictional next step')
         p.evaluate("""() => {
           const real=window.fetch.bind(window);
           window.__f18Committed=false; window.__f18Aborted=false;
