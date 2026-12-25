@@ -1282,17 +1282,30 @@ def test_an_expense_that_needs_a_saved_supplier_is_not_drafted_without_one(admin
         assert 'saved supplier' not in str(allowed)
 
 
-@pytest.mark.parametrize('amount, told_to', [(250_000, 'needs a saved supplier'), (10_000, 'no_vendor')])
-def test_an_expense_is_not_drafted_with_a_new_supplier_name_that_cannot_be_saved(admin, one_company, drafts, amount, told_to):  # noqa: F811
-    """Seen live: the costs form drafted "New supplier: ...", which approving always refused."""
-    from studioos import agent_drafts
+@pytest.mark.parametrize('amount, drafted', [(10_000, 'no_vendor'), (250_000, 'suggested_vendor_name')])
+def test_a_new_supplier_name_on_an_expense_never_gives_a_card_that_approval_refuses(admin, one_company, model, drafts, amount, drafted):  # noqa: F811
+    """Seen live: the costs form drafted "New supplier: ...", showed Approve, and approving always refused it. A small
+    amount becomes "No supplier"; a larger one is drafted but says what is needed and is not offered for approval."""
     project_id, _ = _lake_house()
     with SessionLocal() as db:
-        owner = db.scalar(select(User).where(User.role == 'admin'))
-        refused = agent_drafts.propose('costs_and_payments', {
-            'operation': 'record_cost', 'project_id': project_id, 'amount_paise': amount,
-            'suggested_vendor_name': 'Fictional Cement Traders', 'date': '2026-12-25'}, owner, 'm1', {}, db=db)
-        assert told_to in refused['error']
+        bank = db.scalar(select(GLAccount.id).where(GLAccount.kind == 'bank'))
+        expense = db.scalar(select(GLAccount.id).where(GLAccount.kind == 'expense'))
+    replies, _bodies = model
+    replies.extend([_call('open_form', {'forms': ['costs_and_payments']}, 'o1'),
+                    _call('propose_costs_and_payments', {
+                        'project_id': project_id, 'amount_paise': amount, 'date': '2026-12-25',
+                        'paid_through_id': bank, 'expense_account_id': expense,
+                        'suggested_vendor_name': 'Fictional Cement Traders'}, 'p1'),
+                    _text('Ready to check.')])
+    out = _ask(admin, 'record a cement cost for Fictional Lake House from the bank, to Fictional Cement Traders')
+    item = out['preview']['items'][0]
+    assert drafted in item['after']
+    if drafted == 'no_vendor':
+        assert item['after']['no_vendor_name'] == 'Fictional Cement Traders' and not item.get('problems')
+        assert 'suggested_vendor_name' not in item['after']
+    else:
+        assert 'Add Fictional Cement Traders as a supplier' in item['problems'][0]
+
 
 
 def test_after_a_change_is_saved_the_same_chat_says_plainly_to_start_a_new_one(admin, one_company, model, drafts):  # noqa: F811

@@ -3970,6 +3970,9 @@ def chat_card(db,user,ticket):
         if item['item_type'] == 'finance_expense':
             from .books_chat import expense_card_fields, is_ask_expense
 
+            if item['status'] == 'pending' and (problem := _unsaved_supplier(after)):
+                item['problems'] = [*(item.get('problems') or []), problem]   # the card then offers no Approve
+
             if is_ask_expense(after):
                 from .books_chat import payee_fields
 
@@ -3990,6 +3993,17 @@ def chat_card(db,user,ticket):
             item['fields']=rtypes.card_fields(db,rt,item)
         item['needs_confirmation']=_needs_confirmation(item)
     return card
+
+def _unsaved_supplier(after):
+    """What to do about a new supplier name that approval would refuse, or None when this draft can carry it."""
+    from .expense_entry import ASK_EXPENSE_REQUEST_PREFIX
+
+    name = after.get('suggested_vendor_name')
+    if (not isinstance(name, str) or after.get('site_expense') is True
+            or str(after.get('request_key', '')).startswith(ASK_EXPENSE_REQUEST_PREFIX)):
+        return None
+    return f'Add {name[:120]} as a supplier first, then draft this expense again.'
+
 
 def _internal_field(item_type, key, after):
     """Codes and switches StudioOS keeps for itself: a person reviewing the draft has nothing to check in them."""

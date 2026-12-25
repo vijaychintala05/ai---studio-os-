@@ -266,18 +266,23 @@ def sales_accounts(db) -> list[dict]:
 
 
 def _supplier_problem(db, payload: dict) -> dict | None:
-    """"No supplier" is only for small expenses. Said now, so no draft looks ready and is then refused on approval."""
+    """"No supplier" is only for small expenses. A small one with a new name is filed that way, the only way it can be
+    approved; a large one with "No supplier" is said now, so no draft looks ready and is then refused on approval."""
     from .expense_entry import _no_vendor_limit
     from .money_format import inr
 
     amount, limit = payload.get('amount_paise'), _no_vendor_limit(db)
-    suggested = payload.get('suggested_vendor_name')      # only a site expense can be approved with a new name
-    if (suggested is None and payload.get('no_vendor') is not True) or type(amount) is not int:
+    if type(amount) is not int:
         return None
-    name = str(suggested or payload.get('no_vendor_name') or 'the person paid')[:120]
+    name = payload.get('suggested_vendor_name')     # only a site expense can be approved with a new name
     if amount < limit:
-        return None if suggested is None else {
-            'error': f'Nothing was drafted. For a new name use no_vendor true with no_vendor_name {name}.'}
+        if name is not None and payload.get('site_expense') is not True:
+            payload.pop('suggested_vendor_name')
+            payload.update(no_vendor=True, no_vendor_name=name)
+        return None
+    if payload.get('no_vendor') is not True:
+        return None         # a new name stays on the draft; its card says to add the supplier (main._expense_problems)
+    name = str(payload.get('no_vendor_name') or 'the person paid')[:120]
     return {'error': f'An expense of {inr(limit)} or more needs a saved supplier, so nothing was drafted. Ask the '
                      f'person whether to add {name} as a supplier; after they approve it, draft the expense.'}
 
