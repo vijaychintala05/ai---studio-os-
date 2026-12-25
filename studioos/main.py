@@ -2964,11 +2964,11 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
             return _preview_reply(db, session, cost)
     from . import agent_chat, ai_turns, chat_prompt_scope
     interactive = agent_chat.agent_first(provider)
-    agent_asked = False
     # A question about an attached file is answered from its text. Anything else sent with a file makes a draft below.
     file_ids = v.attachment_ids if chat_context.asks_about_file(msg) else []
     if not v.attachment_ids and interactive and chat_prompt_scope.follows_a_file(msg):
         file_ids = chat_context.recent_file_ids(db, user, sid)
+    agent_asked = False
     if (agent_chat.drafts_enabled() and (agent_chat.enabled(provider, msg) or file_ids) and (file_ids or not v.attachment_ids)
             and msg.casefold() not in _OLD_FLOW_WORDS
             and not chat_converse.bare_create_intent(original.content)   # "new supplier": the draft below asks, without an AI call
