@@ -107,3 +107,32 @@ def test_people_and_my_work_filters_come_off_one_at_a_time(admin, browser):  # n
     expect(chip).to_have_count(0)
     assert not screen.errors, sorted(screen.errors)
     page.context.close()
+
+
+@pytest.mark.parametrize('theme', ['light', 'dark', 'sunlight'])
+def test_each_kanban_column_stands_on_its_stage_colour(admin, browser, theme):  # noqa: F811
+    project_with_tasks(admin, 2, 'Fictional Oak House')
+    screen, page = _open(browser, admin, 'tasks', 1440, 800, theme)
+    page.get_by_role('button', name='Kanban', exact=True).click()
+    expect(page.locator('[data-kanban-col]')).to_have_count(5)
+    page.wait_for_timeout(400)
+    seen = page.evaluate("""() => {
+      const probe = document.body.appendChild(document.createElement('i'));
+      const lum = c => { const v = c.match(/[\\d.]+/g).slice(0, 3).map(n => (n /= 255) <= .03928 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4); return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
+      const out = [...document.querySelectorAll('[data-kanban-col]')].map(col => {
+        const bg = getComputedStyle(col).backgroundColor, ink = getComputedStyle(col.querySelector('.tp-kanban-name')).color;
+        const token = getComputedStyle(document.documentElement).getPropertyValue(`--stage-${col.dataset.kanbanCol}-bg`).trim();
+        probe.style.backgroundColor = token;
+        const [a, b] = [lum(bg), lum(ink)].sort((x, y) => y - x);
+        return {bg, want: getComputedStyle(probe).backgroundColor, contrast: (a + .05) / (b + .05)};
+      });
+      probe.remove();
+      return out;
+    }""")
+    assert all(c['bg'] == c['want'] for c in seen), seen
+    assert len({c['bg'] for c in seen}) == 5
+    assert min(c['contrast'] for c in seen) >= 4.5, seen
+    title = page.locator('.tp-kanban .tp-task-card-title').first
+    assert title.evaluate('e => getComputedStyle(e).color') == page.locator('#mainContent h1').first.evaluate('e => getComputedStyle(e).color')     # cards keep full-strength text
+    _shot(page, f'kanban-{theme}')
+    page.context.close()
