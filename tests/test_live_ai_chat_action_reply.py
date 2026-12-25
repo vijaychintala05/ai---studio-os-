@@ -40,13 +40,13 @@ def test_malformed_or_unknown_answers_are_still_refused(answer):
 
 
 def test_chat_runs_the_action_the_ai_chose(admin, monkeypatch, tmp_path):
-    model = 'openai/gpt-oss-120b'
-    for name, value in {'GROQ_API_KEY': 'gsk-fictional-key', 'STUDIOOS_ALLOW_LIVE_AI': 'true', 'STUDIOOS_ENV': 'test',
+    model = 'gpt-4o-mini'
+    for name, value in {'OPENAI_API_KEY': 'sk-fictional-key', 'STUDIOOS_ALLOW_LIVE_AI': 'true', 'STUDIOOS_ENV': 'test',
                         'STUDIOOS_RATE_MODEL': model, 'STUDIOOS_INPUT_USD_PER_1M': '0.15',
                         'STUDIOOS_OUTPUT_USD_PER_1M': '0.60', 'STUDIOOS_DAILY_USD_CAP': '1.00',
                         'STUDIOOS_AI_USAGE_DB': str(tmp_path / 'usage.sqlite3')}.items():
         monkeypatch.setenv(name, value)
-    for name in ('GROQ_MODEL', 'STUDIOOS_LIVE_TEST_ONLY', 'STUDIOOS_MAX_PROMPT_BYTES'):
+    for name in ('OPENAI_MODEL', 'STUDIOOS_LIVE_TEST_ONLY', 'STUDIOOS_MAX_PROMPT_BYTES'):
         monkeypatch.delenv(name, raising=False)
     calls = []
 
@@ -55,7 +55,7 @@ def test_chat_runs_the_action_the_ai_chose(admin, monkeypatch, tmp_path):
         return _FakeResponse(json.dumps({'intent': 'chat_action', 'action': 'books_bills_due', 'fields': {}}))
 
     monkeypatch.setattr(providers.request, 'urlopen', fake)
-    assert write(admin, 'post', '/api/settings/provider', {'provider': 'groq'}).status_code == 200
+    assert write(admin, 'post', '/api/settings/provider', {'provider': 'openai'}).status_code == 200
     reply = write(admin, 'post', '/api/chat', {'message': 'Anything fictional we ought to settle soon?'})
     assert reply.status_code == 200, reply.text
     assert calls, 'the fake provider was not asked'

@@ -6,18 +6,17 @@ import re
 from . import chat_lookups, chat_query
 from .provider_usage import ToolCallError
 
-MODELS = frozenset({'openai/gpt-oss-120b'})
 MAX_ROUNDS = 8
 
 
 LIMIT_REPLY = 'I reached the lookup limit. Try asking about one project or using a narrower question.'
 
 
-def enabled(provider, model):
+def enabled(provider):
     from .settings_catalog import saved_value
     saved = saved_value('chat_tools')
     on = saved if saved is not None else os.getenv('STUDIOOS_CHAT_TOOLS', 'true').strip().casefold() == 'true'
-    return provider == 'groq' and model in MODELS and on
+    return provider == 'openai' and on
 
 
 def _round_limit():

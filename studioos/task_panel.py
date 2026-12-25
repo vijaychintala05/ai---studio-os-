@@ -591,6 +591,24 @@ def is_personal_task_data(data: dict) -> bool:
     return ttype == 'personal' or (proj is None and ttype == 'personal')
 
 
+SAYS_PERSONAL_TASK = re.compile(r'\bpersonal\s+(?:task|to-?do|reminder)\b|\bnon[\s-]?project\s+task\b', re.I)
+
+
+def settle_personal_task(data: dict, user, said: str = '') -> dict:
+    """A new task from the chat, made complete when it is a personal one: no project, tagged, and the person's own unless
+    someone else is named. ``said`` is the person's message: it settles a task the AI left with neither project nor kind."""
+    kind = str(data.get('task_type') or '').strip().lower()
+    if kind not in ('personal', 'personal task') and (data.get('project') or not SAYS_PERSONAL_TASK.search(said or '')):
+        return data
+    clean = {k: v for k, v in data.items() if k not in ('stage_id', 'room', 'trade', 'workflow_key', 'workflow_version')}
+    clean.update(project=None, task_type='personal')
+    if not str(clean.get('assignee') or '').strip() or str(clean['assignee']).strip().casefold() in ('me', 'myself', 'self'):
+        clean['assignee'] = user.display_name or user.username
+    tags = clean.get('tags') if isinstance(clean.get('tags'), list) else []
+    clean['tags'] = tags if 'personal' in [str(t).casefold() for t in tags] else ['personal', *tags]
+    return clean
+
+
 def require_completed_work(db, existing_task, checklist=None):
     items = checklist if checklist is not None else (existing_task.checklist or [])
     open_items = [c for c in items if isinstance(c, dict) and not c.get('done')]

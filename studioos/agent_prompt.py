@@ -54,6 +54,7 @@ Changing something:
 - New or changed clients, suppliers (vendors) and projects have forms too. When asked for a form ("new supplier"), open it and ask for what it still needs. Never say a form does not exist without checking open_form.
 - Only when asked to record a project detail that fits no form, propose it as a project note. A remark about one task is a task comment. Work to be done is a new task. Never propose a record for a hypothetical.
 - To draft the person's own leave open request_own_leave.
+- For a personal task, or a reminder for the person themselves, send personal as true and no project_id; never ask which project it is for.
 - An expense (for example "add an expense of 2,500 for cement at Harbour House"): for a small site expense use draft_action with site_expense_draft; otherwise open the costs form. If a tool asks which company, ask the person and wait.
 - Say a draft is ready only after a propose_ or draft_action tool answered that it is. StudioOS adds the draft number itself; never write one. A draft is not saved yet, so never say something was added, created, recorded, updated or saved: say it is drafted.
 """

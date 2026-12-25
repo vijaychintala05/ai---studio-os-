@@ -13,11 +13,11 @@ URL = '/api/settings/ai-experience'
 def test_optional_route_uses_the_independent_price_and_admin_quality_shows_usage(admin, ai, monkeypatch):
     make_records(admin)
     monkeypatch.setenv('STUDIOOS_MODEL_RATES', json.dumps({
-        'groq:fictional-fast': {'input': '0.10', 'output': '0.20'},
-        'groq:fictional-strong': {'input': '0.90', 'output': '1.20'},
+        'openai:fictional-fast': {'input': '0.10', 'output': '0.20'},
+        'openai:fictional-strong': {'input': '0.90', 'output': '1.20'},
     }))
     first = ask(admin, 'Could you help with the layout?')
-    assert ai_usage.last_call()['model'] == 'openai/gpt-oss-120b'
+    assert ai_usage.last_call()['model'] == 'gpt-4o-mini'
     assert write(admin, 'post', URL + '/routing', {'fast_model': 'fictional-unpriced'}).status_code == 422
     response = write(admin, 'post', URL + '/routing', {'fast_model': 'fictional-fast', 'strong_model': 'fictional-strong'})
     assert response.status_code == 200, response.text
@@ -72,7 +72,7 @@ def test_existing_usage_ledger_gets_the_latency_column_without_losing_rows(tmp_p
     with sqlite3.connect(path) as db:
         db.execute(ai_usage._SCHEMA.replace(',\n        elapsed_ms INTEGER', ''))
         db.execute('''INSERT INTO ai_calls(day,provider,model,reserved_micro,status,created_at)
-                      VALUES ('2026-01-01','groq','fictional',10,'reserved','2026-01-01T00:00:00+00:00')''')
+                      VALUES ('2026-01-01','openai','fictional',10,'reserved','2026-01-01T00:00:00+00:00')''')
     assert ai_usage.usage_report('2026-01-01')[0]['reserved_micro'] == 10
     with sqlite3.connect(path) as db:
         assert 'elapsed_ms' in {row[1] for row in db.execute('PRAGMA table_info(ai_calls)')}

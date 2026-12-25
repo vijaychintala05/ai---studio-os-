@@ -17,7 +17,7 @@ PROJECT = 'Fictional Grounding Villa'
 
 
 def _chat(client, message):
-    r = write(client, 'post', '/api/chat', {'message': message, 'session_id': '', 'provider': 'groq'})
+    r = write(client, 'post', '/api/chat', {'message': message, 'session_id': '', 'provider': 'openai'})
     assert r.status_code == 200, r.text
     return r.json()
 

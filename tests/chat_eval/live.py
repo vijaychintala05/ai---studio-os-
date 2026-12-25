@@ -11,17 +11,17 @@ RATES = ('STUDIOOS_INPUT_USD_PER_1M', 'STUDIOOS_OUTPUT_USD_PER_1M', 'STUDIOOS_DA
 
 def make_parser():
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument('--provider', choices=('claude', 'groq'), default='claude',
+    parser.add_argument('--provider', choices=('claude', 'openai'), default='claude',
                         help='Provider to evaluate (default: Claude).')
     parser.add_argument('--lookup-smoke', action='store_true',
-                        help='Run the Groq lookup smoke check.')
+                        help='Run the OpenAI lookup smoke check.')
     return parser
 
 
 def main():
     args = make_parser().parse_args()
-    if args.lookup_smoke and args.provider != 'groq':
-        print('The lookup smoke check currently requires --provider groq.')
+    if args.lookup_smoke and args.provider != 'openai':
+        print('The lookup smoke check currently requires --provider openai.')
         return 2
     from studioos.providers import PROVIDERS
     provider = PROVIDERS[args.provider]
@@ -73,7 +73,7 @@ def _score(*, provider='claude', lookup_smoke=False):
     total = Counter()
     selected = cases()
     if lookup_smoke:
-        selected = [{'id': 'groq-lookup-smoke', 'locale': 'en', 'role': 'admin', 'turns': [{
+        selected = [{'id': 'openai-lookup-smoke', 'locale': 'en', 'role': 'admin', 'turns': [{
             'message': 'Look up the projects I can see and tell me which ones have work left.',
             'expected': 'answers', 'recording': None, 'require_lookup': True,
         }]}]

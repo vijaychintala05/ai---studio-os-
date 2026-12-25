@@ -530,15 +530,11 @@ def ask_model(provider, model, key, body, photos):
 
 def read_bill(db, source):
     """The checked reading of one uploaded photo or PDF bill. Raises NotRead when it cannot be read or is not a bill."""
-    import os
-
-    from .db import Config
-    from .providers import max_output_tokens, resolve_credentials
+    from .providers import chosen_provider, max_output_tokens, resolve_credentials
 
     if not enabled(db):
         raise NotRead('Reading bill photos is turned off')
-    selected = db.get(Config, 'provider')
-    provider = selected.value if selected else os.getenv('STUDIOOS_PROVIDER', 'demo')
+    provider = chosen_provider(db)
     if provider not in VISION_PROVIDERS:
         raise NotRead('The chosen AI cannot read photos')
     key, model, _ = resolve_credentials(provider, db)

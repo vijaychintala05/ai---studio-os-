@@ -466,8 +466,6 @@ from .chat_controls import router as chat_controls_router, next_questions, revis
 app.include_router(chat_controls_router)
 from .chat_list import router as chat_list_router
 app.include_router(chat_list_router)
-from .chat_voice import router as chat_voice_router, enabled as chat_voice_enabled
-app.include_router(chat_voice_router)
 from .chat_alerts import router as chat_alerts_router
 app.include_router(chat_alerts_router)
 from .ai_experience_admin import router as ai_experience_router, model_for
@@ -1677,13 +1675,11 @@ PROVIDER_KEYS={"demo":None,**ENV_KEY_NAMES}   # the one provider list lives in p
 
 @app.get('/api/settings')
 def get_settings(db:Session=Depends(get_db)):
-    from .providers import provider_status
-    selected=db.get(Config,'provider')
-    current=selected.value if selected else os.getenv('STUDIOOS_PROVIDER','demo')
-    if current not in PROVIDER_KEYS: current='demo'
+    from .providers import chosen_provider, provider_status
+    current=chosen_provider(db)
     from .data_safety import environment
     from . import agent_chat
-    return {"environment":environment(),"provider":current,"providers":[provider_status(k,db=db) for k in PROVIDER_KEYS],"nas_configured":bool(os.getenv('STUDIOOS_NAS_ROOT')),"demo_mode":current=='demo',"agent_first":agent_chat.agent_first(current),"sample_data":os.getenv("STUDIOOS_DEMO_DATA", "false").lower()=="true","chat_voice":chat_voice_enabled(),"note":"Connect an AI provider below and test the connection in one click. Keys stay on the server."}
+    return {"environment":environment(),"provider":current,"providers":[provider_status(k,db=db) for k in PROVIDER_KEYS],"nas_configured":bool(os.getenv('STUDIOOS_NAS_ROOT')),"demo_mode":current=='demo',"agent_first":agent_chat.agent_first(current),"sample_data":os.getenv("STUDIOOS_DEMO_DATA", "false").lower()=="true","note":"Connect an AI provider below and test the connection in one click. Keys stay on the server."}
 
 @app.post('/api/settings/provider')
 def choose_provider(v:ProviderIn,user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
@@ -1704,7 +1700,7 @@ def choose_provider(v:ProviderIn,user:User=Depends(permit('admin')),db:Session=D
 def configure_provider(v:ProviderConfigIn,user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
     from .providers import save_provider_config
     if v.provider not in PROVIDER_KEYS or v.provider=='demo':
-        raise HTTPException(400,'Choose OpenAI, Claude, Gemini, or Groq.')
+        raise HTTPException(400,'Choose OpenAI, Claude or Gemini.')
     try:
         st=save_provider_config(db,v.provider,v.api_key,v.model)
     except ValueError as err:
@@ -1721,7 +1717,7 @@ def configure_provider(v:ProviderConfigIn,user:User=Depends(permit('admin')),db:
 def disconnect_provider(provider:str,user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
     from .providers import clear_provider_config
     if provider not in PROVIDER_KEYS or provider=='demo':
-        raise HTTPException(400,'Choose OpenAI, Claude, Gemini, or Groq.')
+        raise HTTPException(400,'Choose OpenAI, Claude or Gemini.')
     st=clear_provider_config(db,provider)
     cur=db.get(Config,'provider')
     if cur and cur.value==provider and not st['configured']:
@@ -1756,7 +1752,8 @@ def ask_missing(intent,data,db):
             return ('name','What is the supplier\'s name? You can add their trade and phone number too.'
                     if intent=='create_vendor' else 'What is the client\'s name? You can add their phone number too.')
     elif intent=='create_task':
-        if not resolve_project(db,data.get('project')): return ('project',_project_question(data,'Which existing project is this task for?'))
+        if not task_panel.is_personal_task_data(data) and not resolve_project(db,data.get('project')):
+            return ('project',_project_question(data,'Which existing project is this task for?'))
         if not data.get('title'): return ('title','What is the task?')
     elif intent=='record_cost':
         if not resolve_project(db,data.get('project')): return ('project',_project_question(data,'Which existing project is this for?'))
@@ -2859,8 +2856,8 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
         return {'session_id':sid,'reply':refused['text'],'pending':False,'changed':False,'links':refused['links']}
     allowed = visible_project_ids(db, user)
     memory_scope = pin_scope(db, session, user, allowed, new=new_session)
-    selected=db.get(Config,'provider')
-    provider=selected.value if selected else os.getenv('STUDIOOS_PROVIDER','demo')
+    from .providers import chosen_provider
+    provider=chosen_provider(db)
     from . import chat_converse
 
     memory_words = None
@@ -2887,7 +2884,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
         # scope to a project they can access; the text saved with the conversation stays exactly what they typed.
         scoped=db.get(Project,v.project_id)
         if not scoped or scoped.deleted_at or not can_access_project(db,user,v.project_id):raise HTTPException(404,'Project not found')
-        if (not mentioned and not _PORTFOLIO_WIDE.search(msg)
+        if (not mentioned and not _PORTFOLIO_WIDE.search(msg) and not task_panel.SAYS_PERSONAL_TASK.search(msg)
                 and not any(p['name'].casefold() in msg.casefold() for p in project_data(db, allowed, include_money=False))):
             msg=f'{msg} for {scoped.name}'
     original=ChatMessage(session_id=sid,user_id=user.id,speaker='user',content=v.message,memory_words=memory_words)
@@ -2919,6 +2916,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
     file_ids = v.attachment_ids if chat_context.asks_about_file(msg) else []
     if not v.attachment_ids and interactive and chat_prompt_scope.follows_a_file(msg):
         file_ids = chat_context.recent_file_ids(db, user, sid)
+    agent_asked = False
     if (agent_chat.drafts_enabled() and (agent_chat.enabled(provider, msg) or file_ids) and (file_ids or not v.attachment_ids)
             and msg.casefold() not in _OLD_FLOW_WORDS
             and not chat_converse.bare_create_intent(original.content)   # "new supplier": the draft below asks, without an AI call
@@ -2926,6 +2924,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
             and (interactive or not session.pending)):
         # STUDIOOS_AGENT_DRAFTS=true: the agent is asked first. The older matchers below stay as the fallback when no
         # model key is set, for attachments, and while an older question is waiting for its answer.
+        agent_asked = True
         try:
             files = chat_context.files_note(*chat_context.file_text(db, user, file_ids)) if file_ids else ''
         except ValueError:          # an earlier file that is gone since; the question is still answered
@@ -3308,7 +3307,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
             extracted = {'intent': bare_create, 'data': {}}
         else:
             from . import agent_chat
-            if agent_chat.enabled(provider, msg) and not v.attachment_ids:
+            if not agent_asked and agent_chat.enabled(provider, msg) and not v.attachment_ids:   # one that just failed is not asked twice
                 agent_reply = _agent_reply(db, user, msg, provider, session, original.id, memory_scope)
                 if agent_reply is not None:
                     agent_text, agent_blocks, agent_item, agent_extra = agent_reply
@@ -3472,6 +3471,8 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
             if kind == 'create_project' and details.get('amount_paise') == 0:
                 details.pop('amount_paise')   # the reader sends 0 when no budget was said: that means not decided
             authorize_intent(user,kind)
+            if kind == 'create_task':
+                details = task_panel.settle_personal_task(details, user, original.content if len(definitions) == 1 else '')
             check_proposal_access(db,user,kind,details)
             if kind == 'generic_record':
                 from . import graph_card, note_routes
@@ -4205,7 +4206,7 @@ def chat_quick_form(v: QuickFormIn, user: User = Depends(current_user), db: Sess
             else:
                 data.update(title='', assignee='', due_date='')
                 if v.kind == 'personal_task':
-                    data.update(project=None, task_type='personal', tags=['personal'])
+                    data = task_panel.settle_personal_task({**data, 'task_type': 'personal'}, user)
             changeable = set(ALLOWED_FIELDS[kind])
         blank = dict(data)
         if v.after is not None:

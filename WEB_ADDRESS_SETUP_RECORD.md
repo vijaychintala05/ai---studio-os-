@@ -144,7 +144,7 @@ The service that Cloudflare points at must be called exactly `app` (the route is
   model name, **or** list every model once in `STUDIOOS_MODEL_RATES`, one single-quoted JSON line, for example
   `'{"claude:claude-haiku-5-5":{"input":"0.10","output":"0.50"}}'` (US dollars per million tokens; check the provider's price page).
   There is no catch-all price today. A model that is not listed is refused on purpose.
-- Anthropic and Groq keys are Compose settings (`ANTHROPIC_API_KEY`, `GROQ_API_KEY`). `STUDIOOS_PROVIDER`, `ANTHROPIC_MODEL` and the model
+- The Anthropic key is a Compose setting (`ANTHROPIC_API_KEY`). `STUDIOOS_PROVIDER`, `ANTHROPIC_MODEL` and the model
   name in `STUDIOOS_MODEL_RATES` must all spell the model the same way. Do not leave two copies of `STUDIOOS_PROVIDER` in the file.
 - "I could not turn that into a report" is the report builder's fallback when the AI did not answer (AI refused or off). It is not an AI answer.
 - The NAS runs the version of the image that was imported. Chat fixes merged after `v0.30.0` (for example the chart of accounts and trial

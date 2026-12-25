@@ -12,6 +12,8 @@ proposals (up to MAX_PROPOSALS items, all or nothing), and the chat shows it wit
 """
 from __future__ import annotations
 
+import re
+
 from . import chat_structured_drafts as structured
 
 PREFIX = 'propose_'
@@ -116,6 +118,21 @@ def open_form_tool(user, forms: dict) -> dict:
     }
 
 
+# A message that plainly asks for one of these gets its form in the first request. Opening it is otherwise a whole extra
+# round trip to the AI (several seconds, and the full prompt again) before anything can be drafted.
+_PLAIN_REQUESTS = (
+    (re.compile(r'\b(?:add|create|make|new|assign|set up)\b[^.?!]{0,40}\b(?:task|to-?do|reminder)s?\b|\bremind me\b', re.I),
+     'timer_and_work_propose'),
+    (re.compile(r'\b(?:add|create|new)\b[^.?!]{0,25}\b(?:client|customer|supplier|vendor|project)\b(?!\s+(?:note|task|report))', re.I),
+     'project_and_work_manage'),
+)
+
+
+def forms_asked_for(message: str) -> list[str]:
+    """The form a message plainly asks for (the first that matches), so it can be open from the start."""
+    return next(([key] for pattern, key in _PLAIN_REQUESTS if pattern.search(message or '')), [])
+
+
 def open_forms(args: dict, forms: dict, tools: list[dict]) -> dict:
     """Add the named forms' propose_ tools to ``tools`` (the list the agent loop sends with each request).
 
@@ -132,7 +149,7 @@ def open_forms(args: dict, forms: dict, tools: list[dict]) -> dict:
             unknown.append(str(key)[:60])
             continue
         if all(t['name'] != tool['name'] for t in tools):
-            tools.append(tool)
+            tools.append({**tool, 'opened': True})
         opened.append(tool['name'])
     if not opened:
         return {'error': 'That form is not available to you.'}
@@ -167,6 +184,9 @@ def propose(key: str, args: dict, user, source_id: str, sink: dict | None = None
         payload['user_id'] = user.id
     elif kind in (LEAVE_REQUEST_TYPE, 'people_attendance_fix'):
         payload.setdefault('user_id', user.id)
+    elif kind == 'create_task':
+        from .task_panel import settle_personal_task
+        payload = settle_personal_task(payload, user)
     if db is not None and kind == 'sales_receipt':
         from .access import can_access_project
         from .db import SalesInvoice

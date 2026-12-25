@@ -357,6 +357,10 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             forms = {tool['name']: tool for tool in agent_drafts.strip_internal(agent_drafts.tools_for(user))}
             if forms:
                 tools.append(agent_drafts.open_form_tool(user, forms))
+            opened = [agent_drafts.tool_name(key) for key in agent_drafts.forms_asked_for(message)
+                      if agent_drafts.tool_name(key) in forms]
+            if opened:
+                system += f'\n- {opened[0]} is already open for this message: call it directly, without open_form.'
             action = agent_drafts.action_tool(user)
             if action:
                 tools.append(action)
@@ -366,6 +370,8 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
                 tools.append(batch)
                 if distribution := agent_workflows.distribution_tool(user):
                     tools.append(distribution)
+            if opened:      # last, so the tools before it are the same in every message
+                tools.append({**forms[opened[0]], 'opened': True})
             max_rounds = agent_loop.V2_MAX_ROUNDS_WITH_FORMS
             system += role_note(user, bool(forms or action)) if cards_enabled() else CARDS_OFF_NOTE
             reserve = _is_proposal_tool
@@ -459,6 +465,9 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
                 return json.dumps(proposed, ensure_ascii=False)
             return base(name, args)
 
+        if provider == 'claude':        # Claude's thinking counts towards this limit, so it gets the whole limit the owner set
+            from .providers import max_output_tokens
+            max_tokens = max(max_tokens, max_output_tokens())
         text = agent_loop.run(
             adapter, model=model, system=system, question=question, tools=tools,
             execute=execute, post=post, key=key, max_tokens=max_tokens, max_rounds=max_rounds,

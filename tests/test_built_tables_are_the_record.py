@@ -46,7 +46,7 @@ def test_a_milestone_drafted_in_chat_carries_the_flag_end_to_end(admin, monkeypa
     assert write(admin, 'post', '/api/work-mgmt/milestones', {'project_id': pid, 'title': 'Frame complete'}).status_code == 200
     monkeypatch.setattr(M, 'extract', lambda message, projects, provider, **o: {
         'intent': 'generic_record', 'data': {'record_type': 'milestone', 'project': PROJECT, 'data': {'title': 'Frame complete'}}})
-    r = write(admin, 'post', '/api/chat', {'message': f'Milestone: Frame complete at {PROJECT}', 'session_id': '', 'provider': 'groq'})
+    r = write(admin, 'post', '/api/chat', {'message': f'Milestone: Frame complete at {PROJECT}', 'session_id': '', 'provider': 'openai'})
     assert r.status_code == 200, r.text
     with SessionLocal() as db:
         items = [i for i in db.scalars(select(ApprovalTicketItem)) if (i.after_data or {}).get('type_key') == 'milestone']

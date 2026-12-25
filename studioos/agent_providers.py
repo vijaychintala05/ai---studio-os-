@@ -52,6 +52,9 @@ def _merged(turns) -> list[tuple[str, str]]:
     return out
 
 
+CACHE_MARK = {'type': 'ephemeral'}
+
+
 class Anthropic:
     name = 'claude'
     url = 'https://api.anthropic.com/v1/messages'
@@ -60,10 +63,16 @@ class Anthropic:
         return {'x-api-key': key, 'anthropic-version': '2023-06-01'}
 
     def request(self, model, system, messages, tools, max_tokens, allow_calls=True):
-        body = {'model': model, 'max_tokens': max_tokens, 'system': system, 'messages': messages}
+        from .providers import claude_cache_on, claude_speed
+        body = {'model': model, 'max_tokens': max_tokens, 'system': system, 'messages': messages, **claude_speed(model)}
+        cached = claude_cache_on(model)
         if tools:
             body['tools'] = [{'name': t['name'], 'description': t['description'],
                               'input_schema': t['parameters']} for t in tools]
+            if cached:  # up to the last tool that every message has; an opened form comes after it
+                steady = [i for i, t in enumerate(tools) if not t.get('opened')]
+                if steady:
+                    body['tools'][steady[-1]]['cache_control'] = dict(CACHE_MARK)
             if not allow_calls:     # tools stay listed (earlier turns hold tool blocks); the model just may not call
                 body['tool_choice'] = {'type': 'none'}
         return body
@@ -75,6 +84,8 @@ class Anthropic:
         blocks = reply.get('content')
         if not isinstance(blocks, list):
             raise ReplyError('The AI reply had no content.')
+        if reply.get('stop_reason') == 'max_tokens' and any(b.get('type') == 'tool_use' for b in blocks):
+            raise ReplyError('The AI reply was cut off before its form was complete.')   # never act on half a form
         text = ''.join(b.get('text', '') for b in blocks if b.get('type') == 'text')
         calls = [Call(b['id'], b['name'], _args(b.get('input', {})))
                  for b in blocks if b.get('type') == 'tool_use']
@@ -86,9 +97,16 @@ class Anthropic:
             {'type': 'tool_result', 'tool_use_id': call.id, 'content': result} for call, result in results]})
         return out
 
+    def rules_changed(self, messages):
+        """Leave out Claude's private thinking notes from earlier rounds. Each note is tied to the exact instructions and tool
+        list it was written under. Opening a form or adding a last-round note changes those, and Claude then refuses the
+        whole request with HTTP 400. Its words and its tool calls stay."""
+        return [{**m, 'content': [b for b in m['content'] if b.get('type') not in ('thinking', 'redacted_thinking')]}
+                if m['role'] == 'assistant' and isinstance(m['content'], list) else m for m in messages]
+
 
 class OpenAI:
-    """OpenAI and Groq share this format."""
+    """OpenAI chat format."""
     name = 'openai'
     url = 'https://api.openai.com/v1/chat/completions'
 
@@ -122,18 +140,6 @@ class OpenAI:
         out = [*messages, turn.raw]
         out.extend({'role': 'tool', 'tool_call_id': call.id, 'content': result} for call, result in results)
         return out
-
-
-class Groq(OpenAI):
-    """Groq speaks the OpenAI format at its own address."""
-    name = 'groq'
-    url = 'https://api.groq.com/openai/v1/chat/completions'
-
-    def request(self, model, system, messages, tools, max_tokens, allow_calls=True):
-        body = super().request(model, system, messages, tools, max_tokens, allow_calls)
-        if 'gpt-oss' in model:          # it thinks before it writes; a short think keeps a simple question quick
-            body['reasoning_effort'] = 'low'
-        return body
 
 
 class Gemini:
@@ -175,4 +181,4 @@ class Gemini:
         return out
 
 
-ADAPTERS = {'claude': Anthropic(), 'openai': OpenAI(), 'groq': Groq(), 'gemini': Gemini()}
+ADAPTERS = {'claude': Anthropic(), 'openai': OpenAI(), 'gemini': Gemini()}
