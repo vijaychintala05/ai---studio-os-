@@ -213,6 +213,27 @@
     return box;
   }
 
+  // Google: connect once, then sign in with Google and get task reminders in Google Calendar.
+  async function googleBox() {
+    let status = null;
+    try { status = await api('/api/auth/google/connection'); } catch (e) { return null; }
+    if (!status.available) return null;
+    const box = el('div', 'notify-setup'); const note = el('p');
+    const button = (text, action) => { const b = el('button', 'btn btn-secondary btn-sm', text); b.type = 'button';
+      b.addEventListener('click', () => action().catch(e => { note.textContent = e.message; })); return b; };
+    const connect = () => api('/api/auth/google/connect', {method: 'POST'}).then(d => location.assign(d.url));
+    if (!status.connected) {
+      note.textContent = 'Connect Google to sign in with it and get task reminders in Google Calendar.';
+      box.append(note, button('Connect Google', connect));
+    } else {
+      note.textContent = 'Google connected: ' + status.email + '. ' + (status.problem || 'Your tasks are kept in the "StudioOS tasks" calendar.');
+      box.append(note);
+      if (status.problem) box.append(button('Connect again', connect));
+      box.append(button('Disconnect', () => api('/api/auth/google/connection', {method: 'DELETE'}).then(() => { box.replaceChildren(note); note.textContent = 'Google disconnected.'; })));
+    }
+    return box;
+  }
+
   // Quiet hours: notices that are not urgent wait until they end. The same start and end means none.
   async function quietBox() {
     const box = el('div', 'notify-setup'); const note = el('p', '', 'Quiet hours: notices that are not urgent wait until they end.');
@@ -279,6 +300,7 @@
     // Render notices first, then let each settings section arrive independently.
     fillWhenReady(setupBox(), pushSlot);
     fillWhenReady(emailBox(), more);
+    fillWhenReady(googleBox(), more);
     fillWhenReady(calendarBox(), more);
     fillWhenReady(quietBox(), more);
   }

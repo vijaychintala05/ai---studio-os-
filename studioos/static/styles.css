@@ -819,3 +819,6 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 .panel>.table-search{display:block;width:calc(100% - 28px);margin:12px 14px 10px}
 .panel>.table-search-count{display:block;margin:0 14px}
 .pf-group{border:1px solid var(--line);border-radius:10px;padding:12px;display:grid;gap:12px;margin:0;min-width:0}.pf-group legend{font-size:13px;font-weight:750;color:var(--ink);padding:0 4px}.pf-remove{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
+
+.person-photo{width:24px;height:24px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:6px}
+.profile-photo{width:96px;height:96px;border-radius:50%;object-fit:cover}

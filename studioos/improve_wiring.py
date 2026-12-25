@@ -472,6 +472,13 @@ def tick(holder: str, local_now: dt.datetime | None = None) -> list[dict]:
     except Exception:
         import logging
         logging.getLogger('studioos.scheduler').exception('StudioOS email notices failed')
+    try:   # task reminders in connected Google Calendars
+        from . import google_connect
+        with SessionLocal() as db:
+            google_connect.sync_due(db)
+    except Exception:
+        import logging
+        logging.getLogger('studioos.scheduler').exception('StudioOS Google Calendar update failed')
     try:   # payment reminders to clients, only when the Admin switched them on
         from . import client_mail
         from .settings_catalog import value as setting

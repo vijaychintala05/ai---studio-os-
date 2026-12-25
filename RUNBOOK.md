@@ -296,6 +296,23 @@ supplier, project, due date and days late, the amount still owed and its status,
 so a bill paid in the meantime drops out. The `X-StudioOS-Records` header names them (for example `invoice:12,invoice:14`) and
 the JSON-LD block describes invoices and bills as schema.org `Invoice` (due date, amount due in INR, client or supplier).
 
+## Connect Google (sign in with Google, reminders in Google Calendar)
+Set up once by the owner:
+1. Open https://console.cloud.google.com, make a project, and under **APIs and services** switch on **Google Calendar API**.
+2. Set up the **OAuth consent screen**. With Google Workspace choose **Internal**. With ordinary Gmail choose **External**,
+   then **publish** it: while it says "Testing", Google ends each connection after 7 days. Google may show staff an
+   "unverified app" warning until you ask Google to verify it.
+3. Under **Credentials**, make an **OAuth client ID** of type **Web application**, with this redirect address:
+   `<STUDIOOS_APP_URL>/api/auth/google/callback` (for example `https://app.sensestudios.in/api/auth/google/callback`).
+4. In the server's settings file set `STUDIOOS_GOOGLE_CLIENT_ID`, `STUDIOOS_GOOGLE_CLIENT_SECRET` and `STUDIOOS_APP_URL`.
+   The two-factor key file must be set too (it encrypts Google's key). The scheduler must be on. Restart StudioOS.
+
+Each employee, once: sign in as usual, open the bell, then **Email, calendar and quiet hours**, then **Connect Google**.
+After that **Sign in with Google** works for them, and their dated tasks appear in a **StudioOS tasks** calendar with a
+reminder at 9 am the day before. StudioOS cannot read their mail or other calendars. Google sign-in is not offered to
+accounts with two-factor codes, or when passwords are switched off. When someone leaves, make their account inactive:
+Google sign-in and calendar updates stop (events already in their calendar stay).
+
 ## Calendar link (tasks in Google Calendar)
 Each person can put their own open StudioOS tasks that have a due date into Google Calendar (or Apple or Outlook Calendar).
 Open the bell, then **Email and calendar**, then **Get my calendar link**, and copy the link. In Google Calendar on a computer:

@@ -679,7 +679,7 @@ async function openTaskDetailDrawer(taskId) {
       </div>` : ''}
 
       <div class="tp-prop-grid">
-        <div class="tp-prop-row"><span class="tp-prop-k">Assignee</span><strong class="tp-prop-v">${esc(t.assignee || 'Unassigned')}</strong></div>
+        <div class="tp-prop-row"><span class="tp-prop-k">Assignee</span><strong class="tp-prop-v" data-person="${esc(t.assignee || '')}">${esc(t.assignee || 'Unassigned')}</strong></div>
         <div class="tp-prop-row"><span class="tp-prop-k">Schedule</span><strong class="tp-prop-v">${esc(dateRange)}</strong></div>
         <div class="tp-prop-row"><span class="tp-prop-k">Progress</span><strong class="tp-prop-v">${Number(t.progress || 0)}%</strong></div>
         <div class="tp-prop-row"><span class="tp-prop-k">Review rule</span><strong class="tp-prop-v">${esc(TP_REVIEW_RULE_WORDS[t.review_requirement || 'none'] || String(t.review_requirement).replaceAll('_', ' '))}${t.reviewer ? ' · ' + esc(t.reviewer) : ''}</strong></div>
@@ -1546,7 +1546,7 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
     return `<tr tabindex="0" data-record-type="task" data-record-id="${Number(t.id)}">
       <td class="tp-col-task"><span class="tp-list-title">${esc(t.title)}</span>${tpTaskBadgesHtml(t)}</td>
       ${showProject ? `<td class="tp-col-project" data-label="Project / Scope">${t.is_personal ? pill('Personal', 'ok') : esc(t.project || '—')}${t.stage_name ? `<div class="muted">${esc(t.stage_name)}</div>` : ''}</td>` : ''}
-      <td class="tp-col-compact" data-label="Assignee">${esc(t.assignee || 'Unassigned')}${collabNote}</td>
+      <td class="tp-col-compact" data-label="Assignee" data-person="${esc(t.assignee || '')}">${esc(t.assignee || 'Unassigned')}${collabNote}</td>
       <td class="tp-col-compact" data-label="Start date">${start ? esc(dayText(start)) : '—'}</td>
       <td class="tp-col-compact" data-label="Due date">${due.day ? tpDueChip(t) + (due.text === due.day ? '' : `<div class="muted">${esc(due.day)}</div>`) : '—'}</td>
       <td class="tp-col-compact" data-label="Priority">${tpPriorityChip(t.priority)}</td>

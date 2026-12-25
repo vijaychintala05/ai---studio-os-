@@ -134,6 +134,10 @@ from .announcement_routes import router as announcement_router   # Message every
 app.include_router(announcement_router)
 from .calendar_routes import router as calendar_router   # private calendar links (Google Calendar "From URL")
 app.include_router(calendar_router)
+from .google_routes import router as google_router   # sign in with Google, task reminders in Google Calendar
+app.include_router(google_router)
+from .profile_invite_routes import router as profile_invite_router   # "My profile" and the owner's email invitations
+app.include_router(profile_invite_router)
 from .budget_routes import router as budget_router   # v0.21.0: budgets, forecast, health, money view
 app.include_router(budget_router)
 from .taxdata_routes import router as taxdata_router   # v0.22.0: tax rule data store (empty)
@@ -417,8 +421,9 @@ async def secure_api(request:Request, call_next):
         response=JSONResponse(status_code=404,content={'detail':'Not found'},headers={'Cache-Control':'no-store'})
     elif environment()=='production' and request.url.path in ('/docs','/docs/oauth2-redirect','/redoc','/openapi.json'):
         response=JSONResponse(status_code=404,content={'detail':'Not found'},headers={'Cache-Control':'no-store'})
+    # Google sign-in: status, start and Google's return run before anyone is signed in (google_routes checks its own cookie).
     # v0.14.0: the WhatsApp webhook signs its calls instead of signing in (checked in intake_routes).
-    if response is None and request.url.path.startswith('/api/') and request.url.path not in ('/api/auth/login','/api/auth/setup','/api/auth/forgot-password','/api/intake/whatsapp','/api/auth/passkey/status','/api/auth/passkey/login/options','/api/auth/passkey/login/verify','/api/auth/enrol/info','/api/auth/enrol/options','/api/auth/enrol/verify'):
+    if response is None and request.url.path.startswith('/api/') and request.url.path not in ('/api/auth/login','/api/auth/setup','/api/auth/forgot-password','/api/intake/whatsapp','/api/auth/passkey/status','/api/auth/passkey/login/options','/api/auth/passkey/login/verify','/api/auth/enrol/info','/api/auth/enrol/options','/api/auth/enrol/verify','/api/auth/google/status','/api/auth/google/start','/api/auth/google/callback','/api/auth/invite/info','/api/auth/invite/accept'):
         try:
             request.state.authenticated_user=await anyio.to_thread.run_sync(_signed_in_user,request,limiter=SIGN_IN_THREADS)
         except HTTPException as error:
