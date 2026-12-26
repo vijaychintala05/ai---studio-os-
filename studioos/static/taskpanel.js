@@ -133,6 +133,11 @@ function tpAskBlocked() {
     .then(value => (value === null ? null : value.trim()));
 }
 
+function tpIsMine(t) {
+  const me = [state.user?.display_name, state.user?.username].filter(Boolean).map(n => n.trim().toLowerCase());
+  return me.includes(String(t.assignee || '').trim().toLowerCase());
+}
+
 function tpRoleLabel(role) {
   return TP_ROLE_LABELS[role] || (role ? String(role).replaceAll('_', ' ') : 'Team member');
 }
@@ -668,6 +673,7 @@ async function openTaskDetailDrawer(taskId) {
       : lastSubmission.actor === (state.user?.display_name || state.user?.username));
     const canDecideReview = t.status === 'in_review' && !submittedByMe && roleIn('TASK_CREATE_ROLES');
     const canEdit = t.is_personal || roleIn('WORK_ROLES');
+    const canMove = canEdit || tpIsMine(t);                                  // somebody in accounts still starts and finishes their own task
     const canDeleteTask = roleIn('APPROVER_ROLES') || (t.is_personal && t.created_by_id === state.user?.id);
 
     const dateRange = (t.start_date && t.due_date) ? `${dayText(t.start_date)} → ${dayText(t.due_date)}` : (t.due_date || t.start_date ? dayText(t.due_date || t.start_date) : 'Not set');
@@ -694,7 +700,7 @@ async function openTaskDetailDrawer(taskId) {
       </div>
 
       ${t.room || t.trade ? `<p>${esc([t.room, t.trade].filter(Boolean).join(' · '))}</p>` : ''}
-      ${t.automation ? taskFlowPanel(t, canEdit) : canEdit ? `<div class="tp-stage-stepper"  role="group" aria-label="Task workflow stage">
+      ${t.automation ? taskFlowPanel(t, canEdit) : canMove ? `<div class="tp-stage-stepper"  role="group" aria-label="Task workflow stage">
         ${[['open', 'Not started'], ['in_progress', 'In progress'], ['in_review', 'In review'], ['done', 'Done']].map(([k, lbl], idx) => {
           const cur = tpNormStatus(t.status);
           const order = {open: 0, in_progress: 1, in_review: 2, done: 3, blocked: -1};
