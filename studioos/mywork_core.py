@@ -189,8 +189,8 @@ def classify_sections(item: dict[str, Any], today: dt.date) -> list[str]:
     """Assign an item to one or more overlapping sections."""
     status = item['status']
     if status == 'done':
-        if item['work_type'] in APPROVAL_WORK_TYPES:
-            return []       # a decided request is not finished work: the task or leave it was for has its own place
+        if item['work_type'] in APPROVAL_WORK_TYPES and item.get('next_action') == 'Saved':
+            return []       # a saved request is not finished work: the task or leave it was for has its own place
         done_dt = parse_date(item.get('completed_at') or item.get('updated_at'))
         if done_dt is not None and (today - dt.timedelta(days=DONE_RECENT_DAYS)) <= done_dt <= today:
             return ['done_recently']

@@ -92,6 +92,7 @@ const moneyAmountField = () => '';
 const gstRatesBps = () => [0];
 const rupeesToPaise = raw => Math.round(Number(raw || 0) * 100);
 let render = () => {};
+let switchView = () => {};
 """ + (STATIC / 'money_form.js').read_text(encoding='utf-8') + r"""
 const banks = [{id: 7, name: 'Fictional Bank'}];
 const recipe = key => ({key, title: key, party_word: 'to', items: [], parties: [], banks});
