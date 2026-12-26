@@ -187,7 +187,7 @@ function bfSuggestionHtml(line, s) {
     : `Differs by ${esc(bfRs(s.diff_paise))}. Only exact amounts can be matched; correct the entry first.`;
   return `<li><label class="bf-choice">` +
     `<input type="checkbox" data-bf="pick" data-line="${Number(line.id)}" data-journal="${Number(s.journal_id)}"${picked ? ' checked' : ''}${exact ? '' : ' disabled'}> ` +
-    `${esc(s.memo || 'Book entry')} <span class="muted">#${Number(s.journal_id)}</span> · ${esc(bfDay(s.posted_date) || '')} · ${bfAmountHtml(s.signed_amount_paise)} ` +
+    `${esc(bfEntry(s.memo, s))} <span class="muted">#${Number(s.journal_id)}</span> · ${esc(bfDay(s.posted_date) || '')} · ${bfAmountHtml(s.signed_amount_paise)} ` +
     `${pill(exact ? 'Exact' : 'Close', exact ? 'good' : 'warn')} <span class="muted">${why}</span></label></li>`;
 }
 
@@ -298,13 +298,16 @@ function bfFeedLinesHtml() {
     bfFilterHtml() + (rows ? `<ul class="bf-list bf-rows">${rows}</ul>` : '<p class="muted">No lines match your search.</p>');
 }
 
+// "Supplier bill payment · Modern Hardware · MH/77 · NEFT1": the kind of entry alone does not say which one it is.
+function bfEntry(kind, row) { return [kind || 'Book entry', row.details].filter(Boolean).join(' · '); }
+
 function bfMatchedHtml() {
   const m = state.bf.matched;
   if (!m) return '<div class="loading">Loading…</div>';
   const undone = new Set((state.bf.feed?.reconciliations || []).filter(r => r.unreconciled).map(r => r.id));
   if (!m.matches.length) return '<p class="muted">Nothing is matched for this bank yet.</p>';
   const rows = m.matches.map(r => `<tr><td>${esc(bfDay(r.booking_date || ''))}</td><td>${bfWordsHtml(r)}</td><td class="num">${bfAmountHtml(r.signed_amount_paise)}</td>` +
-    `<td>${esc(r.what || 'Book entry')} <span class="muted">${(r.journal_ids || [r.journal_id]).map(j => `#${Number(j)}`).join(', ')}</span></td>` +
+    `<td>${esc(bfEntry(r.what, r))} <span class="muted">${(r.journal_ids || [r.journal_id]).map(j => `#${Number(j)}`).join(', ')}</span></td>` +
     `<td>${r.unmatched || (!r.match_id && undone.has(r.id)) ? pill('Un-matched', 'warn')
       : r.match_id ? `<button type="button" class="btn btn-secondary btn-sm" data-bf="unmatch" data-match="${Number(r.match_id)}">Un-match</button>`
       : `<button type="button" class="btn btn-secondary btn-sm" data-bf="unmatch" data-id="${Number(r.id)}">Un-match</button>`}</td></tr>`).join('');
@@ -326,7 +329,7 @@ function bfBookHtml() {
   const b = state.bf.book;
   if (!b) return '<div class="loading">Loading…</div>';
   const net = Number(b.book_net_paise || 0);
-  const rows = b.movements.map(m => `<tr><td>${esc(bfDay(m.date || ''))}</td><td>${esc(m.what || 'Book entry')} <span class="muted">#${Number(m.journal_id)}</span></td><td>${m.side === 'debit' ? 'In' : 'Out'}</td>` +
+  const rows = b.movements.map(m => `<tr><td>${esc(bfDay(m.date || ''))}</td><td>${esc(bfEntry(m.what, m))} <span class="muted">#${Number(m.journal_id)}</span></td><td>${m.side === 'debit' ? 'In' : 'Out'}</td>` +
     `<td class="num">${esc(bfRs(m.amount_paise))}</td><td>${m.bank_reconciled ? pill('Matched', 'good') : pill('Not matched', 'warn')}</td></tr>`).join('');
   return `<div class="sense-kpi-grid"><div class="sense-kpi"><div class="sense-kpi-label">Balance in the books</div><div class="sense-kpi-val">${net < 0 ? '−' : ''}${esc(bfRs(net))}</div></div></div>` +
     (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Entry</th><th>Direction</th><th class="num">Amount</th><th>Statement</th></tr></thead><tbody>${rows}</tbody></table></div>`
@@ -350,7 +353,7 @@ function bfBrsHtml() {
     .filter(([, list]) => Array.isArray(list) && list.length)
     .map(([label, list, sub]) => `<details class="section-gap"><summary>${esc(label)} (${list.length})</summary><p class="muted">${esc(sub)}</p>` +
       `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Entry</th><th class="num">Amount</th></tr></thead><tbody>` +
-      list.map(x => `<tr><td>${esc(bfDay(x.date) || '')}</td><td>${x.journal_id ? `${esc(x.what || 'Book entry')} <span class="muted">#${Number(x.journal_id)}</span>` : esc(x.reference || `Statement line #${Number(x.statement_line_id)}`)}</td>` +
+      list.map(x => `<tr><td>${esc(bfDay(x.date) || '')}</td><td>${x.journal_id ? `${esc(bfEntry(x.what, x))} <span class="muted">#${Number(x.journal_id)}</span>` : esc(x.reference || `Statement line #${Number(x.statement_line_id)}`)}</td>` +
         `<td class="num">${money(x.amount_paise)}</td></tr>`).join('') + '</tbody></table></div></details>').join('');
   const status = BF_BRS_STATUS[r.status] || BF_BRS_STATUS.difference;
   const left = r.lines_left ? `${r.lines_left} statement line${r.lines_left === 1 ? ' is' : 's are'} still to match. ` : '';

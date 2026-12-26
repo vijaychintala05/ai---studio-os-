@@ -363,6 +363,11 @@ def bank_reconciliation_statement(db: Session, bank_id: int, as_of: str | None =
             else:
                 uncleared_payments.append(item)
 
+    waiting = uncleared_deposits + uncleared_payments
+    details = entry_details(db, [x['journal_id'] for x in waiting])
+    for x in waiting:
+        x['details'] = details.get(x['journal_id'], '')
+
     from .bank_matching import excluded_line_ids
     _excluded = excluded_line_ids(db)
     stmt_rows = [s for s in db.scalars(
@@ -586,6 +591,53 @@ def entry_kind_label(source_event: str | None) -> str:
     return words.capitalize() if words else 'Book entry'
 
 
+# Where each kind of entry keeps its payment number, and what it pays: (record, reference field, parent id field, parent record).
+ENTRY_RECORDS = {
+    'DIRECT_BILL_PAYMENT_POSTED': ('FinanceDirectBillPayment', 'payment_reference', 'bill_id', 'FinanceDirectBill'),
+    'SUPPLIER_PAYMENT_POSTED': ('FinanceSupplierPayment', 'payment_reference', 'bill_id', 'FinanceSupplierBill'),
+    'SALES_RECEIPT_POSTED': ('SalesReceipt', 'reference', 'invoice_id', 'SalesInvoice'),
+    'SALES_ADVANCE_POSTED': ('SalesAdvance', 'reference', None, None),
+    'SUPPLIER_ADVANCE_PAID': ('FinanceSupplierAdvance', 'payment_reference', None, None),
+    'INTERNAL_TRANSFER_POSTED': ('FinanceTransfer', 'reference', None, None),
+    'MANUAL_JOURNAL_POSTED': ('FinanceManualJournal', 'reference', None, None),
+    'DIRECT_EXPENSE_POSTED': ('FinanceExpense', 'reference_number', None, None),
+}
+
+
+def entry_details(db: Session, journal_ids) -> dict[int, str]:
+    """What tells two entries of one kind apart: who it was with, the bill or invoice, and the payment number."""
+    from . import db as M
+    wanted, out = sorted({j for j in journal_ids if type(j) is int}), {}
+    for at in range(0, len(wanted), 500):
+        ids = wanted[at:at + 500]
+        journals = db.execute(select(GLJournal.id, GLJournal.source_event, GLJournal.source_id).where(GLJournal.id.in_(ids))).all()
+        party_of = {}
+        for jid, party, supplier in db.execute(select(GLLine.journal_id, GLLine.party_id, GLLine.supplier_id).where(GLLine.journal_id.in_(ids))):
+            if party or supplier:
+                party_of.setdefault(jid, party or supplier)
+        said = {}
+        for event, (model, ref, parent, parent_model) in ENTRY_RECORDS.items():
+            sources = {source: jid for jid, ev, source in journals if ev == event}
+            if not sources:
+                continue
+            record = getattr(M, model)
+            for row in db.scalars(select(record).where(record.id.in_(sources))):
+                jid = sources[row.id]
+                bill = db.get(getattr(M, parent_model), getattr(row, parent)) if parent else None
+                who = getattr(row, 'client_id', None) or getattr(row, 'supplier_id', None) or getattr(row, 'vendor_id', None)
+                who = who or getattr(bill, 'client_id', None) or getattr(bill, 'supplier_id', None)
+                if who:
+                    party_of[jid] = who
+                said[jid] = [getattr(row, 'no_vendor_name', None), getattr(bill, 'invoice_number', None), getattr(row, ref, None) or getattr(row, 'note', None)]
+        names = dict(db.execute(select(Party.id, Party.name).where(Party.id.in_(set(party_of.values())))).all()) if party_of else {}
+        for jid in ids:
+            words = [names.get(party_of.get(jid)), *said.get(jid, [])]
+            text = ' · '.join(dict.fromkeys(str(w).strip()[:60] for w in words if str(w or '').strip()))
+            if text:
+                out[jid] = text
+    return out
+
+
 def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
     """Return uncategorised bank statement lines, match suggestions, and active rules."""
     bank = db.get(RegisteredBank, bank_id)
@@ -624,6 +676,10 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
             'memo': entry_kind_label(memo),
             'signed_amount_paise': signed,
         })
+
+    details = entry_details(db, [c['journal_id'] for c in candidates])
+    for c in candidates:
+        c['details'] = details.get(c['journal_id'], '')
 
     rules = db.scalars(select(FinanceBankRule).where(
         FinanceBankRule.entity_id == bank.entity_id,

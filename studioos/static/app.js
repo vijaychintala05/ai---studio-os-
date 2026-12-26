@@ -83,12 +83,13 @@ async function refresh(){
  await restoreTyping();
 }
 function notify(message,error=false,pendingTicket=null,action=null){if(!message||!state.user)return;const node=document.createElement('div');node.className='toast'+(error?' error':'');node.setAttribute('role',error?'alert':'status');const text=document.createElement('span');text.textContent=plainChangeCopy(message);node.appendChild(text);
- if(error){const close=document.createElement('button');close.type='button';close.className='toast-close';close.setAttribute('aria-label','Close this message');close.textContent='×';close.addEventListener('click',()=>node.remove());node.appendChild(close);}   // an error stays until the person closes it
  // A message that names a change request ("change request #12 ...") gets a Review button that opens it, for people who can open change requests.
  if(!action&&!error&&!pendingTicket){const named=/(?:change request|ticket)\s*#(\d+)/i.exec(String(message));const working=document.querySelector('dialog[open]')||(typeof SENSE_DRAWER!=='undefined'&&SENSE_DRAWER.open);   // never put a button over a panel someone is working in
   if(named&&!working&&typeof navCanOpen==='function'&&navCanOpen('tickets')){const id=Number(named[1]);action={label:'Review',run:()=>openTicketReview(id)};}}
  // An optional next step, e.g. {label:'Review', run:()=>...}: a real button inside the message (uikit.js keeps the message while you point at it)
  if(action&&action.label&&typeof action.run==='function'){const go=document.createElement('button');go.type='button';go.className='toast-action';go.textContent=action.label;go.addEventListener('click',()=>{if(typeof uiToastLeave==='function')uiToastLeave(node);else node.remove();action.run();});node.insertBefore(go,node.children[1]||null);}
+ // An error stays until the person closes it. A message with a button waits longer than most, so it can be closed too.
+ if(error||node.querySelector('.toast-action')){const close=document.createElement('button');close.type='button';close.className='toast-close';close.setAttribute('aria-label','Close this message');close.textContent='×';close.addEventListener('click',()=>{if(typeof uiToastLeave==='function')uiToastLeave(node);else node.remove();});node.appendChild(close);}
  if(pendingTicket)node.dataset.pendingTicket=String(pendingTicket);
  const host=$('toasts');
  try{if(host.showPopover){if(host.matches(':popover-open'))host.hidePopover();host.showPopover();}}catch{}   // re-shown each time so it sits above an open dialog (a modal dialog hides ordinary page content, errors included)
@@ -99,7 +100,7 @@ function notify(message,error=false,pendingTicket=null,action=null){if(!message|
 // What to do next after a save: a new project can be opened straight from the message.
 function savedNext(result){const made=(result?.committed_records||[]).find(row=>row.type==='project');return made?{label:'Open the project',run:()=>openProject(made.id)}:null;}
 // What to look at before approving, in the words the chat card uses. Several names that look alike make one line, not one each.
-function flagLines(flags){const alike=/^(possible_duplicate|near_match)/i, all=(flags||[]).map(String), twins=all.filter(f=>alike.test(f)).map(f=>f.replace(/^[^:]*:\s*/,'').replace(/^same phone( number)?$/,'the same phone number'));
+function flagLines(flags){const alike=/^(possible[_ ]duplicate|near_match)/i, all=(flags||[]).map(String), twins=all.filter(f=>alike.test(f)).map(f=>f.replace(/^[^:]*:\s*/,'').replace(/^same phone( number)?$/,'the same phone number'));
  const rest=all.filter(f=>!alike.test(f)).map(f=>typeof humanFlag==='function'?humanFlag(f):f.replaceAll('_',' ')).map(plainChangeCopy).map(f=>f.charAt(0).toUpperCase()+f.slice(1));
  return [...(twins.length?[`Looks like something already entered: ${twins.slice(0,3).join(', ')}${twins.length>3?` and ${twins.length-3} more`:''}`]:[]),...rest];}
 async function openTicketReview(id){const gen=state.session;await switchView('tickets');if(gen!==state.session||state.view!=='tickets')return;try{state.ticketDetail=await api('/api/tickets/'+Number(id));if(gen!==state.session)return;render();document.getElementById('ticketReview')?.scrollIntoView();}catch(err){notify(err.message,true);}}
@@ -583,11 +584,7 @@ function changeSaveReview(id){
  const ticket=state.ticketDetail;
  if(ticket?.id!==Number(id))return null;
  const checks=[...$('ticketReview').querySelectorAll('[name="change-check"]')];
- const incomplete=checks.find(check=>!check.checked);
- if(incomplete){
-   incomplete.focus();notify('Complete the review checks before saving.',true);
-   return null;
- }
+ if(!changeChecksDone(checks))return null;
  const fingerprints=ticket.items.every(item=>item.review_fingerprint)
    ?Object.fromEntries(ticket.items.map(item=>[item.id,item.review_fingerprint])):undefined;
  return {confirmed:checks.map(check=>check.value),review_fingerprints:fingerprints};
@@ -610,15 +607,33 @@ function submissionEvidence(entry) {
  return `<section aria-label="Evidence for this submission"><h4>Evidence for this submission</h4>${items.length ? `<ul>${items.join('')}</ul>` : '<p>No evidence selected.</p>'}</section>`;
 }
 
+// The two things a person confirms before approving, asked the same way in Inbox and in the box that opens after a form.
+const CHANGE_CHECKS={duplicate:'I checked for a duplicate',amount:'I checked the amount'};
+function changeChecksHtml(items){
+ const flags=items.flatMap(item=>item.flags||[]).join(' ').toLowerCase();
+ const need=[/possible_duplicate|near_match_existing/.test(flags)&&'duplicate',/unusually_high_amount|amount_from_file/.test(flags)&&'amount'].filter(Boolean);
+ return need.length?`<fieldset class="change-checks"><legend>Before you approve</legend>${need.map(key=>`<label><input type="checkbox" name="change-check" value="${key}"> ${CHANGE_CHECKS[key]}</label>`).join('')}<p class="change-check-error" role="alert" hidden></p></fieldset>`:'';
+}
+// Says which tick is missing, beside the tick, where it covers no button.
+function changeChecksDone(checks){
+ const left=checks.filter(check=>!check.checked),said=checks[0]?.closest('.change-checks')?.querySelector('.change-check-error');
+ if(said){said.hidden=!left.length;said.textContent=left.length?`Tick ${left.map(check=>`“${CHANGE_CHECKS[check.value]}”`).join(' and ')} first.`:'';}
+ if(left.length)left[0].focus();
+ return !left.length;
+}
+document.addEventListener('change',event=>{
+ if(event.target.name!=='change-check')return;
+ const box=event.target.closest('.change-checks'),said=box?.querySelector('.change-check-error');
+ if(said&&!said.hidden)changeChecksDone([...box.querySelectorAll('[name="change-check"]')]);
+});
+
 function ticketDetail(t){
  const active=!['committed','reversed'].includes(t.status);
  const reviewStatus=t.review_status||t.status;
  const pending=t.items.filter(item=>item.status==='pending');
  const bank=bankBatchReview(t);
  const oneStep=active && !bank && t.can_approve===true && pending.length>0;
- const flags=pending.flatMap(item=>item.flags||[]).join(' ').toLowerCase();
- const checks=`${/possible_duplicate|near_match_existing/.test(flags)?'<label><input type="checkbox" name="change-check" value="duplicate"> I checked for a duplicate</label>':''}
- ${/unusually_high_amount|amount_from_file/.test(flags)?'<label><input type="checkbox" name="change-check" value="amount"> I checked the amount</label>':''}`;
+ const checks=changeChecksHtml(pending);
  const canSave=active && t.can_commit===true && reviewStatus!=='rejected' && reviewStatus!=='withdrawn' && reviewStatus!=='replaced';   // a request that was refused has nothing to save
  const buttons=(i)=>!active||i.status==='rejected'?'':i.status==='returned'?`<p>Returned for correction: ${esc(plainChangeCopy(i.note||''))}</p>${state.user?.id===t.submitter_id||isAdmin()?`
  <button class="btn btn-secondary" data-action="edit-ticket-item" data-id="${i.id}">Fix change</button><button class="btn btn-primary" data-action="resubmit-item" data-id="${i.id}">Send again</button>`:''}`:
@@ -1676,7 +1691,6 @@ if(e.target.id==='newTypeAnswers'){
 if(e.target.id==='agentReviewForm'){e.preventDefault();const idea=$('agentReviewInput').value;api('/api/agents/review',{method:'POST',body:JSON.stringify({agent:'schema-reviewer',record:{idea}})}).then(result=>{const el=$('agentReviewResult');if(el)el.textContent=result.decision+': '+result.findings.map(x=>x.message).join(' · ');}).catch(err=>notify(err.message,true));return;}if(e.target.id==='chatForm'){e.preventDefault();const val=$('chatInput').value;sendChat(val);}});
 document.addEventListener('keydown',e=>{if(e.target.id==='chatInput'&&e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229&&!window.matchMedia('(max-width: 700px)').matches){e.preventDefault();sendChat(e.target.value);}});
 $('entryForm').addEventListener('submit',submitModal);
-$('closeModal').addEventListener('click',()=>$('entryDialog').close());
 // One dialog box serves many forms, and the browser remembers how far it was scrolled: every opening starts at the top.
 new MutationObserver(()=>{const d=$('entryDialog');if(!d.open)return;for(const el of [d,...d.querySelectorAll('*')])if(el.scrollTop)el.scrollTop=0;}).observe($('entryDialog'),{attributes:true,attributeFilter:['open']});
 $('entryDialog').addEventListener('close',()=>{
@@ -1698,16 +1712,30 @@ function hasUnsentSiteDraft(){
  });
 }
 function typedInDialog(dialog){return [...dialog.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]),textarea')].some(x=>x.value.trim()&&x.value!==x.defaultValue);}
-// Escape and Back ask before a new person's details are thrown away, as Cancel does. (Other forms here keep a draft.)
-$('entryDialog').addEventListener('cancel',event=>{
+// Forms that keep no draft ask before what was typed is thrown away, whichever way they are closed: Escape, Back, ✕ or Cancel.
+// The two field forms (daily report and site expense) keep a draft and ask only on Cancel.
+const ASK_BEFORE_CLOSING={user:'Close without adding this person? What you typed is lost.',task:'Close without saving this task? What you typed is lost.',project:'Close without saving this project? What you typed is lost.'};
+function markDialogEdited(event){
  const dialog=$('entryDialog');
- if(event.target!==dialog||dialog.dataset.type!=='user'||!typedInDialog(dialog))return;
+ if(event.isTrusted!==false&&dialog.open&&dialog.contains(event.target))dialog.dataset.edited='true';
+}
+document.addEventListener('input',markDialogEdited);
+document.addEventListener('change',markDialogEdited);
+$('entryDialog').addEventListener('close',()=>{delete $('entryDialog').dataset.edited;});
+async function mayCloseDialog(dialog){
+ const words=ASK_BEFORE_CLOSING[dialog.dataset.type];
+ return !words||!(dialog.dataset.edited||typedInDialog(dialog))||await askConfirm(words,'Close without saving');
+}
+$('entryDialog').addEventListener('cancel',event=>{
+ const dialog=$('entryDialog'),words=ASK_BEFORE_CLOSING[dialog.dataset.type];
+ if(event.target!==dialog||!words||!(dialog.dataset.edited||typedInDialog(dialog)))return;
  event.preventDefault();
- askConfirm('Close without adding this person? What you typed is lost.','Close').then(yes=>{if(yes)dialog.close();});
+ mayCloseDialog(dialog).then(yes=>{if(yes){clearEntryDraft(dialog.dataset.type);dialog.close();}});
 });
+$('closeModal').addEventListener('click',async()=>{const dialog=$('entryDialog');if(await mayCloseDialog(dialog)){if(ASK_BEFORE_CLOSING[dialog.dataset.type])clearEntryDraft(dialog.dataset.type);dialog.close();}});
 $('cancelModal').addEventListener('click',async()=>{
  const dialog=$('entryDialog'),type=dialog.dataset.type;
- if(type==='user'&&typedInDialog(dialog)&&!await askConfirm('Close without adding this person? What you typed is lost.','Close'))return;
+ if(!await mayCloseDialog(dialog))return;
  if((type==='site'||type==='siteexpense')&&hasUnsentSiteDraft()){
   if(!await askConfirm('Discard this unsent draft?', 'Discard draft'))return;
  }
@@ -1719,8 +1747,18 @@ function invalidateMoneyCaches(){
   if(state.bk){state.bk.home=null;state.bk.billOpts=null;state.bk.journalOpts=null;state.bk.dueData=null;}
   if(state.rp){state.rp.opts=null;state.rp.data=null;}
   if(state.sales){state.sales.options=null;state.sales.books={};}
-  if(state.coa){state.coa.loaded=false;}
+  if(state.coa){state.coa=null;}
   if(state.gk){state.gk.cache={};}
+  if(typeof uFinance!=='undefined')uFinance=null;
+}
+// After a request is approved from the box beside a form, the page behind it shows what was just saved.
+async function refreshAfterApproval(){
+ invalidateMoneyCaches();
+ await refresh();
+ try{
+  if(state.bm?.tool&&typeof bmLoad==='function'&&document.getElementById('bmPanel')){await bmLoad(state.bm.tool);render();}
+  if(state.view==='project'&&state.pp?.data?.project&&typeof ppLoad==='function'&&await ppLoad(state.pp.data.project.id))render();
+ }catch(err){console.warn('Load failed after approval',err);}
 }
 $('refreshBtn').addEventListener('click',()=>withBusyButton($('refreshBtn'),null,()=>{invalidateMoneyCaches();return refresh().then(()=>notify('Dashboard refreshed.'));}));
 $('menuBtn').addEventListener('click',()=>$('sidebar').classList.toggle('open'));

@@ -26,6 +26,13 @@ def similarity(a,b):
     a,b=normalized(a),normalized(b)
     return SequenceMatcher(None,a,b).ratio() if a and b else 0
 
+def look_alike(a, b):
+    """How alike two names are. "Villa 04" and "Villa 05" differ only by a number and are two different things, not a repeat."""
+    a, b = normalized(a), normalized(b)
+    if re.findall(r'\d+', a) != re.findall(r'\d+', b):
+        return 0
+    return similarity(a, b)
+
 def source_evidence(db,session_id,data,kind):
     """Attribution is literal/heuristic, never fabricated quotation."""
     originals=[m for m in db.scalars(select(ChatMessage).where(ChatMessage.session_id==session_id,ChatMessage.speaker=='user').order_by(ChatMessage.id)).all()]
@@ -153,22 +160,24 @@ def _kind_flags(db,kind,data,exclude_id=None):
         name = data.get('name', current.name if current else None)
         if not name:flags.append('missing_project_name')
         if not data.get('location', current.location if current else None):flags.append('missing_location')
-        for p in db.scalars(select(Project)).all():
+        # An edit is checked for a repeat only where it changes the name, client or phone; the rest was checked when it was added.
+        renamed=current is None or normalized(name)!=normalized(current.name)
+        for p in db.scalars(select(Project)).all() if renamed else []:
             if p.deleted_at or (kind=='update_project' and p.id==data.get('id')):continue
-            score=similarity(name,p.name)
+            score=look_alike(name,p.name)
             if score>=.78: flags.append(f'POSSIBLE DUPLICATE PROJECT: #{p.id} {p.name} ({score:.0%} similarity)')
         client=data.get('client')
-        if client:
+        if client and (current is None or normalized(client)!=normalized(current.client)):
             from .project_links import CLIENT_KINDS
             known={p.client for p in db.scalars(select(Project)).all() if p.client and not p.deleted_at and p.client_id is None}
             known|={p.name for p in db.scalars(select(Party).where(Party.kind.in_(CLIENT_KINDS),Party.deleted_at.is_(None))).all()}
             for existing in known:
-                score=similarity(client,existing)
+                score=look_alike(client,existing)
                 if score>=SIMILAR_CLIENT:
                     flags.append(('possible_duplicate_client' if score==1 else 'near_match_existing_client')+f': {existing} ({score:.0%})'
                                  +('' if score==1 else '. Approving adds a new client. If it is the same one, choose them from contacts instead.'))
         for p in db.scalars(select(Project)).all():
-            if p.deleted_at:continue
+            if p.deleted_at or current is not None and (p.id==current.id or data.get('client_phone')==current.client_phone):continue
             if data.get('client_phone') and p.client_phone==data['client_phone']:
                 flags.append('possible_duplicate_client: same phone number')
         amt=data.get('amount_paise')
@@ -201,11 +210,14 @@ def _kind_flags(db,kind,data,exclude_id=None):
                 flags.append(f'possible_duplicate: cost #{old.id} {old.title} (₹{old.amount_paise/100:,.2f})')
     if kind in ('create_client','create_vendor','update_client','update_vendor'):
         partykind='client' if 'client' in kind else 'vendor'
+        current=db.get(Party,data['id']) if kind.startswith('update_') and type(data.get('id')) is int else None
+        renamed=current is None or 'name' in data and normalized(data['name'])!=normalized(current.name)
+        new_phone=current is None or 'phone' in data and data['phone']!=current.phone
         for old in db.scalars(select(Party).where(Party.kind==partykind,Party.deleted_at.is_(None))).all():
             if old.id==data.get('id'):continue
-            score=similarity(data.get('name'),old.name)
+            score=look_alike(data.get('name'),old.name) if renamed else 0
             if score>=.78:flags.append(('possible_duplicate_client' if partykind=='client' else 'possible_duplicate_vendor')+f': {old.name} ({score:.0%})')
-            if data.get('phone') and old.phone==data['phone']:
+            if new_phone and data.get('phone') and old.phone==data['phone']:
                 flags.append('possible_duplicate_client: same phone' if partykind=='client' else 'possible_duplicate_vendor: same phone')
         if partykind=='vendor' and not data.get('gstin'):flags.append('gstin_missing')
     if kind in ('create_task','update_task') and not data.get('title'):flags.append('MISSING: task title')

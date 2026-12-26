@@ -2524,6 +2524,17 @@ class BudgetCopyIn(BaseModel):
     project_id: int | None = None
 
 
+@router.get('/account-budgets/year')
+def saved_year_budgets(entity_id: int, start_year: int, project_id: int | None = None,
+                       user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    """The budgets already set for a financial year, so the form that sets one can show them."""
+    from .budget_tools import year_budgets
+    try:
+        return year_budgets(db, entity_id, start_year, project_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
 @router.post('/account-budgets/year')
 def create_year_budget_draft(v: BudgetYearIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """Draft a whole financial year of monthly budgets for one account as one ticket."""

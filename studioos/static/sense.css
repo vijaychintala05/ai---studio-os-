@@ -52,8 +52,8 @@ body{background:var(--page);color:var(--ink);font-family:var(--font);-webkit-fon
 .btn:active{transform:scale(0.98)}
 .btn-primary{background:var(--action);color:var(--action-ink);border:var(--line-width) solid var(--action)}
 .btn-primary:hover{opacity:0.92}
-.btn-accent{background:var(--sense-amber);color:var(--action-ink);border:var(--line-width) solid var(--sense-amber);font-weight:600}
-.btn-accent:hover{background:var(--warn-edge);border-color:var(--warn-edge)}
+.btn-accent{background:var(--action);color:var(--action-ink);border:var(--line-width) solid var(--action);font-weight:600}
+.btn-accent:hover{background:var(--ink);border-color:var(--ink)}
 .btn-secondary{background:var(--card);color:var(--ink);border:var(--line-width) solid var(--edge)}
 .btn-secondary:hover{background:var(--subtle);border-color:var(--ink)}
 
@@ -127,7 +127,7 @@ body{background:var(--page);color:var(--ink);font-family:var(--font);-webkit-fon
 
 /* Immediate Review & Approve summary card inside drawer */
 .sense-review-box{background:var(--subtle);border:var(--line-width) solid var(--line);border-radius:var(--radius-card);padding:var(--space-4);display:grid;gap:var(--space-3)}
-.sense-review-kicker{font-family:var(--font-mono);font-size:11px;letter-spacing:0.16em;text-transform:uppercase;color:var(--sense-amber)}
+.sense-review-kicker{font-size:13px;color:var(--muted)}
 .sense-review-rows{display:grid;grid-template-columns:minmax(90px,auto) 1fr;gap:6px 14px;font-size:13px;margin:0}
 .sense-review-rows dt{color:var(--muted)}.sense-review-rows dd{margin:0;color:var(--ink);font-weight:500}
 

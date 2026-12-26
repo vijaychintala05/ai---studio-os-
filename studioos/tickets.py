@@ -242,6 +242,19 @@ def effective_limits(db:Session,user_id,role:str):
     own=person_entry(db,user_id) if user_id is not None else None
     return own if own is not None else (manager_limit_paise(db),manager_monthly_paise(db))
 
+def over_limit_words(db:Session,user,item)->str:
+    """Why a manager with an approval limit cannot approve this money request: over the limit, or a kind the limit does not cover."""
+    from .approval_facts import line_total
+    from .money_format import inr
+    limit=effective_limits(db,user.id,user.role)[0]
+    data=item.after_data if isinstance(item.after_data,dict) else {}
+    amount=line_total(item) or data.get('amount_paise')
+    if not limit or type(amount) is not int:return ''
+    if item.item_type in LIMITED_MONEY_TYPES:
+        return f'This is {inr(amount)} and you can approve up to {inr(limit)}, so it waits for the owner.' if amount>limit else ''
+    return (f'You can approve expenses and staff repayments up to {inr(limit)}. This is a different kind of request '
+            f'({inr(amount)}), so it waits for the owner.')
+
 def approved_this_month_paise(db:Session,user_id:int, *, at=None, exclude_item_id=None)->int:
     """Count approvals in the studio's calendar month (the Studio time zone setting), including approved drafts."""
     from datetime import timezone
@@ -430,7 +443,8 @@ def snapshot_for_edit(db,kind,data):
     if kind in ('update_client','update_vendor') and obj.kind!=kind.split('_')[1]:return None
     fields=ALLOWED_FIELDS[kind]-{'id','project'}
     out={key:getattr(obj, 'budget_paise' if key=='amount_paise' and kind=='update_project' else key, None)
-         for key in fields if key in {'name','client','client_phone','location','start_date','amount_paise','stage','company_id','client_id','title','assignee','due_date','progress','status','kind','vendor','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','default_tds_section','bank_account_name','bank_ifsc','bank_masked_number','trade'}}
+         for key in fields if key in {'name','client','client_phone','location','start_date','amount_paise','stage','company_id','client_id','title','assignee','due_date','progress','status','kind','vendor','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','default_tds_section','bank_account_name','bank_ifsc','bank_masked_number','trade',
+                                       'contract_value_paise','contract_status','budget_status','service_type','cost_centre','project_type','manager','end_date'}}
     if kind=='update_cost':
         # v0.9.4 (review M3): "before" is the amount after earlier corrections, not the first figure.
         from .main import cost_net
@@ -1538,7 +1552,7 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
     live = [i for i in items if i.status != 'rejected'] or items
     out={'id':ticket.id,'session_id':ticket.session_id,'submitter_id':ticket.submitter_id,
          'requested_by':approval_facts.person_name(db, ticket.submitter_id),
-         'headline':(approval_facts.headline(db, live[0], said[live[0].id]) + (f' and {len(live) - 1} more' if len(live) > 1 else '')) if live else 'New information to sort',
+         'headline':(approval_facts.year_budget(db, live, said[live[0].id]) or approval_facts.headline(db, live[0], said[live[0].id]) + (f' and {len(live) - 1} more' if len(live) > 1 else '')) if live else 'New information to sort',
          'summary':ticket.summary,'status':ticket.status,'created_at':ticket.created_at.isoformat(),
          'reversed_at':ticket.reversed_at.isoformat() if ticket.reversed_at else None,
          'items':[{'id':i.id,'title':{'time_submit': 'Submit time entry', 'leave_cancel': 'Cancel leave'}.get(i.item_type, item_title(i.item_type,i.after_data,'Proposed change')),'item_type':i.item_type,'status':i.status,'before':i.before_data,

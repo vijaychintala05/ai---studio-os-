@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 from decimal import Decimal
+from types import SimpleNamespace
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -66,7 +67,8 @@ LABELS = {
     'room_id': 'Room', 'trade_id': 'Trade', 'place': 'Place', 'owner': 'Who fixes it', 'detail': 'Detail', 'handover_date': 'Handover', 'start': 'Start',
     'tax_mode': 'GST', 'personal_paise': 'Own money', 'billable': 'Bill the client', 'due': 'Due', 'gst_rate': 'GST rate', 'states': 'States',
     'rcm_kind': 'Reverse charge', 'default_tds_section': 'Usual TDS section', 'entity_name': 'Company', 'bank_name': 'Bank account', 'bank_masked': 'Account ends in',
-    'warranty_end': 'Warranty ends', 'tds_deductor_active': 'Deducts TDS', 'attachment_id': 'File', 'bank_account_name': 'Bank account name', 'bank_ifsc': 'IFSC', 'bank_masked_number': 'Account ends in',
+    'cost_paise': 'Cost', 'salvage_paise': 'Worth at the end of its life', 'asset_account_id': 'Kept in', 'accum_account_id': 'Value lost so far is kept in',
+    'purchase_date': 'Bought on', 'as_of': 'As of', 'roles': 'Who sees it', 'warranty_end': 'Warranty ends', 'tds_deductor_active': 'Deducts TDS', 'attachment_id': 'File', 'bank_account_name': 'Bank account name', 'bank_ifsc': 'IFSC', 'bank_masked_number': 'Account ends in',
 }
 # Kept out of the box: how the request travels, not what it does.
 HIDDEN = {'request_key', 'idempotency_key', 'receipt_ids', 'expected', 'expected_digest', 'expected_version', 'expected_revision', 'revision', 'seen', 'sha256',
@@ -241,9 +243,12 @@ def value_words(db: Session, key: str, value, shown: dict) -> str | None:
         return record_name(db, 'GLAccount', value)
     if key in IDS:
         return record_name(db, IDS[key], value)
+    if key in ('roles', 'reader_roles', 'writer_roles', 'approver_roles') and isinstance(value, list):
+        from .mywork_core import ROLE_LABELS
+        return ', '.join(ROLE_LABELS.get(r, str(r).replace('_', ' ').capitalize()) for r in value)
     if key in ('member_ids', 'user_ids', 'collaborators'):
         return ', '.join(person_name(db, v) for v in value) or None
-    if key.endswith('_date') or key in ('date', 'due_date', 'valid_until', 'effective_from'):
+    if key.endswith('_date') or key in ('date', 'due_date', 'valid_until', 'effective_from', 'as_of', 'plan_date', 'warranty_end'):
         return day_words(value)
     if key == 'work_week' and isinstance(value, dict):
         return '; '.join(f'{DAY_NAMES[int(d)] if str(d).isdigit() and int(d) < 7 else d}: {v}' for d, v in value.items() if v)
@@ -341,13 +346,13 @@ def _bank_match(db, item, d):
         if row:
             way = 'in' if row.signed_amount_paise > 0 else 'out'
             out.append(('On the bank statement', f'{inr(abs(row.signed_amount_paise))} {way} · {day_words(row.booking_date)} · {row.description or row.statement_reference}'))
-    from .bank_feed import entry_kind_label
+    from .bank_feed import entry_details, entry_kind_label
+    details = entry_details(db, journals)
     for ident in journals:
         row = db.get(M.GLJournal, ident)
         if row:
             total = sum(x.amount_paise for x in db.scalars(select(M.GLLine).where(M.GLLine.journal_id == ident, M.GLLine.side == 'debit')))
-            party = next((record_name(db, 'Party', x) for x in db.scalars(select(M.GLLine.party_id).where(M.GLLine.journal_id == ident)) if x), None)
-            out.append(('In the books', ' · '.join(x for x in (entry_kind_label(row.source_event), inr(total), day_words(row.entry_date or row.posted_at), party) if x)))
+            out.append(('In the books', ' · '.join(x for x in (entry_kind_label(row.source_event), inr(total), day_words(row.entry_date or row.posted_at), details.get(ident)) if x)))
     return out
 
 
@@ -426,8 +431,123 @@ def _invoice_sums(db, item, d):
     return [('Before GST', inr(value)), ('GST', inr(tax)), *([('Rounding', inr(rounding))] if rounding else []), ('Total', inr(total))]
 
 
+def _credit_sums(db, item, d):
+    """What goes back to the client: the value, its GST and both together."""
+    value, tax = d.get('taxable_paise'), d.get('tax_paise')
+    return [('Total', inr(value + tax))] if type(value) is int and type(tax) is int else []
+
+
+def _bill_sums(db, item, d):
+    """A bill has two amounts when tax is held back: what the supplier billed, and what the supplier is paid."""
+    value, tax = line_sums(item)
+    tds, pay = d.get('tds_paise') or 0, d.get('amount_paise')
+    out = [('Before GST', inr(value)), ('GST', inr(tax)), ('Bill total', inr(value + tax))]
+    if d.get('rcm_kind'):
+        out[1:] = [('GST you pay yourself', inr(tax)), ('Bill total', inr(value))]
+    if tds and type(pay) is int:
+        out += [('TDS you hold back', inr(tds)), ('To pay the supplier', inr(pay))]
+    return out
+
+
+def _repeating(db, item, d):
+    """The entry a template will make each time, in the same words that entry's own request would use."""
+    from .recurring_budgets import ENTRY_KIND_TO_ITEM
+    inner = dict(d.get('payload_json') or {})
+    kind = ENTRY_KIND_TO_ITEM.get(d.get('entry_kind'))
+    entry = SimpleNamespace(item_type=kind, after_data=inner, before_data=None, status='approved', id=None)
+    out = [(f['label'], f['value']) for f in facts(db, entry) if f['label'] not in ('Company', 'Client', 'Supplier') or f['value']] if kind else []
+    # The dates and the number on the copied entry are the first ones; each new entry gets its own.
+    again = {'Bill date', 'Invoice date', 'Date', 'Due', 'Invoice number'}
+    return [(a, b) for a, b in out if a not in again]
+
+
+def _opening(db, item, d):
+    """Each account with its amount and side, then both sides added up."""
+    out, sides = [], {'debit': 0, 'credit': 0}
+    for x in d.get('balances') or []:
+        amount = x.get('signed_paise')
+        name = record_name(db, 'GLAccount', x.get('account_id'))
+        if type(amount) is int and name:
+            side = 'debit' if amount > 0 else 'credit'
+            sides[side] += abs(amount)
+            out.append((name, f'{inr(abs(amount))} {side}'))
+    if out:
+        even = sides['debit'] == sides['credit']
+        out.append(('Total', f'{inr(sides["debit"])} on each side' if even else f'{inr(sides["debit"])} debit, {inr(sides["credit"])} credit'))
+        if not even:
+            out.append(('Difference', f'{inr(abs(sides["debit"] - sides["credit"]))} goes to the opening balance adjustment account'))
+    return out
+
+
+def _scope_price(db, item, d):
+    delta, base = d.get('delta_paise'), d.get('base_paise')
+    if type(delta) is not int:
+        return []
+    out = [('Added to the contract' if delta >= 0 else 'Taken off the contract', inr(abs(delta)))]
+    out.append(('Contract value', f'{inr(base)} → {inr(base + delta)}' if type(base) is int else 'Not set yet, so only this change is saved'))
+    if type(d.get('cost_paise')) is int:
+        out.append(('What it costs us', inr(d['cost_paise'])))
+    return out
+
+
+def _depreciation(db, item, d):
+    """Each asset with this month's charge: worked out now while the request waits, read from the books once it is saved."""
+    from . import fixed_assets as A
+    if item.status in ('pending', 'returned'):
+        due = A.validate(db, 'finance_asset_depreciate', d)['due']
+        rows = [(record_name(db, 'FinanceFixedAsset', x['asset_id']), x['amount_paise']) for x in due]
+    else:
+        rows = [(record_name(db, 'FinanceFixedAsset', r.asset_id), r.amount_paise) for r in db.scalars(
+            select(M.FinanceAssetDepreciation).where(M.FinanceAssetDepreciation.ticket_id == item.ticket_id,
+                                                     M.FinanceAssetDepreciation.year_month == d.get('year_month')))]
+    return [('Total', inr(sum(x for _n, x in rows)))] + [(name or 'Asset', inr(x)) for name, x in rows] if rows else []
+
+
+# What a workflow step can ask for before it lets a task move on.
+STEP_PROOF = {'photo': 'a photo', 'comment': 'a comment', 'signoff': 'a sign-off', 'different_person': 'a different person from the last step',
+              'file': 'a file', 'approval': 'an approval', 'document': 'a document', 'checklist': 'a finished checklist'}
+
+
+def _workflow(db, item, d):
+    from .mywork_core import ROLE_LABELS
+    definition = d.get('definition') or {}
+    names = {s.get('key'): s.get('label') or s.get('key') for s in definition.get('statuses') or []}
+    out = [('Used for', {'task': 'Tasks', 'project': 'Projects'}.get((d.get('applies_to') or {}).get('target'), 'Tasks')),
+           ('Stages', ' → '.join(str(n) for n in names.values()))]
+    for t in definition.get('transitions') or []:
+        who = ', '.join(ROLE_LABELS.get(r, str(r).replace('_', ' ').capitalize()) for r in t.get('roles') or []) or 'Anyone on the task'
+        proof = ', '.join(STEP_PROOF.get(x, str(x).replace('_', ' ')) for x in t.get('requires') or [])
+        out.append((f'{names.get(t.get("from"), t.get("from"))} to {names.get(t.get("to"), t.get("to"))}', who + (f'. Needs {proof}' if proof else '')))
+    return out
+
+
+def _asset(db, item, d):
+    slm = d.get('method') == 'slm'
+    out = [('How it loses value', 'The same amount every month (straight line)' if slm else 'A yearly share of what is left (written-down value)')]
+    if slm and type(d.get('life_months')) is int:
+        out.append(('Life', f'{d["life_months"]} months'))
+    if not slm and type(d.get('rate_bps')) is int:
+        out.append(('Yearly rate', percent(d['rate_bps'])))
+    return out
+
+
+def _dashboard(db, item, d):
+    """The boxes on a dashboard by their own titles, not by the keys they are stored under."""
+    titles = dict(db.execute(select(M.UniversalReport.key, M.UniversalReport.title)).all())
+    boxes = [t.get('title') or titles.get(t.get('report')) or str(t.get('report') or '').replace('_', ' ').capitalize() for t in d.get('tiles') or []]
+    return [('Boxes', '; '.join(b for b in boxes if b))]
+
+
+def _paid_to(db, item, d):
+    """Someone paid once who is not a saved supplier."""
+    name = d.get('no_vendor_name')
+    return [('Paid to', name)] if d.get('no_vendor') and name else []
+
+
 EXTRA = {
-    'sales_invoice': _invoice_sums,
+    'sales_invoice': _invoice_sums, 'sales_credit_note': _credit_sums, 'finance_direct_bill': _bill_sums, 'finance_recurring_entry': _repeating,
+    'finance_opening_balances': _opening, 'work_variation': _scope_price, 'finance_asset_depreciate': _depreciation, 'work_workflow_publish': _workflow,
+    'finance_asset_register': _asset, 'metadata_dashboard': _dashboard, 'finance_expense': _paid_to,
     **dict.fromkeys(REVERSES, _reversal), **dict.fromkeys(('finance_goods_receipt', 'finance_material_issue', 'finance_inventory_bill'), _stock), 'people_leave_request': _leave, 'finance_bank_match': _bank_match, 'finance_reconcile_bank': _bank_match,
     'people_leave_policy_set': _leave_policy, 'time_setting': _time_setting, 'work_task_delete': _task, 'work_task_restore': _task,
     'period_area_reopen': _reopen, 'holiday_remove': _holiday, 'project_budget_from_invoice': _budget,
@@ -435,8 +555,15 @@ EXTRA = {
 }
 # Raw fields the lines above already say better.
 SAID = {'project_budget_from_invoice': {'basis', 'margin_bps'}, 'people_leave_policy_set': {'types'}, 'time_setting': {'key', 'value'}, 'finance_bank_match': {'statement_line_ids', 'journal_ids', 'adjustments'},
+        'finance_recurring_entry': {'payload_json'}, 'finance_opening_balances': {'balances'}, 'work_variation': {'delta_paise', 'cost_paise', 'base_paise', 'reference'},
+        'work_workflow_publish': {'definition', 'applies_to', 'key'}, 'finance_asset_register': {'method', 'life_months', 'rate_bps'},
+        'metadata_dashboard': {'tiles', 'key'}, 'finance_expense': {'no_vendor', 'no_vendor_name'}, 'finance_direct_bill': {'amount_paise', 'tds_paise'},
         'finance_reconcile_bank': {'statement_line_id', 'journal_id'}, 'period_area_reopen': {'lock_id'}, 'holiday_remove': {'holiday_id'},
         **{typ: {key} for typ, (key, _m) in REVERSES.items()}}
+
+# The totals and the details read better under the fields that name the record.
+OWN_FIELDS_FIRST = {'people_leave_request', 'sales_invoice', 'sales_credit_note', 'finance_direct_bill', 'finance_recurring_entry', 'finance_opening_balances',
+                    'work_variation', 'finance_asset_depreciate', 'work_workflow_publish', 'finance_asset_register', 'metadata_dashboard'}
 
 
 def facts(db: Session, item, shown: dict | None = None, review: dict | None = None) -> list[dict]:
@@ -464,7 +591,7 @@ def facts(db: Session, item, shown: dict | None = None, review: dict | None = No
         if words not in (None, '') and not (key == 'rounding_paise' and value == 0) and not (key in ('no_supplier', 'no_vendor') and value is False):
             out.append((label(key), words))
     seen, tidy = set(), []
-    for pair in (out + extra if item.item_type in ('people_leave_request', 'sales_invoice') else extra + out):
+    for pair in (out + extra if item.item_type in OWN_FIELDS_FIRST else extra + out):
         if pair[0] not in seen or pair[0] in ('On the bank statement', 'In the books'):
             seen.add(pair[0])
             tidy.append(pair)
@@ -472,6 +599,11 @@ def facts(db: Session, item, shown: dict | None = None, review: dict | None = No
 
 
 CHANGES = {'update_task': 'Task', 'update_project': 'Project', 'update_client': 'Party', 'update_vendor': 'Party'}
+
+
+def _saved_now(db: Session, item_type: str, ident, key: str):
+    row = db.get(getattr(M, CHANGES[item_type]), ident) if type(ident) is int else None
+    return getattr(row, key, None) if row is not None else None
 
 
 def _changes(db: Session, item, shown):
@@ -493,7 +625,12 @@ def _changes(db: Session, item, shown):
             old = before.get('custom') or {}
             out += [(label(k), f'{old.get(k) or "empty"} → {v or "empty"}') for k, v in value.items() if old.get(k) != v]
             continue
-        old, new = value_words(db, key, before.get(key), {}), value_words(db, key, value, shown)
+        was = before.get(key)
+        if key not in before and item.status in ('pending', 'returned'):
+            was = _saved_now(db, item.item_type, after.get('id'), key)      # sent before this field was kept with the request
+            if was == value:
+                continue
+        old, new = value_words(db, key, was, {}), value_words(db, key, value, shown)
         if key in before or new is not None:
             if old != new:
                 out.append((label(key), f'{old or "empty"} → {new or "empty"}'))
@@ -504,8 +641,9 @@ def _changes(db: Session, item, shown):
 
 MAIN = ('Client', 'Supplier', 'Paid to', 'New supplier', 'Person', 'Team lead', 'Name', 'Company', 'Task', 'Title', 'Holiday', 'Setting', 'Month', 'Bank account',
         'Record', 'On the bank statement')
+NAMED = {'finance_recurring_entry': 'Title', 'finance_asset_register': 'Name', 'finance_asset_depreciate': 'Month', 'finance_account_budget': 'Account'}   # what tells two of a kind apart
 NUMBER = ('Quote number', 'Invoice number', 'Order number', 'Credit note number', 'Reference')
-MONEY = ('Total', 'Amount', 'Budget', 'Salary a month', 'Amount before GST')
+MONEY = ('Bill total', 'Total', 'Amount', 'Budget', 'Salary a month', 'Amount before GST')
 
 
 def line_sums(item) -> tuple[int, int]:
@@ -537,12 +675,29 @@ def line_total(item) -> int | None:
         return None
 
 
+def year_budget(db: Session, items, said: dict) -> str | None:
+    """Twelve monthly budgets sent together are one yearly budget, so the request reads as one, with the year's total."""
+    if len(items) < 2 or any(i.item_type != 'finance_account_budget' for i in items):
+        return None
+    data = [i.after_data or {} for i in items]
+    years = {d.get('fiscal_year') for d in data}
+    total = sum(d['budget_paise'] for d in data if type(d.get('budget_paise')) is int)
+    accounts = {d.get('account_id') for d in data}
+    names = {f['label']: f['value'] for f in said}
+    what = names.get('Account') if len(accounts) == 1 else f'{len(accounts)} accounts'
+    year = f'{next(iter(years))} · ' if len(years) == 1 else ''
+    return f'Yearly budget · {what} · {year}{inr(total)} for {len({d.get("year_month") for d in data})} months'
+
+
 def headline(db: Session, item, lines: list[dict]) -> str:
     """'Client quote · Fictional Client · QT/26-27/001 · ₹7,40,000'"""
     said = {f['label']: f['value'] for f in lines}
     parts = [item_title(item.item_type, item.after_data)]
+    named = said.get(NAMED.get(item.item_type, ''))
+    if named:
+        parts.append(named)
     main = next((said[k].split(' → ')[-1] for k in MAIN if said.get(k)), None)
-    if main:
+    if main and main != named:
         parts.append(main)
     number = next((said[k] for k in NUMBER if said.get(k)), None)
     if number and number != main:
@@ -564,6 +719,10 @@ def request_words(db: Session, ticket, items) -> dict:
     live = [i for i in items if i.status != 'rejected'] or list(items)
     if not live:
         return {'headline': 'New information to sort', 'requested_by': person_name(db, ticket.submitter_id)}
-    first = headline(db, live[0], facts(db, live[0]))
+    said = facts(db, live[0])
+    year = year_budget(db, live, said)
+    if year:
+        return {'headline': year, 'requested_by': person_name(db, ticket.submitter_id)}
+    first = headline(db, live[0], said)
     more = len(live) - 1
     return {'headline': first + (f' and {more} more' if more else ''), 'requested_by': person_name(db, ticket.submitter_id)}

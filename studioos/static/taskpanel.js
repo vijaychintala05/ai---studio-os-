@@ -531,10 +531,32 @@ function tpStartAnother() {
   tpResetDraft({projectId: project_id, personal: mode === 'personal',
     prefill: {task_type, priority, assignee, stage_id, room, trade, due_date, start_date}});
   $('entryDialog').dataset.requestKey = formRequestKey();
+  delete $('entryDialog').dataset.edited;
   fcStart();
   $('modalFields').innerHTML = '';   // nothing typed for the last task is carried over
   tpSyncMount();
   $('f-title').focus();
+}
+
+// What was chosen or typed in an "add" box when Save is pressed. It is still wanted, whether or not Add was pressed first.
+function tpNotYetAdded(d) {
+  const kept = {dependencies: [...d.dependencies], links: [...d.links], attachments: [...d.attachments], tags: [...d.tags]};
+  const wait = $('tpDepTask'), opt = wait?.selectedOptions?.[0];
+  if (wait?.value && !d.dependencies.some(x => x.predecessor_id === Number(wait.value))) {
+    const kind = $('tpDepKind')?.value || 'hard', clash = tpDependencyClash(d, kind, opt?.dataset.title, opt?.dataset.due || '');
+    if (clash) throw new Error(clash);
+    kept.dependencies.push({predecessor_id: Number(wait.value), title: opt?.dataset.title || '', kind});
+  }
+  const url = $('tpLinkUrl')?.value.trim() || '';
+  if (url) {
+    if (!/^https?:\/\//i.test(url)) throw new Error('Enter a link starting with http:// or https://');
+    kept.links.push({label: $('tpLinkLabel')?.value.trim() || url, url});
+  }
+  const doc = $('tpDocSelect');
+  if (doc?.value) kept.attachments.push({document_id: Number(doc.value), name: doc.selectedOptions[0]?.dataset.name || 'File'});
+  const tag = ($('tpTagInput')?.value || '').trim().replace(/^#/, '');
+  if (tag && !d.tags.some(t => t.toLowerCase() === tag.toLowerCase())) kept.tags.push(tag);
+  return kept;
 }
 
 function tpBuildPayload() {
@@ -559,6 +581,7 @@ function tpBuildPayload() {
     throw new Error('More than one person matches this owner. Choose a listed name or username that identifies one person.');
   }
   const estHrs = parseFloat(d.estimated_hours);
+  const typed = tpNotYetAdded(d);
   const estMins = Number.isFinite(estHrs) && estHrs > 0 ? Math.round(estHrs * 60) : null;
   const payload = {
     project_id: d.mode === 'personal' ? null : Number(d.project_id),
@@ -577,13 +600,13 @@ function tpBuildPayload() {
     subtasks: [...d.subtasks.filter(x => !x.saved && x.title.trim()).map(({title, assignee, due_date}) => ({title: title.trim(), ...(assignee ? {assignee} : {}), ...(due_date ? {due_date} : {})})),
       ...(pendingSubtask.length >= 2 ? [{title: pendingSubtask}] : [])],   // saved subtasks are already their own tasks
     checklist: pendingCheck ? [...d.checklist, {text: pendingCheck, done: false}] : d.checklist,
-    dependencies: d.dependencies.map(x => ({predecessor_id: x.predecessor_id, kind: x.kind})),
+    dependencies: typed.dependencies.map(x => ({predecessor_id: x.predecessor_id, kind: x.kind})),
     review_requirement: d.review_requirement || 'none',
     reviewer: d.reviewer || '',
     client_reviewer: d.client_reviewer || '',
-    attachments: d.attachments,
-    links: d.links,
-    tags: d.tags,
+    attachments: typed.attachments,
+    links: typed.links,
+    tags: typed.tags,
     recurrence: d.recurring ? {frequency: d.recurrence_frequency, interval: Number(d.recurrence_interval || 1), until: d.recurrence_until || ''} : null,
     reminders: d.reminders,
     type_fields: d.type_fields,
@@ -674,6 +697,7 @@ async function openTaskDetailDrawer(taskId) {
       <small class="muted">${esc(tpStageWords(r.stage))} · ${esc(r.actor || '')} · ${esc(time(r.at))}</small>
       ${r.note ? `<div class="tp-comment-body">${esc(r.note)}</div>` : ''}
     </div>`).join('');
+    const needsReview = (t.review_requirement || 'none') !== 'none';
     const canSubmitReview = !t.automation && !(t.is_closed ?? t.status === 'done') && t.status !== 'in_review' && !t.review_waiting_for_registration;   // nothing to review on finished or cancelled work
     // F9: the person who sent the work for review does not get the decision buttons.
     const lastSubmission = (t.review_history || []).findLast(entry => entry.action === 'submitted');
@@ -741,7 +765,7 @@ async function openTaskDetailDrawer(taskId) {
           <button type="button" class="tp-act-btn" data-tp-log-time="120" data-id="${Number(t.id)}">+2 hrs</button>
         </div>
       </div>` : ''}
-      ${canSubmitReview ? `<div class="tp-section"><div class="tp-section-title">Submit for review</div>
+      ${canSubmitReview ? `${needsReview ? '<div class="tp-section"><div class="tp-section-title">Submit for review</div>' : '<details class="tp-sys-details"><summary>Add a file, or ask someone to review this anyway</summary>'}
         <div class="tp-review-box">
           <div class="tp-inline-add">
             <input class="form-input" id="tpRevEvidenceUrl" type="url" placeholder="Paste evidence link (https://…) or upload a file below">
@@ -760,7 +784,7 @@ async function openTaskDetailDrawer(taskId) {
             <button type="button" class="btn btn-secondary btn-sm" data-tp-action="upload-evidence" data-id="${Number(t.id)}">Upload file</button>
           </div>
         </div>
-      </div>` : ''}
+      ${needsReview ? '</div>' : '</details>'}` : ''}
       ${t.review_waiting_for_registration ? '<p class="notice" role="status">Submitted. Waiting for someone to review the change request in Inbox.</p>' : ''}
       ${canDecideReview ? submissionEvidence((t.review_history || []).findLast(entry => entry.action === 'submitted')) : ''}
       ${canDecideReview ? `<div class="tp-section"><div class="tp-section-title">Review decision (${esc(tpStageWords(t.review_stage || 'internal_pending'))})</div>

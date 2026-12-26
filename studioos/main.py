@@ -43,7 +43,7 @@ from .agent_runtime import list_agents, run_review, financial_review, AGENT_NAME
 from .hooks import status as hook_status
 from .context_manager import ACTION_SCOPE_MARK, CHAT_WINDOW, LINKS_MARK, maybe_compact, context_for_model, pin_scope, redact_words
 from .ticket_intelligence import SIMILAR_CLIENT, similarity, source_evidence, review_flags
-from .tickets import FINANCE_TYPES, ITEM_TYPES, ALLOWED_FIELDS, RETIRED_TRACKER_KINDS, add_proposal, apply_item, public_ticket, policy, can_review, validate_item, log_decision, item_changes, item_title, record_content_fingerprint, approved_content_digest, review_fingerprint, can_direct_save_operational, has_blocking_flags
+from .tickets import FINANCE_TYPES, ITEM_TYPES, ALLOWED_FIELDS, RETIRED_TRACKER_KINDS, add_proposal, apply_item, public_ticket, policy, can_review, validate_item, log_decision, item_changes, item_title, record_content_fingerprint, approved_content_digest, review_fingerprint, can_direct_save_operational, has_blocking_flags, over_limit_words
 from . import record_types as rtypes
 from . import chart_of_accounts as coa
 from . import chain
@@ -3928,6 +3928,9 @@ def history_integrity(user:User=Depends(permit('admin')),db:Session=Depends(get_
 def _review_block_reason(db, user, item):
     if user is None or not can_review(db, user.role, item.item_type, item, user_id=user.id):
         if user is not None and user.role != 'admin':
+            over = over_limit_words(db, user, item)
+            if over:
+                return over
             return 'Your role cannot approve this change. The owner decides who can approve each kind of change under Approval rules.'
         return 'An authorized reviewer needs to review this change.'
     try:

@@ -97,7 +97,7 @@ function bmCatSection() {
   if (!id) return '';
   const line = ((state.bm.feed || {}).uncategorised || []).find(l => l.id === id);
   if (!line) return '';
-  const accts = (state.bm.accounts || []).map(x => `<option value="${Number(x.id)}">${bmEsc(x.code)} · ${bmEsc(x.name)}</option>`).join('');
+  const accts = bmAccountOptions(() => true);
   const kinds = [['expense', 'Expense'], ['charges', 'Bank charges'], ['interest', 'Interest'], ['drawing', 'Owner drawing'], ['contribution', 'Owner contribution'], ['refund', 'Refund'], ['loan', 'Loan'], ['transfer', 'Transfer']]
     .map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
   return `<form id="bmCatForm" class="section-gap"><h3>Categorise: ${bmEsc(line.statement_reference)} (${bmEsc(bmRs(line.signed_amount_paise))})</h3><div class="g-form">` +
@@ -159,7 +159,7 @@ function bmMatchTotals(lines, journals, extra) {
 function bmBookEntries() {
   const by = new Map();
   ((state.bm.book || {}).movements || []).filter(m => !m.bank_reconciled).forEach(m => {
-    const row = by.get(m.journal_id) || {id: m.journal_id, date: m.date, what: m.what, paise: 0};
+    const row = by.get(m.journal_id) || {id: m.journal_id, date: m.date, what: [m.what, m.details].filter(Boolean).join(' · '), paise: 0};
     row.paise += m.side === 'debit' ? m.amount_paise : -m.amount_paise;
     by.set(m.journal_id, row);
   });
@@ -170,7 +170,7 @@ function bmMatchSection() {
   const b = state.bm;
   if (!b.feed || !b.book) return '';
   const lines = (b.feed.uncategorised || []).slice(0, 100), entries = bmBookEntries().slice(-200).reverse();
-  const accts = (b.accounts || []).map(x => [x.id, `${x.code} · ${x.name}`]);
+  const accts = (b.accounts || []).map(x => [x.id, bmAccountLabel(x)]);
   const table = (name, rows, label, none) => `<div class="w-table-wrap"><table class="w-table"><thead><tr><th></th><th scope="col">Date</th><th scope="col">${label}</th><th scope="col">Amount</th></tr></thead><tbody>${rows.map(r =>
     `<tr><td><input type="checkbox" name="${name}" value="${Number(r.id)}" data-paise="${Number(r.paise)}" aria-label="Match ${bmEsc(r.text)}"></td><td>${bmEsc(r.date || '')}</td><td>${bmEsc(r.text)}</td><td class="b-num">${bmEsc(bmRs(r.paise))}</td></tr>`).join('') || `<tr><td colspan="4">${none}</td></tr>`}</tbody></table></div>`;
   return '<h3>Match several at once</h3><p class="muted">Use this when one bank line covers several entries, or several lines cover one entry. Tick both sides until the difference is zero.</p><form id="bmMatchForm">' +
@@ -236,24 +236,49 @@ async function bmLoadTds() {
   state.bm.tds = await api(`/api/books/reports/tds-receivable?entity_id=${bmEntity()}&${q.toString()}`);
 }
 
-function bmAssetsPanel(ch) {
-  const a = state.bm.assets;
-  const rows = ((a && a.assets) || []).map(x => `<tr><td>${bmEsc(x.name)}</td><td>${bmEsc(x.method.toUpperCase())}</td><td class="b-num">${bmEsc(bmRs(x.cost_paise))}</td><td class="b-num">${bmEsc(bmRs(x.depreciation_paise))}</td><td class="b-num">${bmEsc(bmRs(x.book_value_paise))}</td><td>${bmEsc(x.next_month)}</td></tr>`).join('');
-  const accts = (state.bm.accounts || []).map(x => `<option value="${Number(x.id)}">${bmEsc(x.code)} · ${bmEsc(x.name)}</option>`).join('');
-  const sel = (n, l) => `<label class="g-field"><span>${l}</span><select name="${n}" class="form-input" required><option value="">Choose an account</option>${accts}</select></label>`;
-  return bmPanel('Fixed assets', 'Register an asset, then post each month’s depreciation. Straight line or written-down value; the first month is pro rata by days.',
-    `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Asset</th><th scope="col">Method</th><th scope="col">Cost</th><th scope="col">Depreciation so far</th><th scope="col">Book value</th><th scope="col">Next month</th></tr></thead><tbody>${rows || '<tr><td colspan="6">No assets yet.</td></tr>'}</tbody></table></div>` +
-    '<form id="bmDepForm" class="section-gap"><div class="g-form"><label class="g-field"><span>Post depreciation for month</span><input type="month" name="ym" class="form-input" required></label></div><div class="money-form-actions"><button type="submit" class="btn btn-secondary">Send for approval</button></div></form>' +
-    '<form id="bmAssetForm" class="section-gap"><h3>Register an asset</h3><fieldset class="form-section"><legend>Asset</legend><div class="form-section-body"><label class="g-field"><span>Name</span><input name="name" class="form-input" required maxlength="150"></label>' +
+// Accounts for a list: by name, with a code only where it is a number people use, and the likely ones first.
+function bmAccountOptions(keep, first = () => false) {
+  const rows = (state.bm.accounts || []).filter(keep).sort((x, y) => Number(first(y)) - Number(first(x)) || String(x.name).localeCompare(String(y.name)));
+  return rows.map(x => `<option value="${Number(x.id)}">${bmEsc(bmAccountLabel(x))}</option>`).join('');
+}
+function bmAccountLabel(x) {
+  const code = x.display_code || (/\d/.test(x.code || '') ? x.code : '');
+  return code ? `${code} · ${accountName(x)}` : accountName(x);
+}
+const BM_ASSET_METHODS = {slm: 'Same amount every month', wdv: 'Share of what is left'};
+
+function bmAssetsPanel() {
+  const list = (state.bm.assets && state.bm.assets.assets) || [];
+  const rows = list.map(x => `<tr><td>${bmEsc(x.name)}</td><td>${bmEsc(BM_ASSET_METHODS[x.method] || x.method)}</td><td class="b-num">${bmEsc(bmRs(x.cost_paise))}</td><td class="b-num">${bmEsc(bmRs(x.depreciation_paise))}</td>` +
+    `<td class="b-num">${bmEsc(bmRs(x.book_value_paise))}</td><td>${x.next_charge_paise ? `${bmEsc(bmMonth(x.next_month))}: ${bmEsc(bmRs(x.next_charge_paise))}` : 'Nothing left to post'}</td></tr>`).join('');
+  const losesValue = x => /deprec/i.test(x.name);
+  const owned = x => x.account_type === 'fixed_asset', spent = x => ['expense', 'other_expense'].includes(x.account_type);
+  const sel = (n, l, options, help) => `<label class="g-field"><span>${l}</span><select name="${n}" class="form-input" required><option value="">Choose an account</option>${options}</select><small class="muted">${help}</small></label>`;
+  const all = state.bm.accounts || [], missing = [!all.some(x => spent(x) && losesValue(x)) && 'Depreciation, under expenses', !all.some(x => !spent(x) && losesValue(x)) && 'Accumulated Depreciation, under Fixed Assets'].filter(Boolean);
+  const first = missing.length ? `<p class="notice">Add ${missing.length > 1 ? 'these accounts' : 'this account'} first, so depreciation is kept apart from your other spending: ${missing.map(m => `<strong>${m}</strong>`).join(' and ')}. ` +
+    '<button type="button" class="cx-link" data-view="chart">Open the chart of accounts</button></p>' : '';
+  return bmPanel('Fixed assets', 'Things you own and use for years, such as a scooter or a laptop. Register each one, then post its depreciation every month.',
+    `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Asset</th><th scope="col">How it loses value</th><th scope="col">Cost</th><th scope="col">Depreciation so far</th><th scope="col">Book value</th><th scope="col">Next to post</th></tr></thead><tbody>${rows || '<tr><td colspan="6">No assets yet.</td></tr>'}</tbody></table></div>` +
+    (list.length ? '<form id="bmDepForm" class="section-gap"><div class="g-form"><label class="g-field"><span>Post depreciation for month</span><input type="month" name="ym" class="form-input" required></label></div><div class="money-form-actions"><button type="submit" class="btn btn-secondary">Send for approval</button></div></form>' : '') +
+    `<form id="bmAssetForm" class="section-gap"><h3>Register an asset</h3>${first}<fieldset class="form-section"><legend>Asset</legend><div class="form-section-body"><label class="g-field"><span>Name</span><input name="name" class="form-input" required maxlength="150"></label>` +
     '<label class="g-field"><span>Purchase date</span><input type="date" name="purchase_date" class="form-input" required></label>' +
-    '<label class="g-field"><span>Cost (₹)</span><input name="cost" class="form-input" required inputmode="decimal"></label><label class="g-field"><span>Salvage value (₹)</span><input name="salvage" class="form-input" inputmode="decimal" value="0"></label>' +
-    '</div></fieldset><fieldset class="form-section"><legend>Depreciation</legend><div class="form-section-body"><label class="g-field"><span>Method</span><select name="method" class="form-input"><option value="slm">Straight line</option><option value="wdv">Written-down value</option></select></label>' +
-    '<label class="g-field"><span>Life in months (straight line)</span><input type="number" name="life" class="form-input" min="1" max="600"></label>' +
-    '<label class="g-field"><span>Yearly rate % (written-down value)</span><input name="rate" class="form-input" inputmode="decimal"></label>' +
-    '</div></fieldset><fieldset class="form-section"><legend>Books accounts</legend><div class="form-section-body">' +
-    `${sel('asset_account_id', 'Asset account')}${sel('expense_account_id', 'Depreciation expense account')}${sel('accum_account_id', 'Accumulated depreciation account')}</div></fieldset>` +
+    '<label class="g-field"><span>Cost (₹)</span><input name="cost" class="form-input" required inputmode="decimal"></label><label class="g-field"><span>Worth at the end of its life (₹)</span><input name="salvage" class="form-input" inputmode="decimal" value="0"></label>' +
+    '</div></fieldset><fieldset class="form-section"><legend>Depreciation</legend><div class="form-section-body"><label class="g-field"><span>Method</span><select name="method" class="form-input"><option value="slm">Same amount every month (straight line)</option><option value="wdv">Share of what is left (written-down value)</option></select></label>' +
+    '<label class="g-field" data-bm-method="slm"><span>Life in months</span><input type="number" name="life" class="form-input" min="1" max="600"></label>' +
+    '<label class="g-field" data-bm-method="wdv" hidden><span>Yearly rate %</span><input name="rate" class="form-input" inputmode="decimal"></label>' +
+    '</div></fieldset><fieldset class="form-section"><legend>Accounts in the books</legend><div class="form-section-body">' +
+    sel('asset_account_id', 'Asset account', bmAccountOptions(x => owned(x) && !losesValue(x)), 'Where the asset itself is kept.') +
+    sel('expense_account_id', 'Depreciation expense account', bmAccountOptions(spent, losesValue), 'Each month’s depreciation is added here.') +
+    sel('accum_account_id', 'Accumulated depreciation account', bmAccountOptions(x => (owned(x) || x.account_type === 'other_liability') && (losesValue(x) || !missing.length || owned(x)), losesValue), 'The value lost so far is kept here.') + '</div></fieldset>' +
     '<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form>');
 }
+// Only the box that fits the chosen method shows.
+document.addEventListener('change', e => {
+  const form = e.target.closest?.('#bmAssetForm');
+  if (!form || e.target.name !== 'method') return;
+  form.querySelectorAll('[data-bm-method]').forEach(el => { el.hidden = el.dataset.bmMethod !== e.target.value; });
+});
+function bmMonth(ym) { const d = new Date(`${ym}-01T00:00:00Z`); return Number.isNaN(d.getTime()) ? String(ym || '') : d.toLocaleDateString('en-IN', {month: 'long', year: 'numeric', timeZone: 'UTC'}); }
 
 function bmJournalPanel() {
   const j = state.bm.journals || [], t = state.bm.templates || [];
@@ -276,22 +301,41 @@ function bmJournalPanel() {
     (state.bm.jprev ? `<p>${state.bm.jprev.length} journal(s) ready.</p><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div>` : '') + '</form>');
 }
 
+async function bmLoadBudgets() {
+  const p = state.bm.budgetPick = state.bm.budgetPick || {year: studioFyStart(), project: ''};
+  state.bm.budgets = await api(`/api/books/account-budgets/year?entity_id=${bmEntity()}&start_year=${Number(p.year)}${p.project ? `&project_id=${Number(p.project)}` : ''}`);
+}
+
 function bmBudgetPanel() {
-  const accts = (state.bm.accounts || []).map(x => `<option value="${Number(x.id)}">${bmEsc(x.code)} · ${bmEsc(x.name)}</option>`).join('');
+  const accts = bmAccountOptions(x => ['income', 'expense'].includes(x.nature));   // only what came in or went out can be compared with a budget
   const yr = studioFyStart();   // the current financial year, not the calendar year (in Feb 2027 that is still 2026-27)
-  const years = [yr - 1, yr, yr + 1].map(y => `<option value="${y}"${y === yr ? ' selected' : ''}>${y}-${String(y + 1).slice(2)}</option>`).join('');
-  return bmPanel('Yearly budgets', 'Set a whole financial year (April to March) for one account in one go, or copy one year to the next with a rise. Each is one change request; the Budget vs actual report shows the result.',
-    `<form id="bmBudgetYearForm"><h3>Set a year</h3><div class="g-form"><label class="g-field"><span>Account</span><select name="account" class="form-input" required><option value="">Choose an account</option>${accts}</select></label>` +
-    `<label class="g-field"><span>Financial year</span><select name="year" class="form-input">${years}</select></label>` +
-    `<label class="g-field"><span>For one project (optional)</span><select name="project" class="form-input"><option value="">Whole company</option>${((state.rp.opts && state.rp.opts.projects) || []).filter(p => Number(p.company_id) === bmEntity()).map(p => `<option value="${Number(p.id)}">${bmEsc(p.name)}</option>`).join('')}</select></label>` +
+  const pick = state.bm.budgetPick || {year: yr, project: ''}, saved = state.bm.budgets;
+  const yearOptions = (list, chosen) => list.map(y => `<option value="${y}"${y === Number(chosen) ? ' selected' : ''}>${y}-${String(y + 1).slice(2)}</option>`).join('');
+  const projects = chosen => '<option value="">Whole company</option>' + ((state.rp.opts && state.rp.opts.projects) || []).filter(p => Number(p.company_id) === bmEntity()).map(p => `<option value="${Number(p.id)}"${String(p.id) === String(chosen) ? ' selected' : ''}>${bmEsc(p.name)}</option>`).join('');
+  const monthly = b => { const paid = Object.values(b.months), even = paid.every(x => Math.abs(x - paid[0]) < 1200); return even ? `${bmRs(paid[0])} a month` : 'Different each month'; };
+  const rows = saved ? saved.budgets.map(b => `<tr><td>${bmEsc(b.name)}</td><td>${bmEsc(monthly(b))}</td><td class="b-num">${bmEsc(bmRs(b.total_paise))}</td><td><button type="button" class="btn btn-secondary btn-sm" data-action="bm-budget-change" data-id="${Number(b.account_id)}" data-paise="${Number(b.total_paise)}" aria-label="Change the budget for ${bmEsc(b.name)}">Change</button></td></tr>`).join('') : '';
+  return bmPanel('Yearly budgets', 'What you plan to spend or earn in a financial year (April to March), account by account. The Budget vs actual report compares it with the books.',
+    `<h3>Budgets already set</h3><div class="g-form"><label class="g-field"><span>Financial year</span><select data-bm-budget="year" class="form-input">${yearOptions([yr - 1, yr, yr + 1], pick.year)}</select></label>` +
+    `<label class="g-field"><span>For</span><select data-bm-budget="project" class="form-input">${projects(pick.project)}</select></label></div>` +
+    (saved ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Account</th><th scope="col">By month</th><th scope="col">For the year</th><th scope="col"><span class="sr-only">Change</span></th></tr></thead><tbody>${rows || '<tr><td colspan="4">No budgets are set for this year yet.</td></tr>'}</tbody>` +
+      `${rows ? `<tfoot><tr><th scope="row" colspan="2">Total</th><td class="b-num"><strong>${bmEsc(bmRs(saved.total_paise))}</strong></td><td></td></tr></tfoot>` : ''}</table></div>` : '<div class="loading">Loading…</div>') +
+    `<form id="bmBudgetYearForm" class="section-gap"><h3>Set a year</h3><div class="g-form"><label class="g-field"><span>Account</span><select name="account" class="form-input" required><option value="">Choose an account</option>${accts}</select></label>` +
+    `<label class="g-field"><span>Financial year</span><select name="year" class="form-input">${yearOptions([yr - 1, yr, yr + 1], pick.year)}</select></label>` +
+    `<label class="g-field"><span>For one project (optional)</span><select name="project" class="form-input">${projects(pick.project)}</select></label>` +
     '<label class="g-field"><span>Yearly amount (₹), split evenly over 12 months</span><input name="annual" class="form-input" required inputmode="decimal"></label></div>' +
     '<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form>' +
-    `<form id="bmBudgetCopyForm" class="section-gap"><h3>Copy a year to the next</h3><div class="g-form"><label class="g-field"><span>Copy from</span><select name="from" class="form-input">${years}</select></label>` +
-    `<label class="g-field"><span>Copy to</span><select name="to" class="form-input">${[yr, yr + 1, yr + 2].map(y => `<option value="${y}"${y === yr + 1 ? ' selected' : ''}>${y}-${String(y + 1).slice(2)}</option>`).join('')}</select></label>` +
-    `<label class="g-field"><span>For one project (optional)</span><select name="cproject" class="form-input"><option value="">Whole company</option>${((state.rp.opts && state.rp.opts.projects) || []).filter(p => Number(p.company_id) === bmEntity()).map(p => `<option value="${Number(p.id)}">${bmEsc(p.name)}</option>`).join('')}</select></label>` +
+    `<form id="bmBudgetCopyForm" class="section-gap"><h3>Copy a year to the next</h3><div class="g-form"><label class="g-field"><span>Copy from</span><select name="from" class="form-input">${yearOptions([yr - 1, yr, yr + 1], yr)}</select></label>` +
+    `<label class="g-field"><span>Copy to</span><select name="to" class="form-input">${yearOptions([yr, yr + 1, yr + 2], yr + 1)}</select></label>` +
+    `<label class="g-field"><span>For one project (optional)</span><select name="cproject" class="form-input">${projects('')}</select></label>` +
     '<label class="g-field"><span>Rise (%)</span><input name="rise" class="form-input" inputmode="decimal" value="0"></label></div>' +
     '<div class="money-form-actions"><button type="submit" class="btn btn-secondary">Send for approval</button></div></form>');
 }
+document.addEventListener('change', async e => {
+  const part = e.target.dataset?.bmBudget;
+  if (!part) return;
+  state.bm.budgetPick = {...state.bm.budgetPick, [part]: e.target.value};
+  try { await bmLoadBudgets(); render(); } catch (err) { notify(err.message, true); }
+});
 
 function bmGstrPanel() {
   const g = state.bm.gstr;
@@ -466,7 +510,10 @@ async function bmLoad(tool) {
     b.banks = await api(`/api/finance-ledger/banks/${ent}`); b.dash = null; b.feed = null; b.book = null; b.cat = null;
     b.accounts = ((await api(`/api/finance-ledger/chart/${ent}`)).accounts || []).filter(a => !a.is_group && a.active !== false);
   }
-  if (tool === 'budgets') b.accounts = ((await api(`/api/finance-ledger/chart/${ent}`)).accounts || []).filter(a => !a.is_group && a.active !== false);
+  if (tool === 'budgets') {
+    b.accounts = ((await api(`/api/finance-ledger/chart/${ent}`)).accounts || []).filter(a => !a.is_group && a.active !== false);
+    await bmLoadBudgets();
+  }
   if (tool === 'journals') {
     b.journals = (await api('/api/books/journals-and-transfers')).manual_journals;
     b.templates = (await api(`/api/books/journal-templates?entity_id=${ent}`)).templates;

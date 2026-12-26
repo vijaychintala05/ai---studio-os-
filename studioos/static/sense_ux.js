@@ -354,12 +354,13 @@ async function senseOfferImmediateReview(ticketId, heading = 'Draft created') {
     // Only offer to approve what the server says this person may approve, and what the sheet could show.
     const canDirectApprove = ticket.can_approve === true && summaryRows !== '';
     const approveBtn = canDirectApprove
-      ? `<button type="button" class="btn btn-accent" data-sense-approve="${Number(ticketId)}">Approve &amp; Post</button>`
+      ? `<button type="button" class="btn btn-primary" data-sense-approve="${Number(ticketId)}">Approve &amp; Post</button>`
       : '';
     const body = `<div class="sense-review-box">` +
       `<div class="sense-review-kicker">${esc([ticketStatusWords(ticket.review_status || ticket.status || 'pending'), requestBy(ticket), 'Request #' + Number(ticketId)].filter(Boolean).join(' · '))}</div>` +
       `<p><strong>${esc(requestTitle(ticket))}</strong></p>` +
       (summaryRows ? `<dl class="sense-review-rows">${summaryRows}</dl>` : '') +
+      (canDirectApprove ? changeChecksHtml(items.filter(item => item.status === 'pending')) : '') +
       `<p class="muted">${canDirectApprove ? 'You can approve and post this now, or leave it in the Inbox.' : 'Two-person rule: because you drafted this entry (or your role requires approval), the Owner or another approver will review it in Inbox.'}</p>` +
       `</div>`;
     const foot = `${approveBtn}<button type="button" class="btn btn-secondary" data-sense-goto-inbox="1">Open Inbox</button>` +
@@ -443,9 +444,11 @@ document.addEventListener('click', async e => {
   const approveBtn = e.target.closest('[data-sense-approve]');
   if (approveBtn) {
     const tid = Number(approveBtn.dataset.senseApprove);
+    const checks = [...document.querySelectorAll('#senseDrawerBody [name="change-check"]')];
+    if (!changeChecksDone(checks)) return;
     approveBtn.disabled = true;
     try {
-      const saved = await api(`/api/tickets/${tid}/approve-and-save`, {method: 'POST', body: JSON.stringify({})});
+      const saved = await api(`/api/tickets/${tid}/approve-and-save`, {method: 'POST', body: JSON.stringify({confirmed: checks.map(check => check.value)})});
       document.querySelectorAll(`#toasts [data-pending-ticket="${tid}"]`).forEach(node => node.remove());
       notify('Approved and saved.', false, null, savedNext(saved));
       closeSenseDrawer();
@@ -455,14 +458,13 @@ document.addEventListener('click', async e => {
       state.home.data = null;
       if (state.rp) { state.rp.opts = null; state.rp.data = null; }
       if (state.sales) { state.sales.options = null; state.sales.books = {}; }
-      if (state.coa) { state.coa.loaded = false; }
       if (state.gk) { state.gk.cache = {}; }
       if (state.g) { state.g.catalog = null; state.g.list = null; }
       if (state.wf) { state.wf.list = null; }
       if (state.cvd) { state.cvd.loaded = false; }
       if (state.nw) { state.nw.recycle = null; state.nw.views = null; }
       if (state.v) { state.v.home = null; }
-      await refresh();
+      await refreshAfterApproval();
     } catch (err) {
       notify(err.message, true);
       approveBtn.disabled = false;
