@@ -525,11 +525,9 @@ def invoice_pdf(db: Session, inv: SalesInvoice, payments: bool | None = None) ->
     history = invoice_payment_history(db, inv.id)
     data = _invoice_dict(db, inv, rev_ids)
     data['owed_paise'] = history['owed_paise']
-    from .retention import terms
-    term = terms(db, 'sales_invoice', [inv]).get(inv.id)
-    if term:
-        line = f'Retention of {inr(term[0], always_decimals=True)} is held back and payable by {term[1]}.'
-        data['note'] = f"{data.get('note') or ''} {line}".strip()
+    from .retention import invoice_position
+    now = invoice_position(db, inv, history['owed_paise'], _today().isoformat())   # retention has its own amount and day on the page
+    data.update(held_paise=now['held_paise'], held_until=now['held_until'], pay_by=now['due_date'])
     data['company_gstin'] = (db.scalar(select(FinanceTaxSetting.gstin).where(FinanceTaxSetting.entity_id == inv.entity_id)
                                        .order_by(FinanceTaxSetting.id.desc()).limit(1)) or '').strip()
     show = brand['show_payments_default'] if payments is None else payments
@@ -581,15 +579,18 @@ def sales_invoice_payment_history(invoice_id: int, user: User = Depends(permit(*
     hist = invoice_payment_history(db, invoice_id)
     client = db.get(Party, inv.client_id)
     company = db.get(AccountingEntity, inv.entity_id)
+    from .retention import invoice_position
+    now = invoice_position(db, inv, hist['owed_paise'], _today().isoformat())
     subject, body = compose_message('invoice', party=client.name if client else '', company=company.name if company else '',
-                                    number=inv.invoice_number, total=hist['total_paise'], owed=hist['owed_paise'], due_date=inv.due_date,
-                                    today=_today().isoformat())
+                                    number=inv.invoice_number, total=hist['total_paise'], owed=now['due_paise'], due_date=now['due_date'],
+                                    today=_today().isoformat(), held=now['held_paise'], held_until=now['held_until'])
     accounts = [{'id': a.id, 'name': a.name, 'kind': a.kind} for a in db.scalars(select(GLAccount).where(
         GLAccount.entity_id == inv.entity_id, GLAccount.kind.in_(('bank', 'cash')), postable_clause()).order_by(GLAccount.name))]
     # v88: expense accounts a bad debt can be written off to, the likeliest (named bad debt) first.
     expense = sorted(db.scalars(select(GLAccount).where(
         GLAccount.entity_id == inv.entity_id, GLAccount.kind == 'expense', postable_clause())), key=lambda a: ('bad debt' not in (a.name or '').lower(), a.name or ''))
-    return {**hist, 'show_by_default': load_brand(db)['show_payments_default'], 'entity_id': inv.entity_id,
+    return {**hist, 'due_now_paise': now['due_paise'], 'held_paise': now['held_paise'], 'held_until': now['held_until'],
+            'show_by_default': load_brand(db)['show_payments_default'], 'entity_id': inv.entity_id,
             'expense_accounts': [{'id': a.id, 'name': a.name} for a in expense],
             'accounts': accounts, 'today': _today().isoformat(),
             'share': {**share_block(client, subject, body), 'can_send': can_send(db, client)},

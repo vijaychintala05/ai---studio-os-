@@ -50,6 +50,21 @@ def held(owed_paise: int, term: tuple[int, str] | None, today: str) -> int:
     return min(owed_paise, term[0]) if term and today <= term[1] else 0
 
 
+def position(owed_paise: int, term: tuple[int, str] | None, due_date: str | None, today: str) -> dict:
+    """What an invoice or bill asks for today: how much, by which day, and what is still held back until when.
+
+    A part payment pays the ordinary part first, so once that is settled the day to go by is the retention's own."""
+    owed_paise = max(0, int(owed_paise or 0))
+    kept = held(owed_paise, term, today)
+    only_retention = bool(term) and owed_paise <= term[0]
+    return {'due_paise': owed_paise - kept, 'held_paise': kept, 'held_until': term[1] if term and kept else '',
+            'due_date': term[1] if term and only_retention and owed_paise else (due_date or '')}
+
+
+def invoice_position(db: Session, inv, owed_paise: int, today: str) -> dict:
+    return position(owed_paise, terms(db, 'sales_invoice', [inv]).get(inv.id), inv.due_date, today)
+
+
 def ageing_parts(owed_paise: int, term: tuple[int, str] | None, today: date, normal_due: date | None) -> dict[str, int]:
     """Age the ordinary and retained balances by their respective approved dates.
 

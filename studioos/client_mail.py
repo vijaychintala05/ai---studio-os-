@@ -52,13 +52,15 @@ def send_document(db: Session, client: Party | None, subject: str, body: str, fi
 
 def invoice_email(db: Session, inv: SalesInvoice, owed_paise: int, total_paise: int, today: dt.date) -> tuple[Party | None, str, str]:
     from .bookkeeping_share import compose_message
+    from .retention import invoice_position
     from .pdf_branding import load_brand
     from .upi import pay_lines
     client, company = db.get(Party, inv.client_id), db.get(AccountingEntity, inv.entity_id)
+    now = invoice_position(db, inv, owed_paise, today.isoformat())   # retention is not asked for before its own day
     subject, body = compose_message('invoice', party=client.name if client else '', company=company.name if company else '',
-                                    number=inv.invoice_number, total=total_paise, owed=owed_paise, due_date=inv.due_date,
-                                    today=today.isoformat())
-    how = pay_lines(load_brand(db)) if owed_paise > 0 else []
+                                    number=inv.invoice_number, total=total_paise, owed=now['due_paise'], due_date=now['due_date'],
+                                    today=today.isoformat(), held=now['held_paise'], held_until=now['held_until'])
+    how = pay_lines(load_brand(db)) if now['due_paise'] > 0 else []
     if how:
         body = body.replace('\n\nRegards,', '\n\n' + '\n'.join(how) + '\n\nRegards,')
     return client, subject, body
@@ -68,6 +70,7 @@ def send_reminders(db: Session, today: dt.date) -> int:
     """Called by the daily jobs. Returns how many reminders went out. Commits after each one, so none is sent twice."""
     if not (setting('client_reminders', db) and ready(db)):
         return 0
+    from .approval_facts import day_words
     from .pdf_branding import invoice_payment_history
     from .retention import held, terms
     from .sales_routes import invoice_pdf
@@ -85,11 +88,11 @@ def send_reminders(db: Session, today: dt.date) -> int:
         due = history['owed_paise'] - held(history['owed_paise'], terms(db, 'sales_invoice', [inv]).get(inv.id), today.isoformat())
         if due <= 0:      # paid, or only the retention is left and it is not due yet
             continue
-        client, subject, body = invoice_email(db, inv, due, history['total_paise'], today)
+        client, subject, body = invoice_email(db, inv, history['owed_paise'], history['total_paise'], today)
         if not can_send(db, client):
             continue
         if days[inv.due_date] < 0:
-            subject = f'Reminder: invoice {inv.invoice_number} is due on {inv.due_date}'
+            subject = f'Reminder: invoice {inv.invoice_number} is due on {day_words(inv.due_date)}'
         try:
             send_document(db, client, subject, body, *invoice_pdf(db, inv))
         except Exception:   # one bad address or a mail server hiccup must not stop the others

@@ -44,7 +44,7 @@ def invoice_details(db: Session, invoice: SalesInvoice) -> dict:
     return {'party_id': invoice.client_id, 'party_name': party.name if party else '', 'party_label': 'Client',
             'gstin': (party.gstin or '') if party else '', 'company': company.name if company else '',
             'date': invoice.invoice_date, 'due_date': invoice.due_date, 'note': invoice.note or '',
-            'projects': [project.name] if project else [], **_tax(invoice), 'subtotal_paise': invoice.subtotal_paise,
+            'projects': [project.name] if project else [], **_tax(invoice), 'subtotal_paise': invoice.subtotal_paise, 'rounding_paise': int(invoice.rounding_paise or 0),
             'tds_section': '', 'tds_paise': 0, 'rcm_paise': 0,
             'lines': [{'description': x.description, 'account': accounts[x.income_account_id].name if x.income_account_id in accounts else '',
                        'project': '', 'quantity': _quantity(x), 'rate_paise': x.rate_paise, 'tax_bps': x.tax_rate_bps,

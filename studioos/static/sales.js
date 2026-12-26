@@ -670,7 +670,7 @@ function salesCreditInvoiceOptions(rows, company, client, selected) {
 function salesRememberClientCredit(form, book) {
   if (form?.dataset.salesForm !== 'credit' || !book.form || book.form.vendor) return;
   const saved = book.form.saved ||= {};
-  for (const name of ['project_id', 'number', 'date', 'amount', 'tax', 'reason',
+  for (const name of ['project_id', 'number', 'date', 'amount', 'tax', 'reason', 'credit_item',
     'tax_account_id', 'sgst_account_id', 'income_account_id']) {
     saved[name] = form.elements[name]?.value ?? '';
   }
@@ -691,7 +691,26 @@ function salesCreditFromInvoice(form, book) {
     form.elements.project_id.value = String(invoice.project_id);
     syncSalesProject(form, book);
   }
+  salesCreditItems(form, book);
   salesCreditTax(form, book);
+}
+
+function salesCreditItem(form, invoice) {
+  const at = form.elements.credit_item?.value;
+  return at ? (invoice?.lines || [])[Number(at) - 1] : undefined;
+}
+
+// Shown only against an invoice with items at different GST rates.
+function salesCreditItems(form, book) {
+  const box = form.querySelector('[data-credit-item]'), select = form.elements.credit_item;
+  if (!box || !select) return;
+  const lines = salesCreditInvoice(form, book)?.lines || [];
+  const mixed = new Set(lines.map(line => Number(line.tax_rate_bps))).size > 1;
+  const was = select.value || book.form.saved?.credit_item || '';
+  box.hidden = !mixed;
+  select.required = mixed;
+  select.innerHTML = salesOption('', 'Choose the item', was) + (mixed ? lines.map((line, i) =>
+    salesOption(i + 1, `${line.description} (GST ${Number(line.tax_rate_bps) / 100}%)`, was)).join('') : '');
 }
 
 function salesCreditTax(form, book) {
@@ -699,9 +718,10 @@ function salesCreditTax(form, book) {
   const amount = rupeesToPaise(form.elements.amount?.value);
   if (!invoice || !box || !(amount > 0) || (box.value.trim() && box.value !== box.dataset.worked)) return;
   const rates = [...new Set((invoice.lines || []).map(line => Number(line.tax_rate_bps)))];
-  const tax = rates.length === 1 ? Number(salesLineTax(BigInt(amount), rates[0], invoice.supply_type))
-    : Math.round(amount * (invoice.cgst_paise + invoice.sgst_paise + invoice.igst_paise) / invoice.subtotal_paise);
-  box.value = box.dataset.worked = (tax / 100).toFixed(2);
+  // Items at different rates: the GST is the rate of the item that comes back, so the person says which one it is.
+  const rate = rates.length === 1 ? rates[0] : salesCreditItem(form, invoice)?.tax_rate_bps;
+  if (rate === undefined) { box.value = box.dataset.worked = ''; return; }
+  box.value = box.dataset.worked = (Number(salesLineTax(BigInt(amount), Number(rate), invoice.supply_type)) / 100).toFixed(2);
 }
 
 async function salesSyncCreditInvoices(form, book) {
@@ -725,6 +745,7 @@ async function salesSyncCreditInvoices(form, book) {
     picker.innerHTML = salesCreditInvoiceOptions(rows, company, client, selected);
     picker.disabled = false;
     status.hidden = true;
+    salesCreditItems(form, book);
     if (submit.dataset.creditInvoicesLoading) {
       delete submit.dataset.creditInvoicesLoading;
       submit.disabled = false;
@@ -907,7 +928,8 @@ function salesForm(book) {
       (book.form.creditInvoiceRows?.company === creditCompany.id ? book.form.creditInvoiceRows.rows : []);
     const againstInvoice = vendor ? '' : salesSelect('invoice_id', 'Against invoice (optional)',
       salesCreditInvoiceOptions(creditInvoices, creditCompany.id, creditClient, saved.invoice_id || ''), false) +
-      '<p class="muted" role="status" data-credit-invoice-status hidden></p>';
+      '<p class="muted" role="status" data-credit-invoice-status hidden></p>' +
+      `<div data-credit-item hidden>${salesSelect('credit_item', 'Which item is it for? (its GST rate is used)', salesOption('', 'Choose the item', ''), false)}</div>`;
     fields = salesSelect('credit_kind', 'Credit for', salesOption('client', 'Client', vendor ? 'vendor' : 'client') +
       salesOption('vendor', 'Supplier', vendor ? 'vendor' : 'client')) +
       salesSelect('party_id', vendor ? 'Supplier' : 'Client', salesOption('', chooseParty, partyId) + salesOptions(parties, partyId)) +
@@ -1353,12 +1375,14 @@ function salesDraft(form, book) {
   }
   if (type === 'credit') {
     const tax = salesReadAmount(data, 'tax', true);
+    const back = book.form.vendor ? null : salesCreditItem(form, salesCreditInvoice(form, book));
+    const why = value('reason'), item = String(back?.description || '').trim();
     const common = {entity_id: company.id, project_id: id('project_id'), note_number: value('number'), note_date: date,
       taxable_paise: amount, tax_paise: tax,
       // Against an invoice the GST account may be left empty: the server uses the invoice's CGST and SGST (or IGST).
       tax_account_id: tax ? (id('tax_account_id') || (!book.form.vendor && id('invoice_id') ? null : salesNeedAccount(id('tax_account_id'), 'GST'))) : null,
       sgst_account_id: tax ? id('sgst_account_id') : null,
-      reason: value('reason'), request_key: key};
+      reason: item && !why.toLowerCase().includes(item.toLowerCase()) ? `${item}: ${why}`.slice(0, 300) : why, request_key: key};
     return book.form.vendor ? ['vendor-credits', {...common, supplier_id: id('party_id'),
       // Supplier bills and payments use the company's Accounts Payable, so the credit goes there too.
       ap_account_id: salesNeedAccount(accounts.payable, 'accounts payable'),
@@ -1788,6 +1812,10 @@ document.addEventListener('change', async event => {
     salesRememberQuote(form, book);
   } else if (field.name === 'invoice_id' && form?.dataset.salesForm === 'credit' && !book.form.vendor) {
     salesCreditFromInvoice(form, book);
+    salesRememberClientCredit(form, book);
+    salesPreview(form, book);
+  } else if (field.name === 'credit_item' && form) {
+    salesCreditTax(form, book);
     salesRememberClientCredit(form, book);
     salesPreview(form, book);
   } else if (field.name === 'party_id' && form?.dataset.salesForm === 'credit') {

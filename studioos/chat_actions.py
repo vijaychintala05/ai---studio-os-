@@ -526,7 +526,8 @@ def _payment_history(db, user, match) -> dict:
 
 
 def _owed_invoices(db, *where):
-    """Sales invoices not reversed and still owed, oldest due date first."""
+    """Sales invoices not reversed and still owed, oldest due date first, with what is due today (retention waits for its day)."""
+    from .retention import invoice_position
     from .sales_receipts import invoice_outstanding
     gone = set(db.scalars(select(FinanceReversal.original_journal_id)))
     for inv in db.scalars(select(SalesInvoice).where(*where).order_by(SalesInvoice.due_date)):
@@ -535,11 +536,11 @@ def _owed_invoices(db, *where):
         owed = invoice_outstanding(db, inv.id)
         if owed > 0:
             client = db.get(Party, inv.client_id)
-            yield inv, client.name if client else 'client', owed
+            yield inv, client.name if client else 'client', owed, invoice_position(db, inv, owed, local_today().isoformat())
 
 
-def _days_late(inv, today: str) -> str:
-    late = (date.fromisoformat(today) - date.fromisoformat(inv.due_date)).days
+def _days_late(due: str, today: str) -> str:
+    late = (date.fromisoformat(today) - date.fromisoformat(due)).days
     return f'{late} day{"" if late == 1 else "s"} late'
 
 
@@ -552,11 +553,13 @@ def _unpaid(db, user) -> dict:
     if not found:
         return _reply('No client invoice is unpaid.')
     lines = [f'- {inv.invoice_number} ({name}): {_rs(owed)} owed, '
-             + (_days_late(inv, today) if inv.due_date < today else f'due {day_text(inv.due_date)}')
-             for inv, name, owed in found[:10]]
+             + (f'held back until {day_text(now["held_until"])}' if not now['due_paise'] else
+                _days_late(now['due_date'], today) if now['due_date'] < today else f'due {day_text(now["due_date"])}')
+             + (f' ({_rs(now["held_paise"])} of it held back until {day_text(now["held_until"])})' if now['held_paise'] and now['due_paise'] else '')
+             for inv, name, owed, now in found[:10]]
     if len(found) > 10:
         lines.append(f'{len(found) - 10} more are not listed here.')
-    return _reply('Unpaid invoices:\n' + '\n'.join(lines) + f'\nTotal still owed on unpaid invoices: {_rs(sum(o for _, _, o in found))}. '
+    return _reply('Unpaid invoices:\n' + '\n'.join(lines) + f'\nTotal still owed on unpaid invoices: {_rs(sum(o for _, _, o, _now in found))}. '
                   'Say "remind invoice <number>" for a ready message.')
 
 
@@ -565,10 +568,12 @@ def _overdue(db, user) -> dict:
         return _no('client invoices')
     today = local_today().isoformat()
     lines, total = [], 0
-    for inv, name, owed in _owed_invoices(db, SalesInvoice.due_date < today):
-        total += owed
+    for inv, name, _owed, now in _owed_invoices(db, SalesInvoice.due_date < today):
+        if not now['due_paise'] or now['due_date'] >= today:      # only retention is left, and its day has not come
+            continue
+        total += now['due_paise']
         if len(lines) < 10:
-            lines.append(f'- {inv.invoice_number} ({name}): {_rs(owed)} owed, {_days_late(inv, today)}')
+            lines.append(f'- {inv.invoice_number} ({name}): {_rs(now["due_paise"])} owed, {_days_late(now["due_date"], today)}')
     if not lines:
         return _reply('No client invoice is overdue.')
     return _reply('Overdue invoices:\n' + '\n'.join(lines) + f'\nTotal still owed on overdue invoices: {_rs(total)}. '
@@ -620,17 +625,18 @@ def _work_hub(db, user, message: str) -> dict:
 def _remind(db, user, match) -> dict:
     if not _may(user, 'remind_client'):
         return _no('client reminders')
+    from .retention import invoice_position
     from .sales_receipts import invoice_outstanding
     ref = match.group('ref')
     inv, err = _find(db, user, 'sales_invoice', ref)
     if err:
         return err
-    owed = invoice_outstanding(db, inv.id)
+    now = invoice_position(db, inv, invoice_outstanding(db, inv.id), local_today().isoformat())
     client = db.get(Party, inv.client_id)
     company = db.get(AccountingEntity, inv.entity_id)
     subject, body = compose_message('invoice', party=client.name if client else '', company=company.name if company else '',
-                                    number=inv.invoice_number, total=inv.total_paise, owed=owed, due_date=inv.due_date,
-                                    today=local_today().isoformat())
+                                    number=inv.invoice_number, total=inv.total_paise, owed=now['due_paise'], due_date=now['due_date'],
+                                    today=local_today().isoformat(), held=now['held_paise'], held_until=now['held_until'])
     share = share_block(client, subject, body)
     links = [{'label': f'WhatsApp {share["party_name"]}', 'href': share['whatsapp_url'], 'kind': 'external'}] if share['whatsapp_url'] else []
     if share['email_url']:

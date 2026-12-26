@@ -616,7 +616,7 @@ def bill_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Dep
             continue
         rem = max(0, po.amount_paise - po_billed_paise(db, po.id))
         if rem > 0:
-            pos.append({'id': po.id, 'entity_id': po.entity_id, 'supplier_id': po.supplier_id,
+            pos.append({'id': po.id, 'entity_id': po.entity_id, 'supplier_id': po.supplier_id, 'project_id': po.project_id,
                         'po_number': po.po_number, 'amount_paise': po.amount_paise, 'remaining_paise': rem})
     from .item_list import UNITS, items as item_list
     from .purchase_orders import next_number
@@ -666,6 +666,11 @@ def create_bill_draft(v: DirectBillIn, user: User = Depends(permit(*FINANCE_WRIT
     for key in ('receipt_ids', 'retention_paise', 'retention_due_date'):
         if not payload.get(key):
             payload.pop(key, None)
+    # A bill for a project's order is that project's cost, so a line that names no project takes the order's.
+    order = db.get(FinancePurchaseOrder, payload['po_id']) if payload.get('po_id') else None
+    if order is not None and order.project_id and not any(line.get('project_id') for line in payload['lines']):
+        for line in payload['lines']:
+            line['project_id'] = order.project_id
     request_key = payload.pop('request_key', None)
     from .main import _first_ticket_for, _form_session_id
     if not (request_key and _first_ticket_for(db, _form_session_id(user, 'finance_direct_bill', request_key))):

@@ -2093,8 +2093,7 @@ document.addEventListener('change', e => {
     const po = (state.bk.billOpts.purchase_orders || []).find(p => Number(p.id) === Number(form.po_id.value));
     if (po) {
       if (po.supplier_id && form.supplier_id) form.supplier_id.value = String(po.supplier_id);
-      const firstProj = form.querySelector('[name="line_project"]');
-      if (po.project_id && firstProj && !firstProj.value) firstProj.value = String(po.project_id);
+      for (const project of form.querySelectorAll('[name="line_project"]')) if (po.project_id && !project.value) project.value = String(po.project_id);
       bkSyncBillCompany(form, state.bk.billOpts);
       bkShowGstTreatment(form);
     }

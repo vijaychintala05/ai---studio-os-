@@ -370,8 +370,77 @@ def _ask_invoice(db, data, skip):
     from .pdf_branding import load_brand
     brand = load_brand(db)
     if not any(str(brand.get(k) or '').strip() for k in ('bank_details', 'bank', 'upi_id', 'pay_link')):
-        out.append('The invoice will not say how to pay you. Add your bank details in Settings, PDF templates.')
-    return out
+        out.append('The invoice will not say how to pay you. Add your bank details in Settings, PDF payment details.')
+    from .db import Party
+    client = db.get(Party, data['client_id']) if type(data.get('client_id')) is int else None
+    missing = [who for who, there in (('your firm’s address (Settings, PDF templates)', str(brand.get('address') or '').strip()),
+                                      ('the client’s address (Money, Contacts, the client)', client is None or str(client.billing_address or '').strip())) if not there]
+    if missing:
+        out.append(f'A tax invoice should carry both addresses. Missing: {" and ".join(missing)}.')
+    return out + _ask_rates(db, data, skip)
+
+
+# GST 2.0: from this day 12% and 28% ended for nearly all goods and services (notification 9/2025 Central Tax (Rate)).
+OLD_RATES_ENDED, OLD_RATES = '2025-09-22', (1200, 2800)
+
+
+def _ask_rates(db, data, skip):
+    day = str(data.get('invoice_date') or data.get('quote_date') or data.get('bill_date') or data.get('date') or '')
+    used = sorted({ln.get('tax_rate_bps') for ln in data.get('lines') or [] if isinstance(ln, dict)} & set(OLD_RATES))
+    if not used or day < OLD_RATES_ENDED:
+        return []
+    named = ' and '.join(f'{r // 100}%' for r in used)
+    return [f'GST at {named} ended for most goods and services on 22 September 2025. Check the rate before you send this.']
+
+
+def _ask_old_date(field):
+    """Money dated before the books begin is already inside the opening balances; an earlier financial year is often a slip."""
+    def check(db, data, skip):
+        from .chart_of_accounts import fy_start
+        from .db import GLJournal
+        day = _day(data.get(field))
+        if not day:
+            return []
+        entity = data.get('entity_id')
+        if type(entity) is not int:
+            project = _project(db, data.get('project_id') if type(data.get('project_id')) is int else data.get('project'))
+            entity = project.company_id if project is not None else None
+        began = db.scalar(select(GLJournal.entry_date).where(GLJournal.entity_id == entity, GLJournal.source_event == 'OPENING_BALANCES')
+                          .order_by(GLJournal.id.desc()).limit(1)) if entity else None
+        if began and day.isoformat() < str(began):
+            return [f'{_date_words(data[field])} is before your books begin ({_date_words(began)}). The opening balances already '
+                    'cover it, so it would be counted twice. Check the date.']
+        if day < fy_start(_today()):
+            from .sales_routes import doc_year
+            return [f'{_date_words(data[field])} is in an earlier financial year ({doc_year(day)}). Check the date.']
+        return []
+    return check
+
+
+def _ask_transfer(db, data, skip):
+    """Taking a bank or cash account below zero is possible (an overdraft), but never by accident."""
+    from .chart_of_accounts import _posted_balance
+    from .db import GLAccount
+    source, amount = db.get(GLAccount, data['from_account_id']) if type(data.get('from_account_id')) is int else None, data.get('amount_paise')
+    if source is None or type(amount) is not int:
+        return []
+    balance = _posted_balance(db, source.id)
+    if amount <= balance:
+        return []
+    return [f'{source.name} holds {_signed(balance)}. This transfer of {inr(amount)} would take it to {_signed(balance - amount)}.']
+
+
+def _signed(paise: int) -> str:
+    return ('−' if paise < 0 else '') + inr(abs(paise))
+
+
+def _ask_asset(db, data, skip):
+    from .fixed_assets import account_doubts
+    return account_doubts(db, data)
+
+
+def _both(*checks):
+    return lambda db, data, skip: [said for check in checks for said in check(db, data, skip)]
 
 
 def _ask_bill(db, data, skip):
@@ -478,6 +547,18 @@ def closing_questions(db, project, stage) -> list[str]:
     return [f'{project.name} is moving to {stage}.', *out] if out else []
 
 
+def _ask_task_dates(db, data, skip):
+    """A new due date that has already passed makes the task late the moment it is saved."""
+    from .db import Task
+    from .work_rules_core import CLOSED_TASK_STATUSES
+    due, task = _day(data.get('due_date')), db.get(Task, data['id']) if type(data.get('id')) is int else None
+    if not due or due >= _today() or data.get('status') in CLOSED_TASK_STATUSES:
+        return []
+    if task is not None and (task.due_date == data['due_date'] or task.status in CLOSED_TASK_STATUSES):
+        return []
+    return [f'The due date, {_date_words(data["due_date"])}, has already passed, so this task starts late.']
+
+
 def _ask_time(db, data, skip):
     day = _day(data.get('work_date'))
     if day and (_today() - day).days > OLD_TIME_DAYS:
@@ -494,8 +575,11 @@ def _ask_repeating(db, data, skip):
 
 
 _QUESTIONS = {
-    'sales_receipt': _ask_receipt, 'sales_credit_note': _ask_credit, 'sales_invoice': _ask_invoice, 'finance_direct_bill': _ask_bill,
-    'finance_expense': _ask_expense, 'finance_po': _ask_order,
-    'create_project': _ask_project, 'update_project': _ask_project, 'create_task': _ask_task, 'update_task': _ask_task, 'time_log': _ask_time, 'time_edit': _ask_time,
+    'sales_receipt': _ask_receipt, 'sales_credit_note': _ask_credit, 'sales_invoice': _ask_invoice, 'sales_quote': _ask_rates,
+    'finance_direct_bill': _both(_ask_bill, _ask_rates, _ask_old_date('bill_date')),
+    'finance_expense': _both(_ask_expense, _ask_old_date('date')), 'finance_po': _ask_order,
+    'finance_transfer': _both(_ask_transfer, _ask_old_date('transfer_date')), 'finance_manual_journal': _ask_old_date('entry_date'),
+    'finance_asset_register': _ask_asset,
+    'create_project': _ask_project, 'update_project': _ask_project, 'create_task': _both(_ask_task, _ask_task_dates), 'update_task': _both(_ask_task, _ask_task_dates), 'time_log': _ask_time, 'time_edit': _ask_time,
     'finance_recurring_entry': _ask_repeating,
 }

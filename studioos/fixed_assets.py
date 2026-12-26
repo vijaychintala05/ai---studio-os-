@@ -40,6 +40,23 @@ def _ym(v):
         raise ValueError('Month must be written as YYYY-MM.')
 
 
+def account_doubts(db: Session, d: dict) -> list[str]:
+    """Accounts that could work and are probably a slip: the person is asked, never stopped."""
+    from .chart_of_accounts import _infer_account_type, chart_rows
+    asset, expense, accum = (db.get(GLAccount, d.get(k)) if type(d.get(k)) is int else None
+                             for k in ('asset_account_id', 'expense_account_id', 'accum_account_id'))
+    if not (asset and expense and accum):
+        return []
+    rows, out = chart_rows(db, asset.entity_id), []
+    if asset.id in rows and _infer_account_type(rows[asset.id], rows) != 'fixed_asset':
+        out.append(f'{asset.name} is not under Fixed Assets. Check the asset account.')
+    if 'deprec' not in expense.name.casefold():
+        out.append(f'Depreciation will be added to {expense.name}. It usually has an expense account of its own, named Depreciation.')
+    if 'deprec' not in accum.name.casefold():
+        out.append(f'The value lost so far will be kept in {accum.name}. It usually has an account of its own, named Accumulated Depreciation.')
+    return out
+
+
 def posted(db: Session, asset_id: int) -> list[FinanceAssetDepreciation]:
     return list(db.scalars(select(FinanceAssetDepreciation).where(FinanceAssetDepreciation.asset_id == asset_id).order_by(FinanceAssetDepreciation.year_month)))
 
@@ -122,8 +139,12 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         accts.append(a)
     if len({a.id for a in accts}) != 3:
         raise ValueError('The asset, expense and accumulated depreciation accounts must be three different accounts.')
+    if accts[0].kind != 'asset':
+        raise ValueError(f'{accts[0].name} cannot hold a fixed asset. Choose the asset account it was bought into, such as Office Equipment.')
     if accts[1].kind != 'expense':
         raise ValueError('The depreciation account must be an expense account.')
+    if accts[2].kind not in ('asset', 'liability'):
+        raise ValueError(f'{accts[2].name} cannot hold accumulated depreciation. Choose or add an account named Accumulated Depreciation, under Fixed Assets.')
     if db.scalar(select(func.count()).select_from(FinanceFixedAsset).where(FinanceFixedAsset.entity_id == ent, func.lower(FinanceFixedAsset.name) == name.casefold())):
         raise ValueError('An asset with this name already exists.')
     return {'entity_id': ent, 'name': name, 'purchase_date': pdate.isoformat(), 'cost_paise': cost, 'salvage_paise': salvage, 'method': method,

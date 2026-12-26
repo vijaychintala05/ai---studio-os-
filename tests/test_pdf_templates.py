@@ -382,7 +382,7 @@ def test_overdue_invoices_get_reminder_wording():
     assert subject == 'Reminder: invoice INV-7 is 3 days overdue' and 'Rs. 380.00 is still open' in body
     _, upcoming = compose_message('invoice', party='C', company='S', number='INV-8', total=1000, owed=1000,
                                   due_date='2026-12-01', today='2026-11-04')
-    assert 'gentle reminder' not in upcoming and 'due on 2026-12-01' in upcoming
+    assert 'gentle reminder' not in upcoming and 'due on 1 Dec 2026' in upcoming
 
 
 def test_settings_save_designs_and_bank_details_and_preview_overrides(admin):
