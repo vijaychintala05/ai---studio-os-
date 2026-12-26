@@ -135,7 +135,7 @@ def test_the_task_drawer_reads_in_plain_words_and_hours():
     assert _tp('[TP_REVIEW_RULE_WORDS.internal_and_client, TP_VISIBILITY_WORDS.private]') == ['Internal review, then client approval', 'Only me']
     drawer = _fn(TP, 'async function openTaskDetailDrawer', '\n}\n')
     assert 'TP_REVIEW_RULE_WORDS[t.review_requirement' in drawer and 'TP_VISIBILITY_WORDS[t.visibility' in drawer
-    assert 'tpHoursText(t.time_spent_minutes)' in drawer and 'tpStageWords(r.stage)' in drawer
+    assert 'tpHoursText(t.time_spent_minutes)' in drawer and "'Client approval' : 'Internal review'" in drawer and 'esc(r.stage)' not in drawer   # the history names the review, never the stored key
     assert "tpStageWords(t.review_stage || 'internal_pending')" in drawer
 
 
