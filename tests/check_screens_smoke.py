@@ -306,13 +306,17 @@ def test_home_quick_actions_open_the_existing_forms_and_destinations(admin, brow
         for label, destination in (
             ('Supplier bill', '#bkBillForm'),
             ('New supplier', '#bkVendorForm'),
-            ('Pay bills due', '#senseDrawer'),
         ):
             page.get_by_role('button', name='Quick actions', exact=True).click()
             actions.get_by_role('button', name=label, exact=True).click()
             expect(page.locator(destination)).to_be_visible()
             page.locator('#senseDrawerClose').click()
             expect(page.locator('#senseDrawer')).to_be_hidden()
+        page.get_by_role('button', name='Quick actions', exact=True).click()
+        actions.get_by_role('button', name='Pay bills due', exact=True).click()             # a page of its own, not a panel over Home
+        expect(page.get_by_role('heading', name='Bills due & Pay', exact=True)).to_be_visible()
+        expect(page.locator('#mainContent .bk-due-page')).to_be_visible()
+        screen.open_view('home')
         page.get_by_role('button', name='Quick actions', exact=True).click()
         actions.get_by_role('button', name='New project', exact=True).click()
         expect(page.locator('#entryDialog #f-name')).to_be_visible()
@@ -1192,7 +1196,7 @@ def test_every_new_menu_item_opens_its_own_form(admin, browser):
         'quote-new': '[data-sales-form="quote"]', 'invoice-new': '[data-sales-form="invoice"]',
         'receipt-new': '[data-sales-form="receipt"]', 'credit-new': '[data-sales-form="credit"]',
         'order-new': '#uPurchaseOrderForm', 'bill': '#bkBillForm', 'books-expense': '#moneyEntryForm',
-        'due': '#senseDrawerBody', 'client': '#senseClientForm', 'vendor': '#bkVendorForm', 'account': '#senseAccountForm',
+        'due': '#mainContent .bk-due-page', 'client': '#senseClientForm', 'vendor': '#bkVendorForm', 'account': '#senseAccountForm',
         'transfer': '#bkTransferForm', 'journal': '#bkJournalForm',
     }
     with browser.new_context(service_workers='block') as context:

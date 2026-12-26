@@ -472,4 +472,4 @@
   .ac-day .ac-row{grid-template-columns:72px minmax(0,1fr)}
   .ac-who{grid-column:2;text-align:left;margin-top:calc(var(--space-2) * -1)}
 }
-.bk-due-page>.money-inline-panel>.panel-head{display:none}   /* the page's own title says it */
+.bk-due-page>.panel>.panel-head,.bk-due-page>.money-inline-panel>.panel-head{display:none}   /* the page's own title says it */
