@@ -81,16 +81,18 @@
     say('login-msg', note || '');
   }
   // The page says whose it is, and asks only for the kind of address a code can go to.
-  var KINDS = {both: ['Phone number or email', 'phone number or email address', 'phone or email'],
-    email: ['Email address', 'email address', 'email address'], phone: ['Phone number', 'phone number', 'phone number']};
+  var KINDS = {
+    both: {label: 'Phone number or email', way: 'phone number or email address', other: 'phone or email', ask: 'Enter your phone number or email address.'},
+    email: {label: 'Email address', way: 'email address', other: 'email address', ask: 'Enter your email address.'},
+    phone: {label: 'Phone number', way: 'phone number', other: 'phone number', ask: 'Enter your phone number.'}};
   function kind() { return KINDS[state.by || 'both']; }
   api('/login/ways').then(function (w) {
     if (w.studio) { $('login-studio').textContent = w.studio; show('login-studio', true); }
     if (w.email === w.phone) return;
     state.by = w.email ? 'email' : 'phone';
-    $('ident-label').textContent = kind()[0];
-    $('login-how').textContent = 'Sign in with the ' + kind()[1] + ' your studio has on file for you. We will send you a 6-digit code.';
-    $('back-btn').textContent = 'Use a different ' + kind()[2];
+    $('ident-label').textContent = kind().label;
+    $('login-how').textContent = 'Sign in with the ' + kind().way + ' your studio has on file for you. We will send you a 6-digit code.';
+    $('back-btn').textContent = 'Use a different ' + kind().other;
     if (state.by === 'phone') $('ident').setAttribute('inputmode', 'tel');
   }).catch(function () {});
   function askCode(btn) {
@@ -119,7 +121,7 @@
   $('ask-form').addEventListener('submit', function (ev) {
     ev.preventDefault();
     var ident = $('ident').value.trim();
-    if (!ident) { fieldError($('ident'), 'Enter your ' + kind()[1] + '.'); return; }
+    if (!ident) { fieldError($('ident'), kind().ask); return; }
     state.ident = ident;
     var btn = ev.target.querySelector('button');
     askCode(btn).then(function () { btn.disabled = false; });
