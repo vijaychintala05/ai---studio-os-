@@ -1,4 +1,5 @@
 """Read-only chat queries over a reader's graph catalog."""
+from functools import lru_cache
 from hashlib import sha256
 import json
 import os
@@ -67,12 +68,13 @@ def active_projects(db, allowed):
     return set(db.scalars(query))
 
 
-def replay(db, user, stored, scope, *, allow_without_cards=False):
+def replay(db, user, stored, scopes, *, allow_without_cards=False):
     """Run a stored lookup again as this person, with their access today.
 
-    Returns (result, changed). Raises ValueError if chat cards are off or the person's role or projects have changed
-    since the lookup was made. A lookup whose data changed is shown fresh, never hidden."""
-    if (not enabled() and not allow_without_cards) or stored['scope'] != scope:
+    Returns (result, changed). ``scopes`` is ``scopes_still_covered`` for the person now. Raises ValueError if chat cards
+    are off, or the person's role changed or they lost a project since the lookup was made. A lookup whose data changed
+    is shown fresh, never hidden."""
+    if (not enabled() and not allow_without_cards) or stored['scope'] not in scopes:
         raise ValueError('Chat access changed')
     result, current = query(db, user, stored['args'])
     return result, stored['fingerprint'] != current['fingerprint']
@@ -80,6 +82,22 @@ def replay(db, user, stored, scope, *, allow_without_cards=False):
 
 def scope_key(role, projects):
     return sha256(json.dumps([role, sorted(projects)], separators=(',', ':')).encode()).hexdigest()
+
+
+def scopes_still_covered(role, projects):
+    """The saved fingerprints that prove the person has lost nothing: same role, and no project they cannot see now.
+
+    A fingerprint cannot be read back, so this lists the ones a smaller access would have had: before the newest
+    projects were added, or before the person was given one older project. A match is exact, so anything else (a lost
+    project, another role, several older projects given at once) stays hidden as before."""
+    return _covered(role, tuple(sorted(projects)))
+
+
+@lru_cache(maxsize=64)
+def _covered(role, ordered):
+    smaller = [ordered[:n] for n in range(len(ordered) + 1)]
+    smaller += [ordered[:n] + ordered[n + 1:] for n in range(len(ordered))]
+    return frozenset(scope_key(role, projects) for projects in smaller)
 
 
 class QueryResolver(graph_query.Resolver):

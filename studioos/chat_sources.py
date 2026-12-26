@@ -123,6 +123,13 @@ def current_scope(db, user) -> str:
     return chat_query.scope_key(user.role, set(db.scalars(active)))
 
 
+def covered_scopes(db, user) -> frozenset:
+    """The saved fingerprints that still hold for this person: they have lost no project since, and have the same role."""
+    from . import chat_query
+    from .access import visible_project_ids
+    return chat_query.scopes_still_covered(user.role, chat_query.active_projects(db, visible_project_ids(db, user)))
+
+
 def record_sources(db, message_id: int, sources, scope_hash: str = '') -> int:
     """Store what records the reply ``message_id`` used. Returns how many were written; never raises."""
     from .ai_turn_models import ChatMessageSource, SOURCE_KINDS
@@ -167,9 +174,9 @@ def _visible(db, user, row, ctx: dict) -> bool:
             return bool(project and not project.deleted_at and can_access_project(db, user, row.resource_id))
         if sees_all_projects(user):
             return True
-        if 'scope' not in ctx:
-            ctx['scope'] = current_scope(db, user)
-        return bool(row.scope_hash) and row.scope_hash == ctx['scope']
+        if 'scopes' not in ctx:
+            ctx['scopes'] = covered_scopes(db, user)
+        return row.scope_hash in ctx['scopes']
     if row.resource_kind == 'scope' and row.resource_key == 'team_capacity':
         from .roles import APPROVER_ROLES, WORK_ROLES
         return user.id == row.resource_id and user.role in APPROVER_ROLES and user.role in WORK_ROLES

@@ -8,7 +8,7 @@ from datetime import timedelta, timezone
 
 from sqlalchemy import select
 
-from .chat_query import SCOPE_MARKER, active_projects, scope_key
+from .chat_query import SCOPE_MARKER, active_projects, scope_key, scopes_still_covered
 from .db import ChatMessage, ChatRevision, ContextSummary, now
 from .hooks import log_compaction
 from .privacy_mask import Masker, PH
@@ -33,11 +33,12 @@ def redact_words(message, projects, parties, contacts):
 
 
 def pin_scope(db, session, user, allowed, *, new):
-    # Role or project changes invalidate earlier conversation memory.
-    scope = scope_key(user.role, active_projects(db, allowed))
-    if new:
+    # A changed role or a lost project invalidates earlier conversation memory. An added project does not.
+    projects = active_projects(db, allowed)
+    scope = scope_key(user.role, projects)
+    if new or session.memory_scope_hash in scopes_still_covered(user.role, projects):
         session.memory_scope_hash = scope
-    elif session.memory_scope_hash != scope:
+    else:
         # Do not carry a more permissive exchange forward if the old scope ever returns.
         session.memory_scope_hash = None
     return scope
@@ -86,24 +87,24 @@ def _table_text(title, columns, rows, more=False):
     return '\n'.join(lines)
 
 
-def _shown_words(db, person, message, scope):
+def _shown_words(db, person, message, scopes):
     """What an earlier reply showed the person, as text for the model: its words, its record cards and its tables.
 
     Record cards are looked up again as this person today, so a record they may no longer see is not repeated and a
-    changed one is given as it is now. Anything written under a different access scope is left out ('')."""
+    changed one is given as it is now. Anything written with access the person no longer has is left out ('')."""
     from . import chat_query
     from .db import ChatBlockSnapshot
 
     text = message.content.partition(LINKS_MARK)[0].partition('\nPROPOSED ACTION: ')[0]
     text, marked, saved = text.partition(ACTION_SCOPE_MARK)
-    if marked and saved != scope:
+    if marked and saved not in scopes:
         return ''
     text, marked, snapshot = text.partition(SCOPE_MARKER)
     if marked:
         import json
         try:
             stored = json.loads(snapshot)
-            result, _ = chat_query.replay(db, person, stored, scope, allow_without_cards=True)
+            result, _ = chat_query.replay(db, person, stored, scopes, allow_without_cards=True)
         except (ValueError, KeyError, TypeError):
             return ''
         text = chat_query.reply(result)
@@ -112,7 +113,7 @@ def _shown_words(db, person, message, scope):
                                        [row.get('cells') or [] for row in result['rows']],
                                        result.get('matched', 0) > len(result['rows']))
     shown = db.get(ChatBlockSnapshot, message.id)
-    if shown is not None and shown.scope == scope:
+    if shown is not None and shown.scope in scopes:
         for block in shown.payload or []:
             if block.get('kind') == 'table':
                 text += '\n' + _table_text(f"Shown as a table: {block.get('title')}", block.get('columns') or [],
@@ -156,6 +157,7 @@ def context_for_model(db, session, user_id, scope, *, exclude=(), window=RECENT_
         from .db import User
         person=db.get(User,user_id)
         hidden=chat_sources.hidden_message_ids(db,person,session.id) if person is not None else set()
+        scopes=chat_sources.covered_scopes(db,person) if person is not None else frozenset()
         if hidden:
             items=[m for m in items if m.id not in hidden]
             if latest and any(i<=latest.through_message_id for i in hidden):
@@ -169,7 +171,7 @@ def context_for_model(db, session, user_id, scope, *, exclude=(), window=RECENT_
         if not use_replies:
             return m.memory_words
         if wide and m.speaker == 'assistant':
-            return _shown_words(db, person, m, scope)
+            return _shown_words(db, person, m, scopes)
         return m.content
 
     recent=[{'id':m.id,'speaker':m.speaker,'content':words(m)} for m in reversed(items)]

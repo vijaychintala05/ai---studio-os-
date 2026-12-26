@@ -186,7 +186,7 @@ def _finish_with_reply(turn_id: str, owner: str, scope: str, session_id: str, be
 
 def run_turn(turn_id: str, owner: str, runner=None) -> str:
     """Run one claimed turn to its end and return its final status. Never raises."""
-    from . import ai_usage, live_reply
+    from . import ai_usage, chat_sources, live_reply
     from .db import ChatMessage
     runner = runner or default_runner
     with SessionLocal() as db:
@@ -197,7 +197,7 @@ def run_turn(turn_id: str, owner: str, runner=None) -> str:
         scope, session_id, attempt = turn.access_scope, turn.session_id, turn.attempt or 1
         cancelled = turn.cancel_requested
         active = bool(user and user.active)
-        changed = active and ai_turns.current_scope(db, user) != scope
+        changed = active and scope not in chat_sources.covered_scopes(db, user)
         before = db.scalar(select(ChatMessage.id).where(ChatMessage.session_id == session_id)
                            .order_by(ChatMessage.id.desc()).limit(1)) or 0
     if not active:
