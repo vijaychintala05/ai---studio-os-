@@ -214,3 +214,32 @@ def test_project_widget_defaults_are_scoped_and_reviewed(admin):
     assert saved.status_code == 200, saved.text
     assert admin.get(url).json()['widgets'] == layout
     assert admin.get(url + '?as_role=accounts').json()['widgets'] == [{'key': 'money', 'wide': False}]
+
+
+def test_accounts_staff_take_the_step_a_workflow_gives_them(admin):
+    """Accounts can be named on a step, ask to take that step, and ask for no other kind of work change."""
+    from tests.test_v018_time_app import staff
+    project, _ = project_with_tasks(admin, 0)
+    save(admin, 'work_workflow_publish', dict(key='pay_check', name='Payment check', applies_to={'target': 'task'}, definition={
+        'statuses': [dict(key='ready', label='Ready', start=True, **{'class': 'open'}),
+                     dict(key='checked', label='Checked', **{'class': 'open'}),
+                     dict(key='closed', label='Closed', **{'class': 'closed'})],
+        'transitions': [{'from': 'ready', 'to': 'checked', 'name': 'check_bill', 'roles': ['accounts'], 'requires': []},
+                        {'from': 'checked', 'to': 'closed', 'name': 'close', 'roles': ['admin'], 'requires': []}]}))
+    mine = approved_form(admin, 'post', '/api/tasks', dict(title='Check the bill', project_id=project['id'], workflow_key='pay_check', workflow_version=1)).json()['id']
+    accounts, _ = staff(admin, 'fictional.accounts', 'accounts')
+    move = dict(target='task', target_id=mine, workflow_key='pay_check', expected_revision=1, transition='check_bill')
+    assert [a['name'] for a in accounts.get(f'/api/tasks/{mine}').json()['automation']['actions']] == ['check_bill']
+    assert len(admin.get(f'/api/tasks/{mine}').json()['automation']['next'][0]['people']) == 1   # and the panel names who can take it
+    assert propose(admin, 'work_transition', move).status_code == 400                      # the step belongs to accounts
+    asked = propose(accounts, 'work_transition', move)
+    assert asked.status_code == 200, asked.text
+    ticket = asked.json()['ticket_id']
+    assert write(accounts, 'post', f'/api/tickets/{ticket}/approve-and-save', {'confirmed': [], 'note': ''}).status_code == 403
+    saved = write(admin, 'post', f'/api/tickets/{ticket}/approve-and-save', {'confirmed': [], 'note': 'fictional test'})
+    assert saved.status_code == 200, saved.text
+    assert admin.get(f'/api/tasks/{mine}').json()['automation']['step'] == 'checked'
+    assert propose(accounts, 'work_transition', dict(move, expected_revision=2, transition='close')).status_code == 400
+    for kind, data in (('work_reschedule', {'project_id': project['id']}), ('work_apply_template', {'project_id': project['id']}),
+                       ('work_workflow_publish', {'key': 'x'})):
+        assert propose(accounts, kind, data).status_code == 403

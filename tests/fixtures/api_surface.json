@@ -8294,7 +8294,7 @@
    "dependencies": [
     "current_user",
     "get_db",
-    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer', 'accounts')]"
    ],
    "handler": "propose",
    "methods": [

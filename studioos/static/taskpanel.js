@@ -743,7 +743,7 @@ async function openTaskDetailDrawer(taskId) {
       </div>
 
       ${t.room || t.trade ? `<p>${esc([t.room, t.trade].filter(Boolean).join(' · '))}</p>` : ''}
-      ${t.automation ? taskFlowPanel(t, canEdit) : canMove ? `<div class="tp-stage-stepper"  role="group" aria-label="Task workflow stage">
+      ${t.automation ? taskFlowPanel(t) : canMove ? `<div class="tp-stage-stepper"  role="group" aria-label="Task workflow stage">
         ${[['open', 'Not started'], ['in_progress', 'In progress'], ['in_review', 'In review'], ['done', 'Done']].map(([k, lbl], idx) => {
           const cur = tpNormStatus(t.status);
           const order = {open: 0, in_progress: 1, in_review: 2, done: 3, blocked: -1};
