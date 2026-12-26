@@ -131,7 +131,7 @@ function homeWidget(w) {
       : r.project_id && !r.tab ? homeOpen(r.title || r.label, `data-home-project="${Number(r.project_id)}"`) : esc(r.label);
     const portal = r.project_id && r.tab ? homeOpen('Open client portal',
       `data-home="portal" data-id="${Number(r.project_id)}" data-tab="${esc(r.tab)}"`) : '';
-    return `<li><div>${label}${r.detail ? `<p class="hub-empty">${esc(r.detail)}</p>` : ''}${portal}</div>${status ? pill(status, r.tone) : ''}
+    return `<li><div>${label}${r.detail ? `<p class="hub-empty">${esc(r.detail)}</p>` : ''}${portal ? ` ${portal}` : ''}</div>${status ? pill(status, r.tone) : ''}
       ${r.amount_paise !== undefined ? `<strong class="num">${esc(homeRs(r.amount_paise))}</strong>` : ''}</li>`;
   }).join('');
   return `<section class="panel hub-list${rows ? "" : " hub-quiet"}"><div class="panel-head"><h3 class="panel-title">${esc(w.title)}</h3></div>

@@ -449,14 +449,16 @@ def daily_brief(
 
     # 2. Waiting on you (approvals)
     if approvals and len(lines) < 4:
-        n_app = len(approvals)
+        sheets = sum(1 for i in approvals if i['work_type'] == 'timesheet_approval')     # counted apart: Home and Approvals list requests only
+        n_app = len(approvals) - sheets
         amounts = [int(i.get('amount_paise') or 0) for i in approvals if i['work_type'] == 'money_approval']
         money_paise = sum(amounts)
         base = f"{n_app} approval{'s' if n_app != 1 else ''} waiting for your decision"
         if role in ('accounts', 'admin') and money_paise > 0:
             scope = "with an amount shown" if any(not amount for amount in amounts) else "total"
             base += f" ({format_inr_paise(money_paise)} {scope})"
-        lines.append({'text': base + '.', 'item_id': approvals[0]['id']})
+        also = f"{sheets} timesheet{'s' if sheets != 1 else ''} to check"
+        lines.append({'text': (f'{base}, and {also}.' if sheets else f'{base}.') if n_app else f'{also}.', 'item_id': approvals[0]['id']})
 
     # 3. Blocked
     if blocked and len(lines) < 4:

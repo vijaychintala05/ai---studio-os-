@@ -45,7 +45,7 @@ def send_due_notices(db: Session, today: dt.date, local_hour: int) -> int:
             if db.scalar(select(NotificationEvent.id).where(NotificationEvent.recipient_id == user.id,
                                                             NotificationEvent.kind == kind).limit(1)):
                 continue
-            notifications.send(db, [user.id], kind=kind, urgency=urgency, title=title, body=_body(items), link='/')
+            notifications.send(db, [user.id], kind=kind, urgency=urgency, title=title, body=_body(items), link='/#/tasks')
             queued += 1
     return queued
 
@@ -130,5 +130,5 @@ def workflow_notices(db,today):
                 continue
             queued+=len(notifications.send(db,[user.id],kind=kind,urgency='normal',title=title,
                 body=f'Check task #{task.id} in Projects. It has been at this step for {days:g} working days.',
-                link='/',push_ready=False))
+                link=f'/#/task/{task.id}',push_ready=False))
     return queued

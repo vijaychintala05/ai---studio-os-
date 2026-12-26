@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import db as M
-from .chat_ux import FIELD_LABELS, ITEM_TITLES, format_value
+from .chat_ux import FIELD_LABELS, format_value, item_title
 from .money_format import inr
 from .validators import day_or_none
 
@@ -61,7 +61,7 @@ LABELS = {
     'booking_date': 'Date', 'statement_reference': 'Bank’s reference', 'closing_balance_paise': 'Bank’s closing balance', 'evidence_document_id': 'Proof',
     'budget_paise': 'Budget', 'fiscal_year': 'Financial year', 'next_run_date': 'First date', 'cadence': 'How often', 'entry_kind': 'What repeats',
     'write_off_date': 'Date', 'refund_date': 'Date', 'allocation_date': 'Date', 'quantity': 'Quantity', 'unit_cost_paise': 'Cost of one',
-    'receipt_reference': 'Delivery note', 'issue_reference': 'Issue slip', 'why': 'Why', 'purpose': 'Used for', 'end_date': 'Target end date',
+    'receipt_reference': 'Delivery note', 'issue_reference': 'Issue slip', 'inventory_code': 'Account for stock you hold', 'grni_code': 'Account for goods not billed yet', 'why': 'Why', 'purpose': 'Used for', 'end_date': 'Target end date',
     'manager': 'Project manager', 'project_type': 'Kind of project', 'review_note': 'Review note', 'retention_paise': 'Held back', 'severity': 'How serious',
     'room_id': 'Room', 'trade_id': 'Trade', 'place': 'Place', 'owner': 'Who fixes it', 'detail': 'Detail', 'handover_date': 'Handover', 'start': 'Start',
     'tax_mode': 'GST', 'personal_paise': 'Own money', 'billable': 'Bill the client', 'due': 'Due', 'gst_rate': 'GST rate', 'states': 'States',
@@ -263,8 +263,44 @@ def value_words(db: Session, key: str, value, shown: dict) -> str | None:
 
 def _reversal(db, item, d):
     key, model = REVERSES[item.item_type]
+    stock = next((k for k in ('receipt_id', 'issue_id') if item.item_type == 'finance_reverse_bill' and type(d.get(k)) is int), None)
+    if stock:
+        return _undone_stock(db, stock, d[stock])
     row = db.get(getattr(M, model), d.get(key)) if type(d.get(key)) is int else None
     return describe_record(db, row) if row is not None else []
+
+
+def _undone_stock(db, key, ident):
+    row = db.get(M.FinanceGoodsReceipt if key == 'receipt_id' else M.FinanceMaterialIssue, ident)
+    if row is None:
+        return []
+    from .stock_orders import named_lines, order_lines
+    came = key == 'receipt_id'
+    lines = order_lines(db, row.po_id)
+    line = named_lines(db, lines, [row] if came else [], [] if came else [row])[0 if came else 1][row.id]
+    material = next((x.item for x in lines if x.id == line), None)
+    return [('Undoes', 'Goods received' if came else 'Material issued to site'), *([('Material', material)] if material else []), ('Purchase order', record_name(db, 'FinancePurchaseOrder', row.po_id)),
+            ('Delivery note' if came else 'Issue slip', row.receipt_reference if came else row.issue_reference),
+            ('Quantity', str(row.quantity)), ('Amount', inr(row.total_paise if came else row.amount_paise))]
+
+
+def _stock(db, item, d):
+    """What a receipt, issue or stock bill is for: the material, whose order it is and what it is worth."""
+    from .stock_orders import issue_value, order_lines
+    po = db.get(M.FinancePurchaseOrder, d.get('po_id')) if type(d.get('po_id')) is int else None
+    if po is None:
+        return []
+    lines = order_lines(db, po.id)
+    named = next((x.item for x in lines if x.id == d.get('po_line_id')), lines[0].item if len(lines) == 1 else None)
+    out = [('Material', named)] if named else []
+    out += [('Supplier', record_name(db, 'Party', po.supplier_id)), ('Project', record_name(db, 'Project', po.project_id))]
+    if type(d.get('quantity')) is int:
+        try:
+            worth = d['quantity'] * d['unit_cost_paise'] if type(d.get('unit_cost_paise')) is int else issue_value(db, po.id, d['quantity'], d.get('po_line_id'))
+            out.append(('Amount', inr(worth)))
+        except ValueError:
+            pass
+    return out
 
 
 def _leave(db, item, d):
@@ -392,7 +428,7 @@ def _invoice_sums(db, item, d):
 
 EXTRA = {
     'sales_invoice': _invoice_sums,
-    **dict.fromkeys(REVERSES, _reversal), 'people_leave_request': _leave, 'finance_bank_match': _bank_match, 'finance_reconcile_bank': _bank_match,
+    **dict.fromkeys(REVERSES, _reversal), **dict.fromkeys(('finance_goods_receipt', 'finance_material_issue', 'finance_inventory_bill'), _stock), 'people_leave_request': _leave, 'finance_bank_match': _bank_match, 'finance_reconcile_bank': _bank_match,
     'people_leave_policy_set': _leave_policy, 'time_setting': _time_setting, 'work_task_delete': _task, 'work_task_restore': _task,
     'period_area_reopen': _reopen, 'holiday_remove': _holiday, 'project_budget_from_invoice': _budget,
     **dict.fromkeys(('time_submit', 'time_edit', 'time_approve', 'time_reject', 'time_send_back'), _time_entry),
@@ -504,7 +540,7 @@ def line_total(item) -> int | None:
 def headline(db: Session, item, lines: list[dict]) -> str:
     """'Client quote · Fictional Client · QT/26-27/001 · ₹7,40,000'"""
     said = {f['label']: f['value'] for f in lines}
-    parts = [ITEM_TITLES.get(item.item_type, 'Change')]
+    parts = [item_title(item.item_type, item.after_data)]
     main = next((said[k].split(' → ')[-1] for k in MAIN if said.get(k)), None)
     if main:
         parts.append(main)

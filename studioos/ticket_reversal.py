@@ -47,11 +47,64 @@ def still_linked(db, entity_type, entity_id, undoing=frozenset()):
 TIME_UNDO_BLOCKED={'view_create','view_change','view_rollback','tax_rule_add','tax_rule_retire','budget_set','budget_retire','budget_ack','budget_setting','period_area_lock','period_area_reopen','legal_hold_place','legal_hold_release','party_tax_profile','time_log','time_edit','time_submit','time_approve','time_reject','time_send_back','leave_record','leave_cancel','holiday_add','holiday_remove','rate_set','task_estimate','time_setting','staff_salary_set','person_profile_set','person_job_change','people_team_create','people_states_set','people_leave_policy_set','people_leave_request','people_leave_adjust','people_attendance_fix'}   # v0.18: corrected by the review steps, never hidden
 
 
-def plan(db,ticket_id):
+# Where a saved money entry is put right. The books keep both entries, so none of these is taken back from its request.
+_STOCK = {'finance_goods_receipt', 'finance_material_issue', 'finance_inventory_bill'}
+_SETTINGS = {'finance_setup', 'finance_install_chart', 'finance_open_account', 'finance_chart_settings', 'finance_default_account', 'finance_merge_accounts',
+             'finance_tax_setting', 'finance_enable_inventory', 'finance_enable_advances', 'finance_enable_cash', 'finance_expense_category',
+             'finance_expense_category_retire', 'finance_item', 'finance_item_retire', 'finance_project_company', 'finance_bank_access',
+             'finance_tag_define', 'finance_tag_assign', 'finance_account_budget', 'finance_clear_account_budget', 'finance_recurring_entry',
+             'finance_stop_recurring_entry', 'finance_bank_rule', 'finance_stop_bank_rule', 'finance_attach_document'}
+
+
+def _money_note(kind):
+    if '_reverse_' in kind or '_undo_' in kind:
+        return 'This request already undid an entry. To bring the entry back, enter it again.'
+    if kind in _SETTINGS:
+        return 'This changed a setting in Money, so there is no entry to undo. Change it again where you set it.'
+    if kind in _STOCK:
+        return 'This is in the accounts. To correct it, open Money, Stock and purchases, Stock on orders and press Undo beside it.'
+    if kind in ('finance_expense', 'finance_correct_expense'):
+        return 'This is in the accounts. To correct it, open the expense in Money, Expenses and reverse it there.'
+    if kind.startswith('sales_'):
+        return 'This is in the accounts. To correct it, open it in Money, Sales and reverse it there.'
+    if kind.startswith(('finance_transfer', 'finance_manual_journal')):
+        return 'This is in the accounts. To correct it, open Money, press “Past journals & moves” and then Reverse beside the entry.'
+    if kind == 'finance_po':
+        return 'An approved purchase order stays as it is. If it is wrong, leave it unbilled and make a new one in Money, Purchase orders.'
+    if 'bill' in kind or 'payment' in kind or 'advance' in kind or 'credit' in kind or 'refund' in kind:
+        return 'This is in the accounts. To correct it, open the supplier in Money and reverse it there.'
+    return 'This is in the accounts, so it is never hidden. Correct it in Money with an entry that reverses it.'
+
+
+def undo_note(db, ticket, items):
+    """'' when the owner can undo this saved request here, else one plain sentence on how to put it right instead."""
+    from .tickets import UNIVERSAL_TYPES
+    kinds = [i.item_type for i in items if i.status == 'approved']
+    for kind in kinds:
+        if kind.startswith(('finance_', 'sales_')):
+            return _money_note(kind)
+    if any(k == 'reverse_saved_ticket' for k in kinds):
+        return 'This request was itself an undo.'
+    if any(k.startswith('update_') for k in kinds):
+        return 'This changed something that was already there. To put it back, open it and change it again.'
+    if any(k in UNIVERSAL_TYPES or k in TIME_UNDO_BLOCKED or k.startswith(('work_', 'sitework_')) for k in kinds):
+        return 'This is not undone here. Open what it changed, and change or remove it there.'
+    try:
+        plan(db, ticket.id, lock=False)
+    except ValueError as error:
+        words = str(error)
+        if words.startswith('Cannot reverse a '):
+            return words.replace('Cannot reverse a ', 'You cannot undo this yet: the ', 1).replace(' linked to ', ' is used in ', 1)
+        return 'There is nothing left to undo.' if 'already' in words else 'This is not undone here. Open what it changed, and change or remove it there.'
+    return ''
+
+
+def plan(db,ticket_id,lock=True):
     from .project_parties import FIELDS as project_party_fields
     from .tickets import RETIRED_TRACKER_KINDS, UNIVERSAL_TYPES
     if type(ticket_id)is not int:raise ValueError('Original saved ticket required')
-    ticket=db.scalar(select(ApprovalTicket).where(ApprovalTicket.id==ticket_id).with_for_update().execution_options(populate_existing=True))
+    def read(query):return query.with_for_update().execution_options(populate_existing=True)if lock else query
+    ticket=db.scalar(read(select(ApprovalTicket).where(ApprovalTicket.id==ticket_id)))
     if not ticket or ticket.status!='committed':raise ValueError('Only committed tickets can be reversed')
     items=db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id==ticket.id)).all()
     if any(item.item_type in RETIRED_TRACKER_KINDS and item.status == 'approved' for item in items):
@@ -76,7 +129,7 @@ def plan(db,ticket_id):
         if link.entity_type in ('cost', 'payment'):
             raise ValueError(BOOKS_ENTRY_MESSAGE)
         model=models.get(link.entity_type)
-        obj=db.scalar(select(model).where(model.id==link.entity_id).with_for_update().execution_options(populate_existing=True))if model else None
+        obj=db.scalar(read(select(model).where(model.id==link.entity_id)))if model else None
         if not obj:raise ValueError('Linked original record missing')
         if link.entity_type=='schema_design':
             if obj.status!='approved_design_only':raise ValueError('Schema design was already revoked or is missing')

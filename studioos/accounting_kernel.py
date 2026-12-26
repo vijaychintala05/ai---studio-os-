@@ -36,7 +36,7 @@ ADVANCE_ALLOCATIONS = (FinanceAdvanceAllocation, FinanceCashAdvanceAllocation)
 # Entries resolve IDs through their normal approval or policy before this check.
 _MONEY_LINK_KINDS = {
     'finance_bill': (('payable',), ('expense',)),
-    'finance_direct_bill': (('payable',), ('expense', 'asset', 'inventory')),
+    'finance_direct_bill': (('payable',), ('expense', 'asset', 'inventory', 'grni')),   # grni: goods already in stock
     'finance_direct_bill_payment': (('bank', 'cash', 'credit_card'), ('payable',)),
     'finance_inventory_bill': (('payable',), ('grni',)),
     'finance_payment': (('bank', 'cash', 'credit_card'), ('payable',)),
@@ -450,23 +450,37 @@ def _inventory_policy(db:Session,entity_id:int):
     return policy,inv,grni
 
 
+def _bill_or_stock(db:Session,d:dict):
+    """What a finance_reverse_bill request undoes: an order's bill, or goods received or issued by mistake."""
+    for key,model in (('bill_id',FinanceSupplierBill),('receipt_id',FinanceGoodsReceipt),('issue_id',FinanceMaterialIssue)):
+        if key in d:
+            row=db.get(model,d[key]) if type(d[key]) is int else None
+            if row is None:raise ValueError('That entry was not found.')
+            return row
+    raise ValueError('Choose what to undo.')
+
+
 def _received(db:Session,po_id:int):
-    return db.scalars(select(FinanceGoodsReceipt).where(FinanceGoodsReceipt.po_id==po_id)).all()
+    from .stock_orders import live
+    return live(db,FinanceGoodsReceipt,po_id)   # a reversed receipt no longer counts
 
 
 def _issued(db:Session,po_id:int):
-    return db.scalars(select(FinanceMaterialIssue).where(FinanceMaterialIssue.po_id==po_id)).all()
+    from .stock_orders import live
+    return live(db,FinanceMaterialIssue,po_id)
 
 
 def _stock(db:Session,po_id:int):
     receipts=_received(db,po_id);issues=_issued(db,po_id)
     units=sum(r.quantity for r in receipts)-sum(i.quantity for i in issues)
-    rate=receipts[0].unit_cost_paise if receipts else None
+    rates={r.unit_cost_paise for r in receipts}
+    rate=rates.pop() if len(rates)==1 else None   # items at different prices have no one cost: see stock_orders.items
+    received=sum(r.total_paise for r in receipts)
     return {'received_quantity':sum(r.quantity for r in receipts),
             'issued_quantity':sum(i.quantity for i in issues),
             'available_quantity':units,'unit_cost_paise':rate,
-            'received_value_paise':sum(r.total_paise for r in receipts),
-            'available_value_paise':units*(rate or 0)}
+            'received_value_paise':received,
+            'available_value_paise':received-sum(i.amount_paise for i in issues)}
 
 
 def _bank_feed_types():
@@ -550,28 +564,29 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
         _policy(db,entity.id)
         return
     if typ=='finance_goods_receipt':
-        if set(d)!={'po_id','quantity','unit_cost_paise','receipt_reference','idempotency_key'}:
+        if set(d)-{'po_line_id'}!={'po_id','quantity','unit_cost_paise','receipt_reference','idempotency_key'}:
             raise ValueError('Goods receipt needs PO, quantity, unit cost, references')
         po=_po(db,d)
         if actor:
             from .access import require_project_access
             require_project_access(db,actor,po.project_id)
         _policy(db,po.entity_id);_inventory_policy(db,po.entity_id)
+        from . import stock_orders
+        from .money_format import inr
         qty=positive_minor(d.get('quantity'),'Quantity')
         rate=positive_minor(d.get('unit_cost_paise'),'Unit cost (paise)')
         if qty*rate>=MAX_AMOUNT:raise ValueError('Goods receipt value exceeds financial limit')
         ref=required_text(d['receipt_reference'],'Goods receipt reference')
         idem=required_text(d['idempotency_key'],'Goods receipt idempotency key')
-        if db.scalar(select(FinanceGoodsReceipt.id).where(FinanceGoodsReceipt.idempotency_key==idem)) or db.scalar(select(FinanceGoodsReceipt.id).where(FinanceGoodsReceipt.po_id==po.id,FinanceGoodsReceipt.receipt_reference==ref)):
-            raise ValueError('Duplicate goods receipt')
+        if db.scalar(select(FinanceGoodsReceipt.id).where(FinanceGoodsReceipt.idempotency_key==idem)) or stock_orders.reference_taken(db,FinanceGoodsReceipt,FinanceGoodsReceipt.receipt_reference,po.id,ref):
+            raise ValueError('Duplicate goods receipt: this delivery note is already recorded on this order.')
+        stock_orders.check_line(db,po.id,d.get('po_line_id'),qty)
         receipts=_received(db,po.id)
-        if receipts and any(r.unit_cost_paise!=rate for r in receipts):
-            raise ValueError('Mixed unit costs require a dedicated valuation policy; cannot guess')
         if sum(r.total_paise for r in receipts)+qty*rate>po.amount_paise:
-            raise ValueError('Goods receipts exceed purchase order commitment')
+            raise ValueError(f'Goods receipts exceed the order: {inr(po.amount_paise-sum(r.total_paise for r in receipts))} of order {po.po_number} is left to receive.')
         from .direct_bills import po_billed_paise
-        if db.scalar(select(FinanceSupplierBill.id).where(FinanceSupplierBill.po_id==po.id)) or po_billed_paise(db,po.id):
-            raise ValueError('Cannot add receipt after supplier invoice was posted')
+        if po_billed_paise(db,po.id)>stock_orders.stock_billed_paise(db,po.id):
+            raise ValueError('This order already has a bill that was posted straight to cost, so its goods cannot also go into stock.')
         return
     if typ=='finance_inventory_bill':
         required = {'po_id','invoice_number','amount_paise'}
@@ -598,20 +613,20 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
         if clash:raise ValueError(clash)
         return
     if typ=='finance_material_issue':
-        if set(d)!={'po_id','quantity','issue_reference','idempotency_key'}:
+        if set(d)-{'po_line_id'}!={'po_id','quantity','issue_reference','idempotency_key'}:
             raise ValueError('Material issue needs PO, quantity and unique references')
         po=_po(db,d)
         if actor:
             from .access import require_project_access
             require_project_access(db,actor,po.project_id)
         _policy(db,po.entity_id);_inventory_policy(db,po.entity_id)
+        from . import stock_orders
         qty=positive_minor(d.get('quantity'),'Quantity')
         ref=required_text(d['issue_reference'],'Stock issue reference')
         idem=required_text(d['idempotency_key'],'Stock issue idempotency key')
-        if db.scalar(select(FinanceMaterialIssue.id).where(FinanceMaterialIssue.idempotency_key==idem)) or db.scalar(select(FinanceMaterialIssue.id).where(FinanceMaterialIssue.po_id==po.id,FinanceMaterialIssue.issue_reference==ref)):
-            raise ValueError('Duplicate material issue')
-        if qty>_stock(db,po.id)['available_quantity']:
-            raise ValueError('Cannot issue more material than received stock')
+        if db.scalar(select(FinanceMaterialIssue.id).where(FinanceMaterialIssue.idempotency_key==idem)) or stock_orders.reference_taken(db,FinanceMaterialIssue,FinanceMaterialIssue.issue_reference,po.id,ref):
+            raise ValueError('Duplicate material issue: this issue slip is already recorded on this order.')
+        stock_orders.issue_value(db,po.id,qty,d.get('po_line_id'))
         return
     if typ=='finance_bank_statement_line':
         sent_file='evidence_intake_id' in d
@@ -993,6 +1008,16 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
         return
     if typ=='finance_reverse_bill':
         from .bill_payment_drafts import check_bill_reversal
+        if 'receipt_id' in d or 'issue_id' in d:   # goods received or sent to site by mistake
+            from .stock_orders import to_reverse
+            row=to_reverse(db,d)
+            po=db.get(FinancePurchaseOrder,row.po_id)
+            if actor:
+                from .access import require_project_access
+                require_project_access(db,actor,po.project_id)
+            required_text(d['reason'],'Documented correction reason',400)
+            _policy(db,po.entity_id)
+            return
 
         if set(d)!={'bill_id','reason'}:raise ValueError('Bill reversal needs bill ID and documented reason')
         bill=_bill(db,d)
@@ -1000,7 +1025,6 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
         if actor:
             from .access import require_project_access
             require_project_access(db,actor,po.project_id)
-        if _received(db,po.id):raise ValueError('GRNI inventory bills require separately controlled reversal; cannot reverse through expense flow')
         check_bill_reversal(db, 'finance_payment', bill.id)
         for payment in supplier_payments(db, bill.id):
             if not _is_reversed(db,payment.journal_id):
@@ -1219,14 +1243,15 @@ def preview(db:Session,typ:str,d:dict,actor=None):
             event='SUPPLIER_INVENTORY_BILL'
         else:
             debit,credit=expense,inv
-            amount=d['quantity']*_stock(db,po.id)['unit_cost_paise']
+            from .stock_orders import issue_value
+            amount=issue_value(db,po.id,d['quantity'],d.get('po_line_id'))
             event='MATERIAL_CONSUMED'
         return {'event':event,'currency':'INR','policy_version':policy.policy_version,
                 **{field: d[field] for field in BILL_DATE_FIELDS if field in d},
                 'requires_ticket_approval':True,'journal_lines':[
                     {'side':'debit','account_code':debit.code,'amount_paise':amount},
                     {'side':'credit','account_code':credit.code,'amount_paise':amount}],
-                'balanced':True,'note':'Fixed per-PO cost, no GST/FX; financial posting only after approval'}
+                'balanced':True,'note':'Each item at the cost it came in at; financial posting only after approval'}
     if typ=='finance_open_petty_cash':
         return {'event':typ,'journal_lines':[],'gl_effect_paise':0,'requires_ticket_approval':True,
                 'note':'Opens a petty cash account for the selected staff member. No money moves.'}
@@ -1269,7 +1294,7 @@ def preview(db:Session,typ:str,d:dict,actor=None):
                                  for x in entries],
                 'amount_paise':obj.amount_paise,'requires_ticket_approval':True,'reason':d['reason'],'note':note}
     if typ in ('finance_reverse_payment','finance_reverse_bill'):
-        obj=_payment_to_reverse(db,d) if typ=='finance_reverse_payment' else db.get(FinanceSupplierBill,d['bill_id'])
+        obj=_payment_to_reverse(db,d) if typ=='finance_reverse_payment' else _bill_or_stock(db,d)
         journal=db.get(GLJournal,obj.journal_id)
         entries=db.scalars(select(GLLine).where(GLLine.journal_id==journal.id)).all()
         return {'event':'JOURNAL_REVERSAL','original_journal_id':journal.id,'currency':'INR',
@@ -1391,9 +1416,10 @@ def apply_item(db:Session,item,actor):
         validate_finance_item(db,typ,d)
         _,inventory,grni=_inventory_policy(db,po.entity_id)
         _,policy,expense,ap=_policy(db,po.entity_id)
+        from .stock_orders import free_reference
         qty=d['quantity'];rate=d['unit_cost_paise'];value=qty*rate
         obj=FinanceGoodsReceipt(po_id=po.id,quantity=qty,unit_cost_paise=rate,total_paise=value,
-            receipt_reference=d['receipt_reference'],idempotency_key=d['idempotency_key'],ticket_id=item.ticket_id)
+            receipt_reference=free_reference(db,FinanceGoodsReceipt,FinanceGoodsReceipt.receipt_reference,po.id,d['receipt_reference']),idempotency_key=d['idempotency_key'],ticket_id=item.ticket_id)
         db.add(obj);db.flush()
         journal=_post(db,entity_id=po.entity_id,event_kind='GOODS_RECEIPT_GRNI',
             event_key=f'goods-receipt:{obj.id}',source_id=obj.id,debit_account=inventory.id,
@@ -1408,9 +1434,10 @@ def apply_item(db:Session,item,actor):
         validate_finance_item(db,typ,d)
         _,inventory,grni=_inventory_policy(db,po.entity_id)
         _,policy,expense,ap=_policy(db,po.entity_id)
-        qty=d['quantity'];value=qty*_stock(db,po.id)['unit_cost_paise']
+        from .stock_orders import free_reference,issue_value
+        qty=d['quantity'];value=issue_value(db,po.id,qty,d.get('po_line_id'))
         obj=FinanceMaterialIssue(po_id=po.id,quantity=qty,amount_paise=value,
-            issue_reference=d['issue_reference'],idempotency_key=d['idempotency_key'],ticket_id=item.ticket_id)
+            issue_reference=free_reference(db,FinanceMaterialIssue,FinanceMaterialIssue.issue_reference,po.id,d['issue_reference']),idempotency_key=d['idempotency_key'],ticket_id=item.ticket_id)
         db.add(obj);db.flush()
         journal=_post(db,entity_id=po.entity_id,event_kind='MATERIAL_CONSUMED',
             event_key=f'material-issue:{obj.id}',source_id=obj.id,debit_account=expense.id,
@@ -1525,8 +1552,9 @@ def apply_item(db:Session,item,actor):
             bill=db.get(FinanceSupplierBill,payment.bill_id)
             model, row_id = type(payment), payment.id
         else:
-            bill=db.get(FinanceSupplierBill,d['bill_id'])
-            model, row_id = FinanceSupplierBill, bill.id
+            row=_bill_or_stock(db,d)
+            bill=row if isinstance(row,FinanceSupplierBill) else db.get(FinancePurchaseOrder,row.po_id)
+            model, row_id = type(row), row.id
         db.scalar(select(AccountingEntity).where(AccountingEntity.id==bill.entity_id).with_for_update())
         original_obj=db.scalar(select(model).where(model.id==row_id).with_for_update())
         validate_finance_item(db,typ,d)

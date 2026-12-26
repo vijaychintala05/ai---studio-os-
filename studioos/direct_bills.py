@@ -148,7 +148,7 @@ def _clean_lines(db: Session, entity_id: int, lines, actor):
             raise ValueError(f'Bill line {idx} has unexpected fields.')
         acc_id = raw.get('account_id')
         acc = db.get(GLAccount, acc_id) if type(acc_id) is int else None
-        if acc is None or acc.entity_id != entity_id or acc.kind not in ALLOWED_BILL_LINE_KINDS or not account_is_postable(db, acc):
+        if acc is None or acc.entity_id != entity_id or acc.kind not in ALLOWED_BILL_LINE_KINDS | {'grni'} or not account_is_postable(db, acc):
             raise ValueError(f'Bill line {idx}: choose an active expense, COGS, asset, or inventory account for this company.')
         qty = raw.get('quantity')
         unit_rate = raw.get('unit_rate_paise')
@@ -462,6 +462,8 @@ def validate(db: Session, kind: str, data: dict, actor=None):
         if already + taxable_total > po.amount_paise:
             rem = max(0, po.amount_paise - already)
             raise ValueError(f'Bill exceeds remaining unbilled PO value (₹{rem / 100:,.2f}).')
+    from .stock_orders import check_bill
+    check_bill(db, po if po_id is not None else None, lines)
 
     note = data.get('note') or ''
     if not isinstance(note, str) or len(note) > 500:

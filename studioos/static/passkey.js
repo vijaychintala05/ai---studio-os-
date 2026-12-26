@@ -70,7 +70,7 @@ function passkeyLinkDialog(name,link,expires,recovery){
  let d=$('passkeyLinkDialog');
  if(!d){d=document.createElement('dialog');d.id='passkeyLinkDialog';d.className='panel';document.body.appendChild(d);}
  d.innerHTML=`<div class="panel-body"><div class="panel-title">Sign-in link for ${esc(name)}</div>
-  <p class="muted">Give this link to ${esc(name)} in person or by phone, not in a group chat. It works once and stops working at ${esc((expires||'').slice(0,16).replace('T',' '))}. ${recovery?'When they use it, their old passkeys stop working and they are signed out everywhere.':'They open it on their own phone or computer and create a passkey.'}</p>
+  <p class="muted">Give this link to ${esc(name)} in person or by phone, not in a group chat. It works once and stops working on ${esc(time(expires||''))}. ${recovery?'When they use it, their old passkeys stop working and they are signed out everywhere.':'They open it on their own phone or computer and create a passkey.'}</p>
   <input id="passkeyLinkText" class="form-input" readonly value="${esc(link)}" aria-label="Sign-in link">
   <div class="row-actions"><button type="button" class="btn btn-primary btn-sm" id="passkeyLinkCopy">Copy link</button><button type="button" class="btn btn-secondary btn-sm" id="passkeyLinkClose">Close</button></div></div>`;
  $('passkeyLinkCopy').addEventListener('click',async()=>{const box=$('passkeyLinkText');box.select();try{await navigator.clipboard.writeText(link);notify('Link copied.');}catch(error){notify('Select the link and copy it.',true);}});

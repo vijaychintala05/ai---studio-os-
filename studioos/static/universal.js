@@ -107,6 +107,17 @@ function uLedgerActionFields(action,ctx){
  if(action==='finance-close-period')return{title:'Close accounting period',fields:`${company}<label class="field"><span>Month to close</span><input class="form-input" type="month" name="year_month" required value="${esc(typeof localMonthIso==='function'?localMonthIso():new Date().toISOString().slice(0,7))}"></label><label class="field"><span>Reason / verification note</span><textarea class="form-input" name="reason" maxlength="400" required placeholder="Books reconciled and verified"></textarea></label>`};
  return{title:'',fields:''};
 }
+/* A form whose list is empty has nothing to send: only the sentence that says so is shown. */
+function uLedgerNothing(action,ctx){
+ const rows=s=>(s||[]).filter(x=>!x.reversed);
+ if(action==='finance-reverse-payment'&&!(ctx.payments||[]).length)return 'No purchase order bill payment can be reversed. Payments on everyday bills are reversed from the supplier in Books.';
+ if(action==='finance-reverse-bill'&&!rows(ctx.bills).length)return 'No purchase order bill can be reversed. Everyday bills are reversed from the supplier in Books.';
+ if(action==='finance-reverse-advance-allocation'&&!rows(ctx.advances).some(a=>rows(a.applied_to_bills).length))return 'No advance is applied to a bill.';
+ if(action==='finance-allocate-advance'&&!rows(ctx.advances).some(a=>Number(a.unallocated_paise)>0))return 'No supplier advance has money left.';
+ if(action==='finance-allocate-advance'&&!rows(ctx.bills).some(b=>Number(b.outstanding_paise)>0))return 'No purchase order bill is owed.';
+ if(action==='finance-bill'&&!(ctx.purchaseOrders||[]).length)return 'No approved purchase order has anything left to bill.';
+ return '';
+}
 function uLedgerActionData(action,fd,key){
  const picked=(value,label)=>{const m=/^(bank|cash):([1-9]\d*)$/.exec(String(value||''));if(!m)throw new Error('Choose '+label+'.');return{cash:m[1]==='cash',id:Number(m[2])};};
  const id=(value,label)=>{const n=Number(value);if(!Number.isInteger(n)||n<1)throw new Error('Choose '+label+'.');return n;};
@@ -831,7 +842,7 @@ document.addEventListener('click',async e=>{
   // Bank statements and matching have their own screen (bankfeed.js): pick lines and book entries instead of typing IDs.
   if(action==='finance-statement'||action==='finance-reconcile'){switchView('bankfeed');return;}
   // Stock actions start from a chosen purchase order on their own screen (findetail.js).
-  if(['finance-enable-inventory','finance-grn','finance-inventory-bill','finance-issue'].includes(action)){switchView('findetail');return;}
+  if(['finance-enable-inventory','finance-grn','finance-inventory-bill','finance-issue'].includes(action)){state.gk.ui.fdSection='stock';switchView('findetail');return;}
   if(UL_PICK_ACTIONS.includes(action)){
    const output=document.getElementById('uLedgerOutput');
    if(!output)return;
@@ -840,7 +851,11 @@ document.addEventListener('click',async e=>{
    const lists=await uLedgerPickLists(action,companies);
    if(!output.isConnected)return;
    const built=uLedgerActionFields(action,{...lists,companies,projects:state.projects||[]});
-   const title=built.title,fieldsHtml=built.fields;
+   const title=built.title,fieldsHtml=built.fields,nothing=uLedgerNothing(action,lists);
+   if(nothing){
+    output.innerHTML=`<section class="section-gap"><h3>${esc(title)}</h3><p class="muted">${esc(nothing)}</p><div class="row-actions"><button class="btn btn-secondary" type="button" data-u="cancel-setup-finance">Close</button></div></section>`;
+    output.scrollIntoView({behavior:'smooth',block:'nearest'});return;
+   }
    output.innerHTML=`<form id="uLedgerActionForm" class="form-grid section-gap" data-ledger-action="${esc(action)}" data-key="${esc(formRequestKey())}">
     <h3>${esc(title)}</h3>
     ${fieldsHtml}

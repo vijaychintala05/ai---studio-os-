@@ -144,7 +144,7 @@ def items_for(user: User, body: str) -> tuple[list[str], int, int]:
         parts[-1], extra = found.group(1), int(found.group(2))
     if user.role in AMOUNT_ROLES:
         return parts, 0, extra
-    shown = [p for p in parts if not core.has_amount(p)]
+    shown = [p for p in parts if not core.names_amount(p)]
     return shown, len(parts) - len(shown), extra
 
 
@@ -259,6 +259,47 @@ def _record(db: Session, event_id: int, when: dt.datetime, sent: bool, outcome: 
     db.add(NotificationEmail(event_id=event_id, handled_at=when, sent=sent, outcome=outcome[:40]))
 
 
+BACKLOG_AFTER = dt.timedelta(minutes=30)
+BACKLOG_MOST = 3
+
+
+def _fold_backlog(db: Session, events, mail, when: dt.datetime) -> tuple[int, set[int]]:
+    """Email has just been switched on (nothing was handled in the last hour) and older notices are waiting: a person with more
+    than a few gets ONE email that says how many are under the bell, not one for each. Returns (emails sent, notices folded)."""
+    def at(value):
+        return value if value.tzinfo else value.replace(tzinfo=dt.timezone.utc)
+    if db.scalar(select(NotificationEmail.event_id).where(NotificationEmail.handled_at >= when - dt.timedelta(hours=1)).limit(1)):
+        return 0, set()
+    waiting: dict[int, list] = {}
+    for event in events:
+        if at(event.deliver_at) < when - BACKLOG_AFTER:
+            waiting.setdefault(event.recipient_id, []).append(event)
+    sent, folded = 0, set()
+    for user_id, rows in waiting.items():
+        user = db.get(User, user_id)
+        if user is None or not user.active or not address_ok(user.email):
+            continue
+        rows = [e for e in rows if wants(mode_for(db, user_id), e.urgency)]
+        if len(rows) <= BACKLOG_MOST:
+            continue
+        from . import email_design
+        name, url = user.display_name or user.username, f'{app_url()}/' if app_url() else ''
+        title = 'You have earlier notices in StudioOS'
+        words = f'{len(rows)} notices came before email was switched on. They are under the bell in StudioOS. New ones will reach you here.'
+        text = f'Hello {name},\n\n{words}' + (f'\n\nOpen StudioOS: {url}' if url else '') + f'\n\n--\n{SETTINGS_NOTE}'
+        html = email_design.card(greeting=f'Hello {name},', urgency='normal', title=title, items=[words], notes=[], button_url=url, footer=SETTINGS_NOTE)
+        try:
+            mail.send(Address(addr_spec=user.email.strip()).addr_spec, f'[StudioOS] {title}', text, html=html)
+        except Exception:
+            log.warning('StudioOS could not email the earlier notices to one person')
+            continue
+        for event in rows:
+            _record(db, event.id, when, True, 'in one email with others')
+        folded |= {e.id for e in rows}
+        sent += 1
+    return sent, folded
+
+
 def deliver_due(db: Session, mail=None, at: dt.datetime | None = None) -> int:
     """Email every due notice that its person wants by email and that has not been looked at yet. Returns how many were sent.
     Called by the scheduler every pass, so notices held for quiet hours go out when quiet hours end. Commits."""
@@ -272,8 +313,10 @@ def deliver_due(db: Session, mail=None, at: dt.datetime | None = None) -> int:
         NotificationEvent.deliver_at <= when, NotificationEvent.deliver_at >= when - LATEST,
         NotificationEvent.kind != 'test', NotificationEvent.id.not_in(done), still_wanted(db))
         .order_by(NotificationEvent.id).limit(BATCH)).all()
-    sent = 0
+    sent, old = _fold_backlog(db, events, mail, when)
     for event in events:
+        if event.id in old:
+            continue
         user = db.get(User, event.recipient_id)
         if user is None or not user.active:
             _record(db, event.id, when, False, 'person not active')

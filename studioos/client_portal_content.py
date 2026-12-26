@@ -78,10 +78,27 @@ def decision_state(db, rec) -> dict | None:
     return out
 
 
+PICTURES = {b'\xff\xd8\xff': 'image/jpeg', b'\x89PNG\r\n\x1a\n': 'image/png'}
+PICTURE_MOST = 25 * 1024 * 1024
+
+
+def _is_picture(doc) -> bool:
+    return (doc.name or '').lower().endswith(('.jpg', '.jpeg', '.png')) and 0 < (doc.size_bytes or 0) <= PICTURE_MOST
+
+
+def _picture_type(path) -> str | None:
+    """What the file really is, from its first bytes and never from its name: only plain pictures are ever shown on the page."""
+    with open(path, 'rb') as f:
+        start = f.read(12)
+    if start[:4] == b'RIFF' and start[8:] == b'WEBP':
+        return 'image/webp'
+    return next((kind for mark, kind in PICTURES.items() if start.startswith(mark)), None)
+
+
 def _out(db, rec, doc):
     d = rec.data or {}
     return {'id': rec.id, 'title': d.get('title', ''), 'kind': d.get('kind', ''), 'note': d.get('note_for_client', ''),
-            'file_name': doc.name, 'size_bytes': doc.size_bytes, 'added': rec.created_at.isoformat() if rec.created_at else '',
+            'file_name': doc.name, 'size_bytes': doc.size_bytes, 'picture': _is_picture(doc), 'added': rec.created_at.isoformat() if rec.created_at else '',
             'approval': decision_state(db, rec)}
 
 
@@ -106,6 +123,23 @@ def download_deliverable(record_id: int, ctx: PortalContext = Depends(portal_con
         db.commit()
     return FileResponse(path, media_type='application/octet-stream', filename=filename,
                         headers={'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox"})
+
+
+@router.get('/portal-api/deliverables/{record_id}/picture')
+def show_picture(record_id: int, ctx: PortalContext = Depends(portal_context)):
+    """The same file, shown on the page when it is a picture, so a client can look before they answer."""
+    from .intake_documents import approved_source
+    with SessionLocal() as db:
+        doc = _document_for(db, deliverable_for_client(db, ctx.project_id, record_id))
+        try:
+            path, _, _ = approved_source(db, doc)
+        except ValueError:
+            raise HTTPException(404, 'Not found')
+        kind = _picture_type(path) if _is_picture(doc) else None
+    if kind is None:
+        raise HTTPException(404, 'Not found')
+    return FileResponse(path, media_type=kind, headers={'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store',
+                                                        'Content-Security-Policy': "default-src 'none'; sandbox"})
 
 
 # ---------------------------------------------------------------- client answers: approve, or ask for changes

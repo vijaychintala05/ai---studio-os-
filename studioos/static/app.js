@@ -637,7 +637,7 @@ function ticketDetail(t){
  ${active&&t.can_approve!==true&&pending.length>0?`<p class="muted">${esc(t.reason||'An authorized reviewer needs to review this change.')}</p>`:''}
  ${canSave?`<button class="btn btn-primary" data-action="commit-ticket" data-id="${t.id}">Save approved changes</button>`:''}
  ${active&&state.user?.id===t.submitter_id&&t.items.some(i=>['pending','returned'].includes(i.status))&&!t.items.some(i=>i.status==='approved')?`<button class="btn btn-secondary" data-action="withdraw-ticket" data-id="${t.id}">Take this request back</button>`:''}
- ${reviewStatus==='committed'&&isAdmin()?`<button class="btn btn-danger" data-action="reverse-ticket" data-id="${t.id}">Undo save</button>`:''}
+ ${reviewStatus==='committed'&&isAdmin()?(t.can_undo?`<button class="btn btn-danger" data-action="reverse-ticket" data-id="${t.id}">Undo save</button>`:t.undo_note?`<p class="muted ticket-undo-note">${esc(t.undo_note)}</p>`:''):''}
  <details><summary>History of this request</summary><div class="ticket-transcript">${(t.conversation||[]).map(m=>`<p>${m.speaker==='user'?'':m.speaker==='system'?'':'<strong>Ask Sensy:</strong> '}${text(m.speaker==='user'&&!m.text.startsWith('Typed form reviewed as a draft')?m.text:changeRequestSummary(m.text))}</p>`).join('')}</div></details>
  </div></section>`;
 }

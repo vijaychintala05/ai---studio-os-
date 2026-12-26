@@ -90,7 +90,9 @@
   "GET /api/finance-ledger/project-costs/{project_id}",
   "GET /api/finance-ledger/reversals/{entity_id}",
   "GET /api/finance-ledger/closed-periods/{entity_id}",
+  "GET /api/finance-ledger/inventory/{entity_id}",
   "GET /api/finance-ledger/inventory/po/{po_id}",
+  "POST /api/finance-ledger/inventory/po/{po_id}/bill",
   "GET /api/finance-ledger/bank-statement-lines/{bank_id}",
   "GET /api/finance-ledger/bank-reconciliations/{bank_id}",
   "GET /api/finance-ledger/bank-book/{bank_id}",
@@ -582,6 +584,7 @@
   "PATCH /api/portal/{project_id}/contacts/{contact_id}",
   "GET /portal-api/deliverables",
   "GET /portal-api/deliverables/{record_id}/file",
+  "GET /portal-api/deliverables/{record_id}/picture",
   "POST /portal-api/deliverables/{record_id}/decision",
   "GET /api/portal/{project_id}/decisions",
   "GET /portal-api/chat",
@@ -604,6 +607,7 @@
   "GET /api/portal/{project_id}/status",
   "GET /api/portal/{project_id}/inbox",
   "POST /api/portal/{project_id}/inbox/seen",
+  "POST /api/portal/{project_id}/files-on",
   "GET /api/portal/{project_id}/documents",
   "GET /api/portal/{project_id}/deliverables",
   "POST /api/portal/{project_id}/deliverables",
@@ -684,6 +688,7 @@
   "GET /portal-api/conversations/actions/{action_id}/file",
   "GET /portal-api/deliverables",
   "GET /portal-api/deliverables/{record_id}/file",
+  "GET /portal-api/deliverables/{record_id}/picture",
   "GET /portal-api/me",
   "GET /portal-api/money",
   "GET /portal-api/money/invoices/{invoice_id}/pdf",
@@ -716,7 +721,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 641,
+ "route_count": 645,
  "routes": [
   {
    "dependencies": [],
@@ -3728,6 +3733,30 @@
     "_db",
     "current_user"
    ],
+   "handler": "inventory_supplier_bill",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/finance-ledger/inventory/po/{po_id}/bill",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "_db",
+    "current_user"
+   ],
+   "handler": "inventory_overview",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/finance-ledger/inventory/{entity_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "_db",
+    "current_user"
+   ],
    "handler": "journal_register",
    "methods": [
     "GET"
@@ -5427,6 +5456,19 @@
     "GET"
    ],
    "path": "/api/portal/{project_id}/documents",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "staff_files_on",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/portal/{project_id}/files-on",
    "status_code": null
   },
   {
@@ -8454,6 +8496,17 @@
     "GET"
    ],
    "path": "/portal-api/deliverables/{record_id}/file",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "portal_context"
+   ],
+   "handler": "show_picture",
+   "methods": [
+    "GET"
+   ],
+   "path": "/portal-api/deliverables/{record_id}/picture",
    "status_code": null
   },
   {

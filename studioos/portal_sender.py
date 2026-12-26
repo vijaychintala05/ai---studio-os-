@@ -17,6 +17,7 @@ import urllib.request
 from email.message import EmailMessage
 
 OUTBOX: list[dict] = []   # memory backend only; never filled unless STUDIOOS_PORTAL_SENDER=memory
+MAILBOX: list[dict] = []  # the same, for emails that are not codes
 TIMEOUT = 8               # seconds; a slow provider must not hold a request open for long
 MINUTES = 10
 
@@ -35,14 +36,31 @@ def _text(code: str) -> str:
 
 
 def _send_smtp(to: str, code: str) -> bool:
+    return _smtp_mail(to, 'Your sign-in code', _text(code))
+
+
+def can_mail() -> bool:
+    """Is there a way to email a client at all?"""
+    return any(x in backends() for x in ('smtp', 'memory'))
+
+
+def send_mail(to: str, subject: str, text: str) -> bool:
+    """One plain email to a client who may sign in to their portal. Returns True only if it was handed to the mail server."""
+    if 'memory' in backends():
+        MAILBOX.append({'to': to, 'subject': subject, 'text': text})
+        return True
+    return 'smtp' in backends() and _smtp_mail(to, subject, text)
+
+
+def _smtp_mail(to: str, subject: str, text: str) -> bool:
     host, sender = os.getenv('STUDIOOS_PORTAL_SMTP_HOST', '').strip(), os.getenv('STUDIOOS_PORTAL_SMTP_FROM', '').strip()
     if not host or not sender:
         return False
     try:
         port = int(os.getenv('STUDIOOS_PORTAL_SMTP_PORT', '587'))
         msg = EmailMessage()
-        msg['From'], msg['To'], msg['Subject'] = sender, to, 'Your sign-in code'
-        msg.set_content(_text(code))
+        msg['From'], msg['To'], msg['Subject'] = sender, to, subject
+        msg.set_content(text)
         if port == 465:
             with smtplib.SMTP_SSL(host, port, timeout=TIMEOUT, context=ssl.create_default_context()) as smtp:
                 user = os.getenv('STUDIOOS_PORTAL_SMTP_USER', '')

@@ -147,10 +147,10 @@ def overdue_escalation(db: Session, today: dt.date) -> int:
 
     sent = 0
     for user_id, rows in team.items():
-        sent += _once(db, people[user_id], f'team_late:{today.isoformat()}', 'needs_action', 'Your team has overdue tasks', body(rows))
+        sent += _once(db, people[user_id], f'team_late:{today.isoformat()}', 'needs_action', 'Your team has overdue tasks', body(rows), '/#/tasks')
     if late:
         for user in _people(db, ('admin',)):
-            sent += _once(db, user, f'owner_late:{today.isoformat()}', 'needs_action', 'Tasks are overdue by three days or more', body(late))
+            sent += _once(db, user, f'owner_late:{today.isoformat()}', 'needs_action', 'Tasks are overdue by three days or more', body(late), '/#/tasks')
     return sent
 
 
@@ -213,6 +213,39 @@ def holiday_tomorrow(db: Session, today: dt.date) -> int:
     return sent
 
 
+# ---------------------------------------------------------------- clients
+
+def client_said(db: Session, today: dt.date) -> int:
+    """A client wrote, or answered a file, on the client portal: the people who talk to that client hear of it, unless they have
+    already read it. Several messages on one project arrive as one notice an hour, so a chat never floods anyone."""
+    from .access import can_access_project
+    from .client_portal_models import PortalActivity
+    from .client_portal_staff import seen_map
+    from .db import Project
+    from .roles import PORTAL_STAFF_ROLES
+    rows = db.scalars(select(PortalActivity).where(PortalActivity.created_at >= now() - RECENT).order_by(PortalActivity.id)).all()
+    if not rows:
+        return 0
+    projects = {p.id: p for p in db.scalars(select(Project).where(Project.id.in_({r.project_id for r in rows}), Project.deleted_at.is_(None)))}
+    sent = 0
+    for user in _people(db, PORTAL_STAFF_ROLES):
+        seen = seen_map(db, user)
+        for pid, project in projects.items():
+            fresh = [r for r in rows if r.project_id == pid and r.id > seen.get(pid, 0)]
+            if not fresh or not can_access_project(db, user, pid):
+                continue
+            for r in fresh:
+                if r.kind == 'client_decision':
+                    sent += _once(db, user, f'client_ans:{r.id}', 'needs_action', 'A client answered', f'{project.name}: {r.summary}', f'/#/portal/{pid}')
+            said = [r for r in fresh if r.kind != 'client_decision']
+            for hour in sorted({f'{r.created_at:%y%m%d%H}' for r in said}):
+                mine = [r for r in said if f'{r.created_at:%y%m%d%H}' == hour]
+                more = f' and {_plural(len(mine) - 1, "more message")}' if len(mine) > 1 else ''
+                sent += _once(db, user, f'client_msg:{pid}:{hour}', 'needs_action', 'A client wrote to you', f'{project.name}: {mine[-1].summary}{more}',
+                              f'/#/portal/{pid}')
+    return sent
+
+
 # ---------------------------------------------------------------- approvals
 
 def approvals(db: Session, today: dt.date) -> int:
@@ -226,7 +259,7 @@ def approvals(db: Session, today: dt.date) -> int:
     since = now() - RECENT
     for ticket in db.scalars(select(ApprovalTicket).where(ApprovalTicket.status == 'committed', ApprovalTicket.committed_at >= since)):
         user = db.get(User, ticket.submitter_id)
-        if user is not None and user.active:
+        if user is not None and user.active and not _approved_it_themself(db, ticket):
             sent += _once(db, user, f'approved:{ticket.id}', 'normal', 'Your request was approved', _about(db, ticket), link=f'/#/tickets/{ticket.id}')
     for item in db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.status.in_(('rejected', 'returned')), ApprovalTicketItem.decided_at >= since)
                            .order_by(ApprovalTicketItem.id)):
@@ -239,6 +272,13 @@ def approvals(db: Session, today: dt.date) -> int:
                       'A request came back to you for a fix' if back else 'Your request was rejected',
                       _about(db, ticket) + (f'. {item.review_note.strip()}' if (item.review_note or '').strip() else ''), link=f'/#/tickets/{ticket.id}')
     return sent
+
+
+def _approved_it_themself(db: Session, ticket) -> bool:
+    """Nobody needs to be told of what they approved themselves a moment ago."""
+    deciders = set(db.scalars(select(ApprovalTicketItem.decided_by).where(ApprovalTicketItem.ticket_id == ticket.id,
+                                                                          ApprovalTicketItem.status == 'approved')))
+    return deciders == {ticket.submitter_id}
 
 
 def _about(db: Session, ticket) -> str:
@@ -263,7 +303,7 @@ def invoices_overdue(db: Session, today: dt.date) -> int:
     if not late:
         return 0
     body = f'{_plural(len(late), "invoice")} past the due date, {_total(late)} still to collect.'
-    return sum(_once(db, u, f'inv_late:{today.isoformat()}', 'needs_action', 'Invoices are past due', body, '/')
+    return sum(_once(db, u, f'inv_late:{today.isoformat()}', 'needs_action', 'Invoices are past due', body, '/#/sales/invoices')
                for u in _people(db, AMOUNT_ROLES))
 
 
@@ -273,7 +313,7 @@ def invoices_due_soon(db: Session, today: dt.date) -> int:
     if not soon:
         return 0
     body = f'{_plural(len(soon), "invoice")} due within {DUE_SOON_DAYS} days, {_total(soon)} to collect.'
-    return sum(_once(db, u, f'inv_soon:{today.isoformat()}', 'needs_action', 'Invoices are due soon', body, '/')
+    return sum(_once(db, u, f'inv_soon:{today.isoformat()}', 'needs_action', 'Invoices are due soon', body, '/#/sales/invoices')
                for u in _people(db, AMOUNT_ROLES))
 
 
@@ -283,11 +323,11 @@ def bills_due(db: Session, today: dt.date) -> int:
     sent = 0
     if late:
         body = f'{_plural(len(late), "supplier bill")} past due, {_total(late)} owed.'
-        sent += sum(_once(db, u, f'bill_late:{today.isoformat()}', 'urgent', 'Supplier bills are past due', body)
+        sent += sum(_once(db, u, f'bill_late:{today.isoformat()}', 'urgent', 'Supplier bills are past due', body, '/#/billsdue')
                     for u in _people(db, AMOUNT_ROLES))
     if soon:
         body = f'{_plural(len(soon), "supplier bill")} due within {BILL_WARNING_DAYS} days, {_total(soon)}.'
-        sent += sum(_once(db, u, f'bill_soon:{today.isoformat()}', 'needs_action', 'Supplier bills are due soon', body)
+        sent += sum(_once(db, u, f'bill_soon:{today.isoformat()}', 'needs_action', 'Supplier bills are due soon', body, '/#/billsdue')
                     for u in _people(db, AMOUNT_ROLES))
     return sent
 
@@ -301,22 +341,26 @@ def bank_lines_unmatched(db: Session, today: dt.date) -> int:
     if not count:
         return 0
     body = f'{count} bank line{"s" if count != 1 else ""} older than {BANK_LINE_AGE_DAYS} days still not matched to a record.'
-    return sum(_once(db, u, f'bank_open:{today.isoformat()}', 'needs_action', 'Bank lines need matching', body)
+    return sum(_once(db, u, f'bank_open:{today.isoformat()}', 'needs_action', 'Bank lines need matching', body, '/#/bankfeed')
                for u in _people(db, BOOKS_ROLES))
 
 
 def budgets_passed(db: Session, today: dt.date) -> int:
     from .budget_models import BudgetBreach, WorkBudget
+    from .db import Project
     sent = 0
     for breach in db.scalars(select(BudgetBreach).where(BudgetBreach.acknowledged_at.is_(None))):
         budget = db.get(WorkBudget, breach.budget_id)
         if budget is not None and budget.scope == 'project':   # the same rule as the Budget screen (budget_rules)
-            body = (f'Known costs of {inr(breach.actual_paise)} (spent plus orders still to bill) are over the budget '
+            project = db.get(Project, breach.project_id)
+            name = project.name if project else 'A project'
+            body = (f'{name}: known costs of {inr(breach.actual_paise)} (spent plus orders still to bill) are over the budget '
                     f'of {inr(breach.budget_paise)}.')
         else:
             body = f'Approved time of {inr(breach.actual_paise)} is over the {budget.scope if budget else ""} budget of {inr(breach.budget_paise)}.'.replace('the  budget', 'the budget')
         for u in _people(db, AMOUNT_ROLES):
-            sent += _once(db, u, f'budget:{breach.id}', 'needs_action', 'A project budget has been passed', body)
+            sent += _once(db, u, f'budget:{breach.id}', 'needs_action', 'A project budget has been passed', body,
+                          f'/#/project/{breach.project_id}')
     return sent
 
 
@@ -331,7 +375,7 @@ def month_not_closed(db: Session, today: dt.date) -> int:
             continue
         for u in _people(db, BOOKS_ROLES):
             sent += _once(db, u, f'month:{entity.id}:{last}', 'needs_action', 'Last month is not closed yet',
-                          f'{entity.name}: {last} still needs its month-end check.')
+                          f'{entity.name}: {last} still needs its month-end check.', '/#/monthend')
     return sent
 
 
@@ -344,7 +388,7 @@ def payments_received(db: Session, today: dt.date) -> int:
     for rec in db.scalars(select(SalesReceipt).where(SalesReceipt.journal_id.is_not(None), SalesReceipt.created_at >= since)):
         body = f'{inr(rec.amount_paise)} received.'
         for u in _people(db, AMOUNT_ROLES):
-            sent += _once(db, u, f'receipt:{rec.id}', 'normal', 'A client payment was received', body)
+            sent += _once(db, u, f'receipt:{rec.id}', 'normal', 'A client payment was received', body, '/#/receipts')
     return sent
 
 
@@ -355,7 +399,7 @@ def books_reversals(db: Session, today: dt.date) -> int:
     for rev in db.scalars(select(FinanceReversal).where(FinanceReversal.created_at >= since)):
         body = f'Entry #{rev.original_journal_id} was reversed.'
         for u in _people(db, BOOKS_ROLES):
-            sent += _once(db, u, f'reversal:{rev.id}', 'needs_action', 'A Books entry was reversed', body)
+            sent += _once(db, u, f'reversal:{rev.id}', 'needs_action', 'A Books entry was reversed', body, '/#/ledger')
     return sent
 
 
@@ -366,7 +410,7 @@ def job_failures(db: Session, today: dt.date) -> int:
     sent = 0
     for run in db.scalars(select(JobRun).where(JobRun.outcome == 'failed', JobRun.started_at >= since)):
         for u in _people(db, ('admin',)):
-            sent += _once(db, u, f'job_fail:{run.id}', 'urgent', 'A scheduled job failed', f'{run.job}: {(run.detail or "")[:200]}')
+            sent += _once(db, u, f'job_fail:{run.id}', 'urgent', 'A scheduled job failed', f'{run.job}: {(run.detail or "")[:200]}', '/#/admintools')
     return sent
 
 
@@ -387,12 +431,12 @@ def weekly_snag_lists(db: Session, today: dt.date) -> int:
         late = sum(1 for s in snags if s['status'] in ('Open', 'In progress') and s['due_date'] and s['due_date'] < today.isoformat())
         body = f"{project.name}: {_plural(waiting, 'open snag')}, {late} overdue, {check} waiting for you to check. In Site work, Snags, open the snag list as a PDF."
         for user in _people(db, APPROVER_ROLES):
-            sent += _once(db, user, f'snag-list:{project.id}:{today.isoformat()}', 'normal', 'The weekly snag list is ready', body)
+            sent += _once(db, user, f'snag-list:{project.id}:{today.isoformat()}', 'normal', 'The weekly snag list is ready', body, '/#/sitework')
     return sent
 
 
 EVENING_HOUR = 18              # the reminder before a holiday
-QUICK = (task_assigned, mentions, approvals, payments_received, books_reversals, job_failures, holidays_changed)
+QUICK = (task_assigned, mentions, client_said, approvals, payments_received, books_reversals, job_failures, holidays_changed)
 EVENING = (holiday_tomorrow,)
 DAILY = (overdue_escalation, invoices_overdue, invoices_due_soon, bills_due, bank_lines_unmatched, budgets_passed, month_not_closed, weekly_snag_lists)
 

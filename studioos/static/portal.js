@@ -214,10 +214,11 @@
     var approve = el('button', 'btn primary', a.state === 'approved' ? 'Approved' : 'Approve'); approve.type = 'button';
     if (a.state === 'approved') { approve.disabled = true; approve.setAttribute('aria-disabled', 'true'); }   // already answered: nothing to press
     var change = el('button', 'btn', 'Ask for changes'); change.type = 'button';
-    var form = el('div', ''); form.hidden = true;
-    var ta = el('textarea', ''); ta.rows = 3; ta.maxLength = 2000; ta.setAttribute('aria-label', 'What would you like changed?');
+    var form = el('div', 'change-form'); form.hidden = true;
+    var ta = el('textarea', ''); ta.rows = 3; ta.maxLength = 2000; ta.id = 'change-' + item.id;
+    var label = el('label', '', 'What would you like changed?'); label.htmlFor = ta.id;
     var send = el('button', 'btn primary', 'Send to my design team'); send.type = 'button';
-    form.appendChild(ta); form.appendChild(send);
+    form.appendChild(label); form.appendChild(ta); form.appendChild(send);
     function submit(decision, comment, buttonsToLock) {
       buttonsToLock.forEach(function (b) { b.disabled = true; });
       api('/deliverables/' + item.id + '/decision', 'POST', { decision: decision, comment: comment }).then(function () {
@@ -249,6 +250,14 @@
         if (it.added) row.appendChild(el('span', 'muted', 'Added ' + when(it.added)));
         li.appendChild(row);
         if (it.note) li.appendChild(el('p', '', it.note));
+        if (it.picture) {
+          var look = el('a', 'picture'), img = el('img', '');
+          look.href = '/portal-api/deliverables/' + it.id + '/picture'; look.target = '_blank'; look.rel = 'noopener';
+          look.setAttribute('aria-label', 'Open ' + it.title + ' larger');
+          img.src = look.href; img.alt = it.title; img.loading = 'lazy';
+          img.addEventListener('error', function () { look.remove(); });
+          look.appendChild(img); li.appendChild(look);
+        }
         var dl = el('a', 'btn', 'Download ' + it.file_name + (it.size_bytes ? ' (' + size(it.size_bytes) + ')' : ''));
         dl.href = '/portal-api/deliverables/' + it.id + '/file';
         li.appendChild(dl);
@@ -282,7 +291,7 @@
     head.appendChild(el('strong', '', a.text));
     li.appendChild(head);
     var meta = [];
-    if (a.owner) meta.push('With ' + a.owner);
+    meta.push(a.owner ? a.owner + ' from your studio does this' : 'Your studio does this');
     if (a.due_date) meta.push('Due ' + day(a.due_date));
     if (meta.length) li.appendChild(el('p', 'muted', meta.join(' · ')));
     if (a.note) li.appendChild(el('p', '', a.note));

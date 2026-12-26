@@ -278,11 +278,11 @@ function bkDueGroupHtml(title, rows) {
         `<button type="button" class="btn btn-secondary btn-sm" data-bk-due-credit="${Number(r.bill_id)}" aria-label="Apply credit to ${esc(label)}">Apply credit</button></div>`
       : '';
     return `<tr><td><input type="checkbox" name="due_pick" value="${esc(r.kind + ':' + r.bill_id)}" data-entity="${Number(r.entity_id)}" data-owed="${available}" data-available="${available}" aria-label="Select ${esc(label)}"${disabled}></td>` +
-      `<td><strong>${esc(r.supplier_name || 'Supplier')}</strong> · ${esc(r.invoice_number)}<div class="muted">${due}${late}</div>${approvalFiles(r)}${creditAction}</td>` +
-      `<td class="num">${esc(bkRs(r.owed_paise))}${pending}</td>` +
-      `<td class="bk-due-pay"><input type="text" class="form-input" name="due_amt_${esc(r.kind + '_' + r.bill_id)}" inputmode="decimal" value="${esc((available / 100).toFixed(2))}" aria-label="Amount to pay in rupees for ${esc(label)}"${disabled}></td></tr>`;
+      `<td data-label="Bill"><div><strong>${esc(r.supplier_name || 'Supplier')}</strong> · ${esc(r.invoice_number)}<div class="muted">${due}${late}</div>${approvalFiles(r)}${creditAction}</div></td>` +
+      `<td class="num" data-label="Owed"><div>${esc(bkRs(r.owed_paise))}${pending}</div></td>` +
+      `<td class="bk-due-pay" data-label="Pay now (₹)"><input type="text" class="form-input" name="due_amt_${esc(r.kind + '_' + r.bill_id)}" inputmode="decimal" value="${esc((available / 100).toFixed(2))}" aria-label="Amount to pay in rupees for ${esc(label)}"${disabled}></td></tr>`;
   }).join('');
-  return `<div class="w-sub">${esc(title)}</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th></th><th>Bill</th><th class="num">Owed</th><th class="bk-due-pay">Pay now (₹)</th></tr></thead><tbody>${trs}</tbody></table></div>`;
+  return `<div class="w-sub">${esc(title)}</div><div class="w-table-wrap"><table class="w-table w-table-stack"><thead><tr><th></th><th>Bill</th><th class="num">Owed</th><th class="bk-due-pay">Pay now (₹)</th></tr></thead><tbody>${trs}</tbody></table></div>`;
 }
 
 function bkUpdateDueSummary(form) {

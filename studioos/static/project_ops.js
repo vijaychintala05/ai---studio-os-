@@ -33,7 +33,8 @@ function projectWorkspace(d, tabs, active, panel) {
     ['Design & files', link('files') + link('selection') + link('drawing_pin') + jump('drawings', 'Drawings'), ['files', 'selection', 'drawing_pin']],
     ['Site', link('site') + link('handover') + link('warranty') + link('service_case') + jump('rfiboq', 'Questions & quantities'), ['site', 'handover', 'warranty', 'service_case']],
     ['Costs', link('money') + link('scope_change'), ['money', 'scope_change']],
-    ['People & client', link('team') + link('chat'), ['team', 'chat']]
+    ['People & client', link('team') + link('chat') +
+      (!d.as_role && typeof PA_ROLES !== 'undefined' && PA_ROLES.includes(state.user?.role) ? '<button type="button" data-ops-portal="chat">Client portal</button>' : ''), ['team', 'chat']]
   ];
   // Wide screens: one row of groups, with the pages of the open group under it. Phones: one menu that lists every page.
   const menu = `<nav class="ops-nav" aria-label="Project sections"><div class="ops-groups" role="tablist" aria-label="Project pages">
@@ -127,7 +128,7 @@ document.addEventListener('click', e => {
   }
   if (btn.matches('[data-ops-portal]')) {
     state.pp.tab = 'files';
-    state.pa.tab = 'files';
+    state.pa.tab = data.opsPortal || 'files';
     state.pa.focus = true;
     paLoad(state.pp.id);
   }

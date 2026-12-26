@@ -4,7 +4,7 @@
  const token=decodeURIComponent((location.hash||'').replace(/^#/,''));
  const byId=id=>document.getElementById(id);
  const inPortal=location.pathname.indexOf('/portal-api/')===0;   // a client's link page (their own project address)
- const say=(id,text)=>{byId(id).textContent=text;};
+ const say=(id,text)=>{byId(id).textContent=text;if(id==='enrolError')byId(id).hidden=!text;};   // no empty red box before anything is wrong
  async function post(step,body){
   // Each address is written out in full so tests/check_write_routes_have_ui.mjs can see it. A client's link page uses the portal routes.
   const url=step==='info'?(inPortal?'/portal-api/passkey/enrol/info':'/api/auth/enrol/info')

@@ -113,7 +113,10 @@ def _staff_project(db, user, project_id):
 def staff_propose(project_id: int, v: RecordIn, user=Depends(permit(*PROPOSERS)), db=Depends(get_db)):
     """Makes a DRAFT ticket. Nothing is saved until a person approves it."""
     _staff_project(db, user, project_id)
+    from .client_portal_staff import NOT_READY, files_ready
     from .main import _manual_draft
+    if not files_ready(db):
+        raise HTTPException(422, NOT_READY)
     data = {'project_id': project_id, 'title': v.title, 'summary': v.summary, 'message_ids': v.message_ids,
             'shared_with_client': v.shared_with_client, 'actions': [a.model_dump() for a in v.actions]}
     try:

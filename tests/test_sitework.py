@@ -428,5 +428,5 @@ def test_the_weekly_list_goes_to_managers_once_and_to_nobody_outside(site):
         assert weekly_snag_lists(db, monday) == 2 and weekly_snag_lists(db, monday) == 0          # the manager and the owner, once
         rows = db.scalars(select(NotificationEvent).where(NotificationEvent.title == 'The weekly snag list is ready')).all()
         assert {r.recipient_id for r in rows} & {site['sup_id']} == set() and '1 open snag, 1 overdue' in rows[0].body
-        assert rows[0].link == '/'                       # opening a PDF in place of the app would leave an iPhone with no way back
+        assert rows[0].link == '/#/sitework'                       # opening a PDF in place of the app would leave an iPhone with no way back
         db.rollback()

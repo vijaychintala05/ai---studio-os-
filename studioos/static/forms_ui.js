@@ -27,7 +27,9 @@ function fuMessage(v, control) {
 // The words a person sees for a control: its label, else its aria-label, else its placeholder.
 function fuLabelOf(control) {
   const labelled = control.labels && control.labels[0];
-  const text = labelled ? labelled.textContent : (control.getAttribute('aria-label') || control.placeholder || control.name || 'This field');
+  // The field's own name, not the message or the hint that stands under it in the same label.
+  const own = labelled?.childNodes ? [...labelled.childNodes].filter(n => !n.classList?.contains('field-error') && !n.classList?.contains('hint') && n.nodeName !== 'SMALL') : null;
+  const text = labelled ? (own ? own.map(n => n.textContent).join(' ') : labelled.textContent) : (control.getAttribute('aria-label') || control.placeholder || control.name || 'This field');
   return String(text).replace(/\s+/g, ' ').replace(/\s*\*\s*$/, '').trim();
 }
 

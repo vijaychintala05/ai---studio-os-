@@ -232,6 +232,9 @@ def interpret(message, projects, parties=None, *, reference_date=None, costs=Non
                     detected_type = tkey
                     break
         title=re.sub(r'\s+',' ',title).strip(' :;.,-')
+        # "Create a task to call the tile supplier" is the task "Call the tile supplier"; "to Ravi ..." names a person and stays.
+        asked=re.match(r'to\s+([a-z].*)$',title)
+        if asked:title=asked.group(1)[0].upper()+asked.group(1)[1:]
         questions=[] if is_personal else ([' or '.join(ambiguous)+'?']if ambiguous else [])
         if dm and not due:questions.append('What is the due date?')
         payload={'project':None if is_personal else project,'title':title,'assignee':assignee,'due_date':due or ''}

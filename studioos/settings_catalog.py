@@ -228,6 +228,9 @@ SETTINGS: tuple[Setting, ...] = (
        default=False),
     _s('portal_invoices', 'notices', 'Show invoices in the client portal', 'When on, a signed-in client sees their own project\u2019s '
        'invoices, what is still due and their receipts. They cannot change anything.', kind='bool', edit=PANEL, default=False),
+    _s('portal_client_emails', 'notices', 'Email clients about their portal', 'When on, a client who signs in with an email address gets '
+       'one short email when a file waits for their answer or you reply to them: at most one an hour, with the project\u2019s name and the '
+       'way in, and never what was written. Needs email set up for the client portal.', kind='bool', edit=PANEL, default=True),
     _s('my_notices', 'notices', 'My quiet hours, email and calendar', 'Each person chooses these for themselves.',
        edit=SCREEN, view='mysettings'),
     _s('attendance_office', 'work', 'Office place and check-in times', 'Where the office is, when the day starts and when a check-in is late.',

@@ -3939,6 +3939,7 @@ def _review_block_reason(db, user, item):
 
 def ticket_view(db, user, ticket, *, items=None, include_conversation=False):
     """Serialize ticket actions using the same role, scope and author checks as review."""
+    one_ticket = items is None
     if items is None:
         items = db.scalars(select(ApprovalTicketItem).where(
             ApprovalTicketItem.ticket_id == ticket.id,
@@ -3947,6 +3948,10 @@ def ticket_view(db, user, ticket, *, items=None, include_conversation=False):
     # F7: one shared status on every screen (see ticket_outcome).
     result['review_status'] = ticket_outcome(ticket, items)
     finalized = ticket.status in ('committed', 'reversed')
+    if one_ticket and ticket.status == 'committed' and user.role == 'admin':
+        from .ticket_reversal import undo_note
+        result['undo_note'] = undo_note(db, ticket, items)
+        result['can_undo'] = not result['undo_note']
     pending = [item for item in items if item.status == 'pending']
     approval_blocks = []
     save_blocks = []
@@ -4121,7 +4126,9 @@ def _naturalize(db,user,reply):
     reply['ask']+=reply.get('fixed_asks') or []
     original=reply.get('reply','')
     if items and (original in chat_ux.BOILERPLATE or reply.get('pending') or reply.get('natural')):
-        summary=chat_ux.draft_summary(items,reply['ask'])
+        made=db.execute(select(ApprovalTicketItem.id,ApprovalTicketItem.source_message_id).where(ApprovalTicketItem.ticket_id==ticket.id)).all()
+        latest=max((source or 0 for _,source in made),default=0)
+        summary=chat_ux.draft_summary(items,reply['ask'],{ident for ident,source in made if latest and source==latest})
         if summary:reply['reply']=summary
     reply.pop('natural',None)
     return reply

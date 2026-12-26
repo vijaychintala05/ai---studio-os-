@@ -22,13 +22,13 @@
 .toasts .toast.error{order:1}
 /* In chat the messages sit at the top of the screen: the front message stays at the top and the others peek out below it */
 body.chat-mode .toasts.has-stack:not(.is-open) .toast[data-behind="0"]{align-self:start}
-body.chat-mode .toasts:not(.is-open) .toast[data-behind="1"]{transform:translateY(10px) scale(.95)}
-body.chat-mode .toasts:not(.is-open) .toast[data-behind="2"]{transform:translateY(20px) scale(.9)}
+body.chat-mode .toasts.has-stack:not(.is-open) .toast[data-behind="1"]{transform:translateY(10px) scale(.95)}
+body.chat-mode .toasts.has-stack:not(.is-open) .toast[data-behind="2"]{transform:translateY(20px) scale(.9)}
 body.chat-mode .toasts.is-open{display:flex;flex-direction:column-reverse;align-items:center}
-.toasts:not(.is-open) .toast[data-behind="0"]{z-index:3}
-.toasts:not(.is-open) .toast[data-behind="1"]{z-index:2;transform:translateY(-10px) scale(.95);opacity:.92}
-.toasts:not(.is-open) .toast[data-behind="2"]{z-index:1;transform:translateY(-20px) scale(.9);opacity:.8}
-.toasts:not(.is-open) .toast[data-behind="1"]>*,.toasts:not(.is-open) .toast[data-behind="2"]>*{opacity:0}
+.toasts.has-stack:not(.is-open) .toast[data-behind="0"]{z-index:3}
+.toasts.has-stack:not(.is-open) .toast[data-behind="1"]{z-index:2;transform:translateY(-10px) scale(.95);opacity:.92}
+.toasts.has-stack:not(.is-open) .toast[data-behind="2"]{z-index:1;transform:translateY(-20px) scale(.9);opacity:.8}
+.toasts.has-stack:not(.is-open) .toast[data-behind="1"]>*,.toasts.has-stack:not(.is-open) .toast[data-behind="2"]>*{opacity:0}   /* only a stack hides the words behind: messages listed one above the other all stay readable */
 .toasts .toast[data-behind="hidden"]{opacity:0;pointer-events:none}
 /* A plain message lets clicks through to the page under it and leaves on time. Only a message with a button (an error's Close, an
    action such as Review) takes the pointer: pointing at it pauses the clock and spreads the stack, and it can be swiped away. */

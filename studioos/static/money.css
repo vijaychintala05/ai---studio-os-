@@ -473,3 +473,4 @@
   .ac-who{grid-column:2;text-align:left;margin-top:calc(var(--space-2) * -1)}
 }
 .bk-due-page>.panel>.panel-head,.bk-due-page>.money-inline-panel>.panel-head{display:none}   /* the page's own title says it */
+.money-subcard-title.section-gap{margin-top:20px}

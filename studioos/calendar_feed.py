@@ -105,9 +105,9 @@ def person_tasks(db: Session, user: User, today: dt.date) -> list[dict]:
             continue
         from . import notice_details
         item = notice_details.describe(task, project, today)
-        if user.role not in AMOUNT_ROLES and core.has_amount(item['title']):
+        if user.role not in AMOUNT_ROLES and core.names_amount(item['title']):
             item['title'] = 'StudioOS task (open StudioOS for the name)'
-        if user.role not in AMOUNT_ROLES and core.has_amount(item['project']):
+        if user.role not in AMOUNT_ROLES and core.names_amount(item['project']):
             item['project'] = 'A project (open StudioOS for the name)'
         out.append({**item, 'due': due})
         if len(out) >= MAX_EVENTS:

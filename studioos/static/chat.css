@@ -324,9 +324,8 @@
 .cx-card .cx-f-mark { grid-column: 3; }
 .cx-card .cx-f-mark { width: 18px; height: 18px; font-size: 12px; }
 .cx-card .cx-fields { gap: 0 12px; }
-@media (min-width: 700px) {
-  .cx-card .cx-fields { grid-template-columns: 1fr 1fr; }
-}
+/* Two across only when the card itself is wide enough: the side panel is narrow on the widest screen. */
+.cx-card .cx-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
 /* Structured Accounting / Procedure Draft Sections */
 .cx-journal {
   width: 100%;

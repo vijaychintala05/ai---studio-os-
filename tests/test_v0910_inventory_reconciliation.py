@@ -130,7 +130,7 @@ def test_partial_stock_and_cost_policy_rejections(admin):
     denied(admin,'finance_inventory_bill',{'po_id':po,'invoice_number':'PARTIAL','amount_paise':3_500_000},'fully matched')
     denied(admin,'finance_material_issue',{'po_id':po,'quantity':61,'issue_reference':'OVER','idempotency_key':'OVER'},'more')
     denied(admin,'finance_goods_receipt',{'po_id':po,'quantity':40,'unit_cost_paise':36000,
-        'receipt_reference':'DIFFERENT-COST','idempotency_key':'DIFFERENT-COST'},'Mixed')
+        'receipt_reference':'DIFFERENT-COST','idempotency_key':'DIFFERENT-COST'},'exceed')   # 21,00,000 + 14,40,000 paise is more than the order
     receipt(admin,po,qty=40,ref='GRN-40')
     denied(admin,'finance_goods_receipt',{'po_id':po,'quantity':40,'unit_cost_paise':35000,
         'receipt_reference':'GRN-40','idempotency_key':'DIFFERENT-KEY'},'Duplicate')

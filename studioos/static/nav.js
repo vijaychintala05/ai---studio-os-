@@ -29,7 +29,7 @@ const NAV_SECTIONS = [
     {view: 'site', label: 'Site reports', words: 'daily visit photos snag'},
     {view: 'documents', label: 'Documents', words: 'nas files drawings folders'},
     {view: 'planbudget', label: 'Plan and budget', words: 'baseline slip schedule'},
-    {view: 'work', label: 'Records and workflows', words: 'work stages dependencies work plan packs'},
+    {view: 'work', label: 'Records and workflows', words: 'work stages dependencies work plan business packs'},
     {view: 'projectstatus', label: 'Status and links', need: 'approver', parent: 'projects', words: 'health documents due links'},
     {view: 'sitework', label: 'Site work', parent: 'projects', words: 'snags defects punch list checklists daily report site supervisor photos verify'},
     {view: 'savedviews', label: 'Saved views', parent: 'tasks', words: 'filters views'},
@@ -56,7 +56,7 @@ const NAV_SECTIONS = [
     {view: 'monthend', label: 'Month-end checklist', need: 'books', inside: 'bankfeed', words: 'close month end checklist unmatched overdue balance'},
     {view: 'moneyfiles', label: 'Attachments', need: 'books', words: 'receipts proof files bill documents attach', inside: 'bankfeed'},
     {view: 'periodclose', label: 'Period close', need: 'books', words: 'lock month close legal hold gst registration', inside: 'bankfeed'},
-    {view: 'findetail', label: 'Stock and purchases', need: 'books', words: 'inventory goods receipt material issue project cost purchase path supplier invoice', inside: 'bankfeed'},
+    {view: 'findetail', label: 'Stock and purchases', need: 'books', words: 'inventory goods receipt grn material in hand stores issue project cost purchase path supplier invoice', inside: 'bankfeed'},
     {view: 'taxrules', label: 'Tax rules', need: 'books', parent: 'reports', words: 'gst tds rate threshold rule section'},
   ]},
   {id: 'settings', label: 'Settings', icon: 'settings', tabs: [
@@ -859,6 +859,16 @@ document.addEventListener('click', e => {
 
 /* Search: screens that match what is typed are listed first in the one search box (overlays.js), then projects, tasks and files.
    Only screens this person may open are listed. Ctrl+K opens the search from anywhere; the / key already does too. */
+// Each project has its own client portal, so a search for it lists the projects you can open it on.
+function navPortalRows() {
+  if (typeof PA_ROLES === 'undefined' || !PA_ROLES.includes(navRole()) || !navCanOpen('projects')) return '';
+  const recent = [state.pa?.pid, ...(state.home?.recent || [])].filter(Boolean).map(Number);      // the one last opened comes first
+  const rank = p => { const at = recent.indexOf(Number(p.id)); return at < 0 ? recent.length : at; };
+  const rows = [...(state.projects || [])].sort((a, b) => rank(a) - rank(b)).slice(0, 5);
+  return rows.length ? '<div class="w-sub">Client portal</div>' + rows.map(p =>
+    `<button type="button" class="ov-row" data-nav-portal="${Number(p.id)}"><strong>${esc(p.name)}</strong><span class="muted">Client portal</span></button>`).join('') : '';
+}
+
 function ovScreenRows(q) {
   const query = String(q || '').trim();
   if (query.length === 1) return '';
@@ -870,8 +880,9 @@ function ovScreenRows(q) {
       .filter(Boolean).map(p => `<button type="button" class="ov-row" data-recent-project="${Number(p.id)}"><strong>${esc(p.name)}</strong></button>`).join('')
     : '';
   const projects = recents ? '<div class="w-sub">Recent projects</div>' + recents : '';
-  if (!found.length) return projects;
-  return projects + (query ? '<div class="w-sub">Screens</div>' : '<div class="w-sub">Pinned</div>') + found.map(e => `<button type="button" class="ov-row" data-nav-go data-go-view="${esc(e.view)}"` +
+  const portals = query.length > 2 && ('client portal'.includes(query.toLowerCase()) || 'share files with client'.includes(query.toLowerCase())) ? navPortalRows() : '';
+  if (!found.length) return portals + projects;
+  return portals + projects + (query ? '<div class="w-sub">Screens</div>' : '<div class="w-sub">Pinned</div>') + found.map(e => `<button type="button" class="ov-row" data-nav-go data-go-view="${esc(e.view)}"` +
     `${e.tab ? ` data-go-tab="${esc(e.tab)}"` : ''}><strong>${esc(e.label)}</strong><span class="muted">${esc(e.section)}</span></button>`).join('');
 }
 
@@ -890,6 +901,8 @@ document.addEventListener('click', e => {
     }
     return;
   }
+  const portal = e.target.closest('[data-nav-portal]');
+  if (portal) { ovClose(true); paFocus(Number(portal.dataset.navPortal)); return; }
   const project = e.target.closest('[data-recent-project]');
   if (project && navCanOpen('projects')) {
     ovClose(true);
