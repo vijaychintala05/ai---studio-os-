@@ -617,7 +617,7 @@ function linkName(link) {
   const label = String(link?.label || '').trim();
   return label && label !== 'Review evidence' && label !== link.url ? label : '';
 }
-function submissionEvidence(entry) {
+function submissionEvidence(entry, title = 'Evidence for this submission') {
  const evidence = entry?.evidence;
  if (entry?.action !== 'submitted' || !evidence) return '';
  const items = [...(evidence.links || []), ...(evidence.attachments || [])].map(file => {
@@ -627,7 +627,7 @@ function submissionEvidence(entry) {
    ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` : esc(label);
   return `<li>${artifact}</li>`;
  });
- return `<section aria-label="Evidence for this submission"><h4>Evidence for this submission</h4>${items.length ? `<ul>${items.join('')}</ul>` : '<p>No evidence selected.</p>'}</section>`;
+ return `<section aria-label="${esc(title)}"><h4>${esc(title)}</h4>${items.length ? `<ul>${items.join('')}</ul>` : '<p>No evidence selected.</p>'}</section>`;
 }
 
 // The two things a person confirms before approving, asked the same way in Inbox and in the box that opens after a form.

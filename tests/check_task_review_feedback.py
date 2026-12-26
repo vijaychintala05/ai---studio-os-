@@ -50,6 +50,7 @@ def test_request_changes_feedback(admin, browser, width):
     with client_for(architect) as staff, browser.new_context(**phone) as context:
         screen = Screen(context, staff)
         drawer = open_task(screen)
+        drawer.get_by_text('ask someone to review this anyway', exact=False).tap()   # this task needs no review, so the box is folded
         drawer.get_by_placeholder('Paste evidence link', exact=False).fill('https://example.test/fictional-plan')
         with screen.page.expect_response(lambda r: r.url.endswith(f'/tasks/{chosen}/submit-review')) as submission:
             drawer.get_by_role('button', name='Submit for review').tap()
