@@ -32,6 +32,20 @@ def test_the_inbox_counts_timesheets_the_person_may_decide_on(admin):
     assert "sheets" in _js('nav.js')
 
 
+def test_my_work_opens_for_those_who_decide_while_a_timesheet_waits(admin):
+    # The day is kept as text; reading it as a date stopped My work, Home and the chat's alerts for the owner and managers.
+    boss, _ = staff(admin, 'fict.boss', 'manager')
+    _, site_id = staff(admin, 'fict.site', 'site_engineer')
+    _time(site_id)
+    for person in (admin, boss):
+        for url in ('/api/my-work?section=approvals&period=all', '/api/my-work?section=assigned&work_type=snag', '/api/my-work/brief',
+                    '/api/chat/alerts'):
+            r = person.get(url)
+            assert r.status_code == 200, (url, r.text)
+        titles = [row['title'] for row in person.get('/api/my-work?section=approvals&period=all').json()['items']]
+        assert 'Timesheet: Fict.Site (1 h on 1 Dec 2026)' in titles, titles
+
+
 def test_a_rejected_request_is_finished_and_a_returned_one_is_still_work(admin):
     boss, _ = staff(admin, 'fict.boss', 'manager')
 
