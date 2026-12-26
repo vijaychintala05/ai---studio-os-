@@ -34,3 +34,10 @@ def inr_decimal(amount) -> str:
 
     paise = int((Decimal(str(amount)) * 100).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
     return inr(paise, always_decimals=True)
+
+
+def account_label(account) -> str:
+    """An account as people know it: its name, after its number when the studio gave it one. A code the program made
+    (CASH, STAFF_OWED_8) is never shown."""
+    code = str(account.code or '').strip()
+    return f'{code} {account.name}' if re.fullmatch(r'\d[\d./-]*', code) else account.name

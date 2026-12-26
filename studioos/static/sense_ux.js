@@ -140,7 +140,7 @@ function closeSenseDrawer() {
   const drawer = $('senseDrawer');
   const scrim = $('senseDrawerScrim');
   if (!drawer || !scrim) return;
-  if (SENSE_DRAWER.kind === 'ask') { state.cxAbout = null; state.cxScreenOff = ''; }
+  if (SENSE_DRAWER.kind === 'ask') { state.cxAbout = null; state.cxTask = null; state.cxScreenOff = ''; }
   SENSE_DRAWER.open = false;
   SENSE_DRAWER.kind = null;
   SENSE_DRAWER.held = null;
@@ -299,6 +299,8 @@ function senseReviewRows(items) {
   };
   const words = key => String(key).replace(/_paise$/, '').replace(/_bps$/, '').replace(/_id$/, '').replace(/_/g, ' ');
   const hidden = ['request_key', 'idempotency_key', 'receipt_ids'];   // files are shown as files below
+  const year = yearBudgetFacts(items);
+  if (year) return `<dt><strong>Change</strong></dt><dd><strong>Yearly budget</strong>${year}${items.map(approvalWarnings).join('')}</dd>`;
   return (items || []).map(it => {
     if (it.shared_review || it.facts?.length) {
       return `<dt><strong>Change</strong></dt><dd><strong>${esc(it.title)}</strong>${proposedValues(it, it.after)}${approvalFiles(it)}${approvalWarnings(it)}</dd>`;
@@ -354,12 +356,14 @@ async function senseOfferImmediateReview(ticketId, heading = 'Draft created') {
     // Only offer to approve what the server says this person may approve, and what the sheet could show.
     const canDirectApprove = ticket.can_approve === true && summaryRows !== '';
     const approveBtn = canDirectApprove
-      ? `<button type="button" class="btn btn-accent" data-sense-approve="${Number(ticketId)}">Approve &amp; Post</button>`
+      ? `<button type="button" class="btn btn-primary" data-sense-approve="${Number(ticketId)}">${reviewWorkItem(ticket) ? 'Approve the work' : 'Approve &amp; Post'}</button>` +
+        `<button type="button" class="btn btn-secondary" data-sense-refuse="${Number(ticketId)}">${ticket.submitter_id === state.user?.id ? 'Take it back' : 'Say no'}</button>`
       : '';
     const body = `<div class="sense-review-box">` +
       `<div class="sense-review-kicker">${esc([ticketStatusWords(ticket.review_status || ticket.status || 'pending'), requestBy(ticket), 'Request #' + Number(ticketId)].filter(Boolean).join(' · '))}</div>` +
       `<p><strong>${esc(requestTitle(ticket))}</strong></p>` +
       (summaryRows ? `<dl class="sense-review-rows">${summaryRows}</dl>` : '') +
+      (canDirectApprove ? changeChecksHtml(items.filter(item => item.status === 'pending')) : '') +
       `<p class="muted">${canDirectApprove ? 'You can approve and post this now, or leave it in the Inbox.' : 'Two-person rule: because you drafted this entry (or your role requires approval), the Owner or another approver will review it in Inbox.'}</p>` +
       `</div>`;
     const foot = `${approveBtn}<button type="button" class="btn btn-secondary" data-sense-goto-inbox="1">Open Inbox</button>` +
@@ -440,12 +444,30 @@ document.addEventListener('click', async e => {
     document.getElementById('ticketReview')?.scrollIntoView({block: 'start'});
     return;
   }
+  const refuseBtn = e.target.closest('[data-sense-refuse]');
+  if (refuseBtn) {
+    const tid = Number(refuseBtn.dataset.senseRefuse), waiting = (SENSE_DRAWER.review?.items || []).filter(item => item.status === 'pending');
+    const note = await askText('Why not? The person who asked sees this (optional).', '', 'Say no');
+    if (note === null) return;
+    refuseBtn.disabled = true;
+    try {
+      for (const item of waiting) await api(`/api/tickets/items/${Number(item.id)}/reject`, {method: 'POST', body: JSON.stringify({note})});
+      document.querySelectorAll(`#toasts [data-pending-ticket="${tid}"]`).forEach(node => node.remove());
+      notify('Refused. Nothing was saved.');
+      closeSenseDrawer();
+      await refreshAfterApproval();
+    } catch (err) { notify(err.message, true); refuseBtn.disabled = false; }
+    return;
+  }
   const approveBtn = e.target.closest('[data-sense-approve]');
   if (approveBtn) {
     const tid = Number(approveBtn.dataset.senseApprove);
+    const checks = [...document.querySelectorAll('#senseDrawerBody [name="change-check"]')];
+    if (!changeChecksDone(checks)) return;
     approveBtn.disabled = true;
     try {
-      const saved = await api(`/api/tickets/${tid}/approve-and-save`, {method: 'POST', body: JSON.stringify({})});
+      const saved = await api(`/api/tickets/${tid}/approve-and-save`, {method: 'POST', body: JSON.stringify({confirmed: checks.map(check => check.value)})});
+      await finishReviewedWork(await api(`/api/tickets/${tid}`));
       document.querySelectorAll(`#toasts [data-pending-ticket="${tid}"]`).forEach(node => node.remove());
       notify('Approved and saved.', false, null, savedNext(saved));
       closeSenseDrawer();
@@ -455,14 +477,13 @@ document.addEventListener('click', async e => {
       state.home.data = null;
       if (state.rp) { state.rp.opts = null; state.rp.data = null; }
       if (state.sales) { state.sales.options = null; state.sales.books = {}; }
-      if (state.coa) { state.coa.loaded = false; }
       if (state.gk) { state.gk.cache = {}; }
       if (state.g) { state.g.catalog = null; state.g.list = null; }
       if (state.wf) { state.wf.list = null; }
       if (state.cvd) { state.cvd.loaded = false; }
       if (state.nw) { state.nw.recycle = null; state.nw.views = null; }
       if (state.v) { state.v.home = null; }
-      await refresh();
+      await refreshAfterApproval();
     } catch (err) {
       notify(err.message, true);
       approveBtn.disabled = false;
@@ -623,6 +644,7 @@ function senseOpenAskDrawer() {
   const foot = `<button type="button" class="btn btn-secondary btn-sm" data-sense-full-chat="1">Open full view</button>
     <button type="button" class="btn btn-secondary btn-sm" data-ask-width>${SENSE_AI.wide ? 'Narrower' : 'Wider'}</button>`;
   // A form being filled in is not swapped away without asking; a record is kept for "Back to".
+  if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'task-detail') state.cxTask = {id: tpState.activeTaskId, view: state.view};
   const held = SENSE_DRAWER.held || senseHoldRecord();
   if (!held && SENSE_DRAWER.open && SENSE_DRAWER.kind !== 'ask' && !senseLeaveDrawer()) return;
   SENSE_DRAWER.held = held;
@@ -889,8 +911,9 @@ document.addEventListener('click', async e => {
   const rev = e.target.closest('[data-sense-review-ticket]');
   if (rev) { senseOfferImmediateReview(Number(rev.dataset.senseReviewTicket), 'AI Draft ready'); return; }
   if (e.target.closest('[data-sense-full-chat]')) {
-    const about = cxOnScreen();           // what is open goes along to the full chat
+    const about = cxOnScreen(), task = cxTaskId();           // what is open goes along to the full chat
     closeSenseDrawer();
+    state.cxTask = task ? {id: task, view: 'assistant'} : null;
     state.cxAbout = about ? {...about, view: 'assistant'} : null;
     switchView('assistant');
   }

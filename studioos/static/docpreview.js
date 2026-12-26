@@ -55,7 +55,8 @@ function dpUndoButton(kind, r) {
 
 function dpPartWords(h) {
   const n = Number(h.part_payment_count || 0);
-  if (n) return `${n} part-payment${n === 1 ? '' : 's'}, balance still due`;
+  const held = Number(h.held_paise || 0);
+  if (n) return `${n} part-payment${n === 1 ? '' : 's'}, ${held && !Number(h.due_now_paise) ? 'only the retention is left' : 'balance still due'}`;
   const all = Number(h.payment_count || 0);
   return all ? `${all} payment${all === 1 ? '' : 's'}, fully paid` : 'No payments yet';
 }
@@ -80,9 +81,17 @@ function dpDetailsHtml(d) {
   const lines = (d.lines || []).map(l => `<tr><td>${esc(l.description || l.account || 'Item')}${[l.description ? l.account : '', l.project].filter(Boolean).map(t => `<div class="muted">${esc(t)}</div>`).join('')}</td>` +
     `<td class="num">${l.quantity ? `${esc(l.quantity)}${l.rate_paise ? ` × ${esc(dpRs(l.rate_paise))}` : ''}` : ''}</td><td class="num">${l.tax_bps ? `${Number(l.tax_bps) / 100}%` : '—'}</td><td class="num">${esc(dpRs(l.amount_paise))}</td></tr>`).join('');
   const sums = fact('Before GST', rs(d.subtotal_paise)) + fact('CGST', rs(d.cgst_paise)) + fact('SGST', rs(d.sgst_paise)) + fact('IGST', rs(d.igst_paise)) +
+    fact('Rounding off', rs(d.rounding_paise)) +
     fact('GST you pay (reverse charge)', rs(d.rcm_paise)) + fact(`TDS${d.tds_section ? ` (${d.tds_section})` : ''}`, rs(d.tds_paise));
   return `<dl class="dp-info">${facts}</dl>` + (lines ? `<h3 class="w-sub">Items</h3><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Item</th><th class="num">Quantity</th><th class="num">GST</th><th class="num">Before GST</th></tr></thead><tbody>${lines}</tbody></table></div>` : '') +
     (sums ? `<dl class="dp-info">${sums}</dl>` : '');
+}
+
+/* Retention: part of what is owed that the client may keep until a later day. */
+function dpHeldHtml(h) {
+  if (!Number(h.held_paise)) return '';
+  return `<p class="dp-held"><strong>${esc(dpRs(h.held_paise))}</strong> is held back until ${esc(dayText(h.held_until))}. ` +
+    `${Number(h.due_now_paise) ? `<strong>${esc(dpRs(h.due_now_paise))}</strong> is due before that.` : 'Nothing else is due now.'}</p>`;
 }
 
 function dpPaint(root, ctx) {
@@ -92,7 +101,7 @@ function dpPaint(root, ctx) {
     `<div class="dp-chips">${pill(dpPartWords(h), Number(h.part_payment_count) ? 'warn' : 'good')}</div>` +
     `<progress class="dp-progress" max="${Number(h.total_paise) || 1}" value="${Number(h.settled_paise) || 0}" aria-label="Amount settled"></progress>` +
     `<dl class="dp-facts"><div><dt>Total</dt><dd>${esc(dpRs(h.total_paise))}</dd></div><div><dt>Settled</dt><dd>${esc(dpRs(h.settled_paise))}</dd></div>` +
-    `<div><dt>Still owed</dt><dd>${esc(dpRs(h.owed_paise))}</dd></div></dl>` + dpDetailsHtml(h.details) +
+    `<div><dt>Still owed</dt><dd>${esc(dpRs(h.owed_paise))}</dd></div></dl>` + dpHeldHtml(h) + dpDetailsHtml(h.details) +
     `<h3 class="w-sub">Payments and credits</h3>` + dpRows(h, ctx.kind) +
     `<label class="dp-switch"><input type="checkbox" role="switch" data-dp-toggle${on ? ' checked' : ''}><span class="dp-track" aria-hidden="true"></span>` +
     `<span>Show payment history on the PDF</span></label>`;
@@ -121,9 +130,12 @@ function dpPaintActions(root, ctx) {
   const left = isBill && h.available_payment_paise != null ? Number(h.available_payment_paise) : Number(h.owed_paise);
   const waitingNote = isBill && Number(h.pending_payment_paise) > 0
     ? `<p class="muted">${esc(dpRs(h.pending_payment_paise))} is already waiting for approval, so ${esc(dpRs(left))} is left to pay.</p>` : '';
+  // Retention is not due yet, so the amount starts at the rest. The client can still pay more.
+  const start = !isBill && Number(h.held_paise) ? Number(h.due_now_paise) : left;
+  ctx.payStart = start;
   const pay = left > 0
     ? `<details class="dp-pay"><summary>Record a payment</summary>` + waitingNote +
-      `<form class="g-form" data-dp-pay><label class="g-field"><span>Amount (Rs.)</span><input class="form-input" name="amount" inputmode="decimal" required value="${(left / 100).toFixed(2)}" placeholder="Up to ${esc(dpRs(left))}"></label>` +
+      `<form class="g-form" data-dp-pay><label class="g-field"><span>Amount (Rs.)</span><input class="form-input" name="amount" inputmode="decimal" required value="${start ? (start / 100).toFixed(2) : ''}" placeholder="Up to ${esc(dpRs(left))}"></label>` +
       (isBill ? '' : `<label class="g-field"><span>TDS deducted by client (Rs., optional)</span><input class="form-input" name="tds" inputmode="decimal" placeholder="0.00"></label>`) +
       `<label class="g-field"><span>Date</span><input class="form-input" type="date" name="date" value="${esc(h.today || '')}" min="${esc(h.doc_date || '')}" required></label>` +
       `<label class="g-field"><span>${isBill ? 'Paid from' : 'Received into'}</span><select class="form-input" name="account" required>${options}</select></label>` +
@@ -378,7 +390,7 @@ document.addEventListener('input', e => {
   const tds = e.target.closest('[data-dp-pay] input[name="tds"]');
   const root = tds && tds.closest('#dpSheet');
   if (!root || !root.dpCtx) return;
-  dpTdsChanged(tds.form, root.dpCtx.history.owed_paise);
+  dpTdsChanged(tds.form, root.dpCtx.payStart ?? root.dpCtx.history.owed_paise);
 });
 
 document.addEventListener('submit', e => {

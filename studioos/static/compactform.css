@@ -47,7 +47,7 @@ dialog.modal:has(.fc) :is(#modalFields, .fc-fields) { max-height: none; min-heig
 .fchip-icon { display: grid; flex: none; color: inherit; pointer-events: none; }
 .fc .fchip .fchip-name { margin: 0; font-size: inherit; font-weight: 400; color: inherit; white-space: nowrap; }
 .fchip.is-set .fchip-name { color: var(--muted); }
-.fchip.is-set:not([data-prefix]) .fchip-name, .fchip[data-chip="text"] .fchip-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.fchip.is-set:not([data-prefix]) .fchip-name, .fchip[data-chip="text"]:not([data-prefix].is-set) .fchip-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .fchip-value { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .fchip-value:empty { display: none; }
 /* a field that must be filled in keeps its star, empty or not */

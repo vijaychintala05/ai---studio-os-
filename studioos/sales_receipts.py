@@ -559,13 +559,19 @@ def customer_statement(db: Session, client_id: int, entity_id: int | None = None
     inv_stmt = inv_stmt.where(SalesInvoice.journal_id.is_not(None))
     reversed_ids = set(db.scalars(select(SalesInvoice.id).where(
         SalesInvoice.client_id == client_id, _reversed_subq(SalesInvoice.journal_id))))
-    for inv in db.scalars(inv_stmt).all():
+    from .chart_of_accounts import local_today
+    from .retention import position, terms
+    found, today = db.scalars(inv_stmt).all(), local_today().isoformat()
+    kept = terms(db, 'sales_invoice', found)
+    for inv in found:
         owed = invoice_outstanding(db, inv.id)
+        now = position(owed, kept.get(inv.id), inv.due_date, today)      # retention is owed, and not due before its own day
         total_receivable += owed
         invoices.append({
             'id': inv.id, 'invoice_number': inv.invoice_number, 'invoice_date': inv.invoice_date,
             'due_date': inv.due_date, 'total_paise': inv.total_paise, 'owed_paise': owed,
             'reversed': inv.id in reversed_ids, 'ar_account_id': inv.ar_account_id,
+            'due_now_paise': now['due_paise'], 'held_paise': now['held_paise'], 'held_until': now['held_until'], 'pay_by': now['due_date'],
         })
     # Payments received against these invoices, like Zoho's Payments Received for one customer. A reversed payment
     # never reached the client's account, so it is left out.

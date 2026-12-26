@@ -47,7 +47,7 @@ def _view(db):
     return {'settings': {k: s[k] for k in ('enabled', 'provider', 'model', 'monthly_cap_usd', 'masking',
                                            'input_usd_per_1m', 'output_usd_per_1m', 'max_output_tokens', 'few_shot')},
             'status': gw.status(), 'providers': ['openai', 'claude', 'gemini']+(['recorded']if os.getenv('STUDIOOS_ENV')=='test'else[]),
-            'keys_note': 'Keys are set in the server settings file by the owner, never on this screen.'}
+            'keys_note': 'The owner adds the key in Settings, AI settings. It is never shown again after that.'}
 
 
 @router.get('/settings')

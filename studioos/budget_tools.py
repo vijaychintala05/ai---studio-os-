@@ -62,6 +62,20 @@ def _live(db: Session, entity_id: int, months: list[str], project_id: int | None
     return {k: b for k, b in latest.items() if not budget_cleared(db, entity_id, k[0], k[1])}
 
 
+def year_budgets(db: Session, entity_id: int, start_year: int, project_id: int | None = None) -> dict:
+    """The budgets already set for one financial year: a row for each account with its twelve months and the year's total."""
+    from .db import GLAccount
+    months = fy_months(_year(start_year))
+    rows: dict[int, dict] = {}
+    for (aid, ym), b in _live(db, entity_id, months, project_id).items():
+        account = db.get(GLAccount, aid)
+        row = rows.setdefault(aid, {'account_id': aid, 'name': account.name if account else '', 'months': dict.fromkeys(months, 0), 'total_paise': 0})
+        row['months'][ym] = b.budget_paise
+        row['total_paise'] += b.budget_paise
+    out = sorted(rows.values(), key=lambda r: r['name'].casefold())
+    return {'fiscal_year': fy_label(start_year), 'months': months, 'budgets': out, 'total_paise': sum(r['total_paise'] for r in out)}
+
+
 def copy_payloads(db: Session, entity_id: int, from_year: int, to_year: int, *, rise_bps: int = 0, project_id: int | None = None) -> list[dict]:
     """The live budgets of one financial year copied to the next, each raised by ``rise_bps`` basis points (100 = 1%), rounded half up."""
     from_year, to_year = _year(from_year), _year(to_year)

@@ -113,10 +113,10 @@ function cvdTabView() {
     const dashCards = dashes.length ? dashes.map(d => `
       <article class="w-card">
         <div class="w-head">
-          <div><strong>${esc(d.title)}</strong> ${pill((d.roles || []).join(', '), 'good')}</div>
+          <div><strong>${esc(d.title)}</strong> ${pill((d.roles || []).map(roleDisplayLabel).join(', '), 'good')}</div>
           <button type="button" class="btn btn-secondary btn-sm" data-cvd="edit-dash" data-key="${esc(d.key)}">Edit tiles</button>
         </div>
-        <p class="muted">${Number((d.tiles || []).length)} tile${(d.tiles || []).length === 1 ? '' : 's'} · Key: <code>${esc(d.key)}</code></p>
+        <p class="muted">${Number((d.tiles || []).length)} tile${(d.tiles || []).length === 1 ? '' : 's'}</p>
       </article>`).join('')
       : `<p class="muted">No custom dashboards set up yet. Click <strong>+ New dashboard</strong> above to pick report tiles for Admin, Managers, Architects, Site Engineers, or Accounts.</p>`;
     dashSection = `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Role Dashboards</div><div class="panel-sub">Shown on Home → Dashboards for each chosen role.</div></div></div><div class="panel-body w-list">${dashCards}</div></section>`;

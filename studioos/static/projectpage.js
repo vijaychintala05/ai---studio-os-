@@ -169,8 +169,8 @@ function ppSection(key, d) {
   }
   if (key === 'files') {
     const total = Number(d.total ?? d.items.length);
-    const allBtn = `<div class="row-actions section-gap">${total > d.items.length ? `<span class="muted">Showing the newest ${d.items.length} of ${total} files.</span> ` : ''}<button type="button" class="btn btn-secondary btn-sm" data-pp="all-files">See all in Documents</button></div>`;
-    return d.items.length ? `<ul class="pp-files">${d.items.map(f => `<li><span class="pp-file-type">${esc(String(f.type || 'file').toUpperCase().slice(0, 4))}</span><a class="cx-link" href="/api/documents/${Number(f.id)}/file" target="_blank" rel="noopener">${esc(f.name)}</a></li>`).join('')}</ul>${allBtn}` : empty('▥', 'No files yet', 'Files in this project’s folder appear here once the folder is scanned.');
+    const allBtn = `<div class="row-actions section-gap">${total > d.items.length ? `<span class="muted">Showing the newest ${d.items.length} of ${total} files.</span> ` : ''}${state.user?.role === 'viewer' || d.as_role ? '' : `<button type="button" class="btn btn-primary btn-sm" data-project-file="${Number(state.pp?.id || 0)}">Add a photo or file</button> `}<button type="button" class="btn btn-secondary btn-sm" data-pp="all-files">See all in Documents</button></div>`;
+    return d.items.length ? `<ul class="pp-files">${d.items.map(f => `<li><span class="pp-file-type">${esc(String(f.type || 'file').toUpperCase().slice(0, 4))}</span><a class="cx-link" href="/api/documents/${Number(f.id)}/file" target="_blank" rel="noopener">${esc(f.name)}</a></li>`).join('')}</ul>${allBtn}` : empty('▥', 'No files yet', 'Add a photo, drawing or PDF here. Files put in this project’s own folder also appear, after the owner scans the folder in Documents.') + allBtn;
   }
   if (key === 'people') {
     const roleText = r => typeof tpRoleLabel === 'function' ? tpRoleLabel(r) : String(r || '').replaceAll('_', ' ');

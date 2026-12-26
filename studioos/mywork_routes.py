@@ -463,15 +463,17 @@ def collect_work_items(
         .order_by(ApprovalTicket.id.desc())
         .limit(100)
     ).all()
+    from .tickets import SUPERSEDED_REVIEW_NOTE, WITHDRAWN_NOTE
     own_open_ids = [tk.id for tk in own_tickets if tk.status != 'committed' and tk.id not in seen_ticket_ids]
     own_item_statuses: dict[int, set[str]] = {}
     own_decided_at: dict[int, object] = {}
     if own_open_ids:
-        for tid, st, at in db.execute(
-            select(ApprovalTicketItem.ticket_id, ApprovalTicketItem.status, ApprovalTicketItem.decided_at)
+        for tid, st, at, why in db.execute(
+            select(ApprovalTicketItem.ticket_id, ApprovalTicketItem.status, ApprovalTicketItem.decided_at, ApprovalTicketItem.review_note)
             .where(ApprovalTicketItem.ticket_id.in_(own_open_ids))
         ).all():
-            own_item_statuses.setdefault(int(tid), set()).add(str(st or '').casefold())
+            taken_back = why in (SUPERSEDED_REVIEW_NOTE, WITHDRAWN_NOTE)      # by the person themselves: nothing to tell them
+            own_item_statuses.setdefault(int(tid), set()).add('taken back' if taken_back else str(st or '').casefold())
             if at is not None:
                 own_decided_at[int(tid)] = at
 

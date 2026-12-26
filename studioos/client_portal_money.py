@@ -44,7 +44,9 @@ def _file(name: str, content: bytes) -> Response:
 
 @router.get('/portal-api/money')
 def portal_money(ctx: PortalContext = Depends(portal_context)):
+    from .chart_of_accounts import local_today
     from .pdf_branding import invoice_payment_history
+    from .retention import position, terms
     with SessionLocal() as db:
         if not setting('portal_invoices', db):
             return {'shown': False}
@@ -52,11 +54,16 @@ def portal_money(ctx: PortalContext = Depends(portal_context)):
         numbers = {r.id: r.invoice_number for r in rows}
         invoices = [{'id': r.id, 'number': r.invoice_number, 'date': r.invoice_date, 'due_date': r.due_date,
                      'total_paise': r.total_paise, 'owed_paise': invoice_payment_history(db, r.id)['owed_paise']} for r in rows]
+        kept, today = terms(db, 'sales_invoice', rows), local_today().isoformat()
+        for row in invoices:   # retention the client keeps is not asked for before its own day
+            now = position(row['owed_paise'], kept.get(row['id']), row['due_date'], today)
+            row.update(due_paise=now['due_paise'], due_now=inr(now['due_paise'], always_decimals=True), due_date=now['due_date'],
+                       held_paise=now['held_paise'], held=inr(now['held_paise'], always_decimals=True), held_until=now['held_until'])
         for row in invoices:   # written here as the PDFs write it; the portal page formats no money itself
             row['total'], row['owed'] = inr(row['total_paise'], always_decimals=True), inr(row['owed_paise'], always_decimals=True)
         receipts = [{'id': r.id, 'reference': r.reference, 'date': r.receipt_date, 'amount_paise': r.amount_paise,
                      'amount': inr(r.amount_paise, always_decimals=True), 'invoice_number': numbers[r.invoice_id]} for r in _receipts(db, list(numbers))]
-    due = sum(i['owed_paise'] for i in invoices)
+    due = sum(i['due_paise'] for i in invoices)
     return {'shown': True, 'invoices': invoices, 'receipts': receipts, 'due_paise': due, 'due': inr(due, always_decimals=True)}
 
 

@@ -76,7 +76,7 @@ function zohoExpenseView(m, v, r) {
     for (const x of r.items) {
       const g = x.account_type_label || x.group || 'Other';
       if (!groups.has(g)) groups.set(g, []);
-      groups.get(g).push([x.id, (x.code ? x.code + ' · ' : '') + x.name]);
+      groups.get(g).push([x.id, accountLabel(x)]);
     }
     return (blank ? `<option value="">${esc(blank)}</option>` : '') +
       [...groups.entries()].map(([g, list]) => `<optgroup label="${esc(g)}">${opts(list, value, '')}</optgroup>`).join('');
@@ -84,7 +84,7 @@ function zohoExpenseView(m, v, r) {
   const billable = Boolean(v.billable) && Boolean(v.customer_id);
   const gst = r.gst || {rates_bps: ZX_NO_RATES(), company_state: zxCompanyState(), intra_ready: true, inter_ready: true};
   const itemised = v.itemize === '1';
-  const accountRows = r.items.map(x => [x.id, (x.code ? x.code + ' · ' : '') + x.name]);
+  const accountRows = r.items.map(x => [x.id, accountLabel(x)]);
   const rateRows = (gst.rates_bps || ZX_NO_RATES()).map(b => [String(b), b === 0 ? 'Non-taxable' : `GST ${b / 100}%`]);
   const items = itemised ? (m.items || (m.items = [{account: '', desc: '', amount: '', tax: '0'}])) : [];
   const figures = zxFigures(v, gst);
@@ -140,6 +140,7 @@ function zohoExpenseView(m, v, r) {
     `<div class="file-previews" aria-live="polite">${typeof moneyFilePreviewsHtml === 'function' ? moneyFilePreviewsHtml() : ''}</div>` +
     (filed.length ? `<div class="fc-chips">${chip('receipt_id', 'Or a receipt already filed', 'books', select('receipt_id', filed.map(x => [x.id, x.name]), v.receipt_id, false, 'None'), {prefix: true})}</div>` : '');
   return head('New expense', (m.bankContext ? 'Company: ' + m.options.company_name + '. ' : '') + 'Opens a change request. Books change only after a person reviews and approves it.') +
+    (m.back ? '<p class="notice" role="status">What you had typed is back. Choose any files again. <button type="button" class="link-btn" data-money="start-over">Start a new one</button></p>' : '') +
     `<form id="moneyEntryForm" class="zx-page fc-page"><div class="zx-card"><div class="zx-cardhead"><span class="zx-tab" aria-current="page">Record Expense</span>` +
     `<label class="zx-type"><span class="muted">Entry type</span><select class="form-input" name="recipe" aria-label="Entry type">${opts(m.options.recipes.map(x => [x.key, x.title]), r.key)}</select></label></div>` +
     `<div class="zx-body fc">${lead}${itemised ? itemTable + '<input type="hidden" name="itemize" value="1">' : ''}<div class="fc-chips">${chips}</div>${options}${taxRows}` +
@@ -178,8 +179,24 @@ function moneyEntryView() {
     ${tax?sel('gst_rate','GST rate',ZX_NO_RATES().map(b=>[String(b/100),b===0?'No GST':`${b/100}%`]),v.gst_rate)+sel('gst_mode','GST included or added',[['none','No GST'],['extra','Add GST to amount'],['included','Amount includes GST']],v.gst_mode)+sel('gst_type','GST location',[['intra','Within state (CGST + SGST)'],['inter','Other state (IGST)']],v.gst_type):''}`}
     </div><div class="g-actions"><button class="btn btn-primary" type="submit">Propose entry</button><button class="btn btn-secondary" type="button" data-money="cancel">Cancel</button></div></form></section>`;
 }
+/* What was typed on New expense is kept in this browser tab, so another screen or a refresh does not lose it. Files are not kept. */
+const moneyKeptKey=()=>`studioos-expense-form:${state.user?.username}`;
+function moneyKept(){try{return JSON.parse(sessionStorage.getItem(moneyKeptKey())||'null');}catch(e){return null;}}
+function moneyForgetKept(){try{sessionStorage.removeItem(moneyKeptKey());}catch(e){}}
+function moneyKeep(form){
+  const m=state.moneyEntry;if(!m||m.bankContext||!form)return;
+  const {receipt_id,...values}=Object.fromEntries([...new FormData(form)].filter(([,v])=>typeof v==='string'));
+  try{sessionStorage.setItem(moneyKeptKey(),JSON.stringify({company:m.options.entity_id,values,items:m.items||null,open:true}));}catch(e){}
+}
+const _moneyKeepSwitch=switchView;
+switchView=function(view){
+  const kept=view!=='chart'&&state.moneyEntry&&!state.moneyEntry.bankContext&&moneyKept();
+  if(kept)try{sessionStorage.setItem(moneyKeptKey(),JSON.stringify({...kept,open:false}));}catch(e){}
+  return _moneyKeepSwitch(view);
+};
+let moneyReopened=null;                       // once for each sign-in: a refresh on the form opens the form again, not the chart behind it
 const _moneyRender=render;
-render=function(){if(state.view==='chart'&&state.moneyEntry){updateIdentity();$('mainContent').innerHTML=moneyEntryView();fcMount($('mainContent'));$('breadcrumb').textContent=state.moneyEntry.values.recipe==='expense'?'New expense':'New money entry';return;}_moneyRender();};
+render=function(){if(state.view==='chart'&&!state.moneyEntry&&state.user&&moneyReopened!==state.session){moneyReopened=state.session;if(moneyKept()?.open)openMoneyEntry();}if(state.view==='chart'&&state.moneyEntry){updateIdentity();$('mainContent').innerHTML=moneyEntryView();fcMount($('mainContent'));$('breadcrumb').textContent=state.moneyEntry.values.recipe==='expense'?'New expense':'New money entry';return;}_moneyRender();};
 async function openMoneyEntry(projectId, prefill = null, bankContext = null) {
   const session = state.session;
   try {
@@ -208,6 +225,14 @@ async function openMoneyEntry(projectId, prefill = null, bankContext = null) {
     state.moneyEntry = {options, originalCompanyId: options.entity_id, idempotencyKey: formRequestKey(), projectId: projectValue, bankContext,
       values: {recipe: recipe.key, project_id: projectValue, date: options.today, settlement: recipe.default_settlement,
         gst_rate: '0', gst_mode: 'none', gst_type: 'intra', ...initial}};
+    const kept = !bankContext && !prefill ? moneyKept() : null;
+    if (kept && Number(kept.company) === Number(options.entity_id) && options.recipes.some(row => row.key === kept.values?.recipe) && Object.entries(kept.values).some(([name, value]) => value && ['amount', 'reference', 'note', 'expense_account_id', 'vendor_id', 'km'].includes(name))) {
+      state.moneyEntry.values = {...state.moneyEntry.values, ...kept.values, ...(projectValue ? {project_id: projectValue} : {})};
+      state.moneyEntry.items = kept.items || undefined;
+      state.moneyEntry.projectId = state.moneyEntry.values.project_id || '';
+      state.moneyEntry.back = true;
+    }
+    moneyReopened = state.session;
     if (state.view !== 'chart') state.moneyReturn = state.view;
     switchView('chart');
     if (notices.length) notify(notices.join(' '), true);
@@ -217,7 +242,8 @@ async function openBooksExpense(projectId) { return openMoneyEntry(projectId); }
 document.addEventListener('click',async e=>{
   const newButton=e.target.closest('[data-action=coa-new-entry]');
   if(newButton){e.stopImmediatePropagation();await openMoneyEntry();return;}
-  if(e.target.closest('[data-money=cancel]')){state.moneyEntry=null;if(state.moneyReturn){state.view=state.moneyReturn;state.moneyReturn=null;}render();}
+  if(e.target.closest('[data-money=start-over]')){moneyForgetKept();await openMoneyEntry(Number(state.moneyEntry?.projectId)||null);return;}
+  if(e.target.closest('[data-money=cancel]')){moneyForgetKept();state.moneyEntry=null;if(state.moneyReturn){state.view=state.moneyReturn;state.moneyReturn=null;}render();}
 },true);
 async function switchMoneyProject(m, form, v, previousProject) {
   const project = (state.projects || []).find(row => String(row.id) === v.project_id);
@@ -298,6 +324,7 @@ document.addEventListener('change',e=>{
   }
   moneyRenderKeepFocus(e.target);
 });
+for(const kind of ['input','change'])document.addEventListener(kind,e=>{const form=e.target.closest?.('#moneyEntryForm')||(kind==='change'&&document.getElementById('moneyEntryForm'));if(form)moneyKeep(form);});
 document.addEventListener('submit',async e=>{
   if(e.target.id!=='moneyEntryForm')return;e.preventDefault();
   const button=e.submitter;if(button?.disabled)return;if(button)button.disabled=true;
@@ -310,7 +337,7 @@ document.addEventListener('submit',async e=>{
       kind:direct?'finance_expense':'finance_text_entry',data,evidence:'Money form completed by a person',
     })}):await api('/api/books/entry-split',{method:'POST',body:JSON.stringify({entries:splitEntries(v,r,m.idempotencyKey,m.options.entity_id)})});
     const another=Boolean(e.submitter?.dataset.next);
-    state.moneyEntry=null;state.coa=null;if(state.moneyReturn){state.view=state.moneyReturn;state.moneyReturn=null;}render();notify('Ticket #'+draft.ticket_id+' opened. Review it before posting.');
+    moneyForgetKept();state.moneyEntry=null;state.coa=null;if(state.moneyReturn){state.view=state.moneyReturn;state.moneyReturn=null;}render();notify('Ticket #'+draft.ticket_id+' opened. Review it before posting.');
     if(another){await openBooksExpense();}
     else{if(typeof senseOfferImmediateReview==='function')await senseOfferImmediateReview(draft.ticket_id,'Expense draft ready');if(typeof refresh==='function')refresh();}
   }catch(err){if(button)button.disabled=false;moneyFormError(e.target,err.message);}

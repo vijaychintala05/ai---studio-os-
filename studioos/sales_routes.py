@@ -321,10 +321,11 @@ def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINAN
         acc_map.update({a.quote_id: a for a in db.scalars(select(SalesQuoteAcceptance).where(SalesQuoteAcceptance.quote_id.in_(chunk)))})
         for line in db.scalars(select(SalesQuoteLine).where(SalesQuoteLine.quote_id.in_(chunk)).order_by(SalesQuoteLine.id)):
             lines_map.setdefault(line.quote_id, []).append(line)
-    from .sales_invoices import quote_billing
+    from .sales_invoices import quote_billing, stage_codes
     billing = quote_billing(db, quote_ids)
     from .sales_quotes import declined
     lost = declined(db, quote_ids)
+    codes = stage_codes(db, billing, lines_map)
     out = []
     for q in quotes:
         lines = lines_map.get(q.id, [])
@@ -343,7 +344,7 @@ def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINAN
             'invoices': taken['invoices'], 'billed_paise': taken['billed_paise'],
             'left_paise': max(q.subtotal_paise - taken['billed_paise'], 0) if linked_inv else q.subtotal_paise,
             'note': q.note,
-            'lines': [{'description': l.description, 'sac_hsn': l.sac_hsn, 'quantity': qty_number(line_milli(l)),
+            'lines': [{'description': l.description, 'sac_hsn': l.sac_hsn, 'billed_sac_hsn': codes.get(l.id, ''), 'quantity': qty_number(line_milli(l)),
                        'rate_paise': l.rate_paise, 'tax_rate_bps': l.tax_rate_bps,
                        'discount_bps': l.discount_bps, 'list_rate_paise': l.list_rate_paise,
                        'taxable_paise': quote_line_value(l), 'line_total_paise': l.line_total_paise} for l in lines],
@@ -431,7 +432,7 @@ def _invoice_dict(db: Session, inv: SalesInvoice, reversed_ids: set[int], lines=
     return {
         'id': inv.id, 'entity_id': inv.entity_id, 'company_name': ent.name if ent else '',
         'client_id': inv.client_id, 'client_name': client.name if client else '',
-        'client_gstin': client.gstin if client else None,
+        'client_gstin': client.gstin if client else None, 'client_address': ' '.join((client.billing_address or '').split()) if client else '',
         'project_id': inv.project_id, 'quote_id': inv.quote_id,
         'invoice_number': inv.invoice_number, 'invoice_date': inv.invoice_date,
         'due_date': inv.due_date, 'place_of_supply': inv.place_of_supply,
@@ -525,11 +526,9 @@ def invoice_pdf(db: Session, inv: SalesInvoice, payments: bool | None = None) ->
     history = invoice_payment_history(db, inv.id)
     data = _invoice_dict(db, inv, rev_ids)
     data['owed_paise'] = history['owed_paise']
-    from .retention import terms
-    term = terms(db, 'sales_invoice', [inv]).get(inv.id)
-    if term:
-        line = f'Retention of {inr(term[0], always_decimals=True)} is held back and payable by {term[1]}.'
-        data['note'] = f"{data.get('note') or ''} {line}".strip()
+    from .retention import invoice_position
+    now = invoice_position(db, inv, history['owed_paise'], _today().isoformat())   # retention has its own amount and day on the page
+    data.update(held_paise=now['held_paise'], held_until=now['held_until'], pay_by=now['due_date'])
     data['company_gstin'] = (db.scalar(select(FinanceTaxSetting.gstin).where(FinanceTaxSetting.entity_id == inv.entity_id)
                                        .order_by(FinanceTaxSetting.id.desc()).limit(1)) or '').strip()
     show = brand['show_payments_default'] if payments is None else payments
@@ -581,15 +580,18 @@ def sales_invoice_payment_history(invoice_id: int, user: User = Depends(permit(*
     hist = invoice_payment_history(db, invoice_id)
     client = db.get(Party, inv.client_id)
     company = db.get(AccountingEntity, inv.entity_id)
+    from .retention import invoice_position
+    now = invoice_position(db, inv, hist['owed_paise'], _today().isoformat())
     subject, body = compose_message('invoice', party=client.name if client else '', company=company.name if company else '',
-                                    number=inv.invoice_number, total=hist['total_paise'], owed=hist['owed_paise'], due_date=inv.due_date,
-                                    today=_today().isoformat())
+                                    number=inv.invoice_number, total=hist['total_paise'], owed=now['due_paise'], due_date=now['due_date'],
+                                    today=_today().isoformat(), held=now['held_paise'], held_until=now['held_until'])
     accounts = [{'id': a.id, 'name': a.name, 'kind': a.kind} for a in db.scalars(select(GLAccount).where(
         GLAccount.entity_id == inv.entity_id, GLAccount.kind.in_(('bank', 'cash')), postable_clause()).order_by(GLAccount.name))]
     # v88: expense accounts a bad debt can be written off to, the likeliest (named bad debt) first.
     expense = sorted(db.scalars(select(GLAccount).where(
         GLAccount.entity_id == inv.entity_id, GLAccount.kind == 'expense', postable_clause())), key=lambda a: ('bad debt' not in (a.name or '').lower(), a.name or ''))
-    return {**hist, 'show_by_default': load_brand(db)['show_payments_default'], 'entity_id': inv.entity_id,
+    return {**hist, 'due_now_paise': now['due_paise'], 'held_paise': now['held_paise'], 'held_until': now['held_until'],
+            'show_by_default': load_brand(db)['show_payments_default'], 'entity_id': inv.entity_id,
             'expense_accounts': [{'id': a.id, 'name': a.name} for a in expense],
             'accounts': accounts, 'today': _today().isoformat(),
             'share': {**share_block(client, subject, body), 'can_send': can_send(db, client)},

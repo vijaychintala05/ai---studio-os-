@@ -63,11 +63,15 @@ def month_checklist(db: Session, entity_id: int, year_month: str, today: str) ->
     items.append({'key': 'bank_lines', 'label': 'Bank matched to the books', 'status': 'attention' if said else 'ok',
                   'detail': said[:1].upper() + said[1:] + '.' if said else 'Everything is matched.', 'view': 'bankfeed'})
 
+    from .retention import position, terms
     late_inv, late_total = 0, 0
-    for inv in db.scalars(select(SalesInvoice).where(SalesInvoice.entity_id == entity_id, SalesInvoice.due_date < today)):
+    past = list(db.scalars(select(SalesInvoice).where(SalesInvoice.entity_id == entity_id, SalesInvoice.due_date < today)))
+    kept = terms(db, 'sales_invoice', past)
+    for inv in past:
         if inv.journal_id in gone:
             continue
-        owed = invoice_outstanding(db, inv.id)
+        now = position(invoice_outstanding(db, inv.id), kept.get(inv.id), inv.due_date, today)   # retention waits for its own day
+        owed = now['due_paise'] if now['due_date'] < today else 0
         if owed > 0:
             late_inv += 1
             late_total += owed
@@ -75,9 +79,12 @@ def month_checklist(db: Session, entity_id: int, year_month: str, today: str) ->
                   'detail': f'{late_inv} overdue, {_rs(late_total)} still owed.' if late_inv else 'None overdue.', 'view': 'sales'})
 
     late_bills, bills_total = 0, 0
-    for bill in db.scalars(select(FinanceDirectBill).where(FinanceDirectBill.entity_id == entity_id, FinanceDirectBill.due_date < today,
-                                                          FinanceDirectBill.journal_id.is_not(None))):
-        owed = direct_bill_outstanding(db, bill.id)
+    past = list(db.scalars(select(FinanceDirectBill).where(FinanceDirectBill.entity_id == entity_id, FinanceDirectBill.due_date < today,
+                                                           FinanceDirectBill.journal_id.is_not(None))))
+    kept = terms(db, 'finance_direct_bill', past)
+    for bill in past:
+        now = position(direct_bill_outstanding(db, bill.id), kept.get(bill.id), bill.due_date, today)
+        owed = now['due_paise'] if now['due_date'] < today else 0
         if owed > 0:
             late_bills += 1
             bills_total += owed

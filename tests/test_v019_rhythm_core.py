@@ -29,7 +29,7 @@ def test_morning_list_orders_overdue_due_today_and_ready_and_names_blockers():
 def test_morning_list_skips_closed_and_handles_bad_dates_and_empty():
     status = {1: 'done', 2: 'open'}
     assert c.morning_todos([T(1, '2026-03-10'), T(2, 'next week')], [], status, TODAY) == []
-    assert 'Nothing is due' in c.morning_text('Asha', [], TODAY)
+    assert 'Asha, nothing is due' in c.morning_text('Asha', [], TODAY)
 
 
 def test_project_health_delayed_at_risk_on_track():

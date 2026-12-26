@@ -397,6 +397,9 @@
 .kpi-main { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; width: 100%; min-width: 0; }
 .kpi-val { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .studio-home .hub-number { font-size: 20px; font-weight: 750; line-height: 1.15; letter-spacing: -.02em; }
+.studio-home .hub-number.is-long { font-size: 15px; letter-spacing: -.03em; }          /* lakhs with paise, whole */
+.studio-home .hub-number.is-words { font-size: 16px; }
+.hub-number.is-words .ui-num { white-space: normal; }
 .kpi-sub { margin: 0; font-size: 12px; color: var(--muted); }
 /* Wider screens: the bar sits under its line so "90 overdue" is not cut, and every card's number starts at the same height. */
 @container (min-width: 561px) {

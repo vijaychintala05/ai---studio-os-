@@ -20,6 +20,13 @@
 .toasts.has-stack:not(.is-open) .toast{grid-area:stack;align-self:stretch}
 .toasts.has-stack:not(.is-open) .toast[data-behind="0"]{align-self:end}   /* the front keeps its own size in both layouts */
 .toasts .toast.error{order:1}
+/* The other corners, used when the usual one would cover a button, a box or a total (uiToastPlace in uikit.js) */
+.toasts.at-left,.toasts.at-top-left{left:24px;right:auto;justify-items:start}
+.toasts.at-top,.toasts.at-top-left{bottom:auto;top:calc(72px + env(safe-area-inset-top,0px))}
+.change-checks{display:grid;gap:6px;border:1px solid var(--line);border-radius:var(--radius-control);padding:10px 12px;margin:12px 0;min-width:0}
+.change-checks legend{font-weight:700;padding:0 4px;color:var(--ink)}
+.change-checks label{display:flex;gap:10px;align-items:center;min-height:44px;color:var(--ink)}
+.change-check-error{margin:0;color:var(--bad);font-weight:600}
 /* In chat the messages sit at the top of the screen: the front message stays at the top and the others peek out below it */
 body.chat-mode .toasts.has-stack:not(.is-open) .toast[data-behind="0"]{align-self:start}
 body.chat-mode .toasts.has-stack:not(.is-open) .toast[data-behind="1"]{transform:translateY(10px) scale(.95)}
@@ -218,3 +225,9 @@ input[type="checkbox"],input[type="radio"]{width:18px;height:18px;accent-color:v
 }
 @media (prefers-reduced-motion:reduce){.sb-pop:not([hidden]){animation:none}}
 @media print{.sbar,.sb-chips{display:none}}
+
+/* A filter that stands alone reads as a button: an edge, and a tick when it is on. */
+.at-missing.sense-filter-pill{border-color:var(--edge);background:var(--card);color:var(--ink)}
+.at-missing.sense-filter-pill[aria-pressed="true"]{background:var(--action);color:var(--action-ink);border-color:var(--action)}
+.at-missing.sense-filter-pill[aria-pressed="true"]::before{content:"✓ "}
+.hm-more{margin:4px 0 0}

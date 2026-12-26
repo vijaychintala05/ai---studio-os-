@@ -331,9 +331,8 @@
 @media (max-width:1099px){
   .ml-split .ml-list{display:none}
 }
-@media (max-width:768px){
-  .money-row-more>summary,.ml-pane .btn{min-height:44px}
-  .ml-cols .money-more-menu{width:100%}
+/* A tablet beside the Money menu has no room for eight columns, so lists are cards there as on a phone. */
+@media (max-width:1099px){
   /* Each row is a card: the name and the amount on the first line, the rest in small print below. */
   .ml-table,.ml-table tbody{display:block;min-width:0;width:100%}
   .ml-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
@@ -346,6 +345,10 @@
   .ml-table td.ml-blank{display:none}
   .ml-table .ml-open,.ml-table td .link-btn{min-height:44px}
   .ml-table .muted{font-size:13px}
+}
+@media (max-width:768px){
+  .money-row-more>summary,.ml-pane .btn{min-height:44px}
+  .ml-cols .money-more-menu{width:100%}
   .sense-filter-bar .sense-filter-pill{white-space:normal;padding-inline:8px;line-height:1.25}
 }
 .zx-link{background:none;border:0;padding:0;min-height:32px;font:inherit;font-size:13px;color:var(--link);text-decoration:underline;cursor:pointer}

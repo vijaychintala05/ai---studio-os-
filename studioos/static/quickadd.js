@@ -343,7 +343,16 @@ async function qaOpen(control, kind) {
   let used = false;
   const say = (text, wrong = false) => { status.textContent = text; status.classList.toggle('is-wrong', wrong); if (wrong) status.scrollIntoView({block: 'nearest'}); };
 
-  box.querySelectorAll('[data-qa="close"]').forEach(b => b.addEventListener('click', () => box.close()));
+  // Escape, ✕ and Cancel ask before typed details are thrown away, as the big forms do.
+  let edited = false;
+  const mayClose = async () => !edited || ticket || await askConfirm('Close without saving? What you typed is lost.', 'Close without saving');
+  ['input', 'change'].forEach(type => box.addEventListener(type, e => { if (e.isTrusted) edited = true; }));
+  box.querySelectorAll('[data-qa="close"]').forEach(b => b.addEventListener('click', async () => { if (await mayClose()) box.close(); }));
+  box.addEventListener('cancel', event => {
+    if (event.target !== box || !edited || ticket) return;
+    event.preventDefault();
+    mayClose().then(yes => { if (yes) box.close(); });
+  });
   box.addEventListener('close', event => {
     if (event.target !== box) return;
     box.remove();

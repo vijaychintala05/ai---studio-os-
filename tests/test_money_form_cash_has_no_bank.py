@@ -22,6 +22,7 @@ const head = () => '';
 const moneyAmountField = () => '';
 const gstRatesBps = () => [0];
 let render = () => {};
+let switchView = () => {};
 """ + (STATIC / 'money_form.js').read_text(encoding='utf-8') + r"""
 const form = (settlement) => {
   state.moneyEntry = {options: {recipes: [{key: 'vendor_payment', title: 'Paid a supplier', items: [], parties: [],

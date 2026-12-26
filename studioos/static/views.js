@@ -24,22 +24,33 @@ function vCompact(n, currency = false) {
 
 // ------------------------------------------------------------------ renderers (data from views_core.shape)
 
+// site_engineer reads Site engineer, and an empty answer is a dash.
+function vWords(value) {
+  const words = String(value ?? '');
+  if (words === '(none)') return '—';
+  return ROLE_WORDS_IN_CELLS.includes(words) ? roleDisplayLabel(words) : words;
+}
+const ROLE_WORDS_IN_CELLS = ['admin', 'manager', 'architect', 'site_engineer', 'accounts', 'viewer'];
+const vColumns = r => (r?.group_labels || []).length + (r?.measure_labels || []).length + (r?.column_labels || []).length;
+
 function vTable(r) {
   if (!r) return '';
   if (r.mode === 'figure') return vTiles({tiles: r.figures.map(f => ({label: f.label, value: f.value}))});
-  if (r.mode === 'grouped') return `<div class="w-table-wrap"><table class="w-table v-table"><thead><tr>${r.group_labels.concat(r.measure_labels).map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${r.rows.map(x =>
-    `<tr>${x.group.map(g => `<td>${esc(g)}</td>`).join('')}${x.values.map(v => `<td class="num">${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  if (!(r.rows || []).length) return '<p class="muted">Nothing here right now.</p>';
+  if (r.mode === 'grouped') return `<div class="w-table-wrap"><table class="w-table v-table"><thead><tr>${r.group_labels.map(h => `<th>${esc(h)}</th>`).join('')}${r.measure_labels.map(h => `<th class="num">${esc(h)}</th>`).join('')}</tr></thead><tbody>${r.rows.map(x =>
+    `<tr>${x.group.map(g => `<td>${esc(vWords(g))}</td>`).join('')}${x.values.map(v => `<td class="num">${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   return `<div class="w-table-wrap"><table class="w-table v-table"><thead><tr>${(r.column_labels || []).map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${(r.rows || []).map(x =>
-    `<tr>${x.cells.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    `<tr>${x.cells.map(c => `<td>${esc(vWords(c))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 
 function vTiles(s) {
+  if (!(s.tiles || []).length) return '<p class="muted">Nothing here right now.</p>';
   return `<div class="v-tiles">${(s.tiles || []).map(t => `<div class="v-tile"><div class="v-tile-value">${esc(t.value)}</div><div class="v-tile-label">${esc(t.label)}</div></div>`).join('')}</div>`;
 }
 
 function vBar(s) {
   const pts = (s.points || []).filter(p => vNum(p.value) !== null);
-  if (!pts.length) return '<p class="muted">Nothing to chart.</p>';
+  if (!pts.length) return '<p class="muted">Nothing here right now.</p>';
   const hasCurrency = pts.some(p => String(p.text || '').includes('₹'));
   const max = Math.max(...pts.map(p => vNum(p.value)), 0) || 1, rowH = 26, labelW = 130, rightW = 110, W = 440, barW = W - labelW - rightW;
   const H = pts.length * rowH + 8;
@@ -129,14 +140,14 @@ function vAnswerPanel() {
   if (state.v.busy) return '<section class="panel v-pad"><div class="loading" role="status">Searching your records…</div></section>';
   const a = state.v.answer;
   if (!a) return '';
-  if (a.status !== 'ok') return `<section class="panel v-pad"><p><strong>I need a little more.</strong> ${esc(a.ask)}</p><p class="muted">Try: “How many open issues by owner”, “Total hours this week by person”, “List delayed milestones”.</p></section>`;
+  if (a.status !== 'ok') return `<section class="panel v-pad"><p><strong>I need a little more.</strong> ${esc(a.ask)}</p><p class="muted">Try: “Expenses this month by project”, “Late tasks by person”, “Unpaid invoices”, “Open issues by owner”.</p></section>`;
   const opts = a.displays || [{kind: 'table'}];
   const cur = state.v.display || opts[0];
   return `<section class="panel v-answer"><div class="panel-head"><div><div class="panel-title">${esc(a.report.title)}</div><div class="panel-sub" id="vWords">${esc(a.words)}</div></div></div>
     <div class="v-pad"><div class="v-forms" role="tablist">${opts.map((d, i) => `<button type="button" role="tab" aria-selected="${cur.kind === d.kind}" class="g-tab ${cur.kind === d.kind ? 'active' : ''}" data-v="form" data-i="${i}">${esc(DISPLAY_NAMES[d.kind])}</button>`).join('')}</div>
     <div class="v-view" id="vView">${state.v.tabBusy ? '<div class="loading" role="status">Updating view…</div>' : (state.v.shown ? vRender(state.v.shown) : vTable(a.result))}</div>
-    <p class="muted">${a.result.mode === 'figure' ? '' : `First ${Math.min(10, a.total_rows)} of ${Number(a.total_rows)} rows shown.`} Read by the ${a.source === 'ai' ? 'AI model' : 'offline reader'}; nothing has been saved.</p>
-    ${state.user?.role !== 'viewer' ? `<div class="v-save"><label>Save for<select class="form-input" id="vVisible"><option value="">Everyone</option><option value="admin,manager">Admin and managers</option><option value="admin,manager,accounts">Admin, managers, accounts</option></select></label>
+    <p class="muted">${a.result.mode === 'figure' ? '' : `First ${Math.min(10, a.total_rows)} of ${Number(a.total_rows)} rows shown.`} ${a.source === 'ai' ? 'Your question was read by the AI. ' : ''}Nothing has been saved.</p>
+    ${a.report.live ? `<p class="muted">This one is ready-made: ${isAdmin() ? 'add it to a dashboard under Records and workflows, Views & Dashboards.' : 'the owner can add it to a dashboard.'}</p>` : state.user?.role !== 'viewer' ? `<div class="v-save"><label>Save for<select class="form-input" id="vVisible"><option value="">Everyone</option><option value="admin,manager">Admin and managers</option><option value="admin,manager,accounts">Admin, managers, accounts</option></select></label>
       <button class="btn btn-primary btn-sm" data-v="save-report">Save as report</button>${isAdmin() ? ' <button class="btn btn-secondary btn-sm" data-v="save-tile">Add to my dashboard</button>' : ''}${cur.kind === 'print' ? ` <button class="btn btn-secondary btn-sm" data-v="print"${state.v.tabBusy || state.v.shown?.kind !== 'print' ? ' disabled' : ''}>Print</button>` : ''}</div>` : ''}</div></section>`;
 }
 
@@ -149,7 +160,7 @@ function vHomePanel() {
   if (!h.tiles.length) return `<section class="panel v-pad"><p class="hub-empty">${esc(h.dashboard.title)} has no widgets yet.</p>
     ${isAdmin() ? `<button type="button" class="btn btn-primary btn-sm" data-cvd="edit-dash" data-key="${esc(h.dashboard.key)}">Edit dashboard</button> <button type="button" class="btn btn-secondary btn-sm" data-cvd="new-dash">+ New dashboard</button>` : ''}</section>`;
   return `<div class="v-dash-head"><h2>${esc(h.dashboard.title)}</h2>${isAdmin() ? `<button type="button" class="btn btn-secondary btn-sm" data-cvd="edit-dash" data-key="${esc(h.dashboard.key)}">Edit dashboard</button> <button type="button" class="btn btn-secondary btn-sm" data-cvd="new-dash">+ New dashboard</button>` : ''}</div><div class="v-dash">${h.tiles.map(t =>
-    `<section class="panel v-dash-tile"><div class="panel-head"><div class="panel-title">${esc(t.title)}</div></div><div class="v-pad">${vRender(t.view)}</div></section>`).join('')}</div>`;
+    `<section class="panel v-dash-tile${(t.view?.kind || 'table') === 'table' && vColumns(t.view?.result) > 3 ? ' v-dash-wide' : ''}"><div class="panel-head"><div class="panel-title">${esc(t.title)}</div></div><div class="v-pad">${vRender(t.view)}</div></section>`).join('')}</div>`;
 }
 
 function viewsView() {
@@ -161,7 +172,8 @@ function viewsView() {
         if (state.v === view && state.view === 'insights') render();
       });
   }
-  const suggestions = ['Open issues by owner', 'Total hours this week by person', 'List delayed milestones'];
+  const money = roleIn('BOOKS_ROLES');
+  const suggestions = [money ? 'Expenses this month by project' : 'Open issues by owner', 'Late tasks by person', money ? 'Unpaid invoices' : 'Total hours this week by person'];
   return homeHeading('Dashboards', '') +
     `<section class="panel v-pad hub-report" aria-labelledby="hub-report-title"><h2 id="hub-report-title">Ask about your records</h2>
       <form id="vAsk" class="v-ask"><input class="form-input" id="vQ" name="q" maxlength="300" required

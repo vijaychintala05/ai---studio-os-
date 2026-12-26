@@ -225,7 +225,8 @@
       show('money-empty', r.invoices.length === 0);
       var inv = $('invoices'); inv.textContent = '';
       r.invoices.forEach(function (i) {
-        var tag = i.owed_paise > 0 ? el('span', 'tag warn', i.owed + ' due by ' + day(i.due_date)) : el('span', 'tag ok', 'Paid');
+        var tag = i.due_paise > 0 ? el('span', 'tag warn', i.due_now + ' due by ' + day(i.due_date))
+          : i.held_paise > 0 ? el('span', 'tag ok', 'Nothing due today') : el('span', 'tag ok', 'Paid');
         inv.appendChild(moneyItem('Invoice ' + i.number, day(i.date) + ' · ' + i.total, tag,
           '/portal-api/money/invoices/' + i.id + '/pdf', 'Open invoice ' + i.number));
       });

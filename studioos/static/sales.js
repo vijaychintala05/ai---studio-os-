@@ -108,6 +108,12 @@ function salesReadDraft(type) {
 
 function salesRememberQuote(form, book) {
   const type = form?.dataset.salesForm;
+  if (type === 'credit' && book.form && !book.form.fromInvoice) {      // its fields are plain boxes, so they are kept as they stand
+    try {
+      sessionStorage.setItem(salesDraftKey(type), JSON.stringify({company: book.companyId, key: book.form.key, vendor: Boolean(book.form.vendor), saved: Object.fromEntries(new FormData(form))}));
+    } catch (_) { /* kept on this screen only */ }
+    return;
+  }
   if (!SALES_KEPT_TYPES.includes(type) || !book.form) return;
   book.form.kept = salesKeepForm(form);
   try {
@@ -118,7 +124,7 @@ function salesRememberQuote(form, book) {
 
 function salesForgetQuote(form) {
   const type = form?.dataset.salesForm;
-  if (!SALES_KEPT_TYPES.includes(type)) return;
+  if (type !== 'credit' && !SALES_KEPT_TYPES.includes(type)) return;
   try { sessionStorage.removeItem(salesDraftKey(type)); } catch (_) {}
 }
 
@@ -326,13 +332,14 @@ function salesQuoteDetail(quote, book) {
     quote.accepted_date ? ['Accepted on', salesDay(quote.accepted_date)] : null,
     quote.declined ? ['Declined on', salesDay(quote.declined_date)] : null, quote.declined && quote.decline_reason ? ['Why', quote.decline_reason] : null,
     quote.note ? ['Notes', quote.note] : null].filter(Boolean);
-  const lines = quote.lines.map(line => `<tr><td>${esc(line.description)}</td><td class="num">${esc(String(line.quantity))}</td><td class="num">${esc(salesMoney(line.rate_paise))}</td>
+  const cut = quote.lines.some(line => Number(salesLineDiscount(line)) > 0);
+  const lines = quote.lines.map(line => `<tr><td>${esc(salesUnitOf(line.description)[0])}</td><td class="num">${esc(String(line.quantity))}${salesUnitOf(line.description)[1] ? ' ' + esc(salesUnitOf(line.description)[1]) : ''}</td><td class="num">${esc(salesMoney(salesLineRate(line)))}</td>${cut ? `<td class="num">${salesLineDiscount(line) ? esc(Number(salesLineDiscount(line)) + '%') : ''}</td>` : ''}
     <td class="num">${Number(line.tax_rate_bps) / 100}%</td><td class="num">${esc(salesMoney(line.line_total_paise))}</td></tr>`);
   const open = st.active && !quote.accepted && !quote.invoice_id;
   const id = Number(quote.id);
   return `<div class="modal-head"><h3 id="salesQuoteTitle">Quote ${esc(quote.quote_number)}</h3><button type="button" class="icon-btn" data-quote-shut aria-label="Close" title="Close">✕</button></div>
     <p>${pill(st.label, st.tone)}</p><dl class="dp-facts">${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
-    ${salesTable(['Item', 'Quantity', 'Rate', 'GST', 'Total'], lines, 'No items.')}
+    ${salesTable(['Item', 'Quantity', 'Rate', ...(cut ? ['Discount'] : []), 'GST', 'Total'], lines, 'No items.')}
     <p class="num"><strong>Total ${esc(salesMoney(quote.total_paise))}</strong> <span class="muted">including GST ${esc(salesMoney(quote.tax_paise))}</span></p>
     <div class="modal-actions"><a href="/api/sales/quotes/${id}/pdf" target="_blank" rel="noopener" class="btn btn-secondary">Open PDF</a>` +
     (open ? salesButton('decline', 'Client declined', id) + salesButton('accept', 'Mark accepted', id) + salesButton('revise', 'Revise', id) : '') +
@@ -592,6 +599,14 @@ function salesLineRate(line) {
   return line.discount_bps && line.list_rate_paise ? Number(line.list_rate_paise) : Number(line.rate_paise || 0);
 }
 
+/* The unit a rate is for ("Wall panelling, per sq ft"). It is kept in the item's words, so it is on every quote and invoice PDF too. */
+const SALES_UNITS = ['sq ft', 'sq m', 'running ft', 'running m', 'nos', 'set', 'kg', 'cu ft', 'day', 'hour', 'month', 'lump sum'];
+function salesUnitOf(description) {
+  const m = /^(.*), per (sq ft|sq m|running ft|running m|nos|set|kg|cu ft|day|hour|month|lump sum)( \([^()]*\))?$/.exec(String(description || ''));
+  return m ? [m[1] + (m[3] || ''), m[2]] : [String(description || ''), ''];
+}
+const salesWithUnit = (words, unit) => unit && words ? `${words.slice(0, 250 - unit.length - 6)}, per ${unit}` : words;
+
 function salesLineDiscount(line) {
   if (line.discount_pct !== undefined && line.discount_pct !== null && line.discount_pct !== '') return line.discount_pct;
   return line.discount_bps && line.list_rate_paise ? String(Number(line.discount_bps) / 100) : '';
@@ -604,18 +619,33 @@ const salesLineValue = line => line.taxable_paise ?? Math.round(Math.round(Numbe
 function salesStageLines(quote, stage) {
   if (stage === 'rest' && !quote.billed_paise) return quote.lines;   // the whole quote, exactly as quoted
   const left = quote.left_paise ?? quote.subtotal_paise;
-  const share = stage === 'rest' ? left / quote.subtotal_paise : Number(stage) / 100;
-  const label = stage === 'rest' ? 'balance' : `${Number(stage)}% stage`;
-  const lines = quote.lines.map(line => ({description: `${line.description.slice(0, 230)} (${label})`, sac_hsn: line.sac_hsn, quantity: 1,
+  const sum = String(stage).startsWith('sum:') ? Number(String(stage).slice(4)) : 0;      // a typed amount before GST, in paise
+  const share = stage === 'rest' ? left / quote.subtotal_paise : sum ? sum / quote.subtotal_paise : Number(stage) / 100;
+  const label = stage === 'rest' ? 'balance' : sum ? 'part bill' : `${Number(stage)}% stage`;
+  const lines = quote.lines.map(line => ({description: `${salesUnitOf(line.description)[0].slice(0, 230)} (${label})`, sac_hsn: line.sac_hsn || line.billed_sac_hsn || '', quantity: 1,
     rate_paise: Math.round(salesLineValue(line) * share), tax_rate_bps: line.tax_rate_bps}));
-  if (stage === 'rest') lines[lines.length - 1].rate_paise += left - lines.reduce((sum, line) => sum + line.rate_paise, 0);   // no paisa left behind
+  if (stage === 'rest' || sum) lines[lines.length - 1].rate_paise += (sum || left) - lines.reduce((total, line) => total + line.rate_paise, 0);   // no paisa left behind
   return lines.filter(line => line.rate_paise > 0);
 }
 
 function salesStageChoices(quote, chosen) {
   const left = quote.left_paise ?? quote.subtotal_paise;
   return salesOption('rest', quote.billed_paise ? `Everything left (${salesMoney(left)})` : 'The whole quote', chosen) +
-    SALES_STAGES.filter(pct => quote.subtotal_paise * pct / 100 < left).map(pct => salesOption(String(pct), `${pct}% of the quote`, chosen)).join('');
+    SALES_STAGES.filter(pct => quote.subtotal_paise * pct / 100 < left).map(pct => salesOption(String(pct), `${pct}% of the quote`, chosen)).join('') +
+    (chosen !== 'rest' && !SALES_STAGES.includes(Number(chosen)) ? salesOption(chosen, String(chosen).startsWith('sum:') ? `${salesMoney(Number(chosen.slice(4)))} before GST` : `${Number(chosen)}% of the quote`, chosen) : '') +
+    salesOption('other', 'Another percentage or amount…', chosen);
+}
+
+/* "15%" or "15" is a share of the quote; a figure of 100 or more, or one with ₹ or a comma, is rupees before GST. */
+function salesTypedStage(text, quote) {
+  const typed = String(text || '').trim(), left = quote.left_paise ?? quote.subtotal_paise;
+  const number = Number(typed.replace(/[₹%,\s]/g, ''));
+  if (!typed || !Number.isFinite(number) || number <= 0) throw new Error('Type a percentage such as 15%, or an amount such as 50000.');
+  const rupees = !typed.includes('%') && (/[₹,]/.test(typed) || number >= 100);
+  const paise = Math.round(rupees ? number * 100 : quote.subtotal_paise * number / 100);
+  if (paise > left) throw new Error(`Only ${salesMoney(left)} of this quote is left to bill.`);
+  if (paise === left) return 'rest';
+  return rupees ? 'sum:' + paise : String(number);
 }
 
 function salesLine(line = {}, index = 0, company = null, isInvoice = false) {
@@ -625,10 +655,11 @@ function salesLine(line = {}, index = 0, company = null, isInvoice = false) {
     ? `<label class="field"><span>Income account</span><select class="form-input" name="line_income_account_id" required>${salesOption('', 'Choose income account', chosenIncome) + salesOptions(incomeChoices, chosenIncome)}</select></label>`
     : '';
   return `<fieldset class="sales-line section-gap" data-sales-line><legend data-sales-item-legend>Item ${index + 1}</legend><div class="form-grid">
-    ${salesInput('description', 'Description', line.description, 'text', ' required maxlength="250"')}
+    ${salesInput('description', 'Description', salesUnitOf(line.description)[0], 'text', ' required maxlength="250"')}
     <label class="field"><span>SAC or HSN</span><input class="form-input" name="sac_hsn" list="sales-sac" maxlength="20" placeholder="Choose or type SAC/HSN" value="${esc(line.sac_hsn || '')}"></label>
     ${incomeSelect}
     ${salesInput('quantity', 'Quantity', line.quantity ?? 1, 'number', ' required min="0.001" step="0.001"')}
+    ${salesSelect('unit', 'Unit (optional)', salesOption('', 'No unit', salesUnitOf(line.description)[1]) + SALES_UNITS.map(u => salesOption(u, u, salesUnitOf(line.description)[1])).join(''), false)}
     ${salesAmount('rate', 'Rate (₹)', line.rate_input ?? (salesLineRate(line) ? (salesLineRate(line) / 100).toFixed(2) : ''))}
     ${salesInput('discount_pct', 'Discount (%)', salesLineDiscount(line), 'number', ' min="0" max="99.99" step="0.01" placeholder="0"')}
     ${salesGstSelect(line.tax_rate_bps ?? (typeof defaultGstRateBps === 'function' ? defaultGstRateBps() : 1800))}
@@ -670,7 +701,7 @@ function salesCreditInvoiceOptions(rows, company, client, selected) {
 function salesRememberClientCredit(form, book) {
   if (form?.dataset.salesForm !== 'credit' || !book.form || book.form.vendor) return;
   const saved = book.form.saved ||= {};
-  for (const name of ['project_id', 'number', 'date', 'amount', 'tax', 'reason',
+  for (const name of ['project_id', 'number', 'date', 'amount', 'tax', 'reason', 'credit_item',
     'tax_account_id', 'sgst_account_id', 'income_account_id']) {
     saved[name] = form.elements[name]?.value ?? '';
   }
@@ -691,7 +722,26 @@ function salesCreditFromInvoice(form, book) {
     form.elements.project_id.value = String(invoice.project_id);
     syncSalesProject(form, book);
   }
+  salesCreditItems(form, book);
   salesCreditTax(form, book);
+}
+
+function salesCreditItem(form, invoice) {
+  const at = form.elements.credit_item?.value;
+  return at ? (invoice?.lines || [])[Number(at) - 1] : undefined;
+}
+
+// Shown only against an invoice with items at different GST rates.
+function salesCreditItems(form, book) {
+  const box = form.querySelector('[data-credit-item]'), select = form.elements.credit_item;
+  if (!box || !select) return;
+  const lines = salesCreditInvoice(form, book)?.lines || [];
+  const mixed = new Set(lines.map(line => Number(line.tax_rate_bps))).size > 1;
+  const was = select.value || book.form.saved?.credit_item || '';
+  box.hidden = !mixed;
+  select.required = mixed;
+  select.innerHTML = salesOption('', 'Choose the item', was) + (mixed ? lines.map((line, i) =>
+    salesOption(i + 1, `${line.description} (GST ${Number(line.tax_rate_bps) / 100}%)`, was)).join('') : '');
 }
 
 function salesCreditTax(form, book) {
@@ -699,9 +749,10 @@ function salesCreditTax(form, book) {
   const amount = rupeesToPaise(form.elements.amount?.value);
   if (!invoice || !box || !(amount > 0) || (box.value.trim() && box.value !== box.dataset.worked)) return;
   const rates = [...new Set((invoice.lines || []).map(line => Number(line.tax_rate_bps)))];
-  const tax = rates.length === 1 ? Number(salesLineTax(BigInt(amount), rates[0], invoice.supply_type))
-    : Math.round(amount * (invoice.cgst_paise + invoice.sgst_paise + invoice.igst_paise) / invoice.subtotal_paise);
-  box.value = box.dataset.worked = (tax / 100).toFixed(2);
+  // Items at different rates: the GST is the rate of the item that comes back, so the person says which one it is.
+  const rate = rates.length === 1 ? rates[0] : salesCreditItem(form, invoice)?.tax_rate_bps;
+  if (rate === undefined) { box.value = box.dataset.worked = ''; return; }
+  box.value = box.dataset.worked = (Number(salesLineTax(BigInt(amount), Number(rate), invoice.supply_type)) / 100).toFixed(2);
 }
 
 async function salesSyncCreditInvoices(form, book) {
@@ -725,6 +776,7 @@ async function salesSyncCreditInvoices(form, book) {
     picker.innerHTML = salesCreditInvoiceOptions(rows, company, client, selected);
     picker.disabled = false;
     status.hidden = true;
+    salesCreditItems(form, book);
     if (submit.dataset.creditInvoicesLoading) {
       delete submit.dataset.creditInvoicesLoading;
       submit.disabled = false;
@@ -907,7 +959,8 @@ function salesForm(book) {
       (book.form.creditInvoiceRows?.company === creditCompany.id ? book.form.creditInvoiceRows.rows : []);
     const againstInvoice = vendor ? '' : salesSelect('invoice_id', 'Against invoice (optional)',
       salesCreditInvoiceOptions(creditInvoices, creditCompany.id, creditClient, saved.invoice_id || ''), false) +
-      '<p class="muted" role="status" data-credit-invoice-status hidden></p>';
+      '<p class="muted" role="status" data-credit-invoice-status hidden></p>' +
+      `<div data-credit-item hidden>${salesSelect('credit_item', 'Which item is it for? (its GST rate is used)', salesOption('', 'Choose the item', ''), false)}</div>`;
     fields = salesSelect('credit_kind', 'Credit for', salesOption('client', 'Client', vendor ? 'vendor' : 'client') +
       salesOption('vendor', 'Supplier', vendor ? 'vendor' : 'client')) +
       salesSelect('party_id', vendor ? 'Supplier' : 'Client', salesOption('', chooseParty, partyId) + salesOptions(parties, partyId)) +
@@ -1006,7 +1059,7 @@ function salesReadLines(form) {
         !Number.isInteger(gst) || gst < 0 || gst > 2800) throw new Error('Check the quantity (up to three decimals, such as 2.5), rate, discount, and GST on each item.');
     if (salesLineBase(milli, rate) < 1n) throw new Error('A quantity times its rate comes to less than one paisa. Check the quantity and rate.');
     const incomeId = Number(value('line_income_account_id')) || null;
-    const line = {description: value('description'), sac_hsn: value('sac_hsn'), quantity, rate_paise: rate, tax_rate_bps: gst};
+    const line = {description: salesWithUnit(value('description'), value('unit')), sac_hsn: value('sac_hsn'), quantity, rate_paise: rate, tax_rate_bps: gst};
     if (incomeId) line.income_account_id = incomeId;
     // The discount and the rate before it go along, so the line comes to the same paise on the quote and its invoice.
     if (rate !== rawRate) {
@@ -1230,7 +1283,7 @@ function salesKeepForm(form) {
   const lines = [...form.querySelectorAll('[data-sales-line]')].map(row => {
     const value = name => (row.querySelector(`[name="${name}"]`)?.value ?? '').trim();
     const rate = rupeesToPaise(value('rate'));
-    return {description: value('description'), sac_hsn: value('sac_hsn'), quantity: Number(value('quantity')) || 1,
+    return {description: salesWithUnit(value('description'), value('unit')), sac_hsn: value('sac_hsn'), quantity: Number(value('quantity')) || 1,
       rate_paise: Number.isSafeInteger(rate) && rate > 0 ? rate : 0, discount_pct: value('discount_pct'),
       tax_rate_bps: Math.round(Number(value('gst') || (typeof defaultGstRateBps === 'function' ? defaultGstRateBps() : 1800) / 100) * 100),
       income_account_id: Number(value('line_income_account_id')) || null};
@@ -1353,12 +1406,14 @@ function salesDraft(form, book) {
   }
   if (type === 'credit') {
     const tax = salesReadAmount(data, 'tax', true);
+    const back = book.form.vendor ? null : salesCreditItem(form, salesCreditInvoice(form, book));
+    const why = value('reason'), item = String(back?.description || '').trim();
     const common = {entity_id: company.id, project_id: id('project_id'), note_number: value('number'), note_date: date,
       taxable_paise: amount, tax_paise: tax,
       // Against an invoice the GST account may be left empty: the server uses the invoice's CGST and SGST (or IGST).
       tax_account_id: tax ? (id('tax_account_id') || (!book.form.vendor && id('invoice_id') ? null : salesNeedAccount(id('tax_account_id'), 'GST'))) : null,
       sgst_account_id: tax ? id('sgst_account_id') : null,
-      reason: value('reason'), request_key: key};
+      reason: item && !why.toLowerCase().includes(item.toLowerCase()) ? `${item}: ${why}`.slice(0, 300) : why, request_key: key};
     return book.form.vendor ? ['vendor-credits', {...common, supplier_id: id('party_id'),
       // Supplier bills and payments use the company's Accounts Payable, so the credit goes there too.
       ap_account_id: salesNeedAccount(accounts.payable, 'accounts payable'),
@@ -1719,8 +1774,10 @@ document.addEventListener('click', event => {
   } else if (action === 'clone-quote') {
     book.form = {type: 'quote', id: null, cloneQuoteId: Number(button.dataset.id) || null, key: formRequestKey()};
   } else {
-    const draft = !button.dataset.id && SALES_KEPT_TYPES.includes(action) ? salesReadDraft(action) : null;
-    book.form = draft && draft.company === book.companyId
+    const draft = !button.dataset.id && (action === 'credit' || SALES_KEPT_TYPES.includes(action)) ? salesReadDraft(action) : null;
+    book.form = draft && action === 'credit' && draft.company === book.companyId
+      ? {type: 'credit', id: null, key: draft.key, saved: draft.saved, vendor: draft.vendor, back: true}
+      : draft && draft.company === book.companyId
       ? {type: action, id: draft.id ?? null, stage: draft.stage, key: draft.key, kept: draft.kept, back: true}
       : action === 'copy'
       ? {type: 'invoice', id: null, copyId: Number(button.dataset.id) || null, key: formRequestKey()}
@@ -1790,6 +1847,10 @@ document.addEventListener('change', async event => {
     salesCreditFromInvoice(form, book);
     salesRememberClientCredit(form, book);
     salesPreview(form, book);
+  } else if (field.name === 'credit_item' && form) {
+    salesCreditTax(form, book);
+    salesRememberClientCredit(form, book);
+    salesPreview(form, book);
   } else if (field.name === 'party_id' && form?.dataset.salesForm === 'credit') {
     if (book.form?.vendor) (book.form.saved ||= {}).party_id = Number(field.value) || null;
     else await salesSyncCreditInvoices(form, book);
@@ -1828,8 +1889,18 @@ document.addEventListener('change', async event => {
   } else if (field.name === 'client_id' && (form?.dataset.salesForm === 'quote' || form?.dataset.salesForm === 'revise')) {
     salesSyncClientHint(form, book, false);
   } else if (field.name === 'stage' && form?.dataset.salesForm === 'invoice') {
+    const quote = book.quotes.find(row => row.id === book.form.id), before = book.form.stage || 'rest';
+    if (field.value === 'other') {
+      let stage = before;
+      try {
+        const typed = await askText('How much of the quote to bill now? Type a percentage such as 15%, or an amount before GST such as 50000.', '', 'Use this');
+        if (typed !== null) stage = salesTypedStage(typed, quote);
+      } catch (err) { notify(err.message, true); }
+      field.innerHTML = salesStageChoices(quote, stage);
+      field.value = stage;
+      if (stage === before) return;
+    }
     book.form.stage = field.value;
-    const quote = book.quotes.find(row => row.id === book.form.id);
     const company = salesFormCompany(book, form);
     form.querySelector('[data-sales-lines]').innerHTML = salesStageLines(quote, field.value).map((ln, idx) => salesLine(ln, idx, company, true)).join('');
     form.querySelector('[data-sales-lines]').dispatchEvent(new Event('input', {bubbles: true}));

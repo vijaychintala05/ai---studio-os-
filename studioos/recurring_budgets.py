@@ -29,6 +29,13 @@ ENTRY_KIND_TO_ITEM = {
 CADENCES = ('monthly', 'quarterly', 'yearly')
 
 
+def budget_account(db: Session, account) -> bool:
+    """A budget compares what came in or went out in a month, so it is only for income and expense accounts, never a bank or a supplier."""
+    from .chart_of_accounts import chart_rows
+    row = chart_rows(db, account.entity_id).get(account.id)
+    return bool(row) and row['nature'] in ('income', 'expense')
+
+
 def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
     if typ == 'finance_recurring_entry':
         ent_id = int(d.get('entity_id') or 0)
@@ -75,6 +82,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         acc = db.get(GLAccount, int(d.get('account_id') or 0))
         if not acc or acc.entity_id != ent_id or not account_is_postable(db, acc):
             raise ValueError('Choose an active posting account in this company.')
+        if not budget_account(db, acc):
+            raise ValueError(f'A budget is for income or spending. {acc.name} holds a balance, so there is nothing to compare it with.')
         fy = str(d.get('fiscal_year') or '').strip()
         if len(fy) < 4 or len(fy) > 12:
             raise ValueError('Fiscal year is required (e.g. 2026-27).')

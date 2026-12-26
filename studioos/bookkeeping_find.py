@@ -11,7 +11,8 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 
 from .bookkeeping_share import _rs
-from .db import FinanceDirectBill, FinanceDirectBillPayment, Party, SalesInvoice, SalesReceipt
+from .db import (FinanceDirectBill, FinanceDirectBillPayment, FinancePurchaseOrder, FinanceSupplierBill, FinanceSupplierCashPayment, FinanceSupplierPayment,
+                 Party, SalesInvoice, SalesReceipt)
 from .security import FINANCE_WRITE
 from .amount_text import AmountError, paise_from_digits
 
@@ -86,6 +87,30 @@ def find_money(db, user, query: str, by_name: bool = False) -> list[dict]:
                                                               FinanceDirectBill.journal_id.is_not(None))
                                .order_by(FinanceDirectBill.id.desc()).limit(MAX_HITS)):
             bill_hit(bill, 'bill number')
+        if not by_name:
+            # An order, a bill on an order and the number a bank gave a payment are looked up too; each opens what it belongs to.
+            from .approval_facts import day_words
+            starts = lambda column: func.lower(column).like(like, escape='\\')          # noqa: E731  (one short condition used five times)
+
+            def order_hit(order, title, detail):
+                hits.append({'type': 'order', 'id': order.id, 'title': title, 'detail': f'{clients.get(order.supplier_id, "supplier")} · {detail}', 'project_id': None,
+                             'supplier_id': order.supplier_id})
+
+            for order in db.scalars(select(FinancePurchaseOrder).where(starts(FinancePurchaseOrder.po_number)).order_by(FinancePurchaseOrder.id.desc()).limit(MAX_HITS)):
+                order_hit(order, f'Purchase order {order.po_number}', _rs(order.amount_paise))
+            for bill in db.scalars(select(FinanceSupplierBill).where(starts(FinanceSupplierBill.invoice_number), FinanceSupplierBill.journal_id.is_not(None))
+                                   .order_by(FinanceSupplierBill.id.desc()).limit(MAX_HITS)):
+                order = db.get(FinancePurchaseOrder, bill.po_id)
+                order_hit(order, f'Bill {bill.invoice_number}', f'{_rs(bill.amount_paise)} · on order {order.po_number}')
+            for rec in db.scalars(select(SalesReceipt).where(starts(SalesReceipt.reference), SalesReceipt.journal_id.is_not(None)).order_by(SalesReceipt.id.desc()).limit(MAX_HITS)):
+                invoice_hit(db.get(SalesInvoice, rec.invoice_id), f'received {_rs(rec.amount_paise)} on {day_words(rec.receipt_date)}, {rec.reference}')
+            for pay in db.scalars(select(FinanceDirectBillPayment).where(starts(FinanceDirectBillPayment.payment_reference), FinanceDirectBillPayment.journal_id.is_not(None))
+                                  .order_by(FinanceDirectBillPayment.id.desc()).limit(MAX_HITS)):
+                bill_hit(db.get(FinanceDirectBill, pay.bill_id), f'paid {_rs(pay.amount_paise)}, {pay.payment_reference}')
+            for kind in (FinanceSupplierPayment, FinanceSupplierCashPayment):
+                for pay in db.scalars(select(kind).where(starts(kind.payment_reference), kind.journal_id.is_not(None)).order_by(kind.id.desc()).limit(MAX_HITS)):
+                    bill = db.get(FinanceSupplierBill, pay.bill_id)
+                    order_hit(db.get(FinancePurchaseOrder, bill.po_id), f'Bill {bill.invoice_number}', f'paid {_rs(pay.amount_paise)}, {pay.payment_reference}')
     if by_name and (len(q) >= 2 or only):
         from .pdf_templates import pretty_date
         wanted = [ident for ident, name in clients.items() if q.casefold() in (name or '').casefold()]
@@ -98,7 +123,7 @@ def find_money(db, user, query: str, by_name: bool = False) -> list[dict]:
     for h in hits:
         if only and h['type'] != only:
             continue
-        key = (h['type'], h['id'])
+        key = (h['type'], h['id'], h['title'])
         if key not in seen:
             seen.add(key)
             unique.append(h)

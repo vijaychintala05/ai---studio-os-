@@ -311,6 +311,7 @@
 /cal/{token}.ics
 /health/ready
 /api/finance-ledger/watchlist
+/api/books/account-budgets/year
 /api/books/accounts/export.csv
 /api/books/bank-dashboard/{bank_id}
 /api/books/reports/run

@@ -66,6 +66,30 @@ def site_accounts(db, user, project_id):
     return source, policy.expense_account_id
 
 
+# Accounts a site person never pays from the site, so they are left out of the list of kinds.
+OFFICE_ONLY = ('bad debt', 'depreciation', 'round', 'bank charge', 'bank fee', 'salar', 'salary', 'interest', 'discount',
+               '(office)', 'office rent', 'professional', 'software', 'marketing', 'to review', 'loss on', 'gain', 'audit', 'forfeit', 'penalt', 'income tax', 'write off', 'written off')
+
+
+def site_kinds(db, entity_id):
+    """The kinds of cost a site person can choose when the firm has made no expense categories: its own cost accounts."""
+    from .chart_rules import postable_clause
+
+    rows = db.execute(select(GLAccount.id, GLAccount.name).where(
+        GLAccount.entity_id == entity_id, GLAccount.kind == 'expense', postable_clause()).order_by(GLAccount.name)).all()
+    return [{'id': ident, 'name': name} for ident, name in rows if not any(word in name.casefold() for word in OFFICE_ONLY)]
+
+
+def account_for_kind(db, default_id, kind_id):
+    """The chosen kind's own cost account, or the project's usual one when none was chosen."""
+    if kind_id is None:
+        return default_id
+    default = db.get(GLAccount, default_id)
+    if default is None or kind_id not in {row['id'] for row in site_kinds(db, default.entity_id)}:
+        raise ValueError('Choose a kind of cost from the list.')
+    return kind_id
+
+
 def expense_account_for_category(db, default_id, category_id):
     if category_id is None:
         return default_id
@@ -119,6 +143,7 @@ def options(db, user, project_id):
         )
         paid_through_info = {'id': source.id, 'name': 'Your petty cash'}
         petty_balance = int(bal or 0)
+    named = categories(db, default.entity_id, site=True) if default else []
     receipts = db.execute(select(Document.id, Document.name).where(
         Document.project_id == project.id, Document.relative_path.like('intake/%'),
     ).order_by(Document.id.desc()).limit(100))
@@ -129,9 +154,17 @@ def options(db, user, project_id):
         'paid_through': paid_through_info,
         'petty_cash_balance_paise': petty_balance,
         'vendors': [{'id': ident, 'name': name} for ident, name in scoped_vendors(db, project.id)],
-        'categories': categories(db, default.entity_id, site=True) if default else [],
+        'categories': named,
+        'kinds': [] if named or default is None else site_kinds(db, default.entity_id),
+        'usual_kind_id': default_id,
         'receipts': [{'id': ident, 'name': name} for ident, name in receipts],
     }
+
+
+def _account_allowed(db, usual_id, debit, data):
+    if data.get('category_id') is not None:
+        return debit.id == expense_account_for_category(db, usual_id, data['category_id'])
+    return debit.id == usual_id or debit.id in {row['id'] for row in site_kinds(db, debit.entity_id)}
 
 
 def validate_site(db, user, data, source, debit, project_id):
@@ -141,12 +174,14 @@ def validate_site(db, user, data, source, debit, project_id):
         raise ValueError(f'Site expenses are limited to ₹{SPLIT_LIMIT_PAISE//100:,} each. Ask accounts to record larger ones.')
     if data.get('personal_payment') is True:
         default = site_claim_account(db, user, project_id)
-        if debit.id != expense_account_for_category(db, default, data.get('category_id')):
+        if not _account_allowed(db, default, debit, data):
             raise ValueError('Choose the approved expense account for this project.')
     else:
         allowed_source, allowed_debit = site_accounts(db, user, project_id)
-        if source.id != allowed_source.id or debit.id != expense_account_for_category(db, allowed_debit, data.get('category_id')):
+        if source.id != allowed_source.id:
             raise ValueError('Pay through your own petty cash account for this project.')
+        if not _account_allowed(db, allowed_debit, debit, data):
+            raise ValueError('Choose the approved expense account for this project.')
     if data.get('vendor_id') is not None and data['vendor_id'] not in {
         ident for ident, _ in scoped_vendors(db, project_id)
     }:

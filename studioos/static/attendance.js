@@ -139,7 +139,7 @@ function atView() {
   }
   if (data.can_decide) parts.push(['office', 'Office and times', () => gkPanel('Office and times', '', atSetup(data))]);
   if (!parts.length) return top + gkPanel('Today', '', '<p class="muted">The owner has not turned on check-in yet.</p>');
-  return top + gkSections('atSection', parts) + `<p><button type="button" class="cx-link" data-view="leave">See my month, or ask for an attendance fix</button></p>`;
+  return top + gkSections('atSection', parts) + `<p><button type="button" class="cx-link" data-gk-click="myMonth">See my month, or ask for an attendance fix</button></p>`;
 }
 
 async function atDecide(ids, approve, reason = '') {
@@ -157,6 +157,7 @@ async function atOffice(body) {
 gkScreen('attendance', {
   title: 'Attendance', roles: ['admin', 'manager', 'architect', 'site_engineer', 'accounts'], view: atView,
   click: {
+    myMonth: () => { state.gk.ui.peLeaveSection = 'attendance'; switchView('leave'); },
     approve: el => atDecide([Number(el.dataset.id)], true),
     approveOffice: async () => {
       const ids = (state.gk.data['at:board']?.value?.waiting || []).filter(c => c.in_office).map(c => c.id);

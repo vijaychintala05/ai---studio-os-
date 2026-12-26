@@ -28,7 +28,12 @@ def _aliases(db):
 def ask(db: Session, user, question: str, *, use_ai: bool = True) -> dict:
     """Question -> report definition (AI if on, else offline), described in words, run on what this
     person may see, with the first rows. Saves nothing. ``use_ai=False`` keeps the question inside StudioOS."""
-    from . import ai_wiring
+    from . import ai_wiring, live_reports
+    ready = live_reports.answer(user, question)      # money, late tasks, leave and check-ins live outside the record types
+    if ready:
+        result = live_reports.run(db, user, ready)
+        return {'status': 'ok', 'report': live_reports.definition(ready), 'words': live_reports.NOTE, 'source': 'studioos',
+                'result': {**result, 'rows': result['rows'][:PREVIEW_ROWS]}, 'total_rows': len(result['rows']), 'displays': live_reports.displays(ready)}
     cat = gq.report_catalog(db)
     projects = select(Project.name).where(Project.deleted_at.is_(None)).order_by(Project.name)
     allowed = visible_project_ids(db, user)
@@ -76,6 +81,14 @@ def possible_displays(cat: dict, defn: dict) -> list[dict]:
 
 
 def show(db: Session, user, definition: dict, display: dict | None) -> dict:
+    from . import live_reports
+    if isinstance(definition, dict) and definition.get('key') in live_reports.LIVE:
+        display = display or {'kind': 'table'}
+        if display.get('kind') not in {d['kind'] for d in live_reports.displays(definition['key'])}:
+            display = {'kind': 'table'}
+        result = live_reports.run(db, user, definition['key'])
+        shaped = V.shape({'kind': display['kind']}, result, definition, {}, u._today())
+        return shaped
     cat = gq.report_catalog(db)
     try:
         disp = V.check_display(display, definition, cat)
@@ -134,7 +147,13 @@ def home(db: Session, user) -> dict:
         return {'dashboard': None, 'tiles': []}
     reports = {r.key: r for r in db.scalars(select(UniversalReport))}
     tiles = []
+    from . import live_reports
     for t in d['tiles']:
+        if t['report'] in live_reports.LIVE:
+            if live_reports.may_read(user, t['report']):
+                rdef = live_reports.definition(t['report'])
+                tiles.append({'report': t['report'], 'title': t.get('title') or rdef['title'], 'view': show(db, user, rdef, t.get('display') or rdef['display'])})
+            continue
         rep = reports.get(t['report'])
         rdef = gq.report_definition(db, rep) if rep else {}
         roles = rdef.get('visible_to')
@@ -154,12 +173,17 @@ def layout_for(db: Session, type_key: str):
 
 
 def validate_dashboard(db: Session, d: dict) -> dict:
-    reports = {r.key: gq.report_definition(db, r) for r in db.scalars(select(UniversalReport))}
+    from . import live_reports
+    reports = {**{r.key: gq.report_definition(db, r) for r in db.scalars(select(UniversalReport))},
+               **{key: live_reports.definition(key) for key in live_reports.LIVE}}
     try:
         V.check_dashboard(d, reports)
         cat = gq.catalog(db)
         for t in d['tiles']:
-            if 'display' in t:
+            if t['report'] in live_reports.LIVE:
+                if 'display' in t and (t['display'] or {}).get('kind') not in {x['kind'] for x in live_reports.displays(t['report'])}:
+                    raise ValueError(f'{live_reports.LIVE[t["report"]][0]} is shown as a table or a bar chart.')
+            elif 'display' in t:
                 V.check_display(t['display'], reports[t['report']], cat)
     except G.GraphError as ex:
         raise ValueError(str(ex)) from None

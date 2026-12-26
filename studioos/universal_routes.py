@@ -833,7 +833,8 @@ def inventory_overview(entity_id:int,user:User=Depends(current_user),db:Session=
     policy=db.scalar(select(FinanceInventoryPolicy).where(FinanceInventoryPolicy.entity_id==entity_id))
     def account(ident):
         row=db.get(GLAccount,ident)
-        return f'{row.code} {row.name}' if row else ''
+        from .money_format import account_label
+        return account_label(row) if row else ''
     return {'entity_id':entity_id,'currency':'INR','stock_tracking':policy is not None,
             'accounts':[account(policy.inventory_account_id),account(policy.grni_account_id)] if policy else [],
             **stock_orders.overview(db,entity_id,visible_project_ids(db,user))}
@@ -932,7 +933,7 @@ def bank_reconciliations(bank_id:int,limit:int=Query(default=500,ge=1,le=500),of
     if not bank:raise HTTPException(404,'Bank not found')
     from .bank_periods import require_bank_visible
     require_bank_visible(db,user,bank_id)
-    from .bank_feed import entry_kind_label
+    from .bank_feed import entry_details, entry_kind_label
     from .db import FinanceBankUnreconcile
     rows=db.execute(select(FinanceBankReconciliation,FinanceBankStatementLine,GLJournal.source_event)
         .join(FinanceBankStatementLine,FinanceBankStatementLine.id==FinanceBankReconciliation.statement_line_id)
@@ -951,6 +952,9 @@ def bank_reconciliations(bank_id:int,limit:int=Query(default=500,ge=1,le=500),of
     new=_bank_matches_v2(db,bank_id,entry_kind_label)
     start=max(0,offset-old_total)
     matches+=new[start:start+max(0,limit-len(matches))]
+    details=entry_details(db,[j for m in matches for j in m['journal_ids']])
+    for m in matches:
+        m['details']='; '.join(details[j] for j in m['journal_ids'][:3] if j in details)
     total=old_total+len(new)
     return {'bank_id':bank_id,'total':total,'limit':limit,'offset':offset,'has_more':offset+len(matches)<total,'matches':matches,
         'note':'Admin-approved evidence match, no GL posting and no bank-transfer action'}
@@ -984,21 +988,27 @@ def bank_book(bank_id:int,user:User=Depends(current_user),db:Session=Depends(_db
     from .bank_periods import require_bank_visible
     require_bank_visible(db,user,bank_id)
     # A match that was later un-matched no longer counts as matched.
-    from .bank_feed import entry_kind_label
+    from .bank_feed import entry_details, entry_kind_label
     from .bank_matching import matched_journal_ids
     from .financial_statements import _effective_date
     matched = matched_journal_ids(db)   # old one-to-one matches and the new matching alike
-    lines = db.execute(
-        select(GLLine.journal_id, GLLine.side, GLLine.amount_paise, GLJournal.entry_date, GLJournal.posted_at,
-               GLJournal.source_event)
+    # Every line of the entries that touch this bank: its own lines are the movements, the others say who each was with.
+    here = select(GLLine.journal_id).where(GLLine.account_id == bank.gl_account_id)
+    every = db.execute(
+        select(GLLine.journal_id, GLLine.account_id, GLLine.side, GLLine.amount_paise, GLJournal.entry_date, GLJournal.posted_at,
+               GLJournal.source_event, GLJournal.source_id, Party.id.label('party_id'), Party.name.label('party_name'))
         .join(GLJournal, GLJournal.id == GLLine.journal_id)
-        .where(GLLine.account_id == bank.gl_account_id)
+        .outerjoin(Party, Party.id == func.coalesce(GLLine.party_id, GLLine.supplier_id))
+        .where(GLLine.journal_id.in_(here))
         .order_by(GLLine.journal_id, GLLine.id)
     ).all()
+    lines = [line for line in every if line.account_id == bank.gl_account_id]
+    details = entry_details(db, [line.journal_id for line in lines],
+                            [(x.journal_id, x.source_event, x.source_id, x.party_id, x.party_name) for x in every])
     return {'bank':bank.display_name,'currency':'INR',
             'movements':[{'journal_id':line.journal_id,'side':line.side,'amount_paise':line.amount_paise,
                           'date':_effective_date(line.entry_date, line.posted_at) or None,
-                          'what':entry_kind_label(line.source_event),
+                          'what':entry_kind_label(line.source_event), 'details':details.get(line.journal_id, ''),
                           'bank_reconciled':line.journal_id in matched} for line in lines],
             'book_net_paise':sum(line.amount_paise if line.side=='debit' else -line.amount_paise for line in lines),
             'note':'Bank reconciliation requires an independent statement line and a separately approved exact bank-GL match; book entry alone is not bank evidence'}

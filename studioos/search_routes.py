@@ -70,10 +70,14 @@ def search(q: str = Query(min_length=2, max_length=80), project_id: int | None =
     if project_id is None and user.role in PARTY_ROLES:
         from .party_access import visible_party_ids
         permitted = visible_party_ids(db, user, allowed)
-        stmt = select(Party).where(Party.deleted_at.is_(None), Party.name.ilike(pat, escape='\\'))
+        found = [Party.name.ilike(pat, escape='\\')]
+        digits = ''.join(ch for ch in q if ch.isdigit())
+        if len(digits) >= 4 and not any(ch.isalpha() for ch in q):      # a phone number, however it was typed (+91 98765 43210)
+            found.append(Party.phone.like('%' + digits[-10:] + '%'))
+        stmt = select(Party).where(Party.deleted_at.is_(None), or_(*found))
         if permitted is not None:
             stmt = stmt.where(Party.id.in_(permitted or [-1]))
-        groups['contacts'] = [{'type': 'party', 'id': x.id, 'title': x.name, 'detail': x.kind, 'project_id': None} for x in db.scalars(stmt.order_by(Party.name).limit(PER_GROUP))]
+        groups['contacts'] = [{'type': 'party', 'id': x.id, 'title': x.name, 'detail': ' · '.join(filter(None, [{'client': 'Client', 'vendor': 'Supplier'}.get(x.kind, x.kind), x.phone if len(found) > 1 else ''])), 'project_id': None} for x in db.scalars(stmt.order_by(Party.name).limit(PER_GROUP))]
     if project_id is None:
         from .bookkeeping_find import find_money
         groups['invoices and bills'] = find_money(db, user, q, by_name=mention)   # finance roles only; a number or an exact amount (a name too, for @ in chat)

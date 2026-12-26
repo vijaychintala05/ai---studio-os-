@@ -69,7 +69,9 @@ def test_wired():
 def test_the_review_sheet_lists_every_value_being_approved():
     js = (STATIC / 'sense_ux.js').read_text(encoding='utf-8')
     start = js.index('function senseReviewRows')
-    function = js[start:js.index('async function senseOfferImmediateReview')]
+    app = (STATIC / 'app.js').read_text(encoding='utf-8')
+    year = app[app.index('function yearBudgetFacts'):]
+    function = year[:year.index('\n}\n') + 3] + js[start:js.index('async function senseOfferImmediateReview')]
     got = run([], function + r"""
 console.log(JSON.stringify(senseReviewRows([{item_type: 'finance_goods_receipt', display_values: {entity_id: 'Fictional Studio'},
   after: {entity_id: 1, quantity: 5, unit_cost_paise: 35000, idempotency_key: 'secret-looking', note: ''}}])));

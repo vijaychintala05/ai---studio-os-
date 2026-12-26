@@ -10,7 +10,7 @@ import re
 from datetime import date, datetime
 from io import StringIO
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .books_extras import bank_rule_stopped
@@ -363,6 +363,11 @@ def bank_reconciliation_statement(db: Session, bank_id: int, as_of: str | None =
             else:
                 uncleared_payments.append(item)
 
+    waiting = uncleared_deposits + uncleared_payments
+    details = entry_details(db, [x['journal_id'] for x in waiting])
+    for x in waiting:
+        x['details'] = details.get(x['journal_id'], '')
+
     from .bank_matching import excluded_line_ids
     _excluded = excluded_line_ids(db)
     stmt_rows = [s for s in db.scalars(
@@ -586,6 +591,73 @@ def entry_kind_label(source_event: str | None) -> str:
     return words.capitalize() if words else 'Book entry'
 
 
+# Where each kind of entry keeps its payment number, and what it pays: (record, reference field, parent id field, parent record).
+ENTRY_RECORDS = {
+    'DIRECT_BILL_PAYMENT_POSTED': ('FinanceDirectBillPayment', 'payment_reference', 'bill_id', 'FinanceDirectBill'),
+    'SUPPLIER_PAYMENT_POSTED': ('FinanceSupplierPayment', 'payment_reference', 'bill_id', 'FinanceSupplierBill'),
+    'SALES_RECEIPT_POSTED': ('SalesReceipt', 'reference', 'invoice_id', 'SalesInvoice'),
+    'SALES_ADVANCE_POSTED': ('SalesAdvance', 'reference', None, None),
+    'SUPPLIER_ADVANCE_PAID': ('FinanceSupplierAdvance', 'payment_reference', None, None),
+    'INTERNAL_TRANSFER_POSTED': ('FinanceTransfer', 'reference', None, None),
+    'MANUAL_JOURNAL_POSTED': ('FinanceManualJournal', 'reference', None, None),
+    'DIRECT_EXPENSE_POSTED': ('FinanceExpense', 'reference_number', None, None),
+}
+
+
+def entry_details(db: Session, journal_ids, lines=None) -> dict[int, str]:
+    """What tells two entries of one kind apart: who it was with, the bill or invoice, and the payment number.
+
+    ``lines``: the entries' own lines when the caller has read them already, as (entry, event, source, contact, contact's name)."""
+    from . import db as M
+    wanted, out = sorted({j for j in journal_ids if type(j) is int}), {}
+    for at in range(0, len(wanted), 500):
+        ids = wanted[at:at + 500]
+        journals, party_of, names, said = {}, {}, {}, {}
+        here = set(ids)
+        read = [x for x in lines if x[0] in here] if lines is not None else db.execute(
+            select(GLJournal.id, GLJournal.source_event, GLJournal.source_id, Party.id, Party.name)
+            .join(GLLine, GLLine.journal_id == GLJournal.id)
+            .outerjoin(Party, Party.id == func.coalesce(GLLine.party_id, GLLine.supplier_id))
+            .where(GLJournal.id.in_(ids)).order_by(GLLine.id))
+        for jid, event, source, party, name in read:
+            journals[jid] = (event, source)
+            if party:
+                party_of.setdefault(jid, party)
+                names[party] = name
+        for event, (model, ref, parent, parent_model) in ENTRY_RECORDS.items():
+            sources = {source: jid for jid, (ev, source) in journals.items() if ev == event}
+            if not sources:
+                continue
+            record = getattr(M, model)
+            who_at = next((c for c in (getattr(record, n, None) for n in ('client_id', 'supplier_id', 'vendor_id')) if c is not None), None)
+            named = select(record, Party.id, Party.name).outerjoin(Party, Party.id == who_at) if who_at is not None else select(record)
+            rows = []
+            for row, *owner in db.execute(named.where(record.id.in_(sources))):
+                rows.append(row)
+                if owner and owner[0]:
+                    names[owner[0]] = owner[1]
+            bills = {}
+            if parent:
+                owner = getattr(M, parent_model)
+                bills = {b.id: b for b in db.scalars(select(owner).where(owner.id.in_({getattr(row, parent) for row in rows})))}
+            for row in rows:
+                jid = sources[row.id]
+                bill = bills.get(getattr(row, parent)) if parent else None
+                who = getattr(row, 'client_id', None) or getattr(row, 'supplier_id', None) or getattr(row, 'vendor_id', None)
+                who = who or getattr(bill, 'client_id', None) or getattr(bill, 'supplier_id', None)
+                if who:
+                    party_of[jid] = who
+                said[jid] = [getattr(row, 'no_vendor_name', None), getattr(bill, 'invoice_number', None), getattr(row, ref, None) or getattr(row, 'note', None)]
+        if missing := set(party_of.values()) - set(names):
+            names.update(db.execute(select(Party.id, Party.name).where(Party.id.in_(missing))).all())
+        for jid in ids:
+            words = [names.get(party_of.get(jid)), *said.get(jid, [])]
+            text = ' · '.join(dict.fromkeys(str(w).strip()[:60] for w in words if str(w or '').strip()))
+            if text:
+                out[jid] = text
+    return out
+
+
 def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
     """Return uncategorised bank statement lines, match suggestions, and active rules."""
     bank = db.get(RegisteredBank, bank_id)
@@ -624,6 +696,10 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
             'memo': entry_kind_label(memo),
             'signed_amount_paise': signed,
         })
+
+    details = entry_details(db, [c['journal_id'] for c in candidates])
+    for c in candidates:
+        c['details'] = details.get(c['journal_id'], '')
 
     rules = db.scalars(select(FinanceBankRule).where(
         FinanceBankRule.entity_id == bank.entity_id,

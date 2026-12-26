@@ -113,6 +113,11 @@ def _visible_report(db, user, key):
 
 @router.get('/reports/{key}/run')
 def run_report(key: str, user: User = Depends(current_user), db: Session = Depends(_db)):
+    from . import live_reports
+    if key in live_reports.LIVE:
+        if not live_reports.may_read(user, key):
+            raise HTTPException(404, 'Unknown report')
+        return live_reports.run(db, user, key)
     rep = _visible_report(db, user, key)
     try:
         return gq.run_report(db, user, gq.report_definition(db, rep))

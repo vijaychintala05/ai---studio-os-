@@ -42,7 +42,7 @@ const fs = require('node:fs'); const vm = require('node:vm');
 const src = fs.readFileSync('studioos/static/books.js', 'utf8');
 const pick = name => src.slice(src.indexOf(`function ${name}(`), src.indexOf('\n}\n', src.indexOf(`function ${name}(`)) + 3);
 const ctx = vm.createContext({esc: s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'),
-  bkDay: d => d, bkRs: n => 'Rs ' + n, bkCleanAmount: s => String(s).replace(/,/g, '').trim(), BK_WRITE_ROLES: ['admin'],
+  accountLabel: a => [a.code, a.name].filter(Boolean).join(' '), bkDay: d => d, bkRs: n => 'Rs ' + n, bkCleanAmount: s => String(s).replace(/,/g, '').trim(), BK_WRITE_ROLES: ['admin'],
   state: {user: {role: 'admin'}, bk: {expenseEditId: 3,
     billOpts: {projects: [{id: 31, name: 'Fictional Villa', company_id: 1}]},
     expenseOpts: {1: {recipes: [{key: 'expense',

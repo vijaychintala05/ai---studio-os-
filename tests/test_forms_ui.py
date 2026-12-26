@@ -94,7 +94,7 @@ def test_the_longest_forms_are_grouped_and_stay_balanced():
         # work_mgmt.js uses the compact form now (check_compact_site_forms.py)
         'reports.js': ('Place of supply', 'Tax rules', 'Which account', 'What to repeat'),
         'universal.js': ('Bank account', 'Account codes'),
-        'books_more.js': ('Asset', 'Depreciation', 'Books accounts'),
+        'books_more.js': ('Asset', 'Depreciation', 'Accounts in the books'),
         'ai_reader.js': ('Model', 'Spending limits'),
     }
     for name, titles in expected.items():

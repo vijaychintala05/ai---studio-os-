@@ -122,9 +122,27 @@ async function gkDraft(url, body, what = 'Drafted', saved = 'Saved.', next = nul
   return r;
 }
 
-async function gkRun(fn) {
-  try { await fn(); } catch (err) { notify(err.message, true); }
+async function gkRun(fn, form = null) {
+  let typed = null;
+  try { await fn(); } catch (err) {
+    notify(err.message, true);
+    if (form) typed = [...form.elements].filter(box => box.name && box.type !== 'file').map(box => [box.name, box.value, box.checked]);
+  }
   render();
+  if (typed) gkTypeBack(form, typed);
+}
+
+/* A refused form keeps what was typed: only the wrong part has to be corrected. */
+function gkTypeBack(old, typed) {
+  const form = [...document.querySelectorAll(`form[data-gk-submit="${CSS.escape(old.dataset.gkSubmit || '')}"]`)].find(f => (f.dataset.id || '') === (old.dataset.id || ''));
+  if (!form || form === old) return;
+  const boxes = [...form.elements].filter(box => box.name && box.type !== 'file');
+  typed.forEach(([name, value, checked], i) => {
+    const box = boxes[i]?.name === name ? boxes[i] : boxes.find(b => b.name === name);
+    if (!box) return;
+    if (box.type === 'checkbox' || box.type === 'radio') box.checked = checked;
+    else box.value = value;
+  });
 }
 
 for (const kind of ['click', 'change', 'submit']) {
@@ -137,7 +155,7 @@ for (const kind of ['click', 'change', 'submit']) {
     const handler = (screen && screen[kind] && screen[kind][name]) || (GK_SCREENS._any && GK_SCREENS._any[kind] && GK_SCREENS._any[kind][name]);
     if (!handler) return;
     if (kind === 'submit') e.preventDefault();
-    gkRun(() => handler(el));
+    gkRun(() => handler(el), kind === 'submit' ? el : null);
   });
 }
 

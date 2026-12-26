@@ -43,7 +43,7 @@ from .agent_runtime import list_agents, run_review, financial_review, AGENT_NAME
 from .hooks import status as hook_status
 from .context_manager import ACTION_SCOPE_MARK, CHAT_WINDOW, LINKS_MARK, maybe_compact, context_for_model, pin_scope, redact_words
 from .ticket_intelligence import SIMILAR_CLIENT, similarity, source_evidence, review_flags
-from .tickets import FINANCE_TYPES, ITEM_TYPES, ALLOWED_FIELDS, RETIRED_TRACKER_KINDS, add_proposal, apply_item, public_ticket, policy, can_review, validate_item, log_decision, item_changes, item_title, record_content_fingerprint, approved_content_digest, review_fingerprint, can_direct_save_operational, has_blocking_flags
+from .tickets import FINANCE_TYPES, ITEM_TYPES, ALLOWED_FIELDS, RETIRED_TRACKER_KINDS, add_proposal, apply_item, public_ticket, policy, can_review, validate_item, log_decision, item_changes, item_title, record_content_fingerprint, approved_content_digest, review_fingerprint, can_direct_save_operational, has_blocking_flags, over_limit_words
 from . import record_types as rtypes
 from . import chart_of_accounts as coa
 from . import chain
@@ -371,6 +371,7 @@ class SiteExpenseIn(BaseModel):
     no_vendor: bool = False
     no_vendor_name: str | None = Field(default=None, max_length=120)
     category_id: int | None = Field(default=None, gt=0, strict=True)
+    cost_account_id: int | None = Field(default=None, gt=0, strict=True)   # the kind of cost, when there are no categories
     receipt_id: int | None = Field(default=None, gt=0, strict=True)
     receipt_intake_id: int | None = Field(default=None, gt=0, strict=True)
     expense_date: str | None = Field(default=None, max_length=10)
@@ -904,6 +905,8 @@ def task_rows(db,allowed=None,user=None):
     extra = form_fields.custom_values(db, 'task', task_ids)
     from .roles import APPROVER_ROLES
     runs = task_panel.task_runs(db, [row[0] for row in rows]) if user and user.role in APPROVER_ROLES else {}
+    from .tickets import waiting_task_moves
+    waiting = waiting_task_moves(db) if user else {}
     sub_counts: dict[int, int] = {}
     if task_ids:
         for pid, cnt in db.execute(
@@ -921,6 +924,7 @@ def task_rows(db,allowed=None,user=None):
             ),
             'custom': extra.get(task.id, []),
             **({'run': runs[task.id]} if task.id in runs else {}),
+            **({'waiting_status': waiting[task.id]} if task.id in waiting else {}),
         }
         for task, name, stage_id, stage_name in rows
     ]
@@ -1131,7 +1135,8 @@ def get_task_detail(task_id: int, user: User = Depends(current_user), db: Sessio
     if detail is None:
         raise HTTPException(404, 'Task not found')
     pending = _pending_task_review(db, task_id, user)
-    return {**detail, 'review_waiting_for_registration': pending}
+    from .tickets import waiting_task_moves
+    return {**detail, 'review_waiting_for_registration': pending, 'waiting_status': waiting_task_moves(db).get(task_id, '')}
 
 @app.post('/api/tasks')
 def post_task(v:TaskIn,user:User=Depends(permit(*PERSONAL_TASK_ROLES)),db:Session=Depends(get_db)):
@@ -1432,6 +1437,8 @@ def transition_task(task_id: int, v: TaskTransitionIn, user: User = Depends(perm
         same = waiting_task_status(db, t.id, target)
         if same is not None and not can_review(db, user.role, 'update_task', same, user_id=user.id):
             return {'ticket_id': same.ticket_id, 'status': target, 'applied': False, 'repeat': True}
+    from .tickets import take_back_task_moves
+    take_back_task_moves(db, t.id, user)
     # Moving a task back to Open keeps the progress already made, unless it is a finished task being reopened.
     reopened = t.status in CLOSED_TASK_STATUSES
     progress_map = {'open': 0 if reopened else (t.progress or 0), 'in_progress': max(0 if reopened else (t.progress or 0), 25),
@@ -1494,11 +1501,11 @@ def post_site_expense(v:SiteExpenseIn,user:User=Depends(permit('admin','manager'
         data = _site_expense_details(db, user, v, key)
         again = _first_ticket_for(db, _form_session_id(user, 'finance_expense', key))
         if again:
-            return _site_expense_retry(db, again, data, v.expense_date)
-        result = _manual_draft(db, user, 'finance_expense', _site_expense_posting(db, user, data),
+            return _site_expense_retry(db, again, data, v.expense_date, v.cost_account_id)
+        result = _manual_draft(db, user, 'finance_expense', _site_expense_posting(db, user, data, v.cost_account_id),
                                evidence=SITE_DRAFT_EVIDENCE, request_key=key)
         if result.get('repeat'):
-            return _site_expense_retry(db, result, data, v.expense_date)
+            return _site_expense_retry(db, result, data, v.expense_date, v.cost_account_id)
         return result
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
@@ -1533,19 +1540,20 @@ def _site_expense_details(db, user, v, key):
     return data
 
 
-def _site_expense_posting(db, user, data):
-    from .site_expense import expense_account_for_category, site_accounts, site_claim_account
+def _site_expense_posting(db, user, data, kind_id=None):
+    from .site_expense import account_for_kind, expense_account_for_category, site_accounts, site_claim_account
 
     project_id = data['project_id']
     if data['personal_payment']:
         source, debit_id = None, site_claim_account(db, user, project_id)
     else:
         source, debit_id = site_accounts(db, user, project_id)
-    debit_id = expense_account_for_category(db, debit_id, data.get('category_id'))
+    debit_id = (expense_account_for_category(db, debit_id, data['category_id']) if data.get('category_id') is not None
+                else account_for_kind(db, debit_id, kind_id))
     return {**data, 'paid_through_id': source.id if source else None, 'expense_account_id': debit_id}
 
 
-def _site_expense_retry(db, result, submitted_values, supplied_date):
+def _site_expense_retry(db, result, submitted_values, supplied_date, kind_id=None):
     item = db.get(ApprovalTicketItem, result['item_id'])
     original = db.get(ChatMessage, item.source_message_id) if item else None
     try:
@@ -1554,8 +1562,10 @@ def _site_expense_retry(db, result, submitted_values, supplied_date):
         original_values = None
     if isinstance(original_values, dict):
         original_values.pop('paid_through_id', None)
-        original_values.pop('expense_account_id', None)
-        if supplied_date is None:
+        account_id = original_values.pop('expense_account_id', None)
+        if kind_id is not None and account_id != kind_id:
+            original_values = None
+        if original_values and supplied_date is None:
             submitted_values = {**submitted_values, 'date': original_values.get('date')}
     if original_values != submitted_values:
         raise HTTPException(409, 'This request was already used for a different expense. Open a new form.')
@@ -2227,6 +2237,9 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
     request=rtypes.build_request_for(db,user,held,[p['name'] for p in filter_projects(project_data(db),visible_project_ids(db,user))]) if held else None
     visible=[p['name'] for p in filter_projects(project_data(db),visible_project_ids(db,user))]
     card=None if request else (chat_card(db,user,ticket) if has_items else None)
+    if card is not None:
+        made=db.scalar(select(func.max(ApprovalTicketItem.source_message_id)).where(ApprovalTicketItem.ticket_id==ticket.id))
+        if made:card={**card,'made_at_message':made}      # the draft shows under the answer that made it, not under the newest one
     # v0.9.0: a reopened conversation shows its open questions again (e.g. drafted waiting entries).
     ask=[]
     if card and card.get('can_approve') is not None and ticket.status not in ('committed','reversed'):
@@ -3928,6 +3941,9 @@ def history_integrity(user:User=Depends(permit('admin')),db:Session=Depends(get_
 def _review_block_reason(db, user, item):
     if user is None or not can_review(db, user.role, item.item_type, item, user_id=user.id):
         if user is not None and user.role != 'admin':
+            over = over_limit_words(db, user, item)
+            if over:
+                return over
             return 'Your role cannot approve this change. The owner decides who can approve each kind of change under Approval rules.'
         return 'An authorized reviewer needs to review this change.'
     try:

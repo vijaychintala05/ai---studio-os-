@@ -800,7 +800,7 @@ document.addEventListener('change', e => {
   const sel = e.target;
   if (!sel || sel.tagName !== 'SELECT' || !['paid_through_id', 'deposit_account_id'].includes(sel.name)) return;
   const ref = sel.form?.elements?.payment_reference || sel.form?.elements?.reference;
-  if (!ref) return;
+  if (!ref || sel.form.elements.vendor_id) return;   // on an expense this box is the supplier's bill number, which "Cash" is not
   const cash = /\bcash\b/i.test(sel.selectedOptions?.[0]?.textContent || '');
   if (cash && !ref.value.trim()) { ref.value = 'Cash'; ref.dataset.filledCash = '1'; }
   else if (!cash && ref.dataset.filledCash && ref.value === 'Cash') { ref.value = ''; delete ref.dataset.filledCash; }   // paid from a bank after all
@@ -1017,7 +1017,7 @@ function bkExpenseEditHtml(x) {
   for (const a of r.items || []) {
     const g = a.account_type_label || 'Other';
     if (!groups.has(g)) groups.set(g, []);
-    groups.get(g).push(opt(a.id, (a.code ? a.code + ' · ' : '') + a.name, x.expense_account_id));
+    groups.get(g).push(opt(a.id, accountLabel(a), x.expense_account_id));
   }
   const accounts = (has(r.items, x.expense_account_id) ? '' : opt(x.expense_account_id, 'The account it was posted to', x.expense_account_id)) +
     [...groups.entries()].map(([g, list]) => `<optgroup label="${esc(g)}">${list.join('')}</optgroup>`).join('');
@@ -2093,8 +2093,7 @@ document.addEventListener('change', e => {
     const po = (state.bk.billOpts.purchase_orders || []).find(p => Number(p.id) === Number(form.po_id.value));
     if (po) {
       if (po.supplier_id && form.supplier_id) form.supplier_id.value = String(po.supplier_id);
-      const firstProj = form.querySelector('[name="line_project"]');
-      if (po.project_id && firstProj && !firstProj.value) firstProj.value = String(po.project_id);
+      for (const project of form.querySelectorAll('[name="line_project"]')) if (po.project_id && !project.value) project.value = String(po.project_id);
       bkSyncBillCompany(form, state.bk.billOpts);
       bkShowGstTreatment(form);
     }

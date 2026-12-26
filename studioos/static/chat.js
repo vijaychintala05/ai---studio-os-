@@ -155,7 +155,8 @@ function plain(s) { return String(s ?? '').replace(/\*\*/g, ''); }
 const greeting = () => studioGreeting();   // one greeting for the whole app (app.js)
 function cleanStored(text) { return String(text || '').split('\nPROPOSED ACTION:')[0]; }
 function cxOpenDraft() {
-  const card = [...state.messages].reverse().find(m => m.card)?.card;
+  const last = [...state.messages].reverse().find(m => m.role === 'assistant');
+  const card = last?.card;                                    // only while the draft is the newest thing said
   return card && !['committed', 'reversed'].includes(card.status) && (card.items || []).some(it => it.status === 'pending') ? card : null;
 }
 function cxCanSend() { return !state.thinking && (Boolean(String(state.draftText || '').trim()) || state.attachments.length > 0); }
@@ -1201,6 +1202,7 @@ function humanFlag(f) {
   if (/invalid_phone/i.test(s)) return 'The phone number does not look like a 10-digit mobile number.';
   if (/^MISSING:/i.test(s)) return 'Missing: ' + s.replace(/^MISSING:\s*/i, '').replace(/_paise\b/g, '').replace(/_/g, ' ');
   if (/^Reminder: No approved budget/i.test(s)) return s.replace(/^Reminder:\s*/i, '').replace(/ This cost will.*$/i, '');
+  if (/^gstin_missing$/i.test(s)) return 'No GSTIN given. Without it, GST on this supplier’s bills can’t be claimed.';
   if (/date[_ ]interpretation[_ ]shown/i.test(s)) return 'Check the date above.';
   if (/low[_ ]confidence/i.test(s)) return 'The AI is not sure about this one. Check the values.';
   return s.replace(/_/g, ' ');
@@ -1244,10 +1246,11 @@ function cxComposer() {
     ? '<div class="cx-scope-bar" role="status"><span>A selected file was not saved. Reattach it before sending, or remove this reminder to continue without it.</span><button type="button" class="cx-link" data-action="cx-dismiss-file-reminder">Remove reminder</button></div>' : '';
   const viewer = state.user?.role === 'viewer';
   const drafts = cxThreadContext().drafts.length;
-  const task = typeof tpState !== 'undefined' && tpState.activeTaskId ? (state.tasks || []).find(t => Number(t.id) === Number(tpState.activeTaskId)) : null;
+  const taskId = cxTaskId();
+  const task = taskId ? (state.tasks || []).find(t => Number(t.id) === taskId) || {title: 'The open task'} : null;
   const chips = [
     state.scope?.project_id ? `<span class="cx-ctx"><span class="cx-ctx-name" title="Answers are about this project">${cxIcon('projects', 14, '')}${esc(state.scope.name)}</span><button type="button" data-action="cx-clear-scope" aria-label="Stop using ${esc(state.scope.name)}">${cxIcon('close', 12, '✕')}</button></span>` : '',
-    task ? `<span class="cx-ctx"><span class="cx-ctx-name" title="The task that is open">${cxIcon('task', 14, '')}${esc(task.title)}</span></span>` : '',
+    task ? `<span class="cx-ctx"><span class="cx-ctx-name" title="The task that is open">${cxIcon('task', 14, '')}${esc(task.title)}</span><button type="button" data-action="cx-task-off" aria-label="Do not use ${esc(task.title)}">${cxIcon('close', 12, '✕')}</button></span>` : '',
     `<span id="cxScreen" class="cx-ctx"${cxOnScreen() ? '' : ' hidden'}>${cxScreenChip()}</span>`,
     ...(state.mentions || []).map((m, i) => `<span class="cx-ctx"><span class="cx-ctx-name">@${esc(m.label)}</span><button type="button" data-action="cx-unmention" data-i="${i}" aria-label="Remove ${esc(m.label)}">${cxIcon('close', 12, '✕')}</button></span>`),
   ].join('');
@@ -1675,7 +1678,16 @@ function cxLooksLikeEdit(text) {
   return /\b(?:is|to|=|:)\s+\S/.test(t) && [...words].some(w => new RegExp('\\b' + w + '\\b').test(t));
 }
 
+/* An answer brings a draft card only when the draft is new or was changed by it. An old draft stays where it was made. */
+function cxSameDraft(card) {
+  if (!card) return false;
+  const before = [...state.messages].reverse().find(m => m.card)?.card;
+  const looks = c => JSON.stringify([c.ticket_id ?? c.id, c.status, (c.items || []).map(i => [i.id, i.status, i.fields, i.after, i.flags])]);
+  return Boolean(before) && looks(before) === looks(card);
+}
+
 function pushReply(r, extra = {}) {
+  if (cxSameDraft(r.preview || r.card)) r = {...r, preview: null, card: null, ask: []};
   state.messages.push({role: 'assistant', id: r.message_id, reply: r.reply || '', card: r.preview || r.card || null, ask: r.ask || [], holding_item: r.holding_item, build_request: r.build_request || null, links: r.links || [], sources: r.sources || [], balanceChoices: r.balance_choices, figures: r.figures, blocks: r.blocks || [], recordCards: r.record_cards, recordSummary: r.record_summary, approvalReview: r.approval_review, suggestions: r.suggestions || [], createdAt: new Date().toISOString(), fresh: !REDUCED_MOTION, ...extra});
 }
 
@@ -2155,7 +2167,7 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
   render();
   try {
     let r;
-    const activeTaskId = (typeof tpState !== 'undefined' && tpState.activeTaskId) ? tpState.activeTaskId : null;
+    const activeTaskId = cxTaskId();
     const reuse = !!(requestId && storedBody);
     const chatBody = reuse ? storedBody : {
       message: v, session_id: state.sessionId,
@@ -2287,7 +2299,8 @@ async function openSession(id) {
     const firstAfter = state.messages.findIndex(m => m.afterSaving);
     const roles = state.messages.map(m => m.role);
     const before = firstAfter >= 0 ? roles.slice(0, firstAfter) : roles;
-    const last = before.lastIndexOf('assistant');
+    const made = h.card?.made_at_message ? state.messages.findIndex(m => m.role === 'assistant' && Number(m.id) > Number(h.card.made_at_message)) : -1;
+    const last = made >= 0 && made < before.length ? made : before.lastIndexOf('assistant');
     if (last >= 0) Object.assign(state.messages[last], extra); else state.messages.push({role: 'assistant', reply: '', ...extra});
   }
   state.historyOpen = false;
@@ -2349,6 +2362,7 @@ document.addEventListener('click', async e => {
     if (a === 'cx-choose-draft') { cxChooseDraft(); return; }
     if (a === 'cx-mention') { cxPlusMenu(false); cxTypeInto('@'); return; }
     if (a === 'cx-pick') { cxPopPick(Number(b.dataset.i)); return; }
+    if (a === 'cx-task-off') { state.cxTask = null; b.closest('.cx-ctx')?.remove(); $('chatInput')?.focus(); return; }
     if (a === 'cx-screen-off') { state.cxScreenOff = cxScreenKey(cxOnScreen()); cxRefreshScreen(); $('chatInput')?.focus(); return; }
     if (a === 'cx-unmention') { cxDropMention(Number(b.dataset.i)); return; }
     if (a === 'cx-table-more') {
@@ -2777,6 +2791,10 @@ function cxOnScreen() {
   }
   return open && cxScreenKey(open) !== state.cxScreenOff ? open : null;
 }
+// The task the person asked about. It goes with their messages until they take its label off, close the panel or open another screen.
+function cxTaskId() {
+  return state.cxTask?.view === state.view ? Number(state.cxTask.id) || null : null;
+}
 const cxScreenKey = open => open ? open.kind + ':' + (open.report || open.id) : '';
 const cxScreenBody = ({label, view, ...open}) => open;
 function cxScreenChip() {
@@ -2974,4 +2992,14 @@ document.addEventListener('pointerdown', event => {
   if (event.target.closest?.('.cx-pop-item')) { event.preventDefault(); return; }       // the message box keeps the cursor
   if (!event.target.closest?.('#cxPop, #chatInput') && $('cxPop') && !$('cxPop').hidden) cxPopClose();
   if (!event.target.closest?.('#cxPlusMenu, [data-action="cx-plus"]') && $('cxPlusMenu') && !$('cxPlusMenu').hidden) cxPlusMenu(false);
+});
+
+// Escape closes the Updates box, as it closes every other box over the chat.
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || !state.alertsOpen || state.view !== 'assistant' || state.ov || state.historyOpen || document.querySelector('dialog[open]')) return;
+  event.preventDefault();
+  state.alertsOpen = false;
+  state.keepScroll = true;
+  render();
+  document.querySelector('[data-action="cx-alerts"]')?.focus();
 });

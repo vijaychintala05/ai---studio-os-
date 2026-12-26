@@ -28,7 +28,7 @@ from .db import (AccountingEntity, ApprovalTicket, ChatMessage, ChatSession, Clo
                  FinanceSupplierCashAdvance, FinanceSupplierCashPayment, FinanceSupplierPayment,
                  FinanceExpenseLine, GLJournal, GLLine, Party, Project, RegisteredBank, User)
 from .deps import get_db
-from .money_format import inr
+from .money_format import account_label, inr
 from .operating_totals import company_expense_totals, monthly_expense_totals, portfolio_totals
 from .project_budget import effective_budget_paise
 from .project_links import CLIENT_KINDS
@@ -616,7 +616,7 @@ def bill_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Dep
             continue
         rem = max(0, po.amount_paise - po_billed_paise(db, po.id))
         if rem > 0:
-            pos.append({'id': po.id, 'entity_id': po.entity_id, 'supplier_id': po.supplier_id,
+            pos.append({'id': po.id, 'entity_id': po.entity_id, 'supplier_id': po.supplier_id, 'project_id': po.project_id,
                         'po_number': po.po_number, 'amount_paise': po.amount_paise, 'remaining_paise': rem})
     from .item_list import UNITS, items as item_list
     from .purchase_orders import next_number
@@ -666,6 +666,11 @@ def create_bill_draft(v: DirectBillIn, user: User = Depends(permit(*FINANCE_WRIT
     for key in ('receipt_ids', 'retention_paise', 'retention_due_date'):
         if not payload.get(key):
             payload.pop(key, None)
+    # A bill for a project's order is that project's cost, so a line that names no project takes the order's.
+    order = db.get(FinancePurchaseOrder, payload['po_id']) if payload.get('po_id') else None
+    if order is not None and order.project_id and not any(line.get('project_id') for line in payload['lines']):
+        for line in payload['lines']:
+            line['project_id'] = order.project_id
     request_key = payload.pop('request_key', None)
     from .main import _first_ticket_for, _form_session_id
     if not (request_key and _first_ticket_for(db, _form_session_id(user, 'finance_direct_bill', request_key))):
@@ -1012,7 +1017,7 @@ def journals_and_transfers(user: User = Depends(permit(*AMOUNT_ROLES)), db: Sess
     from .db import FinanceManualJournal, FinanceTransfer
     allowed = visible_project_ids(db, user)
     names = {e.id: e.name for e in db.scalars(select(AccountingEntity))}
-    accounts = {a.id: f'{a.code} {a.name}' for a in db.scalars(select(GLAccount))}
+    accounts = {a.id: account_label(a) for a in db.scalars(select(GLAccount))}
     reversed_ids = set(db.scalars(select(FinanceReversal.original_journal_id)))
     from .bank_matching import matched_journal_ids
     matched_ids = matched_journal_ids(db)   # old one-to-one matches and the new matching, undone ones left out
@@ -1120,7 +1125,13 @@ def party_statement_pdf(party_id: int, date_from: str | None = None, date_to: st
     if kind in CLIENT_KINDS and kind != 'both':
         period = urlencode({k: v for k, v in (('date_from', date_from), ('date_to', date_to)) if v})
         return RedirectResponse(f'/api/sales/clients/{party_id}/statement.pdf' + (f'?{period}' if period else ''))
-    pdf_bytes = render_vendor_statement_pdf(data, load_brand(db))
+    # The firm the supplier deals with: the company on their newest bill or order, or the only company there is.
+    from .purchase_pdfs import _company_gstin
+    entity = db.scalar(select(FinanceDirectBill.entity_id).where(FinanceDirectBill.supplier_id == party_id).order_by(FinanceDirectBill.id.desc()).limit(1)) \
+        or db.scalar(select(FinancePurchaseOrder.entity_id).where(FinancePurchaseOrder.supplier_id == party_id).order_by(FinancePurchaseOrder.id.desc()).limit(1)) \
+        or db.scalar(select(AccountingEntity.id).order_by(AccountingEntity.id).limit(1))
+    company = db.get(AccountingEntity, entity) if entity else None
+    pdf_bytes = render_vendor_statement_pdf({**data, 'company_name': company.name if company else ''}, load_brand(db), _company_gstin(db, entity) if entity else '')
     safe_name = ''.join(ch if ch.isalnum() or ch in ('-', '_') else '_' for ch in data['party']['name'])[:40] or 'vendor'
     return Response(
         content=pdf_bytes,
@@ -2454,8 +2465,12 @@ def recurring_payload(entry, period: str) -> dict:
     return payload
 
 
+class RecurringDraftIn(BaseModel):
+    invoice_number: str = Field(default='', max_length=120)     # the number on this period's bill, for a supplier bill
+
+
 @router.post('/recurring/{entry_id}/generate-draft')
-def generate_recurring_draft(entry_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+def generate_recurring_draft(entry_id: int, v: RecurringDraftIn = RecurringDraftIn(), user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """M3-6: Generate a DRAFT approval ticket from an approved recurring template (never posts directly).
     The draft is dated for the first period with no draft yet, so the template moves on period by period."""
     from .db import FinanceRecurringEntry
@@ -2476,6 +2491,8 @@ def generate_recurring_draft(entry_id: int, user: User = Depends(permit(*FINANCE
         raise HTTPException(422, f'The next copy of this template is due on {period}. It can be drafted on or after that day.')
     tries = sum(1 for p, status in drafts if p == period and status == 'rejected')
     payload = recurring_payload(entry, period)
+    if entry.entry_kind == 'direct_bill' and v.invoice_number.strip():
+        payload['invoice_number'] = v.invoice_number.strip()
     if item_type == 'finance_manual_journal' and 'idempotency_key' not in payload:
         payload['idempotency_key'] = f'rec:{entry.id}:{period}'
     if item_type == 'finance_expense':
@@ -2517,6 +2534,17 @@ class BudgetCopyIn(BaseModel):
     to_year: int
     rise_bps: int = 0
     project_id: int | None = None
+
+
+@router.get('/account-budgets/year')
+def saved_year_budgets(entity_id: int, start_year: int, project_id: int | None = None,
+                       user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    """The budgets already set for a financial year, so the form that sets one can show them."""
+    from .budget_tools import year_budgets
+    try:
+        return year_budgets(db, entity_id, start_year, project_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
 
 
 @router.post('/account-budgets/year')

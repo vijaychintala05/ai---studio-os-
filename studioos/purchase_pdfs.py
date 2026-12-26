@@ -26,6 +26,7 @@ from .db import (
 from .direct_bills import direct_bill_outstanding, po_billed_paise
 from .pdf_branding import bill_payment_history, load_brand
 from .pdf_templates import Look, pretty_date, render_bill, render_po, render_remittance, render_voucher
+from .money_format import account_label
 from .po_models import PoLine
 
 
@@ -99,7 +100,7 @@ def render_supplier_bill_pdf(db: Session, bill_id: int, *, show_payments: bool |
         'cgst_paise': bill.cgst_paise, 'sgst_paise': bill.sgst_paise, 'igst_paise': bill.igst_paise,
         'tds_paise': bill.tds_paise, 'tds_section': bill.tds_section, 'amount_paise': bill.amount_paise,
         'owed_paise': history['owed_paise'], 'reversed': reversed_, 'journal_id': bill.journal_id, 'ticket_id': bill.ticket_id,
-        'lines': [{'account': f'{accs[ln.account_id].code} {accs[ln.account_id].name}' if ln.account_id in accs else f'#{ln.account_id}',
+        'lines': [{'account': account_label(accs[ln.account_id]) if ln.account_id in accs else f'#{ln.account_id}',
                    'project': projs.get(ln.project_id) or 'Office', 'description': ln.description or '-',
                    'amount_paise': ln.amount_paise, 'tax_paise': ln.tax_paise or 0} for ln in lines],
     }

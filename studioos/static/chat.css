@@ -712,3 +712,5 @@
 .wm-measure progress { display:block; width:100%; height:12px; accent-color:var(--link) }
 .wm-measure:has(+ .wm-measure) progress { accent-color:var(--muted) }
 
+
+.cx-scope-bar .cx-link { flex: none; white-space: nowrap; }          /* the words beside it wrap, never the button */

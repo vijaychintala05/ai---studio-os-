@@ -14,6 +14,8 @@ from .pdf_kit import (A5, CW, INK, LINE, MARGIN, MUTED, PAST_DUE, PAST_DUE_TINT,
                       Label, Rule, box, build_pdf, columns, field, grid, gap, keep, kv_list, mix, P, sign_right, signature, totals)
 from .pdf_templates import document_status, num, pretty_date, rs
 from datetime import date as _date
+
+from .tax_engine import tds_words
 from .quantity import line_value, parse_quantity, qty_text
 from .upi import upi_link
 
@@ -149,13 +151,20 @@ def invoice(d, look, history=None):
 def _invoice_facts(d):
     total, owed = int(d['total_paise']), d.get('owed_paise')
     owed = total if owed is None else int(owed)
-    status = document_status(total, owed, d.get('due_date'), reversed_=bool(d.get('reversed')))
+    held = min(owed, int(d.get('held_paise') or 0))
+    due = owed - held                                    # retention is owed, and not asked for before its own day
+    status = 'NOTHING DUE NOW' if held and not due and not d.get('reversed') else \
+        document_status(total, owed, d.get('pay_by') or d.get('due_date'), reversed_=bool(d.get('reversed')))
     rows = []
     for ln in d.get('lines') or []:
         gst = ln['cgst_paise'] + ln['sgst_paise'] + ln['igst_paise']
         pct = round(gst * 100 / ln['taxable_paise']) if ln['taxable_paise'] else 0
         rows.append((ln, gst, pct))
-    return total, owed, status, rows
+    return total, owed, due, held, status, rows
+
+
+def _held_rows(d, held):
+    return [(f"Held back until {pretty_date(d['held_until'])}", '-' + num(held))] if held else []
 
 
 def _total_in_words(total, look):
@@ -165,12 +174,15 @@ def _total_in_words(total, look):
 
 
 def _invoice_a(d, look, history):
-    total, owed, status, lines = _invoice_facts(d)
+    total, owed, due, held, status, lines = _invoice_facts(d)
     left = [BrandHeader(look, 'fill', width=CW - 232), gap(30), _title(look, 'Tax invoice'), gap(2),
             _no(look, f"{d['invoice_number']}  /  {pretty_date(d['invoice_date'])}")]
-    panel = box([Label('Balance due', look.text), gap(6), P(rs(owed), look, 'Times-Roman', 25, look.text, leading=30), gap(4),
-                 P(f"Due {pretty_date(d['due_date'])}", look, 'Helvetica-Bold', 10.5), gap(8), Badge(status)], 222, fill=look.t1)
-    story = [columns([left, [panel]], [CW - 232, 232]), gap(16), *_party(look, 'Bill to', d.get('client_name'),
+    pay_by = d.get('pay_by') or d['due_date']
+    panel = box([Label('Balance due', look.text), gap(6), P(rs(due), look, 'Times-Roman', 25, look.text, leading=30), gap(4),
+                 *([P(f"Due {pretty_date(pay_by)}", look, 'Helvetica-Bold', 10.5)] if due or not held else []),
+                 *([P(f"{rs(held)} held back until {pretty_date(d['held_until'])}", look, 'Helvetica', 9, MUTED)] if held else []),
+                 gap(8), Badge(status)], 222, fill=look.t1)
+    story = [columns([left, [panel]], [CW - 232, 232]), gap(16), *_party(look, 'Bill to', d.get('client_name'), d.get('client_address') or '',
              f"GSTIN {d['client_gstin']}" if d.get('client_gstin') else '', f"Place of supply: {d.get('place_of_supply') or '-'}"), gap(14)]
     rows = [['Service', 'SAC', 'Qty', 'Rate', 'Taxable', 'GST', 'GST amt', 'Total']]
     for ln, gst, pct in lines:
@@ -184,28 +196,28 @@ def _invoice_a(d, look, history):
     if d.get('rounding_paise'):
         tot.append(('Rounding off', num(d['rounding_paise'])))
     tot.append(('Invoice total', num(total), 'rule'))
-    tot += [(k, v) for k, v in _settled(history, total, owed)]
-    tot.append(('Balance due', rs(owed), 'bar'))
+    tot += [(k, v) for k, v in _settled(history, total, owed)] + _held_rows(d, held)
+    tot.append(('Balance due', rs(due), 'bar'))
     story += _beside(_payments_list(history, look, 235 if not _tall(history) else CW), [totals(tot, look, 250)], CW - 260, 260, _tall(history))
     story += _total_in_words(total, look)
     if d.get('note'):
         story += [gap(10), Label('Notes', look.text), gap(3), P(d['note'], look, size=9)]
-    if owed > 0 and not d.get('reversed'):
+    if due > 0 and not d.get('reversed'):
         pay = [Rule(look.colour, 0.8, (3, 3)), Label('How to pay', look.text), gap(6),
                columns([[P(f"Quote {d['invoice_number']} as the payment reference", look, 'Helvetica-Bold', 14)],
-                        [P(f"Due {pretty_date(d['due_date'])}", look, 'Helvetica-Bold', 12, look.text, 2)]], [CW * 0.66, CW * 0.34]), *_bank_line(look), *_pay_online(d, look, owed)]
+                        [P(f"Due {pretty_date(pay_by)}", look, 'Helvetica-Bold', 12, look.text, 2)]], [CW * 0.66, CW * 0.34]), *_bank_line(look), *_pay_online(d, look, due)]
         story += [gap(16), keep(pay)]
     story += [_sign_off(look)]
     return build_pdf(story, look, d['invoice_number'], f"Tax invoice {d['invoice_number']}")
 
 
 def _invoice_b(d, look, history):
-    total, owed, status, lines = _invoice_facts(d)
+    total, owed, due, held, status, lines = _invoice_facts(d)
     head = columns([[BrandHeader(look, 'outline', width=CW - 150)], [Label('Tax invoice', INK, 'r'), gap(4), Badge(status, 'RIGHT')]], [CW - 150, 150])
     story = [head, gap(26), P(d['invoice_number'], look, 'Courier-Bold', 38, look.text, leading=42), Rule(look.colour, 2.2, space=3), gap(8),
-             columns([field(look, 'Invoice date', pretty_date(d['invoice_date'])), field(look, 'Due date', pretty_date(d['due_date'])),
+             columns([field(look, 'Invoice date', pretty_date(d['invoice_date'])), field(look, 'Due date', pretty_date(d.get('pay_by') or d['due_date'])),
                       field(look, 'Place of supply', d.get('place_of_supply') or '-')], [CW * 0.3, CW * 0.3, CW * 0.4]), gap(14),
-             *_party(look, 'Bill to', d.get('client_name'), f"GSTIN {d['client_gstin']}" if d.get('client_gstin') else ''), gap(14)]
+             *_party(look, 'Bill to', d.get('client_name'), d.get('client_address') or '', f"GSTIN {d['client_gstin']}" if d.get('client_gstin') else ''), gap(14)]
     rows = [['Service', 'SAC', 'Qty', 'Taxable', 'GST rate', 'Total']]
     for ln, gst, pct in lines:
         rows.append([ln['description'], ln.get('sac_hsn') or '', _qty(ln), num(ln['taxable_paise']), f'{pct}%', num(ln['line_total_paise'])])
@@ -220,13 +232,13 @@ def _invoice_b(d, look, history):
     tot = [('Invoice total', num(total), 'strong')]
     if d.get('rounding_paise'):
         tot.append(('Rounding off', num(d['rounding_paise'])))
-    tot += _settled(history, total, owed)
-    tot.append(('Balance due', rs(owed), 'rule'))
+    tot += _settled(history, total, owed) + _held_rows(d, held)
+    tot.append(('Balance due', rs(due), 'rule'))
     story += _beside(_payments_list(history, look, 235 if not _tall(history) else CW), [totals(tot, look, 250)], CW - 260, 260, _tall(history))
     story += _total_in_words(total, look)
     if d.get('note'):
         story += [gap(10), Label('Notes', look.text), gap(3), P(d['note'], look, size=9)]
-    story += [gap(14), *_bank_line(look), *_pay_online(d, look, owed), _sign_off(look)]
+    story += [gap(14), *_bank_line(look), *_pay_online(d, look, due), _sign_off(look)]
     return build_pdf(story, look, d['invoice_number'], f"Tax invoice {d['invoice_number']}")
 
 
@@ -454,7 +466,7 @@ def _bill_a(d, look, history):
     story += [grid(rows, [118, 92, 135, 82, 88], look, ['l', 'l', 'l', 'r', 'r'], head_fill=look.t1), _lines_note(look), gap(14)]
     tot = _bill_tax_rows(d) + [('Gross (including input GST)', num(gross), 'strong')]
     if d.get('tds_paise'):
-        tot.append((f"TDS withheld (section {d.get('tds_section') or '194C'})", '-' + num(d['tds_paise'])))
+        tot.append((f"TDS withheld, {tds_words(d.get('tds_section') or '194C', d.get('bill_date'))}", '-' + num(d['tds_paise'])))
     tot.append(('Net payable to supplier', num(net), 'rule'))
     tot += _settled(history, net, owed)
     left = _payments_list(history, look, 215 if not _tall(history) else CW)
@@ -516,7 +528,7 @@ def _bill_b(d, look, history):
                   P(f"{ln.get('project') or '-'}   (GST {num(ln['tax_paise'])})", look, 'Helvetica', 8.5, MUTED), Rule(look.colour, 0.6, space=5)]
     tot = _bill_tax_rows(d)
     if d.get('tds_paise'):
-        tot.append((f"TDS withheld ({d.get('tds_section') or '194C'})", '-' + num(d['tds_paise'])))
+        tot.append((f"TDS withheld, {tds_words(d.get('tds_section') or '194C', d.get('bill_date'))}", '-' + num(d['tds_paise'])))
     tot.append(('Net payable', num(net), 'rule'))
     tot += _settled(history, net, owed)
     tot.append(('Balance payable', rs(owed), 'strong'))
@@ -536,12 +548,12 @@ def _po_lines(d):
 
 
 def _po_totals(d, look, kind=''):
-    return totals([('Order value', num(d['amount_paise']), 'strong'), ('Billed to date', num(d['billed_paise'])),
-                   ('Remaining to bill', rs(d['remaining_paise']), 'rule')], look, 250)
+    return [totals([('Order value before GST', rs(d['amount_paise']), 'rule')], look, 250), gap(6),
+            P('GST is extra, at the rate on your tax invoice.', look, size=8.5, color=MUTED, align=2)]
 
 
 def _po_approval(d, look):
-    inner = [Label(f"Approved  /  Ticket {d.get('ticket_id') or '-'}", INK), gap(2), signature(look, width=CW - 28)]
+    inner = [Label('Approved', INK), gap(2), signature(look, width=CW - 28)]
     return keep([gap(18), box(inner, CW, stroke=LINE)])
 
 
@@ -562,7 +574,7 @@ def _po_a(d, look):
         rows.append([f'{i:02d}', f'{item}  -  {desc}' if desc else item, str(q), num(r), num(tot)])
     story += [grid(rows, [34, 265, 50, 80, 86], look, ['l', 'l', 'r', 'r', 'r'], bold_last=True, row_pad=7), _lines_note(look), gap(12)]
     terms = [Label('Terms', look.text), gap(4), P(d['terms'], look, size=8.5, color=MUTED)] if d.get('terms') else []
-    story.append(columns([terms, [_po_totals(d, look)]], [CW - 260, 260]))
+    story.append(columns([terms, _po_totals(d, look)], [CW - 260, 260]))
     story += [_po_approval(d, look)]
     return build_pdf(story, look, d['po_number'], f"Purchase order {d['po_number']}")
 
@@ -590,7 +602,7 @@ def _po_b(d, look):
                                  ('LEFTPADDING', (0, 0), (-1, -1), 14), ('RIGHTPADDING', (0, 0), (-1, -1), 12), ('TOPPADDING', (0, 0), (-1, -1), 10),
                                  ('BOTTOMPADDING', (0, 0), (-1, -1), 10)]))
         story += [keep([row]), gap(12)]
-    story += [gap(4), _po_totals(d, look), keep([gap(14), box([columns([[Label(f"Approved  /  Ticket {d.get('ticket_id') or '-'}")],
+    story += [gap(4), *_po_totals(d, look), keep([gap(14), box([columns([[Label('Approved')],
                                                                     [P('All amounts in INR', look, size=8.5, color=MUTED, align=2)]], [CW * 0.5 - 14, CW * 0.5 - 14]),
                                                           gap(8), signature(look, 'Prepared by', 'Authorised signatory', CW - 28)], CW, stroke=LINE)])]
     return build_pdf(story, look, d['po_number'], f"Purchase order {d['po_number']}", deco_all=deco)
@@ -772,13 +784,18 @@ def _cs_a(d, look):
     client = d['client']
     story = _statement_head(look, 'Client statement', today.strftime('%b %Y').upper(), 'circle', f"{client['name']}  /  As of {pretty_date(today.isoformat())}",
                             f"GSTIN {client['gstin']}" if client.get('gstin') else '')
-    story += [P(rs(d.get('receivable_paise', 0)), look, 'Times-Roman', 38, look.text, leading=42), Label('Open receivable', look.text), Rule(look.colour, 1, space=5), gap(6)]
+    held = sum(int(i.get('held_paise') or 0) for i in d.get('invoices') or [])
+    story += [P(rs(d.get('receivable_paise', 0) - held), look, 'Times-Roman', 38, look.text, leading=42), Label('Due now or soon' if held else 'Open receivable', look.text),
+              *([P(f"{rs(held)} more is held back as retention and is not due yet.", look, size=10, color=MUTED)] if held else []), Rule(look.colour, 1, space=5), gap(6)]
     open_inv = [i for i in d.get('invoices') or [] if i['owed_paise'] > 0]
     if not open_inv:
         story.append(P('Nothing is owed on any invoice.', look, size=10, color=MUTED))
     for inv in open_inv:
+        kept = int(inv.get('held_paise') or 0)
+        waiting = bool(kept) and kept >= inv['owed_paise']
         try:
-            due = _date.fromisoformat(str(inv.get('due_date'))[:10])
+            # Only the retention is left: the day to go by is the day the retention is due.
+            due = _date.fromisoformat(str(inv.get('held_until') if waiting else inv.get('pay_by') or inv.get('due_date'))[:10])
         except ValueError:
             due = None
         days = (today - due).days if due else 0
@@ -786,9 +803,11 @@ def _cs_a(d, look):
         col = PAST_DUE if past else look.text
         tile = box([P(f"{due.day:02d}" if due else '--', look, 'Helvetica-Bold', 22, col, 1, leading=24), P(due.strftime('%b').upper() if due else '', look, 'Helvetica-Bold', 9, col, 1)],
                    60, fill=PAST_DUE_TINT if past else look.t1, pad=(4, 8))
-        state = f'PAST DUE by {days} days' if past else (f'Due in {-days} days' if due else 'No due date')
+        state = f'Retention, due {pretty_date(due.isoformat())}' if waiting and due else f'PAST DUE by {days} day{"" if days == 1 else "s"}' if past else (f'Due in {-days} days' if due else 'No due date')
         text = [P(inv['invoice_number'], look, 'Helvetica-Bold', 14), P(f"{state}  /  invoice total {num(inv['total_paise'])}", look, 'Helvetica-Bold' if past else 'Helvetica', 9.5,
                                                                          PAST_DUE if past else MUTED)]
+        if kept and not waiting:
+            text.append(P(f"{rs(kept)} of it is held back until {pretty_date(inv['held_until'])}", look, 'Helvetica', 9.5, MUTED))
         story += [keep([columns([[tile], text, [gap(14), P(rs(inv['owed_paise']), look, 'Helvetica-Bold', 15, INK, 2)]], [74, CW - 74 - 170, 170]), gap(10)])]
     if d.get('payments'):
         story += [Rule(LINE, 0.6), gap(8), Label('Payments received')]
@@ -822,10 +841,12 @@ def _cs_b(d, look):
     story = [band, gap(34), *_party(look, 'Client', client['name'], f"GSTIN {client['gstin']}" if client.get('gstin') else '', size=13), gap(16), Label('Invoices', look.text), gap(6)]
     invs = d.get('invoices') or []
     # A reversed invoice stays on the statement, marked, so a 0.00 still owed is not read as an invoice the client paid.
-    rows = [['Invoice', 'Issued', 'Due', 'Total', 'Still owed']] + [[i['invoice_number'], pretty_date(i.get('invoice_date')), pretty_date(i.get('due_date')), num(i['total_paise']),
+    held = sum(int(i.get('held_paise') or 0) for i in invs)
+    rows = [['Invoice', 'Issued', 'Due', 'Total', 'Still owed']] + [[i['invoice_number'], pretty_date(i.get('invoice_date')), pretty_date(i.get('pay_by') or i.get('due_date')), num(i['total_paise']),
                                                                     'Reversed' if i.get('reversed') else num(i['owed_paise'])] for i in invs]
     story += [grid(rows, [95, 85, 85, 125, 125], look, ['l', 'l', 'l', 'r', 'r'], head_fill=look.t1, bold_last=True, row_pad=7) if invs else P('No invoices recorded.', look, size=9.5, color=MUTED), gap(8),
-              columns([[P('Total open receivable', look, size=10.5)], [P(rs(d.get('receivable_paise', 0)), look, 'Helvetica-Bold', 13, look.text, 2)]], [CW * 0.5, CW * 0.5])]
+              *([columns([[P('Held back as retention, not due yet', look, size=10.5)], [P(rs(held), look, 'Helvetica', 11, look.text, 2)]], [CW * 0.5, CW * 0.5])] if held else []),
+              columns([[P('Due now or soon' if held else 'Total open receivable', look, size=10.5)], [P(rs(d.get('receivable_paise', 0) - held), look, 'Helvetica-Bold', 13, look.text, 2)]], [CW * 0.5, CW * 0.5])]
     if d.get('payments'):
         story += [gap(16), Label('Payments received', look.text), gap(6),
                   grid([['Reference', 'Date', 'Invoice', 'Amount']] + [[p['reference'], pretty_date(p.get('receipt_date')), p.get('invoice_number') or '',
@@ -904,7 +925,7 @@ def _vs_a(d, look):
     story += [grid([['Reference', 'Date', 'Method', 'Amount']] + [[p.get('reference'), pretty_date(p.get('payment_date')), str(p.get('kind') or 'bank').title(), num(p.get('amount_paise', 0))] for p in pays],
                    [150, 110, 130, 125], look, ['l', 'l', 'l', 'r'], head_fill=look.t1, bold_last=True, row_pad=7) if pays else P('No payments recorded.', look, size=9.5, color=MUTED)]
     story += _vs_account(d, look)
-    return build_pdf(story, look, f"Vendor statement {today.strftime('%b %Y')}", f"Statement {party['name']}")
+    return build_pdf(story, look, f"Supplier statement {today.strftime('%b %Y')}", f"Statement {party['name']}")
 
 
 def _vs_b(d, look):
@@ -933,4 +954,4 @@ def _vs_b(d, look):
                   CW, fill=look.t1, pad=(16, 12)), gap(10),
               P(f"Unused advance: {rs(d.get('unallocated_advance_paise', 0))}.  Please check each payment against your own records.", look, size=9.5, color=MUTED)]
     story += _vs_account(d, look)
-    return build_pdf(story, look, f"Vendor statement {today.strftime('%b %Y')}", f"Statement {party['name']}")
+    return build_pdf(story, look, f"Supplier statement {today.strftime('%b %Y')}", f"Statement {party['name']}")

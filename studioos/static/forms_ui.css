@@ -222,3 +222,8 @@ textarea[aria-invalid="true"] {
 /* The "Choose file" button inside a file box looks like the other secondary buttons. */
 input[type="file"].form-input::file-selector-button { font: inherit; font-weight: 600; margin-right: var(--space-3); padding: var(--space-1) var(--space-3);
   border: var(--line-width) solid var(--edge); border-radius: var(--radius-control); background: var(--card); color: var(--ink); cursor: pointer; }
+
+/* 9. Boxes never touch: one form row after another, a table after a form, the next name after a box, a button after a line of boxes. */
+.g-form + :is(.g-form, .w-table-wrap, .table-wrap, p),
+.sales-line > .row-actions { margin-top: var(--space-4); }
+.pa-box :is(input, select, textarea) + label { display: block; margin-top: var(--space-3); }

@@ -71,6 +71,53 @@ function uiToastLayout() {
   const mixed = order.some(t => t.classList.contains('error')) && order.some(t => !t.classList.contains('error'));
   box.classList.toggle('has-stack', order.length > 1 && !mixed);
 }
+/* Where the messages stand: the usual corner, unless that covers something the person needs, such as a button, a box or a total.
+   Then the first corner that covers nothing, or the one that covers the least. Only the part of the screen in use counts: behind
+   an open side panel the page is out of reach, so its corner is free. */
+const UI_TOAST_SPOTS = ['', 'at-left', 'at-top', 'at-top-left'];
+const UI_TOAST_AVOID = 'button,a[href],input:not([type=hidden]),select,textarea,summary,output,[role="button"],[role="alert"],.ui-sum,.bk-totals,.money-total,[data-total]';
+/* A page that redraws after a file is chosen makes a new, empty file box, which reads "No file chosen". A box marked with
+   fileChosenHtml() gets its file back after the redraw, and forgets it once the box has left the page. */
+const uiChosenFiles = new Map();
+function fileChosenHtml(id) {
+  return `<span hidden data-file-chosen="${esc(id)}"></span>`;
+}
+function uiKeepFiles() {
+  for (const [id, files] of uiChosenFiles) {
+    const box = document.getElementById(id);
+    if (!box) uiChosenFiles.delete(id);
+    else if (!box.files.length) box.files = files;
+  }
+}
+document.addEventListener('change', e => {
+  const box = e.target;
+  if (box?.type !== 'file' || !box.id || !document.querySelector(`[data-file-chosen="${CSS.escape(box.id)}"]`)) return;
+  if (!box.files.length) { uiChosenFiles.delete(box.id); return; }
+  if (!uiChosenFiles.size) uiFileWatch.observe(document.body, {childList: true, subtree: true});
+  uiChosenFiles.set(box.id, box.files);
+}, true);
+const uiFileWatch = typeof MutationObserver === 'undefined' ? null
+  : new MutationObserver(() => { uiKeepFiles(); if (!uiChosenFiles.size) uiFileWatch.disconnect(); });
+
+function uiToastPlace() {
+  const box = uiToastBox();
+  if (!box || !box.childElementCount || document.body.classList.contains('chat-mode')) { box?.classList.remove(...UI_TOAST_SPOTS.filter(Boolean)); return; }
+  const open = [...document.querySelectorAll('dialog[open]')].pop() || document.querySelector('#senseDrawer:not([hidden])');
+  const inUse = open && open.getClientRects().length ? open : document.body;
+  const things = [...inUse.querySelectorAll(UI_TOAST_AVOID)].filter(el => !box.contains(el) && !el.closest('#sidebar,[inert]'))
+    .map(el => el.getBoundingClientRect()).filter(r => r.width && r.height && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth);
+  let best = null;
+  for (const spot of UI_TOAST_SPOTS) {
+    box.classList.remove(...UI_TOAST_SPOTS.filter(Boolean));
+    if (spot) box.classList.add(spot);
+    const covers = [...box.querySelectorAll('.toast:not(.is-leaving)')].map(t => t.getBoundingClientRect());
+    const count = things.filter(r => covers.some(c => r.left < c.right && r.right > c.left && r.top < c.bottom && r.bottom > c.top)).length;
+    if (!best || count < best.count) best = {spot, count};
+    if (!count) break;
+  }
+  box.classList.remove(...UI_TOAST_SPOTS.filter(Boolean));
+  if (best.spot) box.classList.add(best.spot);
+}
 function uiToastClock(node, start) {
   const t = uiToastTimers.get(node);
   if (!t || node.classList.contains('error')) return;
@@ -92,7 +139,12 @@ function uiToastLeave(node) {
   const t = uiToastTimers.get(node);
   if (t) clearTimeout(t.timer);
   node.classList.add('is-leaving');
-  setTimeout(() => { node.remove(); uiToastLayout(); }, uiReducedMotion() ? 0 : UI_TOAST.leave);
+  setTimeout(() => {
+    node.remove();
+    // Nobody is pointing at an empty stack: without this, a message that left from under a finger stopped the clock for the next one.
+    if (!uiToastBox()?.childElementCount) { UI_TOAST.paused = false; uiToastBox()?.classList.remove('is-open'); }
+    uiToastLayout();
+  }, uiReducedMotion() ? 0 : UI_TOAST.leave);
   uiToastLayout();
 }
 // Opening another screen puts away the errors of the one you left. Called by switchView.
@@ -113,6 +165,7 @@ function uiToastAdd(node) {
   node.dataset.at = String(Date.now());
   uiToastTimers.set(node, {timer: 0, left: node.querySelector('.toast-action') ? UI_TOAST.life * 2 : UI_TOAST.life, started: 0});   // a message with a button stays longer
   uiToastLayout();
+  uiToastPlace();
   uiToastClock(node, true);
 }
 (function uiToastWiring() {
@@ -121,6 +174,7 @@ function uiToastAdd(node) {
   // Leaving closes the stack only after a moment, so crossing the gap between two messages does not fold it under the pointer.
   let closing = 0;
   document.addEventListener('pointerover', e => {
+    if (e.pointerType !== 'mouse') return;                   // a finger does not hover: a tap must not stop the clock
     if (!e.target.closest?.('#toasts .toast')) return;
     clearTimeout(closing);
     if (!UI_TOAST.paused) pause(true);
@@ -133,6 +187,7 @@ function uiToastAdd(node) {
   document.addEventListener('focusin', e => { if (e.target.closest?.('#toasts')) pause(true); });
   document.addEventListener('focusout', e => { if (e.target.closest?.('#toasts') && !e.relatedTarget?.closest?.('#toasts')) pause(false); });
   document.addEventListener('visibilitychange', () => uiToastAll(!document.hidden));
+  window.addEventListener('resize', () => uiToastPlace());
   // Swipe a message away: right or down. The message follows in three steps (classes), then leaves past 45 px or on a flick.
   let drag = null;
   document.addEventListener('pointerdown', e => {

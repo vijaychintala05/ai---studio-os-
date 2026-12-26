@@ -18,6 +18,7 @@ from .chart_of_accounts import local_date as _firm_date   # stored UTC times rea
 from .db import (AccountingEntity, ApprovalTicket, ApprovalTicketItem, FinanceReversal, GLJournal, Party, Project,
                  SalesInvoice, SalesReceipt, User)
 from .money_format import inr
+from .pdf_templates import pretty_date
 from .roles import AMOUNT_ROLES
 
 DUE_SOON_DAYS = 3
@@ -221,7 +222,7 @@ def meta_line(item: dict) -> str:
     if item['project']:
         bits.append(item['project'])
     if item['due']:
-        bits.append(f'Due {item["due"]}' + (f' ({item["due_note"]})' if item['due_note'] else ''))
+        bits.append(f'Due {pretty_date(item["due"])}' + (f' ({item["due_note"]})' if item['due_note'] else ''))
     if item['amount']:
         bits.append(f'{item["amount"]} {item["amount_label"]}'.strip())
     if item['status']:

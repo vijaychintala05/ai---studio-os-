@@ -162,4 +162,4 @@ html{scrollbar-gutter:stable}
 /* The quote panel holds its own content, so it brings its own edge. */
 .modal.sales-quote-dialog{padding:var(--space-5)}
 .sales-quote-dialog>:is(.modal-head,p,dl,.w-table-wrap){margin-bottom:var(--space-3)}
-.sales-quote-dialog .modal-actions{background:none;padding:0;margin:var(--space-3) 0 0}
+.sales-quote-dialog .modal-actions{background:none;padding:var(--space-2) 0 0;margin:var(--space-3) 0 0;flex-wrap:wrap}

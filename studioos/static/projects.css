@@ -64,7 +64,7 @@
   .pp-columns{grid-template-columns:minmax(0,1fr)}
 }
 @media (max-width:620px){
-  .pl-row.project-card{grid-template-columns:minmax(0,1fr) auto;gap:10px 12px;padding:14px}
+  .pl-row.project-card{grid-template-columns:minmax(58%,1fr) minmax(0,auto);gap:10px 12px;padding:14px}
   .pl-id{grid-column:1}
   .pl-health{grid-column:2;grid-row:1;align-items:flex-end;text-align:right}
   .pl-stage,.pl-next,.pl-spend{grid-column:1 / -1}

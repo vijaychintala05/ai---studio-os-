@@ -273,7 +273,7 @@ function rpAgeingHtml(d, tab) {
   const tiles = `<div class="v-tiles">${tile(total, isAr ? 'Clients owe you' : 'Open supplier bills')}${tile(a.not_due, 'Not due yet')}${tile(late, 'Overdue', late > 0)}${tile(a.over_90, '90+ days late', Number(a.over_90 || 0) > 0)}</div>`;
   const heads = RP_AGE_COLS.map(([, l]) => `<th class="num">${esc(l)}</th>`).join('');
   const who = isAr ? 'Client' : 'Supplier';
-  return tiles + (isAr ? '' : bkCreditBalanceHtml(total, d.available_supplier_credit_paise)) + `<p class="muted">Aged from each ${isAr ? 'invoice' : 'bill'}'s due date (including separate retention dates), as of ${esc(d.as_of || '')}.</p>` +
+  return tiles + (isAr ? '' : bkCreditBalanceHtml(total, d.available_supplier_credit_paise)) + `<p class="muted">Aged from each ${isAr ? 'invoice' : 'bill'}'s due date (including separate retention dates), as of ${esc(rpDay(d.as_of || ''))}.</p>` +
     (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>${who}</th>${heads}<th class="num">Total</th></tr></thead><tbody>${rows}</tbody>${foot}</table></div>`
       : `<p class="muted">No open ${isAr ? 'client invoices' : 'supplier bills'}.</p>`);
 }
@@ -295,7 +295,7 @@ function rpPartyTotalsHtml(d, tab) {
   const foot = `<tfoot><tr><th>Totals</th>${cols.map(([k, , money]) => `<th class="num">${esc(money ? bkRs(t[k]) : String(Number(t[k] || 0)))}</th>`).join('')}</tr></tfoot>`;
   const tile = (value, label) => `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(value || 0))}</div><div class="v-tile-label">${esc(label)}</div></div>`;
   const tiles = `<div class="v-tiles">${tile(t.net_paise, isSales ? 'Net sales' : 'Net purchases')}${tile(isSales ? t.credit_notes_paise : t.supplier_credits_paise, isSales ? 'Credit notes' : 'Supplier credits')}${tile(t.owed_paise, 'Still owed on these')}</div>`;
-  const range = d.date_from || d.date_to ? `from ${esc(d.date_from || 'the start')} to ${esc(d.date_to || 'today')}` : 'for all dates';
+  const range = d.date_from || d.date_to ? `from ${esc(d.date_from ? rpDay(d.date_from) : 'the start')} to ${esc(d.date_to ? rpDay(d.date_to) : 'today')}` : 'for all dates';
   return tiles + `<p class="muted">${isSales ? 'Invoices' : 'Bills'} dated ${range}, less ${isSales ? 'credit notes' : 'supplier credits'} in the same dates. Reversed documents are left out.</p>` +
     `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>${isSales ? 'Client' : 'Supplier'}</th>${cols.map(([, l]) => `<th class="num">${esc(l)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody>${foot}</table></div>`;
 }
@@ -342,7 +342,7 @@ function rpBodyHtml() {
       secGrouped('Liabilities', d.liabilities_grouped, d.liabilities || []) +
       secGrouped('Equity', d.equity_grouped, d.equity || []) +
       `<div class="w-table-wrap"><table class="w-table"><tbody>` +
-      `<tr><td>Retained earnings (profit before ${esc(d.financial_year_start || 'this financial year')})</td><td class="num">${esc(bkRs(d.retained_earnings_paise || 0))}</td></tr>` +
+      `<tr><td>Retained earnings (profit before ${esc(d.financial_year_start ? rpDay(d.financial_year_start) : 'this financial year')})</td><td class="num">${esc(bkRs(d.retained_earnings_paise || 0))}</td></tr>` +
       `<tr><td>Current year earnings</td><td class="num">${esc(bkRs(d.current_year_earnings_paise || 0))}</td></tr>` +
       `<tr><th>Total equity and earnings</th><th class="num">${esc(bkRs((d.total_equity_paise || 0) + (d.retained_net_profit_paise || 0)))}</th></tr>` +
       `</tbody></table></div>`;
@@ -399,14 +399,14 @@ function rpBodyHtml() {
       (d.gst_paid_paise ? `<p class="muted">GST paid or set off by journal in these dates: ${esc(bkRs(d.gst_paid_paise))}. It is a payment of tax already counted, so it is not in the figures above.</p>` : '');
   }
   if (state.rp.tab === 'tds') {
-    const rows = (d.rows || []).map(x => `<tr><td>${esc(rpDay(x.bill_date))}</td><td>${esc(x.invoice_number)}</td><td>${esc(x.supplier_name)}</td><td><span class="code-mono">${esc(x.pan || 'Missing')}</span></td><td>${esc(x.tds_section)}</td><td class="num">${esc(bkRs(x.taxable_paise))}</td><td class="num">${esc(bkRs(x.tds_paise))}</td></tr>`).join('');
+    const rows = (d.rows || []).map(x => `<tr><td>${esc(rpDay(x.bill_date))}</td><td>${esc(x.invoice_number)}</td><td>${esc(x.supplier_name)}</td><td><span class="code-mono">${esc(x.pan || 'Missing')}</span></td><td>${esc(x.tds_words || x.tds_section)}</td><td class="num">${esc(bkRs(x.taxable_paise))}</td><td class="num">${esc(bkRs(x.tds_paise))}</td></tr>`).join('');
     const noPan = d.suppliers_without_pan || [];
     return `<div class="money-summary-bar"><span>Total TDS Payable: <strong>${esc(bkRs(d.total_tds_paise || 0))}</strong></span></div>` +
       (noPan.length ? `<p class="muted">Add the PAN for ${esc(noPan.join(', '))}. The TDS return (Form 26Q) needs each supplier's PAN to credit the TDS to them.</p>` : '') +
       (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Invoice</th><th>Supplier</th><th>PAN</th><th>Section</th><th class="num">Taxable</th><th class="num">TDS</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No TDS deducted in this period.</p>');
   }
   if (state.rp.tab === 'cf') {
-    const rows = (d.by_event || []).map(x => `<tr><td>${esc(rpEventLabel(x.event_type))}</td><td class="num">${esc(bkRs(x.net_paise))}</td></tr>`).join('');
+    const rows = (d.by_event || []).map(x => `<tr><td>${esc(x.label || rpEventLabel(x.event_type))}</td><td class="num">${esc(bkRs(x.net_paise))}</td></tr>`).join('');
     // Money moved between the studio's own bank and cash accounts is not money in or out, so it is left out here.
     return `<div class="v-tiles">` +
       `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.opening_cash_paise || 0))}</div><div class="v-tile-label">Cash at start</div></div>` +
@@ -499,16 +499,17 @@ function rpTaxToolsView() {
     `<td><div class="money-row-actions">${r.due === false ? `<span class="muted">Due on ${esc(rpDay(r.next_run_date))}</span>` : `<button type="button" class="btn btn-secondary btn-sm" data-rp="gen-rec" data-id="${Number(r.id)}">Generate Draft</button>`}` +
     `<button type="button" class="btn btn-secondary btn-sm" data-rp="stop-rec" data-id="${Number(r.id)}" data-title="${esc(r.title)}">Stop</button></div></td></tr>`).join('');
 
+  const calc = state.rp.taxCalc || {};   // what was typed last: Calculate draws the screen again and must not put other numbers back
   return head('Tax and recurring', 'Work out GST and TDS, repeat entries and set budgets.') +
     `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">GST and TDS calculator</div><div class="panel-sub">A preview only; nothing is saved.</div></div></div><div class="panel-body">` +
     `<form id="rpTaxCalcForm"><fieldset class="form-section"><legend>Amount</legend><div class="form-section-body">` +
-    `<label class="g-field"><span>Amount before tax (₹)</span><input name="taxable" class="form-input" inputmode="decimal" required value="100000.00"></label>` +
-    `<label class="g-field"><span>Service or goods code (SAC or HSN)</span><input name="sac_hsn" class="form-input" value="998391"></label>` +
-    `</div></fieldset><fieldset class="form-section"><legend>Place of supply</legend><div class="form-section-body"><label class="g-field"><span>Your firm's state</span><select name="firm_state" class="form-input">${rpStateOptions(defaultState)}</select></label>` +
-    `<label class="g-field"><span>State where the work is</span><select name="site_state" class="form-input">${rpStateOptions(defaultState)}</select></label>` +
-    `<label class="g-field"><span>GST rate</span><select name="gst_bps" class="form-input">${gstRateOptions(defaultGstRateBps())}</select></label>` +
-    `</div></fieldset><fieldset class="form-section"><legend>Tax rules</legend><div class="form-section-body"><label class="g-field"><span>Kind of TDS (optional)</span><select name="tds_sec" class="form-input">${tdsSectionOptions('', true)}</select></label>` +
-    `<label class="g-field"><span>Supplier type (contractor TDS)</span><select name="vendor_entity_type" class="form-input"><option value="company">Company / Firm (2%)</option><option value="individual">Individual / HUF (1%)</option></select></label>` +
+    `<label class="g-field"><span>Amount before tax (₹)</span><input name="taxable" class="form-input" inputmode="decimal" required value="${esc(calc.taxable ?? '100000.00')}"></label>` +
+    `<label class="g-field"><span>Service or goods code (SAC or HSN)</span><input name="sac_hsn" class="form-input" value="${esc(calc.sac_hsn ?? '998391')}"></label>` +
+    `</div></fieldset><fieldset class="form-section"><legend>Place of supply</legend><div class="form-section-body"><label class="g-field"><span>Your firm's state</span><select name="firm_state" class="form-input">${rpStateOptions(calc.firm_state || defaultState)}</select></label>` +
+    `<label class="g-field"><span>State where the work is</span><select name="site_state" class="form-input">${rpStateOptions(calc.site_state || defaultState)}</select></label>` +
+    `<label class="g-field"><span>GST rate</span><select name="gst_bps" class="form-input">${gstRateOptions(calc.gst_bps === undefined ? defaultGstRateBps() : Number(calc.gst_bps))}</select></label>` +
+    `</div></fieldset><fieldset class="form-section"><legend>Tax rules</legend><div class="form-section-body"><label class="g-field"><span>Kind of TDS (optional)</span><select name="tds_sec" class="form-input">${tdsSectionOptions(calc.tds_sec || '', true)}</select></label>` +
+    `<label class="g-field"><span>Supplier type (contractor TDS)</span><select name="vendor_entity_type" class="form-input"><option value="company">Company / Firm (2%)</option><option value="individual"${calc.vendor_entity_type === 'individual' ? ' selected' : ''}>Individual / HUF (1%)</option></select></label>` +
     `</div></fieldset><div class="section-gap"><button type="submit" class="btn btn-primary">Calculate</button></div></form><div class="section-gap">${tpHtml}</div></div></section>` +
     rpFoldOpen('Company GST and TDS details', 'Set once; changes go for approval.') +
     `<form id="rpTaxSettingForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
@@ -700,9 +701,17 @@ document.addEventListener('click', async e => {
   const genRec = e.target.closest('[data-rp="gen-rec"]');
   if (genRec) {
     if (genRec.disabled) return;
+    const template = (state.rp.recurring || []).find(r => Number(r.id) === Number(genRec.dataset.id));
+    let number;
+    if (template?.entry_kind === 'direct_bill') {   // the supplier's own number, off this month's bill: nothing here can know it
+      number = await askText(`What is the number on this bill from the supplier? (${template.title})`, '', 'Make the draft');
+      if (number === null) return;
+      number = number.trim();
+      if (!number) { notify('Type the number printed on the supplier’s bill. If the bill has not come yet, make the draft when it does.', true); return; }
+    }
     genRec.disabled = true;
     try {
-      const res = await api(`/api/books/recurring/${Number(genRec.dataset.id)}/generate-draft`, {method: 'POST', body: '{}'});
+      const res = await api(`/api/books/recurring/${Number(genRec.dataset.id)}/generate-draft`, {method: 'POST', body: JSON.stringify(number ? {invoice_number: number} : {})});
       notify(`Draft change request #${res.ticket_id} generated and sent to Inbox for approval.`);
       const rec = await api('/api/books/recurring').catch(() => null);   // the template moves on to its next period
       if (rec) { state.rp.recurring = rec.entries || []; render(); }
@@ -814,6 +823,7 @@ document.addEventListener('submit', async e => {
     const btn = tc.querySelector('button[type="submit"]');
     if (btn?.disabled) return;
     if (btn) btn.disabled = true;
+    state.rp.taxCalc = Object.fromEntries(new FormData(tc).entries());
     try {
       state.rp.taxPreview = await api('/api/books/tax/preview', {
         method: 'POST',

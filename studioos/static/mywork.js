@@ -314,9 +314,9 @@ function mwPlanView(plan) {
   }).join('')}</div>`;
 }
 
-function mwNeedsAttention(list) {
+function mwNeedsAttention(list, waiting = 0) {
   if (!list || !list.length) {
-    return `<section class="panel"><div class="panel-head"><div class="panel-title">Needs attention</div></div><div class="panel-body"><p class="muted">Nothing is blocked and no one is waiting on you.</p></div></section>`;
+    return `<section class="panel"><div class="panel-head"><div class="panel-title">Needs attention</div></div><div class="panel-body"><p class="muted">${waiting ? 'No one is waiting on you. What you are waiting for is under Blocked: chase.' : 'Nothing is blocked and no one is waiting on you.'}</p></div></section>`;
   }
   const rows = list.map(a => `<li class="mw-attn-item">
     <span>${pill(a.kind === 'blocking_others' ? 'Waiting on you' : 'Blocked', a.kind === 'blocking_others' ? 'critical' : 'warn')}</span>
@@ -451,8 +451,8 @@ function myworkView() {
     mwFocus(d) +
     kpis +
     toolbar +
-    `<div class="mw-grid${busy}" aria-busy="${mw.loading ? 'true' : 'false'}"><div class="mw-main">${mainCol}</div><aside class="mw-rail">${mwNeedsAttention(d.needs_attention)}${mwAskPanel()}${mwCycleLinks()}</aside></div>` +
-    '<p class="mw-keys"><kbd>J</kbd> <kbd>K</kbd> move · <kbd>Enter</kbd> open · <kbd>X</kbd> mark done</p></div>';
+    `<div class="mw-grid${busy}" aria-busy="${mw.loading ? 'true' : 'false'}"><div class="mw-main">${mainCol}</div><aside class="mw-rail">${mwNeedsAttention(d.needs_attention, d.counts?.waiting_blocked)}${mwAskPanel()}${mwCycleLinks()}</aside></div>` +
+    `<p class="mw-keys"><kbd>J</kbd> <kbd>K</kbd> move · <kbd>Enter</kbd> open${mainCol.includes('data-mw-done=') ? ' · <kbd>X</kbd> mark done' : ''}</p></div>`;
 }
 
 async function mwOpenDetail(itemId) {
@@ -721,6 +721,7 @@ document.addEventListener('keydown', e => {
   if (key === 'x') {
     const done = at >= 0 && rows[at].closest('.mw-row')?.querySelector('[data-mw-done]');
     if (done) { e.preventDefault(); done.click(); }
+    else if (at >= 0) notify('This one can’t be marked done from here. Press Enter to open it.');
     return;
   }
   e.preventDefault();

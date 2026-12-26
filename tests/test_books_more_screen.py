@@ -19,6 +19,10 @@ global.esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>
 global.inr = v => '₹' + v;
 global.notify = () => {};
 global.render = () => {};
+global.fileChosenHtml = () => '';
+global.accountLabel = a => [a.code, a.name].filter(Boolean).join(' ');
+global.dayText = d => String(d || '');
+global.homeDate = d => String(d || '');
 global.api = async () => ({});
 global.rpReportsView = () => '<div>reports</div>';
 global.RP_VIEWS = {reports: ['Financial Reports', global.rpReportsView]};
@@ -26,6 +30,8 @@ require('node:vm').runInThisContext(fs.readFileSync(process.argv[1].replace('boo
 eval(fs.readFileSync(process.argv[1], 'utf8') + '\nglobal.__bm = {bmPaise, bmTables};');
 const out = {};
 out.none = rpReportsView();
+state.bm.tool = 'assets'; out.noAssets = rpReportsView();
+state.bm.assets = {assets: [{id: 6, name: 'Scooter <s>', method: 'slm', cost_paise: 9000000, depreciation_paise: 0, book_value_paise: 9000000}]};
 for (const tool of ['reports', 'bank', 'tags', 'assets', 'gstr']) { state.bm.tool = tool; out[tool] = rpReportsView(); }
 state.bm.tool = 'reports';
 state.bm.result = {report: {title: 'Day <b>book'}, journals: [{journal_id: 1, date: '2026-01-01', total_paise: 500}]};
@@ -63,7 +69,8 @@ def test_panels_render_escape_and_read_money_exactly():
     d = json.loads(r.stdout)
     out = d['out']
     assert out['none'].count('More Books tools') == 1 and 'bmReportForm' in out['reports'] and 'bmTagForm' in out['tags']
-    assert 'bmAssetForm' in out['assets'] and 'bmDepForm' in out['assets'] and 'bmGstrFile' in out['gstr'] and 'bmBank' in out['bank']
+    assert 'bmAssetForm' in out['noAssets'] and 'bmDepForm' not in out['noAssets']     # nothing to depreciate until something is registered
+    assert 'Scooter &lt;s&gt;' in out['assets'] and 'bmAssetForm' in out['assets'] and 'bmDepForm' in out['assets'] and 'bmGstrFile' in out['gstr'] and 'bmBank' in out['bank']
     assert 'Day &lt;b&gt;book' in out['result'] and 'Day <b>book' not in out['result'] and 'Mine &lt;i&gt;' in out['result'] and 'bmSaveForm' in out['result']
     assert 'Fictional &lt;Bank&gt;' in out['bank2'] and 'bmPeriodForm' in out['bank2'] and 'Undo the last reconciliation' in out['bank2']
     assert 'bmLinesForm' in out['bank3'] and 'REF &lt;1&gt;' in out['bank3'] and 'bmBackForm' in out['bank3'] and 'bmDepositForm' in out['bank3']

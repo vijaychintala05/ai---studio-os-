@@ -185,7 +185,7 @@ function wfTabView() {
         </div>
       </div>
       ${wfChainHtml(def)}
-      <p class="muted">${Number((def.statuses || []).length)} stages · ${Number(tCount)} allowed move${tCount === 1 ? '' : 's'} · Key: <code>${esc(w.key)}</code></p>
+      <p class="muted">${Number((def.statuses || []).length)} stages · ${Number(tCount)} allowed move${tCount === 1 ? '' : 's'}</p>${(w.applies_to || {}).target === 'task' ? '<p class="muted">Used by tasks that are started with it: on New task, open Add detail and choose Task automation. Tasks made without it keep the usual steps.</p>' : ''}
     </article>`;
   }).join('');
   return roleBanner + `<section class="panel section-gap"><div class="panel-body w-list">${cards}</div></section>`;
@@ -356,7 +356,7 @@ function wfRenderDrawer() {
 
   openSenseDrawer(
     d.editingKey ? `Edit workflow: ${d.name}` : 'New workflow',
-    'Visual step-by-step builder · zero JSON required',
+    'Name the steps, then say who may move work from one to the next.',
     html
   );
 }

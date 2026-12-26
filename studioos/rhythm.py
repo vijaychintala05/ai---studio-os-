@@ -80,7 +80,7 @@ def run_morning(db, today):
         todos = person_todos(db, u, today)
         sections = summaries.morning_sections(db, u, today, todos)
         if core.has_content(sections):
-            text = core.render_summary(f'Good morning {u.display_name or u.username}.', today, core.MORNING_HEADINGS, sections)
+            text = core.render_summary(f'Your day, {u.display_name or u.username}.', today, core.MORNING_HEADINGS, sections)
             made += _deliver(db, 'rhythm_morning', u.id, today.isoformat(), text)
     return made
 

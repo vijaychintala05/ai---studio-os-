@@ -307,6 +307,7 @@ function peJobForm(p, d, choices) {
     gkInput(fieldLabel('person', 'department'), 'department', 'maxlength="100"', 'text', p.department) +
     gkSelect('Reports to', 'manager_id', managers, p.manager_id || '') +
     gkSelect('State they work in', 'work_state', states, p.work_state || '') +
+    (states.length > 1 ? '' : `<p class="muted">No states are listed yet. ${isAdmin() ? '<button type="button" class="link-btn" data-view="workcalendar">Choose your firm’s states in Work calendar</button>' : 'The owner chooses them in Work calendar.'}</p>`) +
     gkInput('Place of work', 'work_location', 'maxlength="120"', 'text', p.work_location) +
     gkInput('Working time a day in minutes (empty for the firm setting)', 'daily_minutes', 'inputmode="numeric" min="60" max="1440" step="1"', 'number', d.daily_minutes ?? '') +
     peWeekFields(d.work_week) +
@@ -381,12 +382,12 @@ function pePersonView() {
   if (d.jobs) {
     parts.push(['jobs', 'Job history', () => gkPanel('Job history', 'Every change, newest first. The last row is what was saved when their login was made.',
       gkStackTable(['From', fieldLabel('person', 'designation'), fieldLabel('person', 'department'), 'Reports to', 'Place of work', 'Why'], d.jobs.map(j => [
-        esc(j.effective_from || (j.opening ? 'Start' : '')), esc(j.designation), esc(j.department), esc(j.manager_name),
+        esc(j.effective_from ? dayText(j.effective_from) : j.opening ? 'Start' : ''), esc(j.designation), esc(j.department), esc(j.manager_name),
         esc([j.work_location, j.work_state_name].filter(Boolean).join(', ')), esc(j.opening ? 'When the login was made' : j.reason)]), 'No job recorded.'))]);
   }
   if (d.pay_history) {
     parts.push(['pay', 'Pay', () => gkPanel('Pay history', 'Only you see salaries. A pay change starts on its date; the earlier rows stay.',
-      gkStackTable(['From', 'Monthly salary', 'Why'], d.pay_history.map(r => [esc(r.effective_from), esc(gkRs(r.monthly_salary_paise)), esc(r.reason)]), 'No salary recorded.') +
+      gkStackTable(['From', 'Monthly salary', 'Why'], d.pay_history.map(r => [esc(dayText(r.effective_from)), esc(gkRs(r.monthly_salary_paise)), esc(r.reason)]), 'No salary recorded.') +
       gkForm('pay', gkInput('Monthly salary (₹)', 'rupees', 'required inputmode="decimal"') + gkInput('Applies from', 'effective_from', 'required', 'date') +
         gkInput('Why (optional)', 'reason', 'maxlength="300"'), 'Draft pay change', `data-id="${Number(p.id)}"`))]);
   }

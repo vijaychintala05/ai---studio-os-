@@ -271,7 +271,7 @@ function fuAmountEcho(root) {
     if (!control.form || !control.name || control.readOnly || control.closest('table')) continue;
     const label = control.labels && control.labels[0];
     if (!label || !label.textContent.includes('₹')) continue;
-    if (control.form.querySelector('[data-amount-for="' + control.name + '"]')) continue;
+    if (typeof amountEchoNote === 'function' && amountEchoNote(control)) continue;
     const note = document.createElement('small');
     note.className = 'muted amount-echo';
     note.dataset.amountFor = control.name;
