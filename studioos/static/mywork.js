@@ -452,7 +452,7 @@ function myworkView() {
     kpis +
     toolbar +
     `<div class="mw-grid${busy}" aria-busy="${mw.loading ? 'true' : 'false'}"><div class="mw-main">${mainCol}</div><aside class="mw-rail">${mwNeedsAttention(d.needs_attention)}${mwAskPanel()}${mwCycleLinks()}</aside></div>` +
-    '<p class="mw-keys"><kbd>J</kbd> <kbd>K</kbd> move · <kbd>Enter</kbd> open · <kbd>X</kbd> mark done</p></div>';
+    `<p class="mw-keys"><kbd>J</kbd> <kbd>K</kbd> move · <kbd>Enter</kbd> open${mainCol.includes('data-mw-done=') ? ' · <kbd>X</kbd> mark done' : ''}</p></div>`;
 }
 
 async function mwOpenDetail(itemId) {
@@ -721,6 +721,7 @@ document.addEventListener('keydown', e => {
   if (key === 'x') {
     const done = at >= 0 && rows[at].closest('.mw-row')?.querySelector('[data-mw-done]');
     if (done) { e.preventDefault(); done.click(); }
+    else if (at >= 0) notify('This one can’t be marked done from here. Press Enter to open it.');
     return;
   }
   e.preventDefault();

@@ -393,15 +393,17 @@ def report_definition(db: Session, rep) -> dict:
 def report_list(db: Session, user=None):
     """v0.12.0: a report with ``visible_to`` is listed only for those roles (and Admin). Rows are
     limited by access whoever runs it; this only keeps the list short and relevant."""
+    from . import live_reports
     out = []
     for r in db.scalars(select(UniversalReport).order_by(UniversalReport.title)):
         d = report_definition(db, r)
         roles = d.get('visible_to')
         if user is not None and roles and user.role != 'admin' and user.role not in roles:
             continue
-        out.append({'key': r.key, 'title': r.title, 'base': r.base, 'pack': r.pack_key, 'ticket_id': r.ticket_id,
-                    'definition': d, 'display': d.get('display') or {'kind': 'table'}})
-    return out
+        if r.key not in live_reports.LIVE:
+            out.append({'key': r.key, 'title': r.title, 'base': r.base, 'pack': r.pack_key, 'ticket_id': r.ticket_id,
+                        'definition': d, 'display': d.get('display') or {'kind': 'table'}})
+    return sorted(out + live_reports.listed(user), key=lambda r: r['title'].casefold())
 
 
 # ------------------------------------------------------------------ record page

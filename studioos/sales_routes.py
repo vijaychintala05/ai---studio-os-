@@ -321,10 +321,11 @@ def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINAN
         acc_map.update({a.quote_id: a for a in db.scalars(select(SalesQuoteAcceptance).where(SalesQuoteAcceptance.quote_id.in_(chunk)))})
         for line in db.scalars(select(SalesQuoteLine).where(SalesQuoteLine.quote_id.in_(chunk)).order_by(SalesQuoteLine.id)):
             lines_map.setdefault(line.quote_id, []).append(line)
-    from .sales_invoices import quote_billing
+    from .sales_invoices import quote_billing, stage_codes
     billing = quote_billing(db, quote_ids)
     from .sales_quotes import declined
     lost = declined(db, quote_ids)
+    codes = stage_codes(db, billing, lines_map)
     out = []
     for q in quotes:
         lines = lines_map.get(q.id, [])
@@ -343,7 +344,7 @@ def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINAN
             'invoices': taken['invoices'], 'billed_paise': taken['billed_paise'],
             'left_paise': max(q.subtotal_paise - taken['billed_paise'], 0) if linked_inv else q.subtotal_paise,
             'note': q.note,
-            'lines': [{'description': l.description, 'sac_hsn': l.sac_hsn, 'quantity': qty_number(line_milli(l)),
+            'lines': [{'description': l.description, 'sac_hsn': l.sac_hsn, 'billed_sac_hsn': codes.get(l.id, ''), 'quantity': qty_number(line_milli(l)),
                        'rate_paise': l.rate_paise, 'tax_rate_bps': l.tax_rate_bps,
                        'discount_bps': l.discount_bps, 'list_rate_paise': l.list_rate_paise,
                        'taxable_paise': quote_line_value(l), 'line_total_paise': l.line_total_paise} for l in lines],

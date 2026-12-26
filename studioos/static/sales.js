@@ -606,7 +606,7 @@ function salesStageLines(quote, stage) {
   const left = quote.left_paise ?? quote.subtotal_paise;
   const share = stage === 'rest' ? left / quote.subtotal_paise : Number(stage) / 100;
   const label = stage === 'rest' ? 'balance' : `${Number(stage)}% stage`;
-  const lines = quote.lines.map(line => ({description: `${line.description.slice(0, 230)} (${label})`, sac_hsn: line.sac_hsn, quantity: 1,
+  const lines = quote.lines.map(line => ({description: `${line.description.slice(0, 230)} (${label})`, sac_hsn: line.sac_hsn || line.billed_sac_hsn || '', quantity: 1,
     rate_paise: Math.round(salesLineValue(line) * share), tax_rate_bps: line.tax_rate_bps}));
   if (stage === 'rest') lines[lines.length - 1].rate_paise += left - lines.reduce((sum, line) => sum + line.rate_paise, 0);   // no paisa left behind
   return lines.filter(line => line.rate_paise > 0);

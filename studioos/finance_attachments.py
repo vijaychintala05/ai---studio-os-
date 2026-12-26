@@ -7,7 +7,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import String, cast, func, select
 from sqlalchemy.orm import Session
 
 from .db import (AccountingEntity, Document, GLAccount, FinanceAttachment, FinanceDirectBill,
@@ -157,7 +157,7 @@ def entries(db: Session, entity_id: int, allowed: set[int] | None = None) -> dic
         on_project = select(GLLine.id).where(GLLine.journal_id == GLJournal.id)
         query = query.where(on_project.where(GLLine.project_id.in_(allowed)).exists(),
                             ~on_project.where(GLLine.project_id.is_not(None), GLLine.project_id.not_in(allowed)).exists())
-    journals = list(db.scalars(query.order_by(GLJournal.id.desc()).limit(ENTRIES_LIMIT + 1)))
+    journals = list(db.scalars(query.order_by(func.coalesce(GLJournal.entry_date, func.substr(cast(GLJournal.posted_at, String), 1, 10)).desc(), GLJournal.id.desc()).limit(ENTRIES_LIMIT + 1)))
     more, journals = len(journals) > ENTRIES_LIMIT, journals[:ENTRIES_LIMIT]
     totals, party_of, sources = {}, {}, {}
     for part in in_parts(j.id for j in journals):

@@ -27,6 +27,7 @@ function vCompact(n, currency = false) {
 function vTable(r) {
   if (!r) return '';
   if (r.mode === 'figure') return vTiles({tiles: r.figures.map(f => ({label: f.label, value: f.value}))});
+  if (!(r.rows || []).length) return '<p class="muted">Nothing here right now.</p>';
   if (r.mode === 'grouped') return `<div class="w-table-wrap"><table class="w-table v-table"><thead><tr>${r.group_labels.concat(r.measure_labels).map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${r.rows.map(x =>
     `<tr>${x.group.map(g => `<td>${esc(g)}</td>`).join('')}${x.values.map(v => `<td class="num">${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   return `<div class="w-table-wrap"><table class="w-table v-table"><thead><tr>${(r.column_labels || []).map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${(r.rows || []).map(x =>
@@ -34,12 +35,13 @@ function vTable(r) {
 }
 
 function vTiles(s) {
+  if (!(s.tiles || []).length) return '<p class="muted">Nothing here right now.</p>';
   return `<div class="v-tiles">${(s.tiles || []).map(t => `<div class="v-tile"><div class="v-tile-value">${esc(t.value)}</div><div class="v-tile-label">${esc(t.label)}</div></div>`).join('')}</div>`;
 }
 
 function vBar(s) {
   const pts = (s.points || []).filter(p => vNum(p.value) !== null);
-  if (!pts.length) return '<p class="muted">Nothing to chart.</p>';
+  if (!pts.length) return '<p class="muted">Nothing here right now.</p>';
   const hasCurrency = pts.some(p => String(p.text || '').includes('₹'));
   const max = Math.max(...pts.map(p => vNum(p.value)), 0) || 1, rowH = 26, labelW = 130, rightW = 110, W = 440, barW = W - labelW - rightW;
   const H = pts.length * rowH + 8;
@@ -129,14 +131,14 @@ function vAnswerPanel() {
   if (state.v.busy) return '<section class="panel v-pad"><div class="loading" role="status">Searching your records…</div></section>';
   const a = state.v.answer;
   if (!a) return '';
-  if (a.status !== 'ok') return `<section class="panel v-pad"><p><strong>I need a little more.</strong> ${esc(a.ask)}</p><p class="muted">Try: “How many open issues by owner”, “Total hours this week by person”, “List delayed milestones”.</p></section>`;
+  if (a.status !== 'ok') return `<section class="panel v-pad"><p><strong>I need a little more.</strong> ${esc(a.ask)}</p><p class="muted">Try: “Expenses this month by project”, “Late tasks by person”, “Unpaid invoices”, “Open issues by owner”.</p></section>`;
   const opts = a.displays || [{kind: 'table'}];
   const cur = state.v.display || opts[0];
   return `<section class="panel v-answer"><div class="panel-head"><div><div class="panel-title">${esc(a.report.title)}</div><div class="panel-sub" id="vWords">${esc(a.words)}</div></div></div>
     <div class="v-pad"><div class="v-forms" role="tablist">${opts.map((d, i) => `<button type="button" role="tab" aria-selected="${cur.kind === d.kind}" class="g-tab ${cur.kind === d.kind ? 'active' : ''}" data-v="form" data-i="${i}">${esc(DISPLAY_NAMES[d.kind])}</button>`).join('')}</div>
     <div class="v-view" id="vView">${state.v.tabBusy ? '<div class="loading" role="status">Updating view…</div>' : (state.v.shown ? vRender(state.v.shown) : vTable(a.result))}</div>
-    <p class="muted">${a.result.mode === 'figure' ? '' : `First ${Math.min(10, a.total_rows)} of ${Number(a.total_rows)} rows shown.`} Read by the ${a.source === 'ai' ? 'AI model' : 'offline reader'}; nothing has been saved.</p>
-    ${state.user?.role !== 'viewer' ? `<div class="v-save"><label>Save for<select class="form-input" id="vVisible"><option value="">Everyone</option><option value="admin,manager">Admin and managers</option><option value="admin,manager,accounts">Admin, managers, accounts</option></select></label>
+    <p class="muted">${a.result.mode === 'figure' ? '' : `First ${Math.min(10, a.total_rows)} of ${Number(a.total_rows)} rows shown.`} ${a.source === 'ai' ? 'Your question was read by the AI. ' : ''}Nothing has been saved.</p>
+    ${a.report.live ? `<p class="muted">This one is ready-made: ${isAdmin() ? 'add it to a dashboard under Records and workflows, Views & Dashboards.' : 'the owner can add it to a dashboard.'}</p>` : state.user?.role !== 'viewer' ? `<div class="v-save"><label>Save for<select class="form-input" id="vVisible"><option value="">Everyone</option><option value="admin,manager">Admin and managers</option><option value="admin,manager,accounts">Admin, managers, accounts</option></select></label>
       <button class="btn btn-primary btn-sm" data-v="save-report">Save as report</button>${isAdmin() ? ' <button class="btn btn-secondary btn-sm" data-v="save-tile">Add to my dashboard</button>' : ''}${cur.kind === 'print' ? ` <button class="btn btn-secondary btn-sm" data-v="print"${state.v.tabBusy || state.v.shown?.kind !== 'print' ? ' disabled' : ''}>Print</button>` : ''}</div>` : ''}</div></section>`;
 }
 
@@ -161,7 +163,8 @@ function viewsView() {
         if (state.v === view && state.view === 'insights') render();
       });
   }
-  const suggestions = ['Open issues by owner', 'Total hours this week by person', 'List delayed milestones'];
+  const money = ['admin', 'accounts'].includes(state.user?.role);
+  const suggestions = [money ? 'Expenses this month by project' : 'Open issues by owner', 'Late tasks by person', money ? 'Unpaid invoices' : 'Total hours this week by person'];
   return homeHeading('Dashboards', '') +
     `<section class="panel v-pad hub-report" aria-labelledby="hub-report-title"><h2 id="hub-report-title">Ask about your records</h2>
       <form id="vAsk" class="v-ask"><input class="form-input" id="vQ" name="q" maxlength="300" required

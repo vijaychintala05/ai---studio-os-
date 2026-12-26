@@ -225,3 +225,9 @@ input[type="checkbox"],input[type="radio"]{width:18px;height:18px;accent-color:v
 }
 @media (prefers-reduced-motion:reduce){.sb-pop:not([hidden]){animation:none}}
 @media print{.sbar,.sb-chips{display:none}}
+
+/* A filter that stands alone reads as a button: an edge, and a tick when it is on. */
+.at-missing.sense-filter-pill{border-color:var(--edge);background:var(--card);color:var(--ink)}
+.at-missing.sense-filter-pill[aria-pressed="true"]{background:var(--action);color:var(--action-ink);border-color:var(--action)}
+.at-missing.sense-filter-pill[aria-pressed="true"]::before{content:"✓ "}
+.hm-more{margin:4px 0 0}

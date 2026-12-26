@@ -95,11 +95,11 @@ function homeStudioMetrics(includeMoney = false, projects = {}, tasks = {}) {
 
 // Counts for the projects picture. Only when the list is complete, so the bar never shows a partial total.
 function homeHealthCounts(health) {
-  if (!health || health.more || !state.summary) return null;
-  const rows = health.rows;
-  const late = rows.filter(r => r.tone === 'critical').length;
-  const risk = rows.filter(r => r.tone === 'warn').length;
-  const total = health.key === 'project_health' ? rows.length : Math.max(Number(state.summary.projects) || 0, rows.length);
+  if (!health || !state.summary) return null;
+  const rows = health.rows, all = rows.length + (health.more || 0);
+  const late = health.critical ?? rows.filter(r => r.tone === 'critical').length;
+  const risk = health.warn ?? rows.filter(r => r.tone === 'warn').length;
+  const total = health.key === 'project_health' ? all : Math.max(Number(state.summary.projects) || 0, all);
   return {late, risk, ok: Math.max(0, total - late - risk), total};
 }
 
@@ -484,13 +484,17 @@ function homeView() {
   const attention = attentionWidgets.map(w => `<li class="hm-row hm-rail-${esc(w.tone)}"><span class="hm-ico hm-ico-${esc(w.tone)}">${icon(HOME_WIDGET_ICONS[w.key] || 'attention', 16)}</span><div class="hm-grow"><strong>${esc(w.title)} · ${esc(w.value)}</strong>
     ${w.detail ? `<p class="hub-empty">${esc(w.detail)}</p>` : ''}</div>
     ${homeOpen(HOME_WIDGET_LINKS[w.key] || 'Review', `data-view="${esc(w.screen)}"`)}</li>`).join('');
-  const riskRows = (health?.rows || []).filter(row => row.tone !== 'good').slice(0, 3);
+  const allRisks = (health?.rows || []).filter(row => row.tone !== 'good'), riskRows = allRisks.slice(0, 3);
+  const riskTotal = counts ? counts.late + counts.risk : allRisks.length;
   const risks = riskRows.map(row =>
     `<li class="hm-row hm-rail-${esc(row.tone || 'none')}"><span class="hm-ico hm-ico-${esc(row.tone || 'none')}">${icon('projects', 16)}</span><div class="hm-grow"><strong>${esc(row.title || row.label)}</strong><p class="hub-empty">${esc(row.status)}</p></div>
       ${homeOpen('View project', `data-home-project="${Number(row.project_id)}"`)}</li>`).join('');
-  const severity = (() => {   // the same items the lists below show, counted by how urgent they are
-    const tones = [priority && (priority.tone || 'warn'), ...attentionWidgets.map(w => w.tone), ...riskRows.map(r => r.tone)].filter(Boolean);
-    const urgent = tones.filter(t => t === 'critical').length, warn = tones.filter(t => t === 'warn').length;
+  const riskHead = riskTotal ? `<p class="studio-lead">Projects · ${[counts?.late && `${counts.late} late`, counts?.risk && `${counts.risk} at risk`].filter(Boolean).join(', ') || riskTotal}</p>` : '';
+  const riskMore = riskTotal > riskRows.length ? `<p class="hm-more">${homeOpen(`See all ${riskTotal} projects`, 'data-view="projects"')}</p>` : '';
+  const severity = (() => {   // counted by how urgent they are: every late project counts, also those the short list below leaves out
+    const tones = [priority && (priority.tone || 'warn'), ...attentionWidgets.map(w => w.tone)].filter(Boolean);
+    const urgent = tones.filter(t => t === 'critical').length + (counts ? counts.late : allRisks.filter(r => r.tone === 'critical').length);
+    const warn = tones.filter(t => t === 'warn').length + (counts ? counts.risk : allRisks.filter(r => r.tone === 'warn').length);
     if (!urgent && !warn) return '';
     return `<div class="hm-severity">${homeSegs([[urgent, 'hm-late'], [warn, 'hm-risk']], `${urgent} urgent, ${warn} to look at`)}
       <span class="hm-counts">${urgent ? `<span class="hm-count-bad">${urgent} urgent</span>` : ''}${warn ? `<span class="hm-count-warn">${warn} to look at</span>` : ''}</span></div>`;
@@ -515,7 +519,8 @@ function homeView() {
         ${severity}
         <div class="panel-body">
           ${priority ? `<p class="studio-lead">${esc(priority.title)} · ${esc(count)}</p>` : !focus.length && !risks && !homeBrief ? `<p class="hub-empty">${esc(reminder)}</p>` : ''}
-          ${attention || risks ? `<ul>${attention}${risks}</ul>` : ''}
+          ${attention ? `<ul>${attention}</ul>` : ''}
+          ${risks ? `${riskHead}<ul>${risks}</ul>${riskMore}` : ''}
           ${homeBrief}
         </div>
       </section>${day || ''}

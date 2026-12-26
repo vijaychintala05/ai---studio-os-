@@ -51,7 +51,9 @@ def metric(key, title, value, detail='', tone='', screen=''):
 
 
 def listing(key, title, rows, empty='Nothing.', screen=''):
-    return {'key': key, 'title': title, 'kind': 'list', 'rows': rows[:6], 'more': max(0, len(rows) - 6), 'empty': empty, 'screen': screen}
+    tones = [r.get('tone') for r in rows]      # counted over every row, also the ones the short list leaves out
+    return {'key': key, 'title': title, 'kind': 'list', 'rows': rows[:6], 'more': max(0, len(rows) - 6), 'empty': empty, 'screen': screen,
+            'critical': tones.count('critical'), 'warn': tones.count('warn')}
 
 
 def project_health_row(health, include_blocker=False):

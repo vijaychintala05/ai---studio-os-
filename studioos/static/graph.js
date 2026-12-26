@@ -191,8 +191,8 @@ function gReportsView() {
 function gNoticesView() {
   const n = state.g.notices;
   if (!n) return '<div class="loading">Loading…</div>';
-  if (!n.length) return '<div class="empty"><div class="empty-big">✓</div>No notices for you.</div>';
-  return `<section class="panel"><div class="panel-body w-list">${n.map(x => `<article class="w-card"><div class="w-head"><strong>${esc(x.message)}</strong> ${x.for_me ? pill('For you', 'warn') : ''}</div>
+  if (!n.length) return '<div class="empty"><div class="empty-big">✓</div>No notices from your own kinds of records. Everything else that needs you is under the bell at the top.</div>';
+  return `<p class="muted">Notices from your own kinds of records. Everything else that needs you is under the bell at the top.</p><section class="panel"><div class="panel-body w-list">${n.map(x => `<article class="w-card"><div class="w-head"><strong>${esc(x.message)}</strong> ${x.for_me ? pill('For you', 'warn') : ''}</div>
     <small class="muted">${esc(x.type_title)} · <button class="cx-link" data-g="open" data-id="${Number(x.record_id)}">${esc(x.record)}</button> · ${esc((x.at || '').slice(0, 10))}</small></article>`).join('')}</div></section>`;
 }
 

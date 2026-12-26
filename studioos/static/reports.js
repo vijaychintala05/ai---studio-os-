@@ -499,16 +499,17 @@ function rpTaxToolsView() {
     `<td><div class="money-row-actions">${r.due === false ? `<span class="muted">Due on ${esc(rpDay(r.next_run_date))}</span>` : `<button type="button" class="btn btn-secondary btn-sm" data-rp="gen-rec" data-id="${Number(r.id)}">Generate Draft</button>`}` +
     `<button type="button" class="btn btn-secondary btn-sm" data-rp="stop-rec" data-id="${Number(r.id)}" data-title="${esc(r.title)}">Stop</button></div></td></tr>`).join('');
 
+  const calc = state.rp.taxCalc || {};   // what was typed last: Calculate draws the screen again and must not put other numbers back
   return head('Tax and recurring', 'Work out GST and TDS, repeat entries and set budgets.') +
     `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">GST and TDS calculator</div><div class="panel-sub">A preview only; nothing is saved.</div></div></div><div class="panel-body">` +
     `<form id="rpTaxCalcForm"><fieldset class="form-section"><legend>Amount</legend><div class="form-section-body">` +
-    `<label class="g-field"><span>Amount before tax (₹)</span><input name="taxable" class="form-input" inputmode="decimal" required value="100000.00"></label>` +
-    `<label class="g-field"><span>Service or goods code (SAC or HSN)</span><input name="sac_hsn" class="form-input" value="998391"></label>` +
-    `</div></fieldset><fieldset class="form-section"><legend>Place of supply</legend><div class="form-section-body"><label class="g-field"><span>Your firm's state</span><select name="firm_state" class="form-input">${rpStateOptions(defaultState)}</select></label>` +
-    `<label class="g-field"><span>State where the work is</span><select name="site_state" class="form-input">${rpStateOptions(defaultState)}</select></label>` +
-    `<label class="g-field"><span>GST rate</span><select name="gst_bps" class="form-input">${gstRateOptions(defaultGstRateBps())}</select></label>` +
-    `</div></fieldset><fieldset class="form-section"><legend>Tax rules</legend><div class="form-section-body"><label class="g-field"><span>Kind of TDS (optional)</span><select name="tds_sec" class="form-input">${tdsSectionOptions('', true)}</select></label>` +
-    `<label class="g-field"><span>Supplier type (contractor TDS)</span><select name="vendor_entity_type" class="form-input"><option value="company">Company / Firm (2%)</option><option value="individual">Individual / HUF (1%)</option></select></label>` +
+    `<label class="g-field"><span>Amount before tax (₹)</span><input name="taxable" class="form-input" inputmode="decimal" required value="${esc(calc.taxable ?? '100000.00')}"></label>` +
+    `<label class="g-field"><span>Service or goods code (SAC or HSN)</span><input name="sac_hsn" class="form-input" value="${esc(calc.sac_hsn ?? '998391')}"></label>` +
+    `</div></fieldset><fieldset class="form-section"><legend>Place of supply</legend><div class="form-section-body"><label class="g-field"><span>Your firm's state</span><select name="firm_state" class="form-input">${rpStateOptions(calc.firm_state || defaultState)}</select></label>` +
+    `<label class="g-field"><span>State where the work is</span><select name="site_state" class="form-input">${rpStateOptions(calc.site_state || defaultState)}</select></label>` +
+    `<label class="g-field"><span>GST rate</span><select name="gst_bps" class="form-input">${gstRateOptions(calc.gst_bps === undefined ? defaultGstRateBps() : Number(calc.gst_bps))}</select></label>` +
+    `</div></fieldset><fieldset class="form-section"><legend>Tax rules</legend><div class="form-section-body"><label class="g-field"><span>Kind of TDS (optional)</span><select name="tds_sec" class="form-input">${tdsSectionOptions(calc.tds_sec || '', true)}</select></label>` +
+    `<label class="g-field"><span>Supplier type (contractor TDS)</span><select name="vendor_entity_type" class="form-input"><option value="company">Company / Firm (2%)</option><option value="individual"${calc.vendor_entity_type === 'individual' ? ' selected' : ''}>Individual / HUF (1%)</option></select></label>` +
     `</div></fieldset><div class="section-gap"><button type="submit" class="btn btn-primary">Calculate</button></div></form><div class="section-gap">${tpHtml}</div></div></section>` +
     rpFoldOpen('Company GST and TDS details', 'Set once; changes go for approval.') +
     `<form id="rpTaxSettingForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
@@ -700,9 +701,17 @@ document.addEventListener('click', async e => {
   const genRec = e.target.closest('[data-rp="gen-rec"]');
   if (genRec) {
     if (genRec.disabled) return;
+    const template = (state.rp.recurring || []).find(r => Number(r.id) === Number(genRec.dataset.id));
+    let number;
+    if (template?.entry_kind === 'direct_bill') {   // the supplier's own number, off this month's bill: nothing here can know it
+      number = await askText(`What is the number on this bill from the supplier? (${template.title})`, '', 'Make the draft');
+      if (number === null) return;
+      number = number.trim();
+      if (!number) { notify('Type the number printed on the supplier’s bill. If the bill has not come yet, make the draft when it does.', true); return; }
+    }
     genRec.disabled = true;
     try {
-      const res = await api(`/api/books/recurring/${Number(genRec.dataset.id)}/generate-draft`, {method: 'POST', body: '{}'});
+      const res = await api(`/api/books/recurring/${Number(genRec.dataset.id)}/generate-draft`, {method: 'POST', body: JSON.stringify(number ? {invoice_number: number} : {})});
       notify(`Draft change request #${res.ticket_id} generated and sent to Inbox for approval.`);
       const rec = await api('/api/books/recurring').catch(() => null);   // the template moves on to its next period
       if (rec) { state.rp.recurring = rec.entries || []; render(); }
@@ -814,6 +823,7 @@ document.addEventListener('submit', async e => {
     const btn = tc.querySelector('button[type="submit"]');
     if (btn?.disabled) return;
     if (btn) btn.disabled = true;
+    state.rp.taxCalc = Object.fromEntries(new FormData(tc).entries());
     try {
       state.rp.taxPreview = await api('/api/books/tax/preview', {
         method: 'POST',

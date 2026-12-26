@@ -136,6 +136,20 @@ def opens_accounts_note(db: Session, data: dict) -> str | None:
     return f'Approving this invoice also opens an account for {client.name} in Books.'
 
 
+def stage_codes(db: Session, billing: dict, lines_map: dict) -> dict[int, str]:
+    """The SAC or HSN typed for a quote line on an earlier stage invoice, for a quote that was saved without one.
+    A stage invoice line carries the quote line's words followed by its share, such as "(30% stage)"."""
+    latest = {inv['id']: quote for quote, row in billing.items() for inv in row['invoices']}
+    if not latest:
+        return {}
+    typed: dict[tuple[int, str], str] = {}
+    for x in db.scalars(select(SalesInvoiceLine).where(SalesInvoiceLine.invoice_id.in_(latest)).order_by(SalesInvoiceLine.invoice_id, SalesInvoiceLine.id)):
+        if x.sac_hsn:
+            typed[latest[x.invoice_id], x.description.rsplit(' (', 1)[0]] = x.sac_hsn
+    return {line.id: code for quote, lines in lines_map.items() for line in lines
+            if not line.sac_hsn and (code := typed.get((quote, line.description[:230])))}
+
+
 def quote_billing(db: Session, quote_ids) -> dict[int, dict]:
     """For each quote: the live invoices raised from it and how much of its value before GST they have taken.
 

@@ -16,7 +16,7 @@ function atView() {
   const found = gkGet(`at:entries:${ui.atEntity}`, () => api(`/api/books/attachments/entries?entity_id=${Number(ui.atEntity)}`));
   const picker = `<div class="g-form">${gkSelect('Company', 'entity', companies.map(c => [c.entity_id, c.name]), ui.atEntity, 'data-gk-change="company"')}` +
     `<label class="g-field"><span>Find an entry</span><input type="search" class="form-input" name="at_search" value="${esc(ui.atSearch || '')}" placeholder="Name, reference, amount or #" autocomplete="off" data-at-search></label></div>` +
-    `<div class="row-actions section-gap"><button type="button" class="sense-filter-pill${ui.atMissingOnly ? ' active' : ''}" data-gk-click="toggle-missing" aria-pressed="${Boolean(ui.atMissingOnly)}">Missing proof only</button></div>`;
+    `<div class="row-actions section-gap"><button type="button" class="sense-filter-pill${ui.atMissingOnly ? ' active' : ''} at-missing" data-gk-click="toggle-missing" aria-pressed="${Boolean(ui.atMissingOnly)}">Missing proof only</button></div>`;
   return head(title, sub) + atDetail() + gkPanel('Money entries', 'Newest first.', picker + `<div data-at-list>${atListHtml(found)}</div>`);
 }
 

@@ -800,7 +800,7 @@ document.addEventListener('change', e => {
   const sel = e.target;
   if (!sel || sel.tagName !== 'SELECT' || !['paid_through_id', 'deposit_account_id'].includes(sel.name)) return;
   const ref = sel.form?.elements?.payment_reference || sel.form?.elements?.reference;
-  if (!ref) return;
+  if (!ref || sel.form.elements.vendor_id) return;   // on an expense this box is the supplier's bill number, which "Cash" is not
   const cash = /\bcash\b/i.test(sel.selectedOptions?.[0]?.textContent || '');
   if (cash && !ref.value.trim()) { ref.value = 'Cash'; ref.dataset.filledCash = '1'; }
   else if (!cash && ref.dataset.filledCash && ref.value === 'Cash') { ref.value = ''; delete ref.dataset.filledCash; }   // paid from a bank after all

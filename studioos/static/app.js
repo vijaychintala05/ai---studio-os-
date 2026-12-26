@@ -1772,7 +1772,15 @@ document.addEventListener('click',event=>{
 });
 // Sign-in starts only once every script has loaded. If it ran sooner, a quick answer could clear the screens' starting values before they were saved (see __pristineState above).
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initialize);else initialize();
-document.addEventListener('input',e=>{const el=e.target;if(!el||el.tagName!=='INPUT'||el.getAttribute('inputmode')!=='decimal')return;const out=el.form&&el.form.querySelector('[data-amount-for="'+el.name+'"]');if(out)out.textContent=amountEcho(el.value);});
+document.addEventListener('input',e=>{const el=e.target;if(!el||el.tagName!=='INPUT'||el.getAttribute('inputmode')!=='decimal')return;const out=amountEchoNote(el);if(out)out.textContent=amountEcho(el.value);});
+// The line that reads an amount back, for this very box: a form with several items has a box of the same name in each.
+function amountEchoNote(el){
+ const find=root=>root?.querySelector('[data-amount-for="'+CSS.escape(el.name)+'"]');
+ const beside=find(el.parentElement)||find(el.closest('.field,.g-field,label'));
+ if(beside||!el.form)return beside||null;
+ const named=el.form.elements[el.name];
+ return named instanceof RadioNodeList?null:find(el.form);
+}
 function tableRowMatches(rowText,query){const q=String(query||'').trim().toLowerCase();return !q||String(rowText||'').toLowerCase().includes(q);}   // search: a row stays if it contains the typed words
 // What was typed in a list's search box stays for that screen, for this person, until the tab is closed.
 function tableSearchKey(n){return 'studioos-find:'+(state.user?.username||'')+':'+state.view+':'+n;}

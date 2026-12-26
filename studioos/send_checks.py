@@ -485,6 +485,15 @@ def _ask_expense(db, data, skip):
     return []
 
 
+def _ask_bill_number(db, data, skip):
+    """GST on an expense is claimed on the supplier's tax invoice, so its number is needed."""
+    if str(data.get('reference_number') or '').strip().casefold() not in ('', 'cash'):
+        return []
+    if not any(isinstance(x, dict) and (x.get('tax_bps') or 0) > 0 for x in data.get('lines') or []):
+        return []
+    return ['This expense claims GST but has no bill number. Type the number printed on the supplier’s bill in Invoice#, so the claim can be matched.']
+
+
 def _ask_order(db, data, skip):
     """An order that takes the project over its budget is allowed, but nobody should find out later."""
     from .operating_totals import amounts, portfolio_totals
@@ -577,7 +586,7 @@ def _ask_repeating(db, data, skip):
 _QUESTIONS = {
     'sales_receipt': _ask_receipt, 'sales_credit_note': _ask_credit, 'sales_invoice': _ask_invoice, 'sales_quote': _ask_rates,
     'finance_direct_bill': _both(_ask_bill, _ask_rates, _ask_old_date('bill_date')),
-    'finance_expense': _both(_ask_expense, _ask_old_date('date')), 'finance_po': _ask_order,
+    'finance_expense': _both(_ask_expense, _ask_bill_number, _ask_old_date('date')), 'finance_po': _ask_order,
     'finance_transfer': _both(_ask_transfer, _ask_old_date('transfer_date')), 'finance_manual_journal': _ask_old_date('entry_date'),
     'finance_asset_register': _ask_asset,
     'create_project': _ask_project, 'update_project': _ask_project, 'create_task': _both(_ask_task, _ask_task_dates), 'update_task': _both(_ask_task, _ask_task_dates), 'time_log': _ask_time, 'time_edit': _ask_time,

@@ -2459,8 +2459,12 @@ def recurring_payload(entry, period: str) -> dict:
     return payload
 
 
+class RecurringDraftIn(BaseModel):
+    invoice_number: str = Field(default='', max_length=120)     # the number on this period's bill, for a supplier bill
+
+
 @router.post('/recurring/{entry_id}/generate-draft')
-def generate_recurring_draft(entry_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+def generate_recurring_draft(entry_id: int, v: RecurringDraftIn = RecurringDraftIn(), user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """M3-6: Generate a DRAFT approval ticket from an approved recurring template (never posts directly).
     The draft is dated for the first period with no draft yet, so the template moves on period by period."""
     from .db import FinanceRecurringEntry
@@ -2481,6 +2485,8 @@ def generate_recurring_draft(entry_id: int, user: User = Depends(permit(*FINANCE
         raise HTTPException(422, f'The next copy of this template is due on {period}. It can be drafted on or after that day.')
     tries = sum(1 for p, status in drafts if p == period and status == 'rejected')
     payload = recurring_payload(entry, period)
+    if entry.entry_kind == 'direct_bill' and v.invoice_number.strip():
+        payload['invoice_number'] = v.invoice_number.strip()
     if item_type == 'finance_manual_journal' and 'idempotency_key' not in payload:
         payload['idempotency_key'] = f'rec:{entry.id}:{period}'
     if item_type == 'finance_expense':
