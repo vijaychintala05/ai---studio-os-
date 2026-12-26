@@ -61,6 +61,7 @@ function rpStateOptions(selectedCode) {
     .map(([code, name]) => `<option value="${esc(code)}"${code === sel ? ' selected' : ''}>${esc(name)} (${esc(code)})</option>`).join('');
 }
 
+const RP_NAMES = [['pnl', 'Profit & Loss'], ['bs', 'Balance Sheet'], ['tb', 'Trial Balance'], ['proj', 'Project Profit'], ['cf', 'Cash Flow'], ['ar', 'Clients owe (ageing)'], ['ap', 'You owe (ageing)'], ['sbc', 'Sales by client'], ['pbs', 'Purchases by supplier'], ['gstr1', 'GSTR-1'], ['gstr3b', 'GSTR-3B'], ['tds', 'TDS Register'], ['bva', 'Budget vs. Actual']];
 const RP_REPORT_PATHS = {
   pnl: '/api/books/reports/pnl',
   bs: '/api/books/reports/balance-sheet',
@@ -195,6 +196,7 @@ function rpPaintReport() {
     body.setAttribute('aria-busy', String(Boolean(state.rp.reportLoading)));
     body.innerHTML = rpBodyHtml();
   }
+  if (typeof cxRefreshScreen === 'function') cxRefreshScreen();       // the report or its dates changed next to an open chat
   const csv = $('rpCsvAction');
   if (csv) csv.innerHTML = rpExportLink(state.rp.tab);
   const print = $('rpPrint');
@@ -435,7 +437,7 @@ function rpReportsView() {
   const compOpts = opts.companies.map(c => `<option value="${Number(c.id)}"${c.id === state.rp.entityId ? ' selected' : ''}>${esc(c.name)}</option>`).join('') || '<option value="">No company set up yet</option>';
   const companyProjects = opts.projects.filter(p => !state.rp.entityId || Number(p.company_id) === Number(state.rp.entityId));
   const projOpts = '<option value="">All projects</option>' + companyProjects.map(p => `<option value="${Number(p.id)}"${String(p.id) === state.rp.projectId ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
-  const reports = [['pnl', 'Profit & Loss'], ['bs', 'Balance Sheet'], ['tb', 'Trial Balance'], ['proj', 'Project Profit'], ['cf', 'Cash Flow'], ['ar', 'Clients owe (ageing)'], ['ap', 'You owe (ageing)'], ['sbc', 'Sales by client'], ['pbs', 'Purchases by supplier'], ['gstr1', 'GSTR-1'], ['gstr3b', 'GSTR-3B'], ['tds', 'TDS Register'], ['bva', 'Budget vs. Actual']];
+  const reports = RP_NAMES;
   const picker = `<select class="form-input report-picker" aria-label="Choose report" id="reportPicker">${reports.map(([k,label]) =>
     `<option value="${k}"${tab === k ? ' selected' : ''}>${esc(label)}</option>`).join('')}</select>`;
   const tabs = reports.map(([k, lbl]) => `<button type="button" role="tab" aria-selected="${tab === k}" class="sense-filter-pill${tab === k ? ' active' : ''}" data-rp="tab" data-tab="${k}">${esc(lbl)}</button>`).join('');

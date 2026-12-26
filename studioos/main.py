@@ -2499,7 +2499,7 @@ def _lookup_without_ai(db, user, msg):
     return {**said, 'reply': 'Sensy could not be reached, so this list comes straight from your records.\n' + said['reply']}
 
 
-def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=None, mentioned=(), files=''):
+def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=None, mentioned=(), files='', on_screen=None):
     """Answer with the agent (STUDIOOS_AGENT_CHAT=true). None when no key is set or the agent gave no usable answer, so the caller falls back.
 
     Returns (text, blocks, item, extra). ``item`` is the pending proposal shown with the Approve card, if the agent made one;
@@ -2545,7 +2545,7 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
                                          # bare numbers), so the two tries inside one turn (here and at the fallback call) share
                                          # draft keys. Without V2 the id is new each time, as before.
                                          sink=sink, source_id=f'm{original_id}', message_id=original_id,
-                                         history=history, live=live, mentioned=mentioned, files=files)
+                                         history=history, live=live, mentioned=mentioned, files=files, on_screen=on_screen)
     except TurnStopped:
         raise
     except AgentError:
@@ -2957,6 +2957,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
     from . import chat_context
     try:
         mentioned = chat_context.resolve(db, user, v.mentions)
+        on_screen = chat_context.open_on_screen(db, user, v.on_screen)
     except chat_context.NotFound as error:
         raise HTTPException(404, str(error)) from None
     regenerated = None
@@ -3007,7 +3008,8 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
         # scope to a project they can access; the text saved with the conversation stays exactly what they typed.
         scoped=db.get(Project,v.project_id)
         if not scoped or scoped.deleted_at or not can_access_project(db,user,v.project_id):raise HTTPException(404,'Project not found')
-        if (not mentioned and not _PORTFOLIO_WIDE.search(msg) and not task_panel.SAYS_PERSONAL_TASK.search(msg)
+        about_the_screen = on_screen and chat_context.POINTS_AT_IT.search(msg)
+        if (not mentioned and not about_the_screen and not _PORTFOLIO_WIDE.search(msg) and not task_panel.SAYS_PERSONAL_TASK.search(msg)
                 and not any(p['name'].casefold() in msg.casefold() for p in project_data(db, allowed, include_money=False))):
             msg=f'{msg} for {scoped.name}'
     original=ChatMessage(session_id=sid,user_id=user.id,speaker='user',content=v.message,memory_words=memory_words)
@@ -3052,7 +3054,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
             files = chat_context.files_note(*chat_context.file_text(db, user, file_ids)) if file_ids else ''
         except ValueError:          # an earlier file that is gone since; the question is still answered
             files = ''
-        agent_reply = _agent_reply(db, user, msg, provider, session, original.id, memory_scope, mentioned, files)
+        agent_reply = _agent_reply(db, user, msg, provider, session, original.id, memory_scope, mentioned, files, on_screen)
         if agent_reply is not None:
             agent_text, agent_blocks, agent_item, agent_extra = agent_reply
             reply = _preview_reply(db, session, agent_text, blocks=agent_blocks, item=agent_item, **agent_extra)

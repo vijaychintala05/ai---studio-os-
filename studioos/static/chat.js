@@ -1248,6 +1248,7 @@ function cxComposer() {
   const chips = [
     state.scope?.project_id ? `<span class="cx-ctx"><span class="cx-ctx-name" title="Answers are about this project">${cxIcon('projects', 14, '')}${esc(state.scope.name)}</span><button type="button" data-action="cx-clear-scope" aria-label="Stop using ${esc(state.scope.name)}">${cxIcon('close', 12, '✕')}</button></span>` : '',
     task ? `<span class="cx-ctx"><span class="cx-ctx-name" title="The task that is open">${cxIcon('task', 14, '')}${esc(task.title)}</span></span>` : '',
+    `<span id="cxScreen" class="cx-ctx"${cxOnScreen() ? '' : ' hidden'}>${cxScreenChip()}</span>`,
     ...(state.mentions || []).map((m, i) => `<span class="cx-ctx"><span class="cx-ctx-name">@${esc(m.label)}</span><button type="button" data-action="cx-unmention" data-i="${i}" aria-label="Remove ${esc(m.label)}">${cxIcon('close', 12, '✕')}</button></span>`),
   ].join('');
   return `<div class="cx-composer"${state.historyOpen ? ' inert' : ''}>
@@ -2134,7 +2135,9 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
   const revised = revision ? state.messages.find((m, i) => m.role === 'user' && state.messages[i + 1]?.id === revision.replyId) : null;
   const earlier = replaceIndex >= 0 ? state.messages[replaceIndex]?.mentions : revision?.mode === 'regenerate' ? revised?.mentions : null;
   const mentions = (earlier || (retryFiles ? [] : state.mentions) || []).slice();
-  const outgoing = {role: 'user', reply: v || 'Attached files', files: files.map(f => f.name), mentions, createdAt: new Date().toISOString()};
+  // What was open when it was first asked; a retry asks about the same thing.
+  const about = replaceIndex >= 0 ? state.messages[replaceIndex]?.about : revision?.mode === 'regenerate' ? revised?.about : cxOnScreen();
+  const outgoing = {role: 'user', reply: v || 'Attached files', files: files.map(f => f.name), mentions, about, createdAt: new Date().toISOString()};
   const session = state.session;
   const receiptTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
   const withWords = Boolean(files.length && v && files.length <= 5 && files.every(f => receiptTypes.includes(f.type)));
@@ -2158,6 +2161,7 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
       ...(state.scope?.project_id ? {project_id: state.scope.project_id} : {}),
       ...(activeTaskId ? {active_task_id: activeTaskId} : {}),
       ...(mentions.length ? {mentions: mentions.map(m => ({kind: m.kind, id: m.id}))} : {}),
+      ...(about ? {on_screen: cxScreenBody(about)} : {}),
       ...(revision ? {revision: revision.mode, revise_reply_id: revision.replyId} : {}),
     };
     if (!v && files.length === 1 && ['image/jpeg', 'image/png', 'application/pdf'].includes(files[0].type)) {
@@ -2344,6 +2348,7 @@ document.addEventListener('click', async e => {
     if (a === 'cx-choose-draft') { cxChooseDraft(); return; }
     if (a === 'cx-mention') { cxPlusMenu(false); cxTypeInto('@'); return; }
     if (a === 'cx-pick') { cxPopPick(Number(b.dataset.i)); return; }
+    if (a === 'cx-screen-off') { state.cxScreenOff = cxScreenKey(cxOnScreen()); cxRefreshScreen(); $('chatInput')?.focus(); return; }
     if (a === 'cx-unmention') { cxDropMention(Number(b.dataset.i)); return; }
     if (a === 'cx-table-more') {
       const block = b.closest('.cx-block'), open = b.getAttribute('aria-expanded') !== 'true';
@@ -2755,7 +2760,43 @@ function cxTypeInto(text) {
 
 // One small list above the message box: records after @, actions and screens after / at the start of a message.
 const cxPop = {kind: '', start: 0, items: [], index: 0, asked: 0, timer: 0};
-const CX_MENTION_KINDS = {project: 'Project', task: 'Task', snag: 'Site issue', site_report: 'Site report', document: 'File', party: 'Contact'};
+/* What the person has open next to the chat: an invoice or bill they asked about, the open contact, or the open report. It is shown as a
+   label they can remove, and goes with each message so "this" means it. The server reads it again as this person. */
+function cxOnScreen() {
+  let open = state.cxAbout?.view === state.view ? state.cxAbout : null;
+  if (!open && state.view === 'party' && state.bk?.partyId) {
+    const party = state.bk.party?.party;
+    open = {kind: 'party', id: Number(state.bk.partyId), label: party?.id === state.bk.partyId ? party.name : 'This contact'};
+  }
+  if (!open && state.view === 'reports' && state.rp?.entityId && state.rp.opts) {
+    const {tab} = state.rp, query = rpReportFilters(tab), filters = {};
+    for (const key of ['date_from', 'date_to', 'as_of', 'year_month']) if (/^\d{4}-\d{2}(-\d{2})?$/.test(query.get(key) || '')) filters[key] = query.get(key);
+    if (query.get('project_id')) filters.project_id = Number(query.get('project_id'));
+    open = {kind: 'report', report: RP_REPORT_PATHS[tab].split('/').pop(), entity_id: Number(state.rp.entityId), ...filters, label: RP_NAMES.find(r => r[0] === tab)[1]};
+  }
+  return open && cxScreenKey(open) !== state.cxScreenOff ? open : null;
+}
+const cxScreenKey = open => open ? open.kind + ':' + (open.report || open.id) : '';
+const cxScreenBody = ({label, view, ...open}) => open;
+function cxScreenChip() {
+  const open = cxOnScreen();
+  return open ? `<span class="cx-ctx-name" title="Sensy knows this is open">${cxIcon('eye', 14, '')}${esc(open.label)}</span><button type="button" data-action="cx-screen-off" aria-label="Do not use ${esc(open.label)}">${cxIcon('close', 12, '✕')}</button>` : '';
+}
+function cxRefreshScreen() {
+  const chip = $('cxScreen');
+  if (!chip) return;
+  chip.hidden = !cxOnScreen();
+  chip.innerHTML = cxScreenChip();
+}
+function cxAskAbout(open) {
+  state.cxAbout = {...open, view: state.view};
+  state.cxScreenOff = '';
+  if (state.view === 'assistant') render();
+  senseOpenAskDrawer();
+  if (state.view !== 'assistant' && SENSE_DRAWER.kind !== 'ask') state.cxAbout = null;      // they kept the form they were filling in
+  else if (!matchMedia('(pointer: coarse)').matches) requestAnimationFrame(() => $('chatInput')?.focus());      // after the panel has opened; on a phone the keyboard would cover it
+}
+const CX_MENTION_KINDS = {project: 'Project', task: 'Task', snag: 'Site issue', site_report: 'Site report', document: 'File', party: 'Contact', invoice: 'Client invoice', bill: 'Supplier bill'};
 function cxPopWord(box) {
   const before = box.value.slice(0, box.selectionStart ?? box.value.length);
   const command = /^\/([^\n/]{0,40})$/.exec(before);
@@ -2776,17 +2817,17 @@ function cxPopFor(box) {
   if (word.q.length < 2) {
     const wanted = word.q.toLowerCase();
     cxPopShow((state.projects || []).filter(p => p.name.toLowerCase().includes(wanted)).slice(0, 6)
-      .map(p => ({kind: 'project', id: p.id, title: p.name, detail: 'Project'})), 'Type a name to find a project, task, file or contact.');
+      .map(p => ({kind: 'project', id: p.id, title: p.name, detail: 'Project'})), 'Type a name or number to find a project, task, file, contact, invoice or bill.');
     return;
   }
   cxPop.timer = setTimeout(async () => {
     let groups;
-    try { groups = (await api('/api/search?q=' + encodeURIComponent(word.q))).groups; }
+    try { groups = (await api('/api/search?mention=true&q=' + encodeURIComponent(word.q))).groups; }
     catch (error) { groups = {}; }
     if (asked !== cxPop.asked) return;
-    const found = Object.values(groups).flatMap(rows => rows.filter(r => CX_MENTION_KINDS[r.type]).slice(0, 4))
+    const found = Object.values(groups).flatMap(rows => rows.filter(r => CX_MENTION_KINDS[r.type]).slice(0, /^(invoice|bill)s?\b/i.test(word.q) ? 8 : 4))
       .map(r => ({kind: r.type, id: r.id, title: r.title, detail: [CX_MENTION_KINDS[r.type], r.type === 'project' ? '' : r.detail].filter(Boolean).join(' · ')}));
-    cxPopShow(found.slice(0, 12), found.length ? '' : 'Nothing found with that name.');
+    cxPopShow(found.slice(0, 24), found.length ? '' : 'Nothing found with that name.');
   }, 180);
 }
 async function cxCommands(q, asked) {

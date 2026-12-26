@@ -472,8 +472,9 @@
 .cx-form-row { display: flex; align-items: center; gap: 4px; }
 .cx-ctx-row { display: flex; flex: 1; flex-wrap: wrap; gap: 4px 6px; min-width: 0; }
 .cx-ctx { display: inline-flex; align-items: center; min-width: 0; max-width: 260px; min-height: 32px; border-radius: var(--radius-pill); background: var(--sel); color: var(--ink); font-size: 13px; }
+.cx-ctx[hidden] { display: none; }
 .cx-ctx-name { min-width: 0; padding: 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cx-ctx-name .icon { margin-inline-end: 6px; vertical-align: -2px; }
+.cx-ctx-name .icon { display: inline-block; margin-inline-end: 6px; vertical-align: -2px; }
 .cx-ctx button { display: grid; place-items: center; flex: none; width: 32px; height: 32px; margin-inline-start: -8px; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; }
 .cx-ctx button:hover { background: var(--subtle); color: var(--ink); }
 .cx .cx-tool { flex: none; border-radius: 50%; color: var(--ink); touch-action: manipulation; }

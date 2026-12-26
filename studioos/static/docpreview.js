@@ -278,7 +278,7 @@ async function dpOpen(opener) {
   root.innerHTML = `<div class="dp-backdrop" data-dp-close></div><section class="dp-sheet" role="dialog" aria-modal="true" aria-label="${esc(DP_KINDS[kind].name)} details">` +
     `<header class="dp-head"><h2>${esc(DP_KINDS[kind].name)} ${esc(opener.dataset.dpTitle || '')}</h2><button type="button" class="btn btn-secondary btn-sm" data-dp-close aria-label="Close">Close</button></header>` +
     `<div class="sr-only" role="status" aria-live="polite" data-dp-status></div><div data-dp-body><div class="loading">Loading…</div></div><div data-dp-actions></div>` +
-    `<footer class="dp-foot" hidden><button type="button" class="btn btn-secondary btn-sm" data-dp-copy-new>Copy as new draft</button> <a class="btn btn-secondary btn-sm" data-dp-download download>Download PDF</a> <a class="btn btn-primary btn-sm" data-dp-pdf target="_blank" rel="noopener">Open PDF</a></footer></section>`;
+    `<footer class="dp-foot" hidden><button type="button" class="btn btn-secondary btn-sm" data-dp-ask>Ask Sensy</button> <button type="button" class="btn btn-secondary btn-sm" data-dp-copy-new>Copy as new draft</button> <a class="btn btn-secondary btn-sm" data-dp-download download>Download PDF</a> <a class="btn btn-primary btn-sm" data-dp-pdf target="_blank" rel="noopener">Open PDF</a></footer></section>`;
   document.body.appendChild(root);
   root.querySelector('button[data-dp-close]').focus();
   try {
@@ -341,6 +341,8 @@ document.addEventListener('click', e => {
       `${undo.noun[0].toUpperCase()}${undo.noun.slice(1)} reversal`);
     return;
   }
+  const ask = e.target.closest('[data-dp-ask]');
+  if (ask) { const {kind, id} = ask.closest('#dpSheet').dpCtx, label = ask.closest('#dpSheet').querySelector('h2').textContent.trim(); dpClose(); cxAskAbout({kind, id, label}); return; }
   const copyNew = e.target.closest('[data-dp-copy-new]');
   const copyRoot = copyNew && copyNew.closest('#dpSheet');
   if (copyRoot && copyRoot.dpCtx) { dpCopyAsNew(copyRoot.dpCtx.kind, copyRoot.dpCtx.id).catch(err => notify(err.message, true)); return; }

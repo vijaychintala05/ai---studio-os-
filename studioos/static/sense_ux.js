@@ -140,6 +140,7 @@ function closeSenseDrawer() {
   const drawer = $('senseDrawer');
   const scrim = $('senseDrawerScrim');
   if (!drawer || !scrim) return;
+  if (SENSE_DRAWER.kind === 'ask') { state.cxAbout = null; state.cxScreenOff = ''; }
   SENSE_DRAWER.open = false;
   SENSE_DRAWER.kind = null;
   SENSE_DRAWER.held = null;
@@ -408,6 +409,7 @@ function senseApplyVendorDefaults(form) {
 // Run after the screen's render, including screens that do not call the base renderer.
 const _senseUxRender = render;
 render = function () {
+  if (state.cxAbout && state.cxAbout.view !== state.view) state.cxAbout = null;      // they went to another screen
   _senseUxRender();
   senseRenderQuickMenu();
   senseRenderAskDrawer();
@@ -894,6 +896,11 @@ document.addEventListener('click', async e => {
   if (chip) { senseSendAiDrawerMessage(chip.dataset.senseAiChip); return; }
   const rev = e.target.closest('[data-sense-review-ticket]');
   if (rev) { senseOfferImmediateReview(Number(rev.dataset.senseReviewTicket), 'AI Draft ready'); return; }
-  if (e.target.closest('[data-sense-full-chat]')) { closeSenseDrawer(); switchView('assistant'); }
+  if (e.target.closest('[data-sense-full-chat]')) {
+    const about = cxOnScreen();           // what is open goes along to the full chat
+    closeSenseDrawer();
+    state.cxAbout = about ? {...about, view: 'assistant'} : null;
+    switchView('assistant');
+  }
 });
 

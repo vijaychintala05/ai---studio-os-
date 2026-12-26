@@ -59,7 +59,9 @@ def _clean_request(raw: dict) -> dict:
     """Only the fields the chat pipeline reads, in a fixed shape, so the same request always hashes the same."""
     attachments = raw.get('attachment_ids') or []
     mentions = [{'kind': str(m['kind']), 'id': int(m['id'])} for m in raw.get('mentions') or []]
+    screen = {k: v for k, v in (raw.get('on_screen') or {}).items() if v is not None}
     return {**({'mentions': mentions} if mentions else {}),        # only when used, so older requests keep their fingerprint
+            **({'on_screen': screen} if screen else {}),
             'message': str(raw.get('message') or '').strip(), 'session_id': raw.get('session_id') or '',
             'project_id': raw.get('project_id'), 'active_task_id': raw.get('active_task_id'),
             'attachment_ids': [int(a) for a in attachments], 'revision': raw.get('revision'),

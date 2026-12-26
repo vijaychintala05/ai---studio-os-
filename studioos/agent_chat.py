@@ -328,13 +328,14 @@ def _fits(body: dict) -> bool:
 
 def answer(db, user, message: str, provider: str, *, model: str, key: str, post, max_tokens: int = 1200,
            sink: dict | None = None, source_id: str = '', message_id: int = 0, history: dict | None = None, live=None,
-           mentioned=(), files: str = ''):
+           mentioned=(), files: str = '', on_screen: dict | None = None):
     """Return ``(reply_text, blocks)``. ``post(url, headers, body)`` sends one metered request (see providers).
 
     ``history`` holds the conversation's recent turns (context_manager.context_for_model), so a follow-up such as
     "add that to the same project" can be understood.
 
-    ``mentioned`` holds the records picked with @ (chat_context.resolve); ``files`` the text of attached files.
+    ``mentioned`` holds the records picked with @ (chat_context.resolve); ``files`` the text of attached files;
+    ``on_screen`` what is open next to the chat (chat_context.open_on_screen).
 
     ``live`` (live_reply.LiveReply) shows the steps and the words while they are written; None when nobody is watching.
 
@@ -346,15 +347,19 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
     try:
         masker = Masker(_client_names(db, user))
         question = masker.mask(message + files)
+        focus = [*mentioned, *([on_screen] if on_screen else [])]
+        # An invoice, a bill or a report comes with its figures, so a question about it can be answered straight away.
+        given = any(f['kind'] in ('invoice', 'bill', 'report') for f in focus)
         if live:
             live.unmask = masker.unmask
-            live.quiet = chat_prompt_scope.about_records(message)      # until something was looked up
+            live.quiet = chat_prompt_scope.about_records(message) and not given      # until something was looked up
         base = agent_tools.executor(ws, masker, sink)
         # Only the tools this question could need: every tool is sent again with every lookup, and the room is better
         # spent on the conversation. In doubt a tool is sent, so the only cost of a wrong guess is a bigger request.
         only_reading = chat_prompt_scope.read_only_question(message)
         recent = [m.get('content') for m in ((history or {}).get('recent_messages') or [])[-4:]]
-        money = not only_reading or chat_prompt_scope.about_money(message, *recent)
+        money = not only_reading or (chat_prompt_scope.about_money(message, *recent)
+                                    or any(f['kind'] in chat_context.MONEY_KINDS for f in focus))
         tools = list(agent_tools.TOOLS)
         report_tool = agent_reports.tool_for(user) if money else None
         if report_tool:
@@ -402,12 +407,11 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             system += role_note(user, bool(forms or action)) if cards_enabled() else CARDS_OFF_NOTE
             reserve = _is_proposal_tool
         system += _day_note() + _named_note(db, user, message, masker) + masker.mask(chat_context.mention_note(mentioned))
-        for record in mentioned:
-            if record['project_id']:
-                chat_sources.note(sink, 'project', record['project_id'])
+        system += masker.mask(chat_context.screen_note(on_screen))
+        chat_context.note_sources(sink, focus)
 
         def question_back(text):
-            looks_up = chat_prompt_scope.about_records(message) and chat_prompt_scope.asks_back(text)
+            looks_up = not given and chat_prompt_scope.about_records(message) and chat_prompt_scope.asks_back(text)
             return LOOK_FIRST if looks_up and not sink.get('questions') else None
 
         def execute(name, args):
