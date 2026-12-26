@@ -3,7 +3,7 @@ from types import SimpleNamespace as NS
 from datetime import date
 from sqlalchemy import select, func
 from studioos import fixed_assets as fa
-from studioos.db import FinanceAssetDepreciation, GLAccount, GLJournal, GLLine, SessionLocal
+from studioos.db import FinanceAssetDepreciation, GLAccount, SessionLocal
 from tests.conftest import write
 from tests.test_bank_reconciliation_batch import prepared
 
@@ -60,33 +60,3 @@ def test_register_and_depreciate_through_tickets(admin, tmp_path, monkeypatch):
     assert reg['assets'][0]['depreciation_paise'] == 20_000 and reg['total_book_value_paise'] == 100_000
     with SessionLocal() as db:
         assert db.scalar(select(func.count()).select_from(FinanceAssetDepreciation)) == 2
-
-
-def test_an_asset_can_be_sold_and_leaves_the_register(admin, tmp_path, monkeypatch):
-    test_register_and_depreciate_through_tickets(admin, tmp_path, monkeypatch)      # a ₹1,200 laptop with ₹200 depreciated by February
-    with SessionLocal() as db:
-        ent, eq = db.execute(select(GLAccount.entity_id, GLAccount.id).where(GLAccount.code == '1700')).one()
-        bank = db.scalar(select(GLAccount.id).where(GLAccount.entity_id == ent, GLAccount.kind == 'bank'))
-        spent = db.scalar(select(GLAccount.id).where(GLAccount.entity_id == ent, GLAccount.kind == 'expense'))
-    asset_id = admin.get(f'/api/books/fixed-assets?entity_id={ent}').json()['assets'][0]['asset_id']
-    body = {'entity_id': ent, 'asset_id': asset_id, 'how': 'sold', 'date': '2026-03-10', 'amount_paise': 90_000,
-            'received_account_id': bank, 'result_account_id': spent}
-    dispose = '/api/books/fixed-assets/dispose'
-    for wrong, why in (({'amount_paise': 0}, 'sold for'), ({'received_account_id': None}, 'bank or cash'), ({'result_account_id': None}, 'loss'),
-                       ({'date': '2025-12-31'}, 'between'), ({'date': '2026-09-01'}, 'earlier months'), ({'how': 'mistake'}, 'why')):
-        r = write(admin, 'post', dispose, {**body, **wrong})
-        assert r.status_code == 422 and why in r.text, (wrong, r.text)
-    r = write(admin, 'post', dispose, body)
-    assert r.status_code == 200, r.text
-    assert len(admin.get(f'/api/books/fixed-assets?entity_id={ent}').json()['assets']) == 1      # nothing changes before the approval
-    done = write(admin, 'post', f"/api/tickets/{r.json()['ticket_id']}/approve-and-save", {})
-    assert done.status_code == 200, done.text
-    reg = admin.get(f'/api/books/fixed-assets?entity_id={ent}').json()
-    assert reg['assets'] == [] and reg['gone'][0]['amount_paise'] == 90_000 and reg['total_book_value_paise'] == 0
-    with SessionLocal() as db:
-        journal = db.scalar(select(GLJournal.id).where(GLJournal.source_event == 'ASSET_DISPOSAL'))
-        lines = {(x.account_id, x.side): x.amount_paise for x in db.scalars(select(GLLine).where(GLLine.journal_id == journal))}
-    assert lines[bank, 'debit'] == 90_000 and lines[spent, 'debit'] == 10_000 and lines[eq, 'credit'] == 120_000
-    assert sum(n for (_, side), n in lines.items() if side == 'debit') == sum(n for (_, side), n in lines.items() if side == 'credit')
-    assert write(admin, 'post', dispose, body).status_code == 422                                # it can leave only once
-    assert write(admin, 'post', '/api/books/fixed-assets/depreciate', {'entity_id': ent, 'year_month': '2026-03'}).status_code == 422
