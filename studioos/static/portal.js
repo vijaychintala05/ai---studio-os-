@@ -80,17 +80,57 @@
     show('ask-form', !window.portalPasskeyOnly); show('code-form', false);   // portalPasskeyOnly: set by portal_passkey.js when codes are off
     say('login-msg', note || '');
   }
+  // The page says whose it is, and asks only for the kind of address a code can go to.
+  var KINDS = {
+    both: {label: 'Phone number or email', way: 'phone number or email address', other: 'phone or email', ask: 'Enter your phone number or email address.'},
+    email: {label: 'Email address', way: 'email address', other: 'email address', ask: 'Enter your email address.'},
+    phone: {label: 'Phone number', way: 'phone number', other: 'phone number', ask: 'Enter your phone number.'}};
+  function kind() { return KINDS[state.by || 'both']; }
+  api('/login/ways').then(function (w) {
+    if (w.studio) { $('login-studio').textContent = w.studio; show('login-studio', true); }
+    if (w.email === w.phone) return;
+    state.by = w.email ? 'email' : 'phone';
+    $('ident-label').textContent = kind().label;
+    $('login-how').textContent = 'Sign in with the ' + kind().way + ' your studio has on file for you. We will send you a 6-digit code.';
+    $('back-btn').textContent = 'Use a different ' + kind().other;
+    if (state.by === 'phone') $('ident').setAttribute('inputmode', 'tel');
+  }).catch(function () {});
+  function askCode(btn) {
+    btn.disabled = true;
+    return api('/login/request', 'POST', { identifier: state.ident }).then(function (r) {
+      say('login-msg', ''); fieldError($('ident'), '');
+      $('sent-note').textContent = r.message || 'If that matches, a code has been sent.';
+      show('ask-form', false); show('code-form', true); $('code').value = ''; $('code').focus();
+      waitForNext();
+    }).catch(function (e) {
+      if (e.status === 400 && !$('ask-form').hidden) { say('login-msg', ''); fieldError($('ident'), e.message); } else say('login-msg', e.message);
+      return e;
+    });
+  }
+  // A new code stops the last one, so the button waits a little: the first message may still be on its way.
+  function waitForNext() {
+    var btn = $('again-btn'), left = 30;
+    clearInterval(state.again);
+    function tick() {
+      btn.disabled = left > 0;
+      btn.textContent = left > 0 ? 'Send a new code in ' + left + ' seconds' : 'Send a new code';
+      if (left-- <= 0) clearInterval(state.again);
+    }
+    tick(); state.again = setInterval(tick, 1000);
+  }
   $('ask-form').addEventListener('submit', function (ev) {
     ev.preventDefault();
     var ident = $('ident').value.trim();
-    if (!ident) { fieldError($('ident'), 'Enter your phone number or email address.'); return; }
+    if (!ident) { fieldError($('ident'), kind().ask); return; }
     state.ident = ident;
-    var btn = ev.target.querySelector('button'); btn.disabled = true;
-    api('/login/request', 'POST', { identifier: ident }).then(function (r) {
-      say('login-msg', '');
-      $('sent-note').textContent = r.message || 'If that matches, a code has been sent.';
-      show('ask-form', false); show('code-form', true); $('code').value = ''; $('code').focus();
-    }).catch(function (e) { say('login-msg', e.message); }).then(function () { btn.disabled = false; });
+    var btn = ev.target.querySelector('button');
+    askCode(btn).then(function () { btn.disabled = false; });
+  });
+  $('again-btn').addEventListener('click', function () {
+    askCode($('again-btn')).then(function (e) {
+      if (e) $('again-btn').disabled = false;
+      else $('sent-note').textContent = 'A new code is on its way if that matches a person on this project. The last code no longer works.';
+    });
   });
   $('code-form').addEventListener('submit', function (ev) {
     ev.preventDefault();

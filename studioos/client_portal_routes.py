@@ -23,9 +23,10 @@ from sqlalchemy.orm import Session
 
 from .auth_routes import client_ip
 from .client_portal_models import ProjectPortal, ClientContact, ClientLoginCode, ClientSession
-from .db import SessionLocal, Project, LoginAttempt, add_audit, now
+from .db import SessionLocal, AccountingEntity, Project, LoginAttempt, add_audit, now
 from .deps import get_db
 from .roles import CLIENT_LINK_ROLES
+from . import portal_sender
 from .portal_sender import send_code
 from .security import permit, _naive, portal_passwordless
 
@@ -133,6 +134,27 @@ class CodeVerifyIn(BaseModel):
     code: str = Field(max_length=12)
 
 
+def studio_name(db: Session, project_id: int) -> str:
+    """The company this project belongs to in Books, or the only company there is. Empty when neither is certain."""
+    company = db.scalar(select(Project.company_id).where(Project.id == project_id))
+    names = db.scalars(select(AccountingEntity.name).where(AccountingEntity.id == company) if company
+                       else select(AccountingEntity.name).order_by(AccountingEntity.id).limit(2)).all()
+    return names[0] if len(names) == 1 else ''
+
+
+@router.get('/portal-api/login/ways')
+def login_ways(request: Request):
+    """What the sign-in page may say before anyone signs in: whose page it is and where codes can go.
+    Never the project name or anything about who may sign in."""
+    with SessionLocal() as db:
+        portal = _portal_for_host(db, request)
+        codes = {'email': False, 'phone': False} if portal_passwordless() else portal_sender.ways()
+        return {'studio': studio_name(db, portal.project_id), **codes}
+
+
+NOT_BY = {'phone': 'Codes go by email here. Type your email address.', 'email': 'Codes go by phone here. Type your phone number.'}
+
+
 @router.post('/portal-api/login/request')
 def request_code(v: CodeRequestIn, request: Request):
     ip = client_ip(request)
@@ -147,6 +169,10 @@ def request_code(v: CodeRequestIn, request: Request):
             raise HTTPException(429, f'Too many requests. Try again in {WINDOW_MINUTES} minutes.')
         _note(db, 'pip', ip)
         via, ident = normalise_identifier(v.identifier)
+        can = portal_sender.ways()
+        if via and any(can.values()) and not can[via]:   # said for every address of this kind, so it tells nobody who is on the project
+            db.commit()
+            raise HTTPException(400, NOT_BY[via])
         contact = None
         if via:
             column = ClientContact.email if via == 'email' else ClientContact.phone
@@ -160,7 +186,8 @@ def request_code(v: CodeRequestIn, request: Request):
             db.add(ClientLoginCode(contact_id=contact.id, code_hash=_code_hash(contact.id, code),
                                    expires_at=now() + timedelta(minutes=CODE_MINUTES)))
             db.commit()
-            if not send_code(contact, via, code):
+            project = db.get(Project, portal.project_id).name
+            if not send_code(contact, via, code, project, studio_name(db, portal.project_id)):
                 add_audit(db, 'portal_code_not_sent', 'client_contact', contact.id,
                           'A sign-in code was made but no sending service is set up', actor='portal')
                 db.commit()

@@ -14,11 +14,12 @@
   <p id="loading" class="note">Loading…</p>
 
   <section id="login" class="card" hidden aria-labelledby="login-title">
-    <h1 id="login-title">Welcome</h1>
-    <p class="muted">Sign in with the phone number or email address your studio has on file for you. We will send you a 6-digit code.</p>
+    <p class="eyebrow" id="login-studio" hidden></p>
+    <h1 id="login-title">Sign in to your project</h1>
+    <p class="muted" id="login-how">Sign in with the phone number or email address your studio has on file for you. We will send you a 6-digit code.</p>
     <button class="btn primary" type="button" id="passkey-btn" hidden>Sign in with my passkey</button>
     <form id="ask-form" novalidate>
-      <label for="ident">Phone number or email</label>
+      <label for="ident" id="ident-label">Phone number or email</label>
       <input id="ident" name="ident" type="text" inputmode="email" autocomplete="username" required maxlength="200">
       <button class="btn primary" type="submit">Send me a code</button>
     </form>
@@ -27,6 +28,7 @@
       <label for="code">6-digit code</label>
       <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" required maxlength="12">
       <button class="btn primary" type="submit">Sign in</button>
+      <button class="btn quiet" type="button" id="again-btn">Send a new code</button>
       <button class="btn quiet" type="button" id="back-btn">Use a different phone or email</button>
     </form>
     <p id="login-msg" class="msg" role="alert" hidden></p>
