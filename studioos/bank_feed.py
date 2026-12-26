@@ -10,7 +10,7 @@ import re
 from datetime import date, datetime
 from io import StringIO
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .books_extras import bank_rule_stopped
@@ -610,26 +610,36 @@ def entry_details(db: Session, journal_ids) -> dict[int, str]:
     wanted, out = sorted({j for j in journal_ids if type(j) is int}), {}
     for at in range(0, len(wanted), 500):
         ids = wanted[at:at + 500]
-        journals = db.execute(select(GLJournal.id, GLJournal.source_event, GLJournal.source_id).where(GLJournal.id.in_(ids))).all()
-        party_of = {}
-        for jid, party, supplier in db.execute(select(GLLine.journal_id, GLLine.party_id, GLLine.supplier_id).where(GLLine.journal_id.in_(ids))):
-            if party or supplier:
-                party_of.setdefault(jid, party or supplier)
-        said = {}
+        journals, party_of, names, said = {}, {}, {}, {}
+        for jid, event, source, party, name in db.execute(
+                select(GLJournal.id, GLJournal.source_event, GLJournal.source_id, Party.id, Party.name)
+                .join(GLLine, GLLine.journal_id == GLJournal.id)
+                .outerjoin(Party, Party.id == func.coalesce(GLLine.party_id, GLLine.supplier_id))
+                .where(GLJournal.id.in_(ids)).order_by(GLLine.id)):
+            journals[jid] = (event, source)
+            if party:
+                party_of.setdefault(jid, party)
+                names[party] = name
         for event, (model, ref, parent, parent_model) in ENTRY_RECORDS.items():
-            sources = {source: jid for jid, ev, source in journals if ev == event}
+            sources = {source: jid for jid, (ev, source) in journals.items() if ev == event}
             if not sources:
                 continue
             record = getattr(M, model)
-            for row in db.scalars(select(record).where(record.id.in_(sources))):
+            rows = db.scalars(select(record).where(record.id.in_(sources))).all()
+            bills = {}
+            if parent:
+                owner = getattr(M, parent_model)
+                bills = {b.id: b for b in db.scalars(select(owner).where(owner.id.in_({getattr(row, parent) for row in rows})))}
+            for row in rows:
                 jid = sources[row.id]
-                bill = db.get(getattr(M, parent_model), getattr(row, parent)) if parent else None
+                bill = bills.get(getattr(row, parent)) if parent else None
                 who = getattr(row, 'client_id', None) or getattr(row, 'supplier_id', None) or getattr(row, 'vendor_id', None)
                 who = who or getattr(bill, 'client_id', None) or getattr(bill, 'supplier_id', None)
                 if who:
                     party_of[jid] = who
                 said[jid] = [getattr(row, 'no_vendor_name', None), getattr(bill, 'invoice_number', None), getattr(row, ref, None) or getattr(row, 'note', None)]
-        names = dict(db.execute(select(Party.id, Party.name).where(Party.id.in_(set(party_of.values())))).all()) if party_of else {}
+        if missing := set(party_of.values()) - set(names):
+            names.update(db.execute(select(Party.id, Party.name).where(Party.id.in_(missing))).all())
         for jid in ids:
             words = [names.get(party_of.get(jid)), *said.get(jid, [])]
             text = ' · '.join(dict.fromkeys(str(w).strip()[:60] for w in words if str(w or '').strip()))

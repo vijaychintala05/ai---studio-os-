@@ -717,7 +717,7 @@
 .tp-tl-swatch-blocked { background: var(--stage-blocked-edge); }
 .tp-tl-swatch-done { background: var(--stage-done-edge); }
 .tp-tl-swatch-overdue { background: var(--due-over-edge); }
-.tp-tl-swatch-today { width: 3px; background: var(--action); }
+.tp-tl-swatch-today { background: var(--warn-edge); }
 
 .tp-timeline-table {
   width: 100%;

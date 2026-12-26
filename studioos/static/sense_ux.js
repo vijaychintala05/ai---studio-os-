@@ -140,7 +140,7 @@ function closeSenseDrawer() {
   const drawer = $('senseDrawer');
   const scrim = $('senseDrawerScrim');
   if (!drawer || !scrim) return;
-  if (SENSE_DRAWER.kind === 'ask') { state.cxAbout = null; state.cxScreenOff = ''; }
+  if (SENSE_DRAWER.kind === 'ask') { state.cxAbout = null; state.cxTask = null; state.cxScreenOff = ''; }
   SENSE_DRAWER.open = false;
   SENSE_DRAWER.kind = null;
   SENSE_DRAWER.held = null;
@@ -642,6 +642,7 @@ function senseOpenAskDrawer() {
   const foot = `<button type="button" class="btn btn-secondary btn-sm" data-sense-full-chat="1">Open full view</button>
     <button type="button" class="btn btn-secondary btn-sm" data-ask-width>${SENSE_AI.wide ? 'Narrower' : 'Wider'}</button>`;
   // A form being filled in is not swapped away without asking; a record is kept for "Back to".
+  if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'task-detail') state.cxTask = {id: tpState.activeTaskId, view: state.view};
   const held = SENSE_DRAWER.held || senseHoldRecord();
   if (!held && SENSE_DRAWER.open && SENSE_DRAWER.kind !== 'ask' && !senseLeaveDrawer()) return;
   SENSE_DRAWER.held = held;
@@ -908,8 +909,9 @@ document.addEventListener('click', async e => {
   const rev = e.target.closest('[data-sense-review-ticket]');
   if (rev) { senseOfferImmediateReview(Number(rev.dataset.senseReviewTicket), 'AI Draft ready'); return; }
   if (e.target.closest('[data-sense-full-chat]')) {
-    const about = cxOnScreen();           // what is open goes along to the full chat
+    const about = cxOnScreen(), task = cxTaskId();           // what is open goes along to the full chat
     closeSenseDrawer();
+    state.cxTask = task ? {id: task, view: 'assistant'} : null;
     state.cxAbout = about ? {...about, view: 'assistant'} : null;
     switchView('assistant');
   }

@@ -64,7 +64,7 @@ def test_morning_text_and_heading_use_readable_days():
     items = [{'task_id': 1, 'title': 'Fictional pour', 'reason': 'due_today', 'due': '2026-11-20', 'blocked_by': [2],
               'blocked_by_titles': ['Fictional shuttering']}]
     text = c.morning_text('Asha', items, TODAY)
-    assert 'Your tasks for 20 Nov 2026:' in text and '- Fictional pour: due today (waiting for "Fictional shuttering")' in text
+    assert 'Asha, your tasks for 20 Nov 2026:' in text and '- Fictional pour: due today (waiting for "Fictional shuttering")' in text
     assert '2026-11-20' not in text and '#' not in text
     assert c.morning_text('Asha', [], TODAY).endswith('(20 Nov 2026).')
     summary = c.render_summary('Good morning Asha.', TODAY, c.MORNING_HEADINGS, {})

@@ -71,7 +71,7 @@ function homeMetric({title, value, detail = '', glyph = '', tone = '', open = ''
   const badge = HOME_BADGE[tone] ? `<span class="sr-only">${HOME_BADGE[tone]}</span>` : '';   // the coloured edge and squares show it; this is for screen readers
   return `<section class="panel hub-metric kpi-tile${tone ? ` hub-tone-${esc(tone)}` : ''}">
     <div class="kpi-top"><div class="kpi-label">${glyph ? icon(glyph, 14) : ''}<h3>${esc(title)}</h3></div>${badge}</div>
-    <div class="kpi-main"><div class="kpi-val"><strong class="hub-number">${typeof uiDigits === 'function' ? uiDigits(value, 'kpi:' + title) : esc(value)}</strong>
+    <div class="kpi-main"><div class="kpi-val"><strong class="hub-number${/[a-z]{3}/i.test(String(value)) ? ' is-words' : String(value).length > 11 ? ' is-long' : ''}">${typeof uiDigits === 'function' ? uiDigits(value, 'kpi:' + title) : esc(value)}</strong>
     ${detail ? `<p class="kpi-sub">${esc(detail)}</p>` : ''}</div>${visual}</div>${open}</section>`;
 }
 
@@ -392,14 +392,15 @@ function homeFirstSteps(d) {
   const waiting = companySetupWaiting();
   const row = (done, title, words, button) => `<li class="hm-row"><span class="hm-ico hm-ico-${done ? 'good' : 'none'}">${done ? icon('done', 16) : '<span aria-hidden="true">○</span>'}</span><div class="hm-grow"><strong>${esc(title)}</strong><p class="hub-empty">${esc(done ? 'Done' : words)}</p></div>${done ? '' : button}</li>`;
   // Folded to one line on a phone, so the day's figures stay in view.
-  const done = [steps.company, steps.people, steps.project].filter(Boolean).length, open = !window.matchMedia?.('(max-width: 740px)').matches;
-  const next = !steps.company ? 'your company' : !steps.people ? 'your team' : 'your first project';
-  return `<section class="panel hub-list" id="homeFirstSteps"><details class="hm-setup"${open ? ' open' : ''}><summary><strong>Set up your studio</strong> <span class="muted">${done} of 3 done · next: ${next}</span></summary><ol class="hm-steps">` +
+  const done = [steps.company, steps.accounts, steps.people, steps.project].filter(Boolean).length, open = !window.matchMedia?.('(max-width: 740px)').matches;
+  const next = !steps.company ? 'your company' : !steps.accounts ? 'your accounts' : !steps.people ? 'your team' : 'your first project';
+  return `<section class="panel hub-list" id="homeFirstSteps"><details class="hm-setup"${open ? ' open' : ''}><summary><strong>Set up your studio</strong> <span class="muted">${done} of 4 done · next: ${next}</span></summary><ol class="hm-steps">` +
     row(steps.company, '1. Your company', waiting ? 'Your setup is waiting for approval.' : 'Its name, GST state and bank account. Money and projects need it.',
       waiting ? `<button type="button" class="btn btn-primary btn-sm" data-action="open-ticket" data-open-inbox data-id="${Number(waiting.id)}">Open the request</button>` : '<button type="button" class="btn btn-primary btn-sm" data-home="setup-company">Set up the company</button>') +
-    row(steps.people, '2. Your team', 'Add the people who work with you, each with their own sign-in.', '<button type="button" class="btn btn-secondary btn-sm" data-view="team">Add people</button>') +
-    row(steps.project, '3. Your first project', steps.company ? 'Its client, dates and budget.' : 'You can add it once the company is set up.', steps.company ? '<button type="button" class="btn btn-secondary btn-sm" data-sense-new="project-new">Add a project</button>' : '') +
-    '</ol></details></section>';
+    row(steps.accounts, '2. Your accounts', steps.company ? 'The list of heads your money is kept under. The first invoice and bill need it.' : 'You can add them once the company is set up.', steps.company ? '<button type="button" class="btn btn-secondary btn-sm" data-view="chart">Set up the accounts</button>' : '') +
+    row(steps.people, '3. Your team', 'Add the people who work with you, each with their own sign-in.', '<button type="button" class="btn btn-secondary btn-sm" data-view="team">Add people</button>') +
+    row(steps.project, '4. Your first project', steps.company ? 'Its client, dates and budget.' : 'You can add it once the company is set up.', steps.company ? '<button type="button" class="btn btn-secondary btn-sm" data-sense-new="project-new">Add a project</button>' : '') +
+    '</ol>' + (steps.accounts && !steps.opening ? '<p class="muted hm-opening">Was the firm running before StudioOS? Add what it had and owed on the day you start. <button type="button" class="link-btn" data-action="books-opening">Enter opening balances</button></p>' : '') + '</details></section>';
 }
 
 function homeView() {
@@ -697,4 +698,12 @@ document.addEventListener('keydown', event => {
   const index = results.indexOf(event.target);
   const next = event.key === 'ArrowDown' ? index + 1 : (index < 0 ? results.length : index) - 1;
   results[(next + results.length) % results.length].focus();
+});
+
+// "Enter opening balances" on the first steps: the journal form, with its opening-balances box already ticked.
+document.addEventListener('click', async e => {
+  if (!e.target.closest('[data-action="books-opening"]')) return;
+  await senseOpenAction('journal');
+  const box = document.querySelector('#senseDrawerBody #bkJournalForm [name="opening"]');
+  if (box && !box.checked) box.click();
 });

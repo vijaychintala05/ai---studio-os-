@@ -1245,10 +1245,11 @@ function cxComposer() {
     ? '<div class="cx-scope-bar" role="status"><span>A selected file was not saved. Reattach it before sending, or remove this reminder to continue without it.</span><button type="button" class="cx-link" data-action="cx-dismiss-file-reminder">Remove reminder</button></div>' : '';
   const viewer = state.user?.role === 'viewer';
   const drafts = cxThreadContext().drafts.length;
-  const task = typeof tpState !== 'undefined' && tpState.activeTaskId ? (state.tasks || []).find(t => Number(t.id) === Number(tpState.activeTaskId)) : null;
+  const taskId = cxTaskId();
+  const task = taskId ? (state.tasks || []).find(t => Number(t.id) === taskId) || {title: 'The open task'} : null;
   const chips = [
     state.scope?.project_id ? `<span class="cx-ctx"><span class="cx-ctx-name" title="Answers are about this project">${cxIcon('projects', 14, '')}${esc(state.scope.name)}</span><button type="button" data-action="cx-clear-scope" aria-label="Stop using ${esc(state.scope.name)}">${cxIcon('close', 12, '✕')}</button></span>` : '',
-    task ? `<span class="cx-ctx"><span class="cx-ctx-name" title="The task that is open">${cxIcon('task', 14, '')}${esc(task.title)}</span></span>` : '',
+    task ? `<span class="cx-ctx"><span class="cx-ctx-name" title="The task that is open">${cxIcon('task', 14, '')}${esc(task.title)}</span><button type="button" data-action="cx-task-off" aria-label="Do not use ${esc(task.title)}">${cxIcon('close', 12, '✕')}</button></span>` : '',
     `<span id="cxScreen" class="cx-ctx"${cxOnScreen() ? '' : ' hidden'}>${cxScreenChip()}</span>`,
     ...(state.mentions || []).map((m, i) => `<span class="cx-ctx"><span class="cx-ctx-name">@${esc(m.label)}</span><button type="button" data-action="cx-unmention" data-i="${i}" aria-label="Remove ${esc(m.label)}">${cxIcon('close', 12, '✕')}</button></span>`),
   ].join('');
@@ -2165,7 +2166,7 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
   render();
   try {
     let r;
-    const activeTaskId = (typeof tpState !== 'undefined' && tpState.activeTaskId) ? tpState.activeTaskId : null;
+    const activeTaskId = cxTaskId();
     const reuse = !!(requestId && storedBody);
     const chatBody = reuse ? storedBody : {
       message: v, session_id: state.sessionId,
@@ -2360,6 +2361,7 @@ document.addEventListener('click', async e => {
     if (a === 'cx-choose-draft') { cxChooseDraft(); return; }
     if (a === 'cx-mention') { cxPlusMenu(false); cxTypeInto('@'); return; }
     if (a === 'cx-pick') { cxPopPick(Number(b.dataset.i)); return; }
+    if (a === 'cx-task-off') { state.cxTask = null; b.closest('.cx-ctx')?.remove(); $('chatInput')?.focus(); return; }
     if (a === 'cx-screen-off') { state.cxScreenOff = cxScreenKey(cxOnScreen()); cxRefreshScreen(); $('chatInput')?.focus(); return; }
     if (a === 'cx-unmention') { cxDropMention(Number(b.dataset.i)); return; }
     if (a === 'cx-table-more') {
@@ -2787,6 +2789,10 @@ function cxOnScreen() {
     open = {kind: 'report', report: RP_REPORT_PATHS[tab].split('/').pop(), entity_id: Number(state.rp.entityId), ...filters, label: RP_NAMES.find(r => r[0] === tab)[1]};
   }
   return open && cxScreenKey(open) !== state.cxScreenOff ? open : null;
+}
+// The task the person asked about. It goes with their messages until they take its label off, close the panel or open another screen.
+function cxTaskId() {
+  return state.cxTask?.view === state.view ? Number(state.cxTask.id) || null : null;
 }
 const cxScreenKey = open => open ? open.kind + ':' + (open.report || open.id) : '';
 const cxScreenBody = ({label, view, ...open}) => open;

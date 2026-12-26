@@ -48,7 +48,7 @@ def test_the_same_error_shows_once_however_many_calls_fail():   # H6
 const box = {items: [], querySelectorAll() { return [...this.items]; },
   appendChild(n) { n.remove = () => { this.items = this.items.filter(o => o !== n); }; this.items.push(n); }};
 const uiToastBox = () => box, uiToastTimers = new Map(), UI_TOAST = {life: 1000};
-const uiToastLayout = () => {}, uiToastClock = () => {};
+const uiToastPlace = () => {}, uiToastLayout = () => {}, uiToastClock = () => {};
 const toast = (text, ticket) => ({className: 'toast fail', textContent: text, dataset: {pendingTicket: ticket}, querySelector: () => null});
 """ + function(read('uikit.js'), 'uiToastAdd') + """
 for (let i = 0; i < 10; i++) uiToastAdd(toast('StudioOS could not finish the request.'));

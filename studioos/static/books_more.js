@@ -110,9 +110,9 @@ function bmCatSection() {
 function bmFeedSection() {
   const feed = state.bm.feed;
   if (!feed) return '';
-  const rows = (feed.uncategorised || []).slice(0, 100).map(l => `<tr><td><input type="checkbox" name="line" value="${Number(l.id)}" aria-label="Select this line"></td><td>${bmEsc(l.booking_date)}</td><td>${bmEsc(l.statement_reference)}</td><td class="b-num">${bmEsc(bmRs(l.signed_amount_paise))}</td>` +
+  const rows = (feed.uncategorised || []).slice(0, 100).map(l => `<tr><td><input type="checkbox" name="line" value="${Number(l.id)}" aria-label="Select this line"></td><td>${bmEsc(dayText(l.booking_date))}</td><td>${bmEsc(l.statement_reference)}</td><td class="b-num">${bmEsc(bmRs(l.signed_amount_paise))}</td>` +
     `<td><button type="button" class="btn btn-secondary btn-sm" data-action="bm-categorise" data-id="${Number(l.id)}">Categorise…</button></td></tr>`).join('');
-  const back = ((state.bm.setAside || {}).lines || []).map(l => `<tr><td><input type="checkbox" name="back" value="${Number(l.exclusion_id)}" aria-label="Put this line back"></td><td>${bmEsc(l.booking_date)}</td><td>${bmEsc(l.statement_reference)}</td><td class="b-num">${bmEsc(bmRs(l.signed_amount_paise))}</td><td>${bmEsc(l.reason)}</td></tr>`).join('');
+  const back = ((state.bm.setAside || {}).lines || []).map(l => `<tr><td><input type="checkbox" name="back" value="${Number(l.exclusion_id)}" aria-label="Put this line back"></td><td>${bmEsc(dayText(l.booking_date))}</td><td>${bmEsc(l.statement_reference)}</td><td class="b-num">${bmEsc(bmRs(l.signed_amount_paise))}</td><td>${bmEsc(l.reason)}</td></tr>`).join('');
   return '<h3>Lines still to settle</h3><form id="bmLinesForm"><div class="w-table-wrap"><table class="w-table"><thead><tr><th></th><th scope="col">Date</th><th scope="col">Statement says</th><th scope="col">Amount</th><th></th></tr></thead>' +
     `<tbody>${rows || '<tr><td colspan="5">Every line is matched or set aside.</td></tr>'}</tbody></table></div>` +
     '<div class="money-form-actions"><button type="submit" class="btn btn-secondary">Set the ticked lines aside</button> <button type="button" class="btn btn-secondary" data-action="bm-approve-all">Send all suggested matches for approval</button></div></form>' +
@@ -310,7 +310,7 @@ function bmMonth(ym) { const d = new Date(`${ym}-01T00:00:00Z`); return Number.i
 
 function bmJournalPanel() {
   const j = state.bm.journals || [], t = state.bm.templates || [];
-  const rows = j.filter(x => Number(x.entity_id) === bmEntity()).slice(0, 30).map(x => `<tr><td>${bmEsc(x.entry_date)}</td><td>${bmEsc(x.reference)}</td><td>${bmEsc(x.narration)}</td><td class="b-num">${bmEsc(bmRs(x.total_paise))}</td>` +
+  const rows = j.filter(x => Number(x.entity_id) === bmEntity()).slice(0, 30).map(x => `<tr><td>${bmEsc(dayText(x.entry_date))}</td><td>${bmEsc(x.reference)}</td><td>${bmEsc(x.narration)}</td><td class="b-num">${bmEsc(bmRs(x.total_paise))}</td>` +
     `<td><button type="button" class="btn btn-secondary btn-sm" data-action="bm-jcopy" data-id="${Number(x.id)}">Copy</button> ` +
     `<button type="button" class="btn btn-secondary btn-sm" data-action="bm-jrev" data-id="${Number(x.id)}">Reverse on a date</button> ` +
     `<a class="btn btn-secondary btn-sm" href="/api/books/manual-journals/${Number(x.id)}/print.pdf" target="_blank" rel="noopener">Print</a></td></tr>`).join('');
@@ -385,7 +385,7 @@ function bmExpensePanel() {
     `<label class="g-field"><span>Supplier</span><select name="vendor" class="form-input" required>${bmExpOptions(e.parties, 'Choose')}</select></label>`;
   const projects = ((state.rp.opts || {}).projects || []).filter(p => !state.rp.entityId || Number(p.company_id) === Number(state.rp.entityId));
   const shareRows = [0, 1, 2, 3].map(i => `<div class="g-form"><label class="g-field"><span>Project ${i + 1}</span><select name="sp${i}" class="form-input">${bmExpOptions(projects, 'None')}</select></label><label class="g-field"><span>Share (₹)</span><input name="sa${i}" class="form-input" inputmode="decimal"></label></div>`).join('');
-  const recent = (state.bm.expList || []).slice(0, 15).map(x => `<tr><td>${bmEsc(x.date)}</td><td>${bmEsc(x.vendor || '')}</td><td>${bmEsc(x.note || '')}</td><td class="b-num">${bmEsc(bmRs(x.amount_paise))}</td><td><button type="button" class="btn btn-secondary btn-sm" data-action="bm-copy-expense" data-id="${Number(x.id)}">Copy…</button></td></tr>`).join('');
+  const recent = (state.bm.expList || []).slice(0, 15).map(x => `<tr><td>${bmEsc(dayText(x.date))}</td><td>${bmEsc(x.vendor || '')}</td><td>${bmEsc(x.note || '')}</td><td class="b-num">${bmEsc(bmRs(x.amount_paise))}</td><td><button type="button" class="btn btn-secondary btn-sm" data-action="bm-copy-expense" data-id="${Number(x.id)}">Copy…</button></td></tr>`).join('');
   return bmPanel('Expense tools', 'Share one bill between projects, copy an earlier expense, or add several at once. Each becomes an ordinary expense on one change request.',
     `<form id="bmSplitForm"><h3>Share one bill between projects</h3><div class="g-form"><label class="g-field"><span>Date</span><input type="date" name="date" class="form-input" required></label>${shared}` +
     '<label class="g-field"><span>Bill total (₹)</span><input name="total" class="form-input" required inputmode="decimal"></label><label class="g-field"><span>Note</span><input name="note" class="form-input" maxlength="400"></label></div>' +

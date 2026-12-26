@@ -371,6 +371,7 @@ class SiteExpenseIn(BaseModel):
     no_vendor: bool = False
     no_vendor_name: str | None = Field(default=None, max_length=120)
     category_id: int | None = Field(default=None, gt=0, strict=True)
+    cost_account_id: int | None = Field(default=None, gt=0, strict=True)   # the kind of cost, when there are no categories
     receipt_id: int | None = Field(default=None, gt=0, strict=True)
     receipt_intake_id: int | None = Field(default=None, gt=0, strict=True)
     expense_date: str | None = Field(default=None, max_length=10)
@@ -1500,11 +1501,11 @@ def post_site_expense(v:SiteExpenseIn,user:User=Depends(permit('admin','manager'
         data = _site_expense_details(db, user, v, key)
         again = _first_ticket_for(db, _form_session_id(user, 'finance_expense', key))
         if again:
-            return _site_expense_retry(db, again, data, v.expense_date)
-        result = _manual_draft(db, user, 'finance_expense', _site_expense_posting(db, user, data),
+            return _site_expense_retry(db, again, data, v.expense_date, v.cost_account_id)
+        result = _manual_draft(db, user, 'finance_expense', _site_expense_posting(db, user, data, v.cost_account_id),
                                evidence=SITE_DRAFT_EVIDENCE, request_key=key)
         if result.get('repeat'):
-            return _site_expense_retry(db, result, data, v.expense_date)
+            return _site_expense_retry(db, result, data, v.expense_date, v.cost_account_id)
         return result
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
@@ -1539,19 +1540,20 @@ def _site_expense_details(db, user, v, key):
     return data
 
 
-def _site_expense_posting(db, user, data):
-    from .site_expense import expense_account_for_category, site_accounts, site_claim_account
+def _site_expense_posting(db, user, data, kind_id=None):
+    from .site_expense import account_for_kind, expense_account_for_category, site_accounts, site_claim_account
 
     project_id = data['project_id']
     if data['personal_payment']:
         source, debit_id = None, site_claim_account(db, user, project_id)
     else:
         source, debit_id = site_accounts(db, user, project_id)
-    debit_id = expense_account_for_category(db, debit_id, data.get('category_id'))
+    debit_id = (expense_account_for_category(db, debit_id, data['category_id']) if data.get('category_id') is not None
+                else account_for_kind(db, debit_id, kind_id))
     return {**data, 'paid_through_id': source.id if source else None, 'expense_account_id': debit_id}
 
 
-def _site_expense_retry(db, result, submitted_values, supplied_date):
+def _site_expense_retry(db, result, submitted_values, supplied_date, kind_id=None):
     item = db.get(ApprovalTicketItem, result['item_id'])
     original = db.get(ChatMessage, item.source_message_id) if item else None
     try:
@@ -1560,8 +1562,10 @@ def _site_expense_retry(db, result, submitted_values, supplied_date):
         original_values = None
     if isinstance(original_values, dict):
         original_values.pop('paid_through_id', None)
-        original_values.pop('expense_account_id', None)
-        if supplied_date is None:
+        account_id = original_values.pop('expense_account_id', None)
+        if kind_id is not None and account_id != kind_id:
+            original_values = None
+        if original_values and supplied_date is None:
             submitted_values = {**submitted_values, 'date': original_values.get('date')}
     if original_values != submitted_values:
         raise HTTPException(409, 'This request was already used for a different expense. Open a new form.')

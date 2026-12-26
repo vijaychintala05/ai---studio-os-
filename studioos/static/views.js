@@ -24,14 +24,23 @@ function vCompact(n, currency = false) {
 
 // ------------------------------------------------------------------ renderers (data from views_core.shape)
 
+// site_engineer reads Site engineer, and an empty answer is a dash.
+function vWords(value) {
+  const words = String(value ?? '');
+  if (words === '(none)') return '—';
+  return ROLE_WORDS_IN_CELLS.includes(words) ? roleDisplayLabel(words) : words;
+}
+const ROLE_WORDS_IN_CELLS = ['admin', 'manager', 'architect', 'site_engineer', 'accounts', 'viewer'];
+const vColumns = r => (r?.group_labels || []).length + (r?.measure_labels || []).length + (r?.column_labels || []).length;
+
 function vTable(r) {
   if (!r) return '';
   if (r.mode === 'figure') return vTiles({tiles: r.figures.map(f => ({label: f.label, value: f.value}))});
   if (!(r.rows || []).length) return '<p class="muted">Nothing here right now.</p>';
-  if (r.mode === 'grouped') return `<div class="w-table-wrap"><table class="w-table v-table"><thead><tr>${r.group_labels.concat(r.measure_labels).map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${r.rows.map(x =>
-    `<tr>${x.group.map(g => `<td>${esc(g)}</td>`).join('')}${x.values.map(v => `<td class="num">${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  if (r.mode === 'grouped') return `<div class="w-table-wrap"><table class="w-table v-table"><thead><tr>${r.group_labels.map(h => `<th>${esc(h)}</th>`).join('')}${r.measure_labels.map(h => `<th class="num">${esc(h)}</th>`).join('')}</tr></thead><tbody>${r.rows.map(x =>
+    `<tr>${x.group.map(g => `<td>${esc(vWords(g))}</td>`).join('')}${x.values.map(v => `<td class="num">${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   return `<div class="w-table-wrap"><table class="w-table v-table"><thead><tr>${(r.column_labels || []).map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${(r.rows || []).map(x =>
-    `<tr>${x.cells.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    `<tr>${x.cells.map(c => `<td>${esc(vWords(c))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 
 function vTiles(s) {
@@ -151,7 +160,7 @@ function vHomePanel() {
   if (!h.tiles.length) return `<section class="panel v-pad"><p class="hub-empty">${esc(h.dashboard.title)} has no widgets yet.</p>
     ${isAdmin() ? `<button type="button" class="btn btn-primary btn-sm" data-cvd="edit-dash" data-key="${esc(h.dashboard.key)}">Edit dashboard</button> <button type="button" class="btn btn-secondary btn-sm" data-cvd="new-dash">+ New dashboard</button>` : ''}</section>`;
   return `<div class="v-dash-head"><h2>${esc(h.dashboard.title)}</h2>${isAdmin() ? `<button type="button" class="btn btn-secondary btn-sm" data-cvd="edit-dash" data-key="${esc(h.dashboard.key)}">Edit dashboard</button> <button type="button" class="btn btn-secondary btn-sm" data-cvd="new-dash">+ New dashboard</button>` : ''}</div><div class="v-dash">${h.tiles.map(t =>
-    `<section class="panel v-dash-tile"><div class="panel-head"><div class="panel-title">${esc(t.title)}</div></div><div class="v-pad">${vRender(t.view)}</div></section>`).join('')}</div>`;
+    `<section class="panel v-dash-tile${(t.view?.kind || 'table') === 'table' && vColumns(t.view?.result) > 3 ? ' v-dash-wide' : ''}"><div class="panel-head"><div class="panel-title">${esc(t.title)}</div></div><div class="v-pad">${vRender(t.view)}</div></section>`).join('')}</div>`;
 }
 
 function viewsView() {

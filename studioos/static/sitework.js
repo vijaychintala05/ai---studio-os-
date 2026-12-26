@@ -244,7 +244,10 @@ function swFail(message, field) {
   const line = document.getElementById('swError');
   if (!line) { notify(message, true); return; }
   line.textContent = message;
-  (field || line).focus();
+  const place = field?.closest('fieldset, .field, [data-row]');      // said where it has to be put right, not at the end of a long form
+  if (place) place.before(line);
+  (field || line).focus({preventScroll: true});
+  line.scrollIntoView({block: 'center'});
 }
 const swField = (label, name, inner) => `<div class="field"><label for="sw-${name}">${label}</label>${inner}</div>`;
 const swInput = (label, name, attrs = '', value = '') => swField(label, name, `<input class="form-input" id="sw-${name}" name="${name}" value="${esc(value)}" ${attrs}>`);

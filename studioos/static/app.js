@@ -21,7 +21,7 @@ function gstRatesBps(){return (state.facts&&state.facts.gst_rates_bps)||[0,500,1
 function gstRateOptions(selected){const list=gstRatesBps().slice();const cur=Number(selected);if(Number.isInteger(cur)&&!list.includes(cur))list.push(cur);return list.sort((a,b)=>a-b).map(b=>`<option value="${b}"${b===cur?' selected':''}>${b/100}%</option>`).join('');}
 function defaultGstRateBps(){const b=Number(state.facts&&state.facts.default_gst_rate_bps);return Number.isInteger(b)?b:1800;}   // the server's DEFAULT_GST_RATE_BPS
 function tdsSections(){return (state.facts&&state.facts.tds_sections)||[];}   // the server's one TDS list (tax_engine.TDS_SECTIONS)
-function tdsSectionOptions(selected,withRates){return '<option value="">None</option>'+tdsSections().map(s=>`<option value="${esc(s.code)}"${s.code===selected?' selected':''}>${esc(s.code.replace('_TECH',' Technical'))} (${esc(s.label)}${withRates?', '+esc(s.rate):''})</option>`).join('');}
+function tdsSectionOptions(selected,withRates){return '<option value="">None</option>'+tdsSections().map(s=>`<option value="${esc(s.code)}"${s.code===selected?' selected':''}>${esc(s.label)}${withRates?', '+esc(s.rate):''}, section 393 (earlier ${esc(s.code.replace('_TECH',''))})</option>`).join('');}
 function defaultTermsDays(){const d=Number(state.facts&&state.facts.default_payment_terms_days);return Number.isInteger(d)?d:30;}   // the server's DEFAULT_PAYMENT_TERMS_DAYS
 function closedTaskStatuses(){return (state.facts&&state.facts.closed_task_statuses)||['done','closed','cancelled'];}   // the server's CLOSED_TASK_STATUSES
 // A name a person typed, turned into the short key the server stores. A few random letters keep two of the same name apart.
@@ -706,7 +706,7 @@ function userActions(x){if(x.role==='admin'||x.id===state.user?.id)return '<span
 /* Owner decision: the salary on a person's profile gives their hourly cost (salary ÷ hours worked in a month). Only the
    owner sees this screen; everyone else sees just the hourly cost on project time. */
 function salaryLine(x){const s=x.salary;
- return `<div class="muted">${s?`Salary ${esc(inr(s.monthly_salary_paise/100))} a month · ${esc(inr(s.hourly_cost_paise/100))} an hour from ${esc(s.effective_from)} (${Number(s.monthly_hours)} hours a month)`:'No salary set'}</div>`+
+ return `<div class="muted">${s?`Salary ${esc(inr(s.monthly_salary_paise/100))} a month · ${esc(inr(s.hourly_cost_paise/100))} an hour from ${esc(dayText(s.effective_from))} (${Number(s.monthly_hours)} hours a month)`:'No salary set'}</div>`+
   `<button class="btn btn-secondary btn-sm" data-action="set-salary" data-id="${Number(x.id)}" data-name="${esc(x.display_name)}">Set salary</button>`;}
 function team(){const me=state.user||{};return head('Team and roles','Create logins, control access and assign people to projects.','Add person','user')+'<div id="inviteSlot"></div>'+
  (isAdmin()&&!me.two_factor?`<div class="notice warn">Your Admin account has no two-factor login yet. <button class="btn btn-secondary btn-sm" data-view="account">Set it up</button></div>`:'')+
@@ -1195,7 +1195,7 @@ async function loadSiteExpenseOptions(initial=false){
   const chip=(name,label,choices,o={})=>fieldChip({id:'se-'+name,label,...o,control:`<select class="form-input" id="se-${name}" name="${name}"${o.required?' required':''}>${choices.map(([id,txt])=>`<option value="${esc(id)}">${esc(txt)}</option>`).join('')}</select>`});
   $('siteExpenseChips').innerHTML=`${chip('site_payment','Paid through',paying,{icon:'payment',required:true})}
     ${chip('vendor_id','Supplier',[['','Choose a project supplier'],...options.vendors.map(v=>[v.id,v.name]),['none','No supplier (bus, tea, a shop without a bill)'],['suggest','Suggest a new supplier']],{icon:'vendor',required:true})}
-    ${options.categories?.length?chip('category_id','Expense category',[['','Other expense'],...options.categories.map(c=>[c.id,c.name])],{icon:'pin'}):''}
+    ${options.categories?.length?chip('category_id','Expense category',[['','Other expense'],...options.categories.map(c=>[c.id,c.name])],{icon:'pin'}):options.kinds?.length?chip('cost_account_id','Kind of cost',[['','Choose the kind of cost'],...options.kinds.map(c=>[c.id,c.name])],{icon:'pin',required:true}):''}
     ${fieldChip({id:'se-date',label:'Expense date',icon:'calendar',kind:'date',prefix:true,control:`<input class="form-input" id="se-date" type="date" name="expense_date" value="${esc(options.today)}" required>`})}`;
   fields.innerHTML=`<input type="hidden" name="ledger" value="true">
     ${options.vendors?.length?'':'<p>No suppliers on this project yet. For a bus fare, tea or a small shop choose "No supplier" and say who was paid. For a supplier you will use again choose "Suggest a new supplier".</p>'}
@@ -1359,6 +1359,8 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
   if(!values.no_vendor)delete values.no_vendor_name;
   if(values.category_id)values.category_id=Number(values.category_id);
   else delete values.category_id;
+  if(values.cost_account_id)values.cost_account_id=Number(values.cost_account_id);
+  else delete values.cost_account_id;
   values.personal_payment=values.site_payment==='personal';delete values.site_payment;
   values.vendor_id=Number(values.vendor_id)||null;values.receipt_id=Number(values.receipt_id)||null;
  }

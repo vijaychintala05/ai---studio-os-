@@ -41,6 +41,11 @@ _TOPICS = tuple((topic, re.compile(rf'(?:{"|".join(shapes)}){_END}', re.I)) for 
 ))
 
 
+_NO_MONEY = "Your role does not include viewing a project's money. Ask the Admin or accounts."
+_PROFIT_ASKED = re.compile(r'\b(?:profit\w*|(?:our|net|gross|project|profit)\s+margins?)\b', re.I)
+_A_CHANGE = re.compile(r'\s*(?:please\s+)?(?:create|add|make|remind|assign|draft|record|write|note|change|update|set|mark|close|move|open)\b', re.I)
+
+
 def read(message, project_names):
     """(topic, project name), or None when this is not a plain question about one project's money."""
     text, project, period = _where_and_when(message, project_names)
@@ -92,10 +97,13 @@ def answer(db, user, message) -> dict | None:
                 if allowed is None or ident in allowed}
     asked = read(message, list(projects))
     if asked is None:
+        # Any other way of asking for profit gets the same plain answer in a role that has no money, not a guess at something else.
+        if user.role not in FINANCE_WRITE and _PROFIT_ASKED.search(str(message)) and not _A_CHANGE.match(str(message)):
+            return {'text': _NO_MONEY, 'links': []}
         return None
     topic, name = asked
     if user.role not in FINANCE_WRITE:
-        return {'text': "Your role does not include viewing a project's money. Ask the Admin or accounts.", 'links': []}
+        return {'text': _NO_MONEY, 'links': []}
     if topic == 'summary':
         from .chat_actions_finance import handle_project_accounting
         reply = handle_project_accounting(db, user, str(projects[name]))

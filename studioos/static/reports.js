@@ -273,7 +273,7 @@ function rpAgeingHtml(d, tab) {
   const tiles = `<div class="v-tiles">${tile(total, isAr ? 'Clients owe you' : 'Open supplier bills')}${tile(a.not_due, 'Not due yet')}${tile(late, 'Overdue', late > 0)}${tile(a.over_90, '90+ days late', Number(a.over_90 || 0) > 0)}</div>`;
   const heads = RP_AGE_COLS.map(([, l]) => `<th class="num">${esc(l)}</th>`).join('');
   const who = isAr ? 'Client' : 'Supplier';
-  return tiles + (isAr ? '' : bkCreditBalanceHtml(total, d.available_supplier_credit_paise)) + `<p class="muted">Aged from each ${isAr ? 'invoice' : 'bill'}'s due date (including separate retention dates), as of ${esc(d.as_of || '')}.</p>` +
+  return tiles + (isAr ? '' : bkCreditBalanceHtml(total, d.available_supplier_credit_paise)) + `<p class="muted">Aged from each ${isAr ? 'invoice' : 'bill'}'s due date (including separate retention dates), as of ${esc(rpDay(d.as_of || ''))}.</p>` +
     (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>${who}</th>${heads}<th class="num">Total</th></tr></thead><tbody>${rows}</tbody>${foot}</table></div>`
       : `<p class="muted">No open ${isAr ? 'client invoices' : 'supplier bills'}.</p>`);
 }
@@ -295,7 +295,7 @@ function rpPartyTotalsHtml(d, tab) {
   const foot = `<tfoot><tr><th>Totals</th>${cols.map(([k, , money]) => `<th class="num">${esc(money ? bkRs(t[k]) : String(Number(t[k] || 0)))}</th>`).join('')}</tr></tfoot>`;
   const tile = (value, label) => `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(value || 0))}</div><div class="v-tile-label">${esc(label)}</div></div>`;
   const tiles = `<div class="v-tiles">${tile(t.net_paise, isSales ? 'Net sales' : 'Net purchases')}${tile(isSales ? t.credit_notes_paise : t.supplier_credits_paise, isSales ? 'Credit notes' : 'Supplier credits')}${tile(t.owed_paise, 'Still owed on these')}</div>`;
-  const range = d.date_from || d.date_to ? `from ${esc(d.date_from || 'the start')} to ${esc(d.date_to || 'today')}` : 'for all dates';
+  const range = d.date_from || d.date_to ? `from ${esc(d.date_from ? rpDay(d.date_from) : 'the start')} to ${esc(d.date_to ? rpDay(d.date_to) : 'today')}` : 'for all dates';
   return tiles + `<p class="muted">${isSales ? 'Invoices' : 'Bills'} dated ${range}, less ${isSales ? 'credit notes' : 'supplier credits'} in the same dates. Reversed documents are left out.</p>` +
     `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>${isSales ? 'Client' : 'Supplier'}</th>${cols.map(([, l]) => `<th class="num">${esc(l)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody>${foot}</table></div>`;
 }
@@ -342,7 +342,7 @@ function rpBodyHtml() {
       secGrouped('Liabilities', d.liabilities_grouped, d.liabilities || []) +
       secGrouped('Equity', d.equity_grouped, d.equity || []) +
       `<div class="w-table-wrap"><table class="w-table"><tbody>` +
-      `<tr><td>Retained earnings (profit before ${esc(d.financial_year_start || 'this financial year')})</td><td class="num">${esc(bkRs(d.retained_earnings_paise || 0))}</td></tr>` +
+      `<tr><td>Retained earnings (profit before ${esc(d.financial_year_start ? rpDay(d.financial_year_start) : 'this financial year')})</td><td class="num">${esc(bkRs(d.retained_earnings_paise || 0))}</td></tr>` +
       `<tr><td>Current year earnings</td><td class="num">${esc(bkRs(d.current_year_earnings_paise || 0))}</td></tr>` +
       `<tr><th>Total equity and earnings</th><th class="num">${esc(bkRs((d.total_equity_paise || 0) + (d.retained_net_profit_paise || 0)))}</th></tr>` +
       `</tbody></table></div>`;
@@ -399,7 +399,7 @@ function rpBodyHtml() {
       (d.gst_paid_paise ? `<p class="muted">GST paid or set off by journal in these dates: ${esc(bkRs(d.gst_paid_paise))}. It is a payment of tax already counted, so it is not in the figures above.</p>` : '');
   }
   if (state.rp.tab === 'tds') {
-    const rows = (d.rows || []).map(x => `<tr><td>${esc(rpDay(x.bill_date))}</td><td>${esc(x.invoice_number)}</td><td>${esc(x.supplier_name)}</td><td><span class="code-mono">${esc(x.pan || 'Missing')}</span></td><td>${esc(x.tds_section)}</td><td class="num">${esc(bkRs(x.taxable_paise))}</td><td class="num">${esc(bkRs(x.tds_paise))}</td></tr>`).join('');
+    const rows = (d.rows || []).map(x => `<tr><td>${esc(rpDay(x.bill_date))}</td><td>${esc(x.invoice_number)}</td><td>${esc(x.supplier_name)}</td><td><span class="code-mono">${esc(x.pan || 'Missing')}</span></td><td>${esc(x.tds_words || x.tds_section)}</td><td class="num">${esc(bkRs(x.taxable_paise))}</td><td class="num">${esc(bkRs(x.tds_paise))}</td></tr>`).join('');
     const noPan = d.suppliers_without_pan || [];
     return `<div class="money-summary-bar"><span>Total TDS Payable: <strong>${esc(bkRs(d.total_tds_paise || 0))}</strong></span></div>` +
       (noPan.length ? `<p class="muted">Add the PAN for ${esc(noPan.join(', '))}. The TDS return (Form 26Q) needs each supplier's PAN to credit the TDS to them.</p>` : '') +

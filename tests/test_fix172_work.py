@@ -182,7 +182,7 @@ def test_a_scope_change_price_is_known_once_it_is_in_the_contract(admin):
 
 def test_home_gives_a_new_owner_the_first_steps_until_they_are_done(admin):
     steps = admin.get('/api/home').json().get('first_steps')
-    assert steps == {'company': False, 'project': False, 'people': False}
+    assert steps == {'company': False, 'accounts': False, 'opening': False, 'project': False, 'people': False}
     boss, _ = staff(admin, 'fict.boss', 'manager')
     assert 'first_steps' not in boss.get('/api/home').json()
     from tests.test_zoho_bookkeeping import _setup_with_chart

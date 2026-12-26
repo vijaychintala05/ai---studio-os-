@@ -31,6 +31,7 @@ READ_QUERY = {
     '/api/site/snags.pdf': {'project_id': '{project_id}'},
     '/api/books/reports/budget-vs-actual': {'year_month': '2026-11'},
     '/api/books/reports/export.csv': {'kind': 'pnl'},
+    '/api/books/account-budgets/year': {'entity_id': '{entity_id}', 'start_year': '2026'},
     '/api/books/accounts/export.csv': {'entity_id': '{entity_id}'},
     '/api/universal/documents/due': {'project_id': '{project_id}'},
     '/api/site-expenses/options': {'project_id': '{project_id}'},

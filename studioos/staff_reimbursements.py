@@ -7,6 +7,7 @@ from .db import (
     AccountingEntity, FinanceExpense, FinanceReversal, FinanceStaffAccount, FinanceStaffReimbursement,
     GLAccount, GLJournal, GLLine, User, add_audit,
 )
+from .money_format import account_label
 from .paid_through import expense_source
 from .security import FINANCE_WRITE
 

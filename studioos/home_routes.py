@@ -235,8 +235,12 @@ def build(db, user, today):
 
 def first_steps(db: Session) -> dict:
     """What a new studio still has to set up before the other screens have anything to show."""
-    from .db import AccountingEntity
-    return {'company': db.scalar(select(AccountingEntity.id).limit(1)) is not None,
+    from .db import AccountingEntity, GLAccount, GLJournal
+    company = db.scalar(select(AccountingEntity.id).limit(1)) is not None
+    return {'company': company,
+            # The first invoice and bill need accounts to post to: an income account and a client account say the chart is in place.
+            'accounts': {'income', 'debtor'} <= set(db.scalars(select(GLAccount.kind).where(GLAccount.kind.in_(('income', 'debtor'))).distinct())),
+            'opening': db.scalar(select(GLJournal.id).where(GLJournal.source_event == 'OPENING_BALANCES').limit(1)) is not None,
             'project': db.scalar(select(Project.id).where(Project.deleted_at.is_(None)).limit(1)) is not None,
             'people': (db.scalar(select(func.count()).select_from(User).where(User.active.is_(True))) or 0) > 1}
 
@@ -254,6 +258,6 @@ def home(user: User = Depends(current_user), db: Session = Depends(get_db)):
         result['owed_to_you_paise'] = owed
     if user.role == 'admin':
         steps = first_steps(db)
-        if not all(steps.values()):
+        if not all(done for step, done in steps.items() if step != 'opening'):      # a firm that is new has no opening balances to add
             result['first_steps'] = steps
     return result

@@ -14,6 +14,8 @@ from .pdf_kit import (A5, CW, INK, LINE, MARGIN, MUTED, PAST_DUE, PAST_DUE_TINT,
                       Label, Rule, box, build_pdf, columns, field, grid, gap, keep, kv_list, mix, P, sign_right, signature, totals)
 from .pdf_templates import document_status, num, pretty_date, rs
 from datetime import date as _date
+
+from .tax_engine import tds_words
 from .quantity import line_value, parse_quantity, qty_text
 from .upi import upi_link
 
@@ -464,7 +466,7 @@ def _bill_a(d, look, history):
     story += [grid(rows, [118, 92, 135, 82, 88], look, ['l', 'l', 'l', 'r', 'r'], head_fill=look.t1), _lines_note(look), gap(14)]
     tot = _bill_tax_rows(d) + [('Gross (including input GST)', num(gross), 'strong')]
     if d.get('tds_paise'):
-        tot.append((f"TDS withheld (section {d.get('tds_section') or '194C'})", '-' + num(d['tds_paise'])))
+        tot.append((f"TDS withheld, {tds_words(d.get('tds_section') or '194C', d.get('bill_date'))}", '-' + num(d['tds_paise'])))
     tot.append(('Net payable to supplier', num(net), 'rule'))
     tot += _settled(history, net, owed)
     left = _payments_list(history, look, 215 if not _tall(history) else CW)
@@ -526,7 +528,7 @@ def _bill_b(d, look, history):
                   P(f"{ln.get('project') or '-'}   (GST {num(ln['tax_paise'])})", look, 'Helvetica', 8.5, MUTED), Rule(look.colour, 0.6, space=5)]
     tot = _bill_tax_rows(d)
     if d.get('tds_paise'):
-        tot.append((f"TDS withheld ({d.get('tds_section') or '194C'})", '-' + num(d['tds_paise'])))
+        tot.append((f"TDS withheld, {tds_words(d.get('tds_section') or '194C', d.get('bill_date'))}", '-' + num(d['tds_paise'])))
     tot.append(('Net payable', num(net), 'rule'))
     tot += _settled(history, net, owed)
     tot.append(('Balance payable', rs(owed), 'strong'))

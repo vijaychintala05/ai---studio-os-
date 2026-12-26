@@ -83,6 +83,16 @@ TDS_SECTIONS = (
     ('194I', 'Rent', '10%'),
     ('194H', 'Commission', '2%'),
 )
+NEW_TAX_LAW = '2026-04-01'      # the Income-tax Act, 2025 puts all of these under section 393
+
+
+def tds_words(code: str, day: str | None = None) -> str:
+    """How a TDS section is written for a bill of that day: 'section 393 (earlier 194C)' from 1 April 2026, 'section 194C' before.
+    The saved code never changes, so older bills and reports keep adding up."""
+    old = str(code or '').replace('_TECH', '')
+    return f'section 393 (earlier {old})' if (day or NEW_TAX_LAW) >= NEW_TAX_LAW else f'section {old}'
+
+
 TDS_SECTION_CODES = tuple(code for code, _label, _rate in TDS_SECTIONS)
 
 
@@ -565,7 +575,7 @@ def tds_payable_register(db: Session, entity_id: int, *, date_from: str | None =
             'gstin': (sup.gstin or '').strip() if sup else '',
             # Form 26Q is filed against each supplier's PAN; without one the TDS cannot be credited to them.
             'pan': _party_pan(sup),
-            'tds_section': sec, 'taxable_paise': bill.taxable_paise or bill.amount_paise,
+            'tds_section': sec, 'tds_words': tds_words(sec, bill.bill_date).replace('section ', 'Section '), 'taxable_paise': bill.taxable_paise or bill.amount_paise,
             'tds_paise': bill.tds_paise,
         })
     return {

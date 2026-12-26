@@ -66,7 +66,8 @@ def test_project_budgets_are_separate_from_company_budgets(admin):
     from studioos.db import Project, SessionLocal
     from sqlalchemy import select
     entity, _p, _v = _setup_with_chart(admin)
-    aid = admin.get('/api/books/journal-options').json()['accounts'][0]['id']
+    accounts = admin.get('/api/books/journal-options').json()['accounts']
+    aid = next(a['id'] for a in accounts if a['entity_id'] == entity and a['kind'] == 'expense')
     assert approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Budget Project', 'budget': '1000000'}).status_code == 200
     with SessionLocal() as db:
         pid = db.scalar(select(Project.id).where(Project.name == 'Fictional Budget Project'))

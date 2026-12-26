@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from .db import (AccountingEntity, ApprovalTicket, ApprovalTicketItem, FinanceAttachment, FinanceExpense, FinanceExpenseBilling,
                  FinanceExpenseCategory, FinanceExpenseLine, FinanceReversal, FinanceStaffReimbursement, GLAccount, GLLine,
                  Party, Project, RecordAttachment, SalesInvoice, User)
+from .money_format import account_label
 
 
 def in_parts(values, size=500):

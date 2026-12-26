@@ -1809,7 +1809,7 @@ document.addEventListener('click', async e => {
       return;
     }
     if (act === 'ask-about-task' && tpState.detailTask) {
-      tpState.activeTaskId = tpState.detailTask.id;
+      state.cxTask = {id: tpState.detailTask.id, view: state.view};
       if (typeof senseOpenAskDrawer === 'function') senseOpenAskDrawer();
       return;
     }
