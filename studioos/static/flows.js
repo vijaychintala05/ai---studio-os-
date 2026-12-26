@@ -64,6 +64,7 @@ function flowPlace(view) {
   if (view === 'party') return state.bk?.partyId || null;
   if (view === 'expenses') return state.ml?.lists.expenses?.open || null;
   if (view === 'person') return state.gk?.ui.personId || null;
+  if (view === 'reports') return state.bm?.page || null;            // Fixed assets, Yearly budgets and the other tools are pages of their own
   return view === 'sales' ? state.sales?.tab || null : null;
 }
 function flowGoTo(entry) {
@@ -72,6 +73,10 @@ function flowGoTo(entry) {
   if (entry.v === 'expenses') mlState('expenses').open = Number(entry.pid) || null;
   if (entry.v === 'sales' && ['quotes', 'invoices', 'credits'].includes(entry.pid) && typeof salesBook === 'function') salesBook().tab = entry.pid;
   if (entry.v === 'person') state.gk.ui.personId = Number(entry.pid) || null;
+  if (entry.v === 'reports' && typeof BM_PAGES === 'object') {
+    if (BM_PAGES[entry.pid]) setTimeout(() => { if (state.view === 'reports') openBooksTool(entry.pid); }, 0);
+    else if (state.bm.page) Object.assign(state.bm, {page: null, tool: null});
+  }
 }
 // The web address of a screen, so it can be bookmarked or sent to a colleague: #/expenses/84. It says where, never what is there.
 const flowAddress = entry => '#/' + entry.v + (entry.pid ? '/' + encodeURIComponent(entry.pid) : '');

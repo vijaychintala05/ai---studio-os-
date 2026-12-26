@@ -108,6 +108,12 @@ function salesReadDraft(type) {
 
 function salesRememberQuote(form, book) {
   const type = form?.dataset.salesForm;
+  if (type === 'credit' && book.form && !book.form.fromInvoice) {      // its fields are plain boxes, so they are kept as they stand
+    try {
+      sessionStorage.setItem(salesDraftKey(type), JSON.stringify({company: book.companyId, key: book.form.key, vendor: Boolean(book.form.vendor), saved: Object.fromEntries(new FormData(form))}));
+    } catch (_) { /* kept on this screen only */ }
+    return;
+  }
   if (!SALES_KEPT_TYPES.includes(type) || !book.form) return;
   book.form.kept = salesKeepForm(form);
   try {
@@ -118,7 +124,7 @@ function salesRememberQuote(form, book) {
 
 function salesForgetQuote(form) {
   const type = form?.dataset.salesForm;
-  if (!SALES_KEPT_TYPES.includes(type)) return;
+  if (type !== 'credit' && !SALES_KEPT_TYPES.includes(type)) return;
   try { sessionStorage.removeItem(salesDraftKey(type)); } catch (_) {}
 }
 
@@ -1758,8 +1764,10 @@ document.addEventListener('click', event => {
   } else if (action === 'clone-quote') {
     book.form = {type: 'quote', id: null, cloneQuoteId: Number(button.dataset.id) || null, key: formRequestKey()};
   } else {
-    const draft = !button.dataset.id && SALES_KEPT_TYPES.includes(action) ? salesReadDraft(action) : null;
-    book.form = draft && draft.company === book.companyId
+    const draft = !button.dataset.id && (action === 'credit' || SALES_KEPT_TYPES.includes(action)) ? salesReadDraft(action) : null;
+    book.form = draft && action === 'credit' && draft.company === book.companyId
+      ? {type: 'credit', id: null, key: draft.key, saved: draft.saved, vendor: draft.vendor, back: true}
+      : draft && draft.company === book.companyId
       ? {type: action, id: draft.id ?? null, stage: draft.stage, key: draft.key, kept: draft.kept, back: true}
       : action === 'copy'
       ? {type: 'invoice', id: null, copyId: Number(button.dataset.id) || null, key: formRequestKey()}

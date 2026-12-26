@@ -456,7 +456,7 @@ function bmToolPage() {
 async function openBooksTool(tool) {
   if (!BM_PAGES[tool]) return;
   Object.assign(state.bm, {tool, page: tool, result: null, query: null, gstr: null});
-  if (state.view === 'reports') render(); else switchView('reports');
+  if (state.view === 'reports') { render(); if (typeof flowNote === 'function' && history.state?.pid !== tool) flowNote(); } else switchView('reports');
   try {
     await rpInit();
     for (let i = 0; !state.rp.opts && state.rp.loading && i < 100; i += 1) await new Promise(done => setTimeout(done, 100));   // the page is loading them already
