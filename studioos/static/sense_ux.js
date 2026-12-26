@@ -354,7 +354,8 @@ async function senseOfferImmediateReview(ticketId, heading = 'Draft created') {
     // Only offer to approve what the server says this person may approve, and what the sheet could show.
     const canDirectApprove = ticket.can_approve === true && summaryRows !== '';
     const approveBtn = canDirectApprove
-      ? `<button type="button" class="btn btn-primary" data-sense-approve="${Number(ticketId)}">Approve &amp; Post</button>`
+      ? `<button type="button" class="btn btn-primary" data-sense-approve="${Number(ticketId)}">${reviewWorkItem(ticket) ? 'Approve the work' : 'Approve &amp; Post'}</button>` +
+        `<button type="button" class="btn btn-secondary" data-sense-refuse="${Number(ticketId)}">${ticket.submitter_id === state.user?.id ? 'Take it back' : 'Say no'}</button>`
       : '';
     const body = `<div class="sense-review-box">` +
       `<div class="sense-review-kicker">${esc([ticketStatusWords(ticket.review_status || ticket.status || 'pending'), requestBy(ticket), 'Request #' + Number(ticketId)].filter(Boolean).join(' · '))}</div>` +
@@ -441,6 +442,21 @@ document.addEventListener('click', async e => {
     document.getElementById('ticketReview')?.scrollIntoView({block: 'start'});
     return;
   }
+  const refuseBtn = e.target.closest('[data-sense-refuse]');
+  if (refuseBtn) {
+    const tid = Number(refuseBtn.dataset.senseRefuse), waiting = (SENSE_DRAWER.review?.items || []).filter(item => item.status === 'pending');
+    const note = await askText('Why not? The person who asked sees this (optional).', '', 'Say no');
+    if (note === null) return;
+    refuseBtn.disabled = true;
+    try {
+      for (const item of waiting) await api(`/api/tickets/items/${Number(item.id)}/reject`, {method: 'POST', body: JSON.stringify({note})});
+      document.querySelectorAll(`#toasts [data-pending-ticket="${tid}"]`).forEach(node => node.remove());
+      notify('Refused. Nothing was saved.');
+      closeSenseDrawer();
+      await refreshAfterApproval();
+    } catch (err) { notify(err.message, true); refuseBtn.disabled = false; }
+    return;
+  }
   const approveBtn = e.target.closest('[data-sense-approve]');
   if (approveBtn) {
     const tid = Number(approveBtn.dataset.senseApprove);
@@ -449,6 +465,7 @@ document.addEventListener('click', async e => {
     approveBtn.disabled = true;
     try {
       const saved = await api(`/api/tickets/${tid}/approve-and-save`, {method: 'POST', body: JSON.stringify({confirmed: checks.map(check => check.value)})});
+      await finishReviewedWork(SENSE_DRAWER.review);
       document.querySelectorAll(`#toasts [data-pending-ticket="${tid}"]`).forEach(node => node.remove());
       notify('Approved and saved.', false, null, savedNext(saved));
       closeSenseDrawer();

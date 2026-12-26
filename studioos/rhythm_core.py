@@ -145,8 +145,8 @@ def snag_items(records, user_id, today):
 
 def morning_text(name, items, today):
     if not items:
-        return f'Good morning {name}. Nothing is due today or waiting to start ({day_text(today)}).'
-    lines = [f'Good morning {name}. Your tasks for {day_text(today)}:']
+        return f'{name}, nothing is due today or waiting to start ({day_text(today)}).'
+    lines = [f'{name}, your tasks for {day_text(today)}:']
     for i in items:
         waiting = _waiting_words(i)
         extra = f' ({waiting})' if waiting else ''

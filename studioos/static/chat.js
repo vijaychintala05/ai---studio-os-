@@ -2975,3 +2975,13 @@ document.addEventListener('pointerdown', event => {
   if (!event.target.closest?.('#cxPop, #chatInput') && $('cxPop') && !$('cxPop').hidden) cxPopClose();
   if (!event.target.closest?.('#cxPlusMenu, [data-action="cx-plus"]') && $('cxPlusMenu') && !$('cxPlusMenu').hidden) cxPlusMenu(false);
 });
+
+// Escape closes the Updates box, as it closes every other box over the chat.
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || !state.alertsOpen || state.view !== 'assistant' || state.ov || state.historyOpen || document.querySelector('dialog[open]')) return;
+  event.preventDefault();
+  state.alertsOpen = false;
+  state.keepScroll = true;
+  render();
+  document.querySelector('[data-action="cx-alerts"]')?.focus();
+});

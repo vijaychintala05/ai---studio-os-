@@ -369,7 +369,8 @@ const _gRender = render;
 render = function () {
   if (state.view === 'automations' && navCanOpen('automations') && wfCanManage()) {
     updateIdentity();
-    $('mainContent').innerHTML = head('Automations', 'Set up repeatable work and review running tasks.') + operationsHub();
+    $('mainContent').innerHTML = (state.opsFromRecords ? '<button type="button" class="btn btn-secondary btn-sm" data-view="work">← Records and workflows</button>' : '') +
+      head('Automations', 'Set up repeatable work and review running tasks.') + operationsHub();
     $('breadcrumb').textContent = 'Automations';
     return;
   }
@@ -458,6 +459,7 @@ document.addEventListener('click', async e => {
   try {
     if (a === 'tab' && b.dataset.key === 'workflows' && navCanOpen('automations')) {
       state.opsMode = 'tasks';
+      state.opsFromRecords = true;
       switchView('automations');
       return;
     }

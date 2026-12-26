@@ -717,6 +717,7 @@ async function openTaskDetailDrawer(taskId) {
         <div class="tp-drawer-bar">
           <div class="row-actions">
             ${tpStatusPillHtml(t.status)}
+            ${tpWaitingTag(t)}
             ${tpPriorityChip(t.priority)}
             ${t.due_date ? tpDueChip(t) : ''}
           </div>
@@ -1292,6 +1293,11 @@ function tpStatusWord(status) {
   return (TP_KANBAN_COLUMNS.find(c => c.key === tpNormStatus(s)) || TP_KANBAN_COLUMNS[0]).label;   // the same words as the status menu
 }
 
+/* A status somebody asked for that nobody has approved yet: said beside the present one, so a task sent as Done does not look untouched. */
+function tpWaitingTag(t) {
+  return t.waiting_status ? `<span class="tp-tag-mini tp-tag-mini-type">${esc(t.waiting_status === 'in_review' ? 'Sent for review' : tpStatusWord(t.waiting_status))}, waiting for approval</span>` : '';
+}
+
 function tpStatusPillHtml(status) {
   const norm = tpNormStatus(status);
   return `<span class="tp-status-pill ${tpStatusToneClass(norm)}"><span class="tp-status-dot" aria-hidden="true"></span>${esc(tpStatusWord(status))}</span>`;
@@ -1344,7 +1350,8 @@ function tpTaskBadgesHtml(t) {
   const subTag = t.subtask_count
     ? `<span class="tp-tag-mini tp-tag-mini-plain">${Number(t.subtask_count)} subtask${t.subtask_count === 1 ? '' : 's'}</span>` : '';
   const step = t.workflow_step ? `<span class="tp-tag-mini tp-tag-mini-type">${esc(t.run?.label || t.workflow_step.replaceAll('_', ' '))}</span>` : '';
-  return (step || typeTag || tags || subTag) ? `<div class="tp-badge-row">${step}${typeTag}${tags}${subTag}</div>` : '';
+  const waiting = tpWaitingTag(t);
+  return (waiting || step || typeTag || tags || subTag) ? `<div class="tp-badge-row">${waiting}${step}${typeTag}${tags}${subTag}</div>` : '';
 }
 
 function tpTaskCardHtml(t, {showProject, canAct, showMove}) {

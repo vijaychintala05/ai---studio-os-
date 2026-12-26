@@ -604,18 +604,33 @@ const salesLineValue = line => line.taxable_paise ?? Math.round(Math.round(Numbe
 function salesStageLines(quote, stage) {
   if (stage === 'rest' && !quote.billed_paise) return quote.lines;   // the whole quote, exactly as quoted
   const left = quote.left_paise ?? quote.subtotal_paise;
-  const share = stage === 'rest' ? left / quote.subtotal_paise : Number(stage) / 100;
-  const label = stage === 'rest' ? 'balance' : `${Number(stage)}% stage`;
+  const sum = String(stage).startsWith('sum:') ? Number(String(stage).slice(4)) : 0;      // a typed amount before GST, in paise
+  const share = stage === 'rest' ? left / quote.subtotal_paise : sum ? sum / quote.subtotal_paise : Number(stage) / 100;
+  const label = stage === 'rest' ? 'balance' : sum ? 'part bill' : `${Number(stage)}% stage`;
   const lines = quote.lines.map(line => ({description: `${line.description.slice(0, 230)} (${label})`, sac_hsn: line.sac_hsn || line.billed_sac_hsn || '', quantity: 1,
     rate_paise: Math.round(salesLineValue(line) * share), tax_rate_bps: line.tax_rate_bps}));
-  if (stage === 'rest') lines[lines.length - 1].rate_paise += left - lines.reduce((sum, line) => sum + line.rate_paise, 0);   // no paisa left behind
+  if (stage === 'rest' || sum) lines[lines.length - 1].rate_paise += (sum || left) - lines.reduce((total, line) => total + line.rate_paise, 0);   // no paisa left behind
   return lines.filter(line => line.rate_paise > 0);
 }
 
 function salesStageChoices(quote, chosen) {
   const left = quote.left_paise ?? quote.subtotal_paise;
   return salesOption('rest', quote.billed_paise ? `Everything left (${salesMoney(left)})` : 'The whole quote', chosen) +
-    SALES_STAGES.filter(pct => quote.subtotal_paise * pct / 100 < left).map(pct => salesOption(String(pct), `${pct}% of the quote`, chosen)).join('');
+    SALES_STAGES.filter(pct => quote.subtotal_paise * pct / 100 < left).map(pct => salesOption(String(pct), `${pct}% of the quote`, chosen)).join('') +
+    (chosen !== 'rest' && !SALES_STAGES.includes(Number(chosen)) ? salesOption(chosen, String(chosen).startsWith('sum:') ? `${salesMoney(Number(chosen.slice(4)))} before GST` : `${Number(chosen)}% of the quote`, chosen) : '') +
+    salesOption('other', 'Another percentage or amount…', chosen);
+}
+
+/* "15%" or "15" is a share of the quote; a figure of 100 or more, or one with ₹ or a comma, is rupees before GST. */
+function salesTypedStage(text, quote) {
+  const typed = String(text || '').trim(), left = quote.left_paise ?? quote.subtotal_paise;
+  const number = Number(typed.replace(/[₹%,\s]/g, ''));
+  if (!typed || !Number.isFinite(number) || number <= 0) throw new Error('Type a percentage such as 15%, or an amount such as 50000.');
+  const rupees = !typed.includes('%') && (/[₹,]/.test(typed) || number >= 100);
+  const paise = Math.round(rupees ? number * 100 : quote.subtotal_paise * number / 100);
+  if (paise > left) throw new Error(`Only ${salesMoney(left)} of this quote is left to bill.`);
+  if (paise === left) return 'rest';
+  return rupees ? 'sum:' + paise : String(number);
 }
 
 function salesLine(line = {}, index = 0, company = null, isInvoice = false) {
@@ -1856,8 +1871,18 @@ document.addEventListener('change', async event => {
   } else if (field.name === 'client_id' && (form?.dataset.salesForm === 'quote' || form?.dataset.salesForm === 'revise')) {
     salesSyncClientHint(form, book, false);
   } else if (field.name === 'stage' && form?.dataset.salesForm === 'invoice') {
+    const quote = book.quotes.find(row => row.id === book.form.id), before = book.form.stage || 'rest';
+    if (field.value === 'other') {
+      let stage = before;
+      try {
+        const typed = await askText('How much of the quote to bill now? Type a percentage such as 15%, or an amount before GST such as 50000.', '', 'Use this');
+        if (typed !== null) stage = salesTypedStage(typed, quote);
+      } catch (err) { notify(err.message, true); }
+      field.innerHTML = salesStageChoices(quote, stage);
+      field.value = stage;
+      if (stage === before) return;
+    }
     book.form.stage = field.value;
-    const quote = book.quotes.find(row => row.id === book.form.id);
     const company = salesFormCompany(book, form);
     form.querySelector('[data-sales-lines]').innerHTML = salesStageLines(quote, field.value).map((ln, idx) => salesLine(ln, idx, company, true)).join('');
     form.querySelector('[data-sales-lines]').dispatchEvent(new Event('input', {bubbles: true}));

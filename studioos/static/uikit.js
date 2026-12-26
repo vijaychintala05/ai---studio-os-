@@ -76,6 +76,18 @@ function uiToastLayout() {
    an open side panel the page is out of reach, so its corner is free. */
 const UI_TOAST_SPOTS = ['', 'at-left', 'at-top', 'at-top-left'];
 const UI_TOAST_AVOID = 'button,a[href],input:not([type=hidden]),select,textarea,summary,output,[role="button"],[role="alert"],.ui-sum,.bk-totals,.money-total,[data-total]';
+/* A page that redraws after a file is chosen makes a new, empty file box: the name that was chosen is said under it. */
+const uiChosenFiles = {};
+function fileChosenHtml(id) {
+  return `<small class="muted" data-file-chosen="${esc(id)}">${uiChosenFiles[id] ? 'Chosen: ' + esc(uiChosenFiles[id]) : ''}</small>`;
+}
+document.addEventListener('change', e => {
+  const box = e.target;
+  if (box?.type !== 'file' || !box.id || !document.querySelector(`[data-file-chosen="${CSS.escape(box.id)}"]`)) return;
+  uiChosenFiles[box.id] = box.files?.[0]?.name || '';
+  document.querySelector(`[data-file-chosen="${CSS.escape(box.id)}"]`).textContent = uiChosenFiles[box.id] ? 'Chosen: ' + uiChosenFiles[box.id] : '';
+}, true);
+
 function uiToastPlace() {
   const box = uiToastBox();
   if (!box || !box.childElementCount || document.body.classList.contains('chat-mode')) { box?.classList.remove(...UI_TOAST_SPOTS.filter(Boolean)); return; }

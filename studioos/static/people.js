@@ -307,6 +307,7 @@ function peJobForm(p, d, choices) {
     gkInput(fieldLabel('person', 'department'), 'department', 'maxlength="100"', 'text', p.department) +
     gkSelect('Reports to', 'manager_id', managers, p.manager_id || '') +
     gkSelect('State they work in', 'work_state', states, p.work_state || '') +
+    (states.length > 1 ? '' : `<p class="muted">No states are listed yet. ${isAdmin() ? '<button type="button" class="link-btn" data-view="workcalendar">Choose your firm’s states in Work calendar</button>' : 'The owner chooses them in Work calendar.'}</p>`) +
     gkInput('Place of work', 'work_location', 'maxlength="120"', 'text', p.work_location) +
     gkInput('Working time a day in minutes (empty for the firm setting)', 'daily_minutes', 'inputmode="numeric" min="60" max="1440" step="1"', 'number', d.daily_minutes ?? '') +
     peWeekFields(d.work_week) +

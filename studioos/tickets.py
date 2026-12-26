@@ -1701,6 +1701,33 @@ def waiting_task_status(db, task_id: int, status: str):
     return None
 
 
+def waiting_task_moves(db) -> dict:
+    """Tasks with a status change waiting for approval: task id -> the status asked for (the newest request)."""
+    rows = db.scalars(select(ApprovalTicketItem).join(ApprovalTicket, ApprovalTicket.id == ApprovalTicketItem.ticket_id).where(
+        ApprovalTicketItem.item_type == 'update_task', ApprovalTicketItem.status == 'pending',
+        ApprovalTicket.status.not_in(['committed', 'reversed', 'rejected'])).order_by(ApprovalTicketItem.id)).all()
+    return {d['id']: d['status'] for r in rows if (d := r.after_data or {}).get('id') and d.get('status') and d['status'] != (r.before_data or {}).get('status')}
+
+
+def take_back_task_moves(db, task_id: int, user) -> None:
+    """A person who moves a task again changes their mind: their own earlier status request, still waiting, is taken back.
+    Left there, it could never be approved, because the task has moved on since. Requests that change more than the status stay."""
+    rows = db.scalars(select(ApprovalTicketItem).join(ApprovalTicket, ApprovalTicket.id == ApprovalTicketItem.ticket_id).where(
+        ApprovalTicketItem.item_type == 'update_task', ApprovalTicketItem.status == 'pending', ApprovalTicket.submitter_id == user.id,
+        ApprovalTicket.status.not_in(['committed', 'reversed', 'rejected']))).all()
+    for row in rows:
+        after, before = row.after_data or {}, row.before_data or {}
+        changed = {k for k in after if k in before and after[k] != before[k]}
+        if after.get('id') != task_id or not after.get('status') or changed - {'status', 'progress', 'review_stage', 'review_history', 'links', 'attachments'}:
+            continue
+        others = db.scalar(select(ApprovalTicketItem.id).where(ApprovalTicketItem.ticket_id == row.ticket_id, ApprovalTicketItem.id != row.id).limit(1))
+        if others:
+            continue
+        row.status, row.decided_by, row.decided_at, row.review_note = 'rejected', user.id, now(), SUPERSEDED_REVIEW_NOTE
+        db.get(ApprovalTicket, row.ticket_id).status = 'rejected'
+        add_audit(db, 'replace_ticket_item', 'ticket_item', row.id, f'Ticket #{row.ticket_id}: taken back, the same person moved the task again', actor=user.username)
+
+
 def waiting_task_completions(db) -> dict:
     """Tasks whose "mark done" is already waiting for approval: task id -> (ticket id, item id)."""
     rows = db.scalars(select(ApprovalTicketItem).join(ApprovalTicket, ApprovalTicket.id == ApprovalTicketItem.ticket_id).where(

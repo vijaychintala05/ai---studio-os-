@@ -297,7 +297,7 @@ function bmJournalPanel() {
     '<label class="g-field"><span>Lines: one per row as account code, debit or credit, amount in ₹</span><textarea name="rows" class="form-input" rows="4" required></textarea></label></div>' +
     '<div class="money-form-actions"><button type="submit" class="btn btn-primary">Save template</button></div></form>' +
     '<form id="bmJImportForm" class="section-gap"><h3>Import journals from a CSV</h3><p>Columns: date, reference, narration, account, debit, credit. Rows with the same date and reference make one journal. Up to 50 journals.</p>' +
-    '<label class="g-field"><span>CSV file</span><input type="file" id="bmJFile" class="form-input" accept=".csv,text/csv"></label>' +
+    '<label class="g-field"><span>CSV file</span><input type="file" id="bmJFile" class="form-input" accept=".csv,text/csv">' + fileChosenHtml('bmJFile') + '</label>' +
     (state.bm.jprev ? `<p>${state.bm.jprev.length} journal(s) ready.</p><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div>` : '') + '</form>');
 }
 
@@ -344,7 +344,7 @@ function bmGstrPanel() {
     bmTables({different: (g.mismatch || []).map(m => ({gstin: m.gstin, invoice_number: m.invoice_number, igst_diff_paise: m.difference.igst_paise, cgst_diff_paise: m.difference.cgst_paise, sgst_diff_paise: m.difference.sgst_paise})),
       only_in_books: g.in_books_only, only_on_gstr2b: g.in_2b_only}) : '';
   return bmPanel('Check supplier bills against GSTR-2B', 'Upload the GSTR-2B file from the GST portal (JSON), or a CSV with the columns gstin, invoice_number, invoice_date, taxable, cgst, sgst, igst (in rupees). Nothing is saved.',
-    '<label class="g-field"><span>GSTR-2B file</span><input type="file" id="bmGstrFile" class="form-input" accept=".json,.csv,application/json,text/csv"></label>' + sum);
+    '<label class="g-field"><span>GSTR-2B file</span><input type="file" id="bmGstrFile" class="form-input" accept=".json,.csv,application/json,text/csv">' + fileChosenHtml('bmGstrFile') + '</label>' + sum);
 }
 
 function bmExpOptions(list, blank) { return `<option value="">${blank}</option>` + (list || []).map(x => `<option value="${Number(x.id)}">${bmEsc(x.name)}</option>`).join(''); }
@@ -372,7 +372,7 @@ function bmExpensePanel() {
     '<label class="g-field"><span>Words in the note</span><input name="q" class="form-input" maxlength="80"></label></div><div class="money-form-actions"><button type="submit" class="btn btn-secondary">Find</button></div>' +
     (state.bm.found ? bmTables({expenses: state.bm.found.map(x => ({date: x.date, supplier: x.vendor, note: x.note, entered_by: x.submitted_by, billing: x.billing || 'not billable', amount_paise: x.amount_paise}))}) : '') + '</form>' +
     `<form id="bmImportForm" class="section-gap"><h3>Import from a file</h3><p class="muted">A CSV with the columns date (YYYY-MM-DD), amount (₹) and note. It uses the paying account, expense account and supplier chosen above, and takes up to 50 rows.</p>` +
-    `<div class="g-form">${shared}<label class="g-field"><span>CSV file</span><input type="file" id="bmImportFile" class="form-input" accept=".csv,text/csv"></label></div>` +
+    `<div class="g-form">${shared}<label class="g-field"><span>CSV file</span><input type="file" id="bmImportFile" class="form-input" accept=".csv,text/csv">${fileChosenHtml('bmImportFile')}</label></div>` +
     (state.bm.impPrev ? `<p>${Number(state.bm.impPrev.rows.length)} expenses, ${bmEsc(bmRs(state.bm.impPrev.total_paise))} in all.</p>${bmTables({rows: state.bm.impPrev.rows})}<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div>` : '') + '</form>' +
     ((state.bm.inbox || []).length ? '<h3>Receipts waiting in the inbox</h3><p class="muted">Expenses with no receipt, and inbox items that show the same amount. Open the inbox to attach one.</p>' + bmTables({matches: state.bm.inbox.map(m => ({date: m.date, amount_paise: m.amount_paise, note: m.note, may_be: m.candidates.map(c => c.filename + ' (' + c.source + ')').join('; ')}))}) : '') +
     `<h3>Copy an earlier expense</h3><div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Date</th><th scope="col">Supplier</th><th scope="col">Note</th><th scope="col">Amount</th><th></th></tr></thead><tbody>${recent || '<tr><td colspan="5">No expenses yet.</td></tr>'}</tbody></table></div>`);

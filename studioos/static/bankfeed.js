@@ -154,7 +154,7 @@ function bfImportHtml() {
     `The rows become one change request; nothing is added to the books until it is approved.</p></div><button type="button" class="btn btn-secondary btn-sm" data-bf="toggle-import">Close</button></div>` +
     `<div class="panel-body"><div class="g-form">` +
     `<label class="g-field"><span>Statement CSV</span>` +
-    `<input type="file" id="bfCsvFile" class="form-input" accept=".csv,text/csv"></label>` +
+    `<input type="file" id="bfCsvFile" class="form-input" accept=".csv,text/csv">${fileChosenHtml('bfCsvFile')}</label>` +
     `<label class="g-field"><span>Proof (bank statement PDF, CSV or Excel)</span>` +
     `<select id="bfEvidence" class="form-input">${docOpts}</select></label>` +
     `</div>${preview}<div class="money-form-actions"><button type="button" class="btn btn-primary btn-sm" data-bf="import"${why ? ' disabled aria-describedby="bfImportWhy"' : ''}>Draft import for approval</button><button type="button" class="btn btn-secondary btn-sm" data-bf="toggle-import">Cancel</button></div>${why ? `<p class="muted" id="bfImportWhy">${why}</p>` : ''}` +

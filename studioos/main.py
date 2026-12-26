@@ -904,6 +904,8 @@ def task_rows(db,allowed=None,user=None):
     extra = form_fields.custom_values(db, 'task', task_ids)
     from .roles import APPROVER_ROLES
     runs = task_panel.task_runs(db, [row[0] for row in rows]) if user and user.role in APPROVER_ROLES else {}
+    from .tickets import waiting_task_moves
+    waiting = waiting_task_moves(db) if user else {}
     sub_counts: dict[int, int] = {}
     if task_ids:
         for pid, cnt in db.execute(
@@ -921,6 +923,7 @@ def task_rows(db,allowed=None,user=None):
             ),
             'custom': extra.get(task.id, []),
             **({'run': runs[task.id]} if task.id in runs else {}),
+            **({'waiting_status': waiting[task.id]} if task.id in waiting else {}),
         }
         for task, name, stage_id, stage_name in rows
     ]
@@ -1131,7 +1134,8 @@ def get_task_detail(task_id: int, user: User = Depends(current_user), db: Sessio
     if detail is None:
         raise HTTPException(404, 'Task not found')
     pending = _pending_task_review(db, task_id, user)
-    return {**detail, 'review_waiting_for_registration': pending}
+    from .tickets import waiting_task_moves
+    return {**detail, 'review_waiting_for_registration': pending, 'waiting_status': waiting_task_moves(db).get(task_id, '')}
 
 @app.post('/api/tasks')
 def post_task(v:TaskIn,user:User=Depends(permit(*PERSONAL_TASK_ROLES)),db:Session=Depends(get_db)):
@@ -1432,6 +1436,8 @@ def transition_task(task_id: int, v: TaskTransitionIn, user: User = Depends(perm
         same = waiting_task_status(db, t.id, target)
         if same is not None and not can_review(db, user.role, 'update_task', same, user_id=user.id):
             return {'ticket_id': same.ticket_id, 'status': target, 'applied': False, 'repeat': True}
+    from .tickets import take_back_task_moves
+    take_back_task_moves(db, t.id, user)
     # Moving a task back to Open keeps the progress already made, unless it is a finished task being reopened.
     reopened = t.status in CLOSED_TASK_STATUSES
     progress_map = {'open': 0 if reopened else (t.progress or 0), 'in_progress': max(0 if reopened else (t.progress or 0), 25),

@@ -455,6 +455,16 @@ function newTypesView(){let rows=state.newTypes||[];return head('Waiting for a p
  ${state.newTypeDetail?newTypeDetail(state.newTypeDetail):''}`;}
 
 // What a request is about, in one line (the server's headline), and who asked for it.
+/* Finished work sent for review: approving the request is the reviewer's yes to the work, so the task's review is approved with it
+   and nobody has to press a second Approve on the task. */
+function reviewWorkItem(t){
+ const item=(t?.items||[]).length===1?t.items[0]:null, data=item?.after||item?.after_data||{};
+ return item?.item_type==='update_task'&&data.status==='in_review'&&(data.review_history||[]).at(-1)?.action==='submitted'&&['admin','manager','architect'].includes(state.user?.role)?data:null;
+}
+async function finishReviewedWork(t){
+ const work=reviewWorkItem(t);
+ if(work)await api('/api/tasks/'+Number(work.id)+'/review-decision',{method:'POST',body:JSON.stringify({decision:'approve',note:''})});
+}
 function requestTitle(t){return t.headline||changeRequestSummary(t.summary);}
 function requestBy(t){return t.submitter_id===state.user?.id?'You sent this':t.requested_by?'Asked by '+t.requested_by:'';}
 async function requestTakeBack(id){
@@ -648,7 +658,7 @@ function ticketDetail(t){
  ${i.item_type === 'update_task' ? submissionEvidence(i.after?.review_history?.at(-1)) : ''}
  ${active && typeof wmPreviewControl === "function" ? wmPreviewControl(i,t.id) : ""}${proposedValues(i,i.after)}${approvalFiles(i)}<details><summary>Every field</summary>${i.before?`<h4>Before</h4>${proposedValues(i,i.before)}<h4>After</h4>`:''}${evidenceGrid(i)}</details>
  ${approvalWarnings(i)}<div class="approval-buttons">${buttons(i)}</div></div>`).join('')}
- ${oneStep?`<div class="change-approval">${checks}<button class="btn btn-primary" data-action="approve-save-change" data-id="${t.id}">${pending.length>1?"Approve and save all":"Approve and save"}</button></div>`:''}
+ ${oneStep?`<div class="change-approval">${checks}<button class="btn btn-primary" data-action="approve-save-change" data-id="${t.id}">${pending.length>1?"Approve and save all":reviewWorkItem(t)?"Approve the work":"Approve and save"}</button></div>`:''}
  ${active&&t.can_approve!==true&&pending.length>0?`<p class="muted">${esc(t.reason||'An authorized reviewer needs to review this change.')}</p>`:''}
  ${canSave?`<button class="btn btn-primary" data-action="commit-ticket" data-id="${t.id}">Save approved changes</button>`:''}
  ${active&&state.user?.id===t.submitter_id&&t.items.some(i=>['pending','returned'].includes(i.status))&&!t.items.some(i=>i.status==='approved')?`<button class="btn btn-secondary" data-action="withdraw-ticket" data-id="${t.id}">Take this request back</button>`:''}
@@ -879,7 +889,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-retry-load]')
 function switchView(v){
  if(v!==state.view&&typeof uiToastLeaveErrors==='function')uiToastLeaveErrors();
  loadFailed.clear();
- if(state.view==='automations' && v!=='automations') state.opsMode='tasks';
+ if(state.view==='automations' && v!=='automations'){state.opsMode='tasks';state.opsFromRecords=false;}
  if(v==='me'&&state.view!=='me')state.meFrom=state.view;if((v==='approvals')!==(state.view==='approvals')){state.ticketPageOffset=0;state.ticketDetail=null;}state.view=v;document.body.classList.toggle('chat-mode',v==='assistant');render();$('sidebar').classList.remove('open');window.scrollTo(0,0);if(VIEW_DATA[v]&&state.user)return refresh();if((v==='tickets'||v==='tasks'||v==='approvals')&&state.user)return refresh();}
 function optionsHtml(){return state.projects.length?state.projects.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join(''):'<option disabled>No projects — create one first</option>';}
 function amountEcho(text){const t=String(text||'').trim().replace(/^(?:₹|rs\.?|inr)\s*/i,'');if(!/^[0-9][0-9,]*(\.[0-9]{1,2})?$/.test(t))return '';const whole=t.split('.')[0];if(whole.includes(',')&&!/^(?:[0-9]{1,2}(?:,[0-9]{2})*,[0-9]{3}|[0-9]{1,3}(?:,[0-9]{3})+)$/.test(whole))return 'Check the commas, e.g. 1,25,000';const n=Number(t.replace(/,/g,''));if(!isFinite(n)||n<=0)return '';const words=n>=1e7?' ('+(n/1e7).toLocaleString('en-IN',{maximumFractionDigits:2})+' crore)':n>=1e5?' ('+(n/1e5).toLocaleString('en-IN',{maximumFractionDigits:2})+' lakh)':'';return inr(n)+words;}   // says the amount back as you type
@@ -1512,6 +1522,7 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
     try{
       const done=await api('/api/tickets/'+id+'/approve-and-save',{method:'POST',body:JSON.stringify(review)});
       if(session!==state.session)return;
+      await finishReviewedWork(state.ticketDetail?.id===id?state.ticketDetail:null);
       if(state.ticketDetail?.id===id){
         const saved=await api('/api/tickets/'+id);
         if(session!==state.session)return;

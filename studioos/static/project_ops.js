@@ -171,8 +171,9 @@ function taskFlowPanel(task, canEdit) {
   const proof = key => {
     if (key === 'different_person') return '<p>The previous actor cannot take this step.</p>';
     if (key === 'photo') return `<label>Project photo<select class="form-input" name="photo_document_id" required>
-      <option value="">${w.photos.length ? 'Choose a photo' : 'Upload a photo under Files first'}</option>
-      ${w.photos.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label>`;
+      <option value="">${w.photos.length ? 'Choose a photo' : 'No photo in this project yet'}</option>
+      ${w.photos.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label>
+      <button type="button" class="btn btn-secondary btn-sm" data-project-file="${Number(task.project_id)}" data-photo-only="1">Add a photo</button>`;
     return `<label>${esc(key === 'signoff' ? 'Sign-off reference (internal only)' : key)}
       <input class="form-input" name="${key === 'signoff' ? 'signoff_by' : esc(key)}" minlength="${key === 'comment' ? 3 : 1}" maxlength="500" required></label>`;
   };
@@ -595,4 +596,31 @@ function templateDates(form) {
 
 document.addEventListener('change',e=>{
   if(e.target.matches('[data-ops-propose=work_apply_template] :is([data-owner],[name=start_date])'))templateDates(e.target.form);
+});
+
+/* Add a photo or file to a project: it goes through the same door as Files to sort, already marked with this project, and is
+   kept once it is approved. Whoever may approve sees the approval box straight away. */
+function pickProjectFile(projectId, photoOnly) {
+  const box = document.createElement('input');
+  box.type = 'file';
+  box.accept = photoOnly ? 'image/jpeg,image/png' : 'image/jpeg,image/png,application/pdf,.csv,.xlsx';
+  box.onchange = async () => {
+    const file = box.files?.[0];
+    if (!file) return;
+    if (file.size > 8 * 1024 * 1024) { notify('Choose a file smaller than 8 MB.', true); return; }
+    try {
+      notify('Sending ' + file.name + '…');
+      const base64 = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = bad; r.readAsDataURL(file); });
+      const kept = await api('/api/intake/upload', {method: 'POST', body: JSON.stringify({filename: file.name, base64})});
+      const asked = await api('/api/universal/proposals', {method: 'POST', body: JSON.stringify({kind: 'intake_file_accept',
+        data: {intake_id: kept.id, name: file.name, project_id: projectId}, evidence: 'Add ' + file.name + ' to the project'})});
+      if (typeof senseOfferImmediateReview === 'function') await senseOfferImmediateReview(asked.ticket_id, 'Add ' + file.name);
+      else notify(file.name + ' is sent for approval.');
+    } catch (err) { notify(err.message || 'That file could not be added.', true); }
+  };
+  box.click();
+}
+document.addEventListener('click', e => {
+  const button = e.target.closest('[data-project-file]');
+  if (button) pickProjectFile(Number(button.dataset.projectFile), button.dataset.photoOnly === '1');
 });

@@ -87,7 +87,7 @@ function ovBody(kind) {
     const loading = o.searching ? '<p class="muted" role="status">Searching…</p>' : '';
     const none = !o.searching && !screens && o.results && !o.results.total ? `<p class="muted">Nothing found${ovSearchScope() ? ' in ' + esc(state.scope.name) : ''}.</p>${ovSearchScope() ? '<button type="button" class="btn btn-secondary btn-sm" data-ov="search-all">Search every project</button>' : ''}` : '';
     return `<label class="ov-field"><span class="muted">${ovSearchScope() ? 'Searching in ' + esc(state.scope.name) : 'Searching everything you can see'}</span>` +
-      `<input class="form-input" id="ovQuery" type="search" inputmode="search" autocomplete="off" maxlength="80" placeholder="Screen, project, task, file, contact" aria-label="Search" value="${esc(o.q || '')}"></label>` +
+      `<input class="form-input" id="ovQuery" type="search" inputmode="search" autocomplete="off" maxlength="80" placeholder="Screen, project, task, bill, order, phone number" aria-label="Search" value="${esc(o.q || '')}"></label>` +
       `<div id="ovResults">${hint}${screens}${loading}${groups}${none}${shortcuts ? '<div class="w-sub">New</div>' + shortcuts : ''}</div>` +
       `<p class="ov-keys muted" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd> move <kbd>Enter</kbd> open <kbd>Esc</kbd> close</p>`;
   }
@@ -421,7 +421,9 @@ document.addEventListener('click', async e => {
     if (x.type === 'project') openProject(x.id);
     else if (x.type === 'party') openParty(x.id);
     else if (x.type === 'invoice' || x.type === 'bill') dpOpen({dataset: {dpKind: x.type, dpId: x.id, dpTitle: String(x.title).replace(/^(Invoice|Bill) /, '')}, focus() {}});
-    else if (x.type === 'document' && x.id) {
+    else if (x.type === 'order') {
+      openParty(x.supplier_id);      // the supplier's page has the order, its PDF and the bills against it
+    } else if (x.type === 'document' && x.id) {
       window.open('/api/documents/' + Number(x.id) + '/file', '_blank', 'noopener');
       state.ovRecord = {view: 'documents', type: 'document', id: x.id};
       switchView('documents');
