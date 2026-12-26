@@ -76,7 +76,7 @@ def found_in_messages(db, user, wanted: str) -> dict[str, str]:
                       .where(ChatSession.user_id == user.id, ChatMessage.speaker.in_(('user', 'assistant')),
                              ChatMessage.content.ilike(_like(wanted), escape='\\'))
                       .order_by(ChatMessage.id.desc()).limit(300)).all()
-    scope = None
+    scopes = None
     hidden: dict[str, set] = {}
     out: dict[str, str] = {}
     for ident, session_id, speaker, content in rows:
@@ -86,9 +86,9 @@ def found_in_messages(db, user, wanted: str) -> dict[str, str]:
             if chat_query.SCOPE_MARKER in content:         # figures looked up fresh each time the conversation opens
                 continue
             if ACTION_SCOPE_MARK in content:
-                scope = scope or chat_sources.current_scope(db, user)
+                scopes = scopes or chat_sources.covered_scopes(db, user)
                 content, _, saved = content.partition(LINKS_MARK)[0].partition(ACTION_SCOPE_MARK)
-                if saved.partition('\n')[0] != scope:
+                if saved.partition('\n')[0] not in scopes:
                     continue
             if session_id not in hidden:
                 hidden[session_id] = chat_sources.hidden_message_ids(db, user, session_id)

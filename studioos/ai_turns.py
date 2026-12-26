@@ -287,19 +287,19 @@ def get_turn(db, user, turn_id: str) -> AiTurn:
 def events_after(db, user, turn: AiTurn, after_seq: int = 0, limit: int = MAX_EVENT_PAGE) -> list[dict]:
     """Events after ``after_seq``, in order, under the person's access right now.
 
-    A protected event written under a different access scope is withheld. One ``access_changed`` notice stands in for a run of
+    A protected event is withheld if the person has since lost a project or changed role. One ``access_changed`` notice stands in for a run of
     them, so the numbering the client follows never has a gap it would wait on."""
     rows = db.scalars(select(AiTurnEvent).where(AiTurnEvent.turn_id == turn.id, AiTurnEvent.seq > max(0, after_seq))
                       .order_by(AiTurnEvent.seq).limit(max(1, min(limit, MAX_EVENT_PAGE)))).all()
-    scope = current_scope(db, user)
-    from .chat_sources import hidden_message_ids
+    from .chat_sources import covered_scopes, hidden_message_ids
+    scopes = covered_scopes(db, user)
     hidden = hidden_message_ids(db, user, turn.session_id) if turn.session_id else set()
     out: list[dict] = []
     for row in rows:
         reply = (row.payload or {}).get('reply')
         reply_id = reply.get('message_id') if isinstance(reply, dict) else None
         withheld = row.kind in PROTECTED_KINDS and (
-            (row.scope and row.scope != scope) or turn.reply_message_id in hidden or reply_id in hidden
+            (row.scope and row.scope not in scopes) or turn.reply_message_id in hidden or reply_id in hidden
         )
         if withheld:
             if out and out[-1]['kind'] == 'access_changed':

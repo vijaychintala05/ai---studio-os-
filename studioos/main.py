@@ -91,7 +91,7 @@ async def lifespan(_app):
         turn_worker.stop()
         stop_scheduler()
 
-APP_VERSION="0.37.0"
+APP_VERSION="0.38.0"
 app = FastAPI(title="StudioOS - Provider-neutral Architecture Operations", version=APP_VERSION, lifespan=lifespan)
 STATIC = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -2188,7 +2188,7 @@ def refresh_chat_cards(v: ChatRefreshIn, user: User = Depends(current_user), db:
         raise HTTPException(404, 'Conversation not found')
     if not chat_query.enabled():
         return {'messages': []}
-    scope = chat_query.scope_key(user.role, chat_query.active_projects(db, visible_project_ids(db, user)))
+    scopes = chat_query.scopes_still_covered(user.role, chat_query.active_projects(db, visible_project_ids(db, user)))
     rows = db.scalars(select(ChatMessage).where(
         ChatMessage.session_id == v.session_id, ChatMessage.speaker == 'assistant',
         ChatMessage.content.contains(chat_query.SCOPE_MARKER),
@@ -2198,7 +2198,7 @@ def refresh_chat_cards(v: ChatRefreshIn, user: User = Depends(current_user), db:
         body = message.content.partition(LINKS_MARK)[0]
         try:
             stored = json.loads(body.partition(chat_query.SCOPE_MARKER)[2])
-            result, changed = chat_query.replay(db, user, stored, scope)
+            result, changed = chat_query.replay(db, user, stored, scopes)
             cards = chat_cards.build(result)
         except (ValueError, KeyError, TypeError):
             out.append({'id': message.id, 'reply': 'This lookup is no longer available in chat.', 'record_cards': [],
@@ -2273,7 +2273,7 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
         active = active.where(Project.id.in_(permitted))
     permitted = set(db.scalars(active))
 
-    query_scope = chat_query.scope_key(user.role, permitted)
+    query_scopes = chat_query.scopes_still_covered(user.role, permitted)      # adding a project takes nothing away
     unavailable_sources = set()
     refreshed_sources = set()
     query_cards = {}
@@ -2299,14 +2299,14 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
             return chat_sources.HIDDEN_NOTICE, []
         text, links = split_links(message.content)
         text, action_marker, saved_action_scope = text.partition(ACTION_SCOPE_MARK)
-        if action_marker and saved_action_scope != query_scope:
+        if action_marker and saved_action_scope not in query_scopes:
             unavailable_sources.add(message.id)
             return 'You no longer have access to the sources for this reply.', []
         text, marker, snapshot = text.partition(chat_query.SCOPE_MARKER)
         if marker:
             try:
                 stored = json.loads(snapshot)
-                result, changed = chat_query.replay(db, user, stored, query_scope,
+                result, changed = chat_query.replay(db, user, stored, query_scopes,
                                                     allow_without_cards=stored.get('text_lookup') is True)
             except (ValueError, KeyError, TypeError):
                 unavailable_sources.add(message.id)
@@ -2330,13 +2330,13 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
     rendered = {message.id: visible_content(message) for message in entries}
 
     def saved_blocks(message_id):
-        """(blocks, hidden): shown again only while the person's access is what it was, and only if still valid."""
+        """(blocks, hidden): shown again only while the person can see all they could then, and only if still valid."""
         from . import agent_blocks
         row = block_rows.get(message_id)
         if row is None or message_id in protected or message_id in unavailable_sources:
             return [], False
         scope, payload = row
-        if scope != query_scope:
+        if scope not in query_scopes:
             return [], True
         try:
             return [agent_blocks.check(b) for b in payload], False

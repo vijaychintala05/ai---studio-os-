@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from sqlalchemy import select
 
-from studioos.db import ChatBlockSnapshot, Project, SessionLocal
+from studioos.db import ChatBlockSnapshot, Project, SessionLocal, now
 from tests.conftest import write
 from tests.test_agent_chat_wiring import scripted  # noqa: F401  (fixture)
 from tests.test_data_workspace import world  # noqa: F401  (fixture and fictional data)
@@ -35,10 +35,15 @@ def test_blocks_come_back_when_the_conversation_is_reopened(admin, world, script
     assert saved['blocks'] == reply['blocks'] and 'blocks_unavailable' not in saved
 
 
-def test_blocks_are_hidden_once_the_persons_access_has_changed(admin, world, scripted, monkeypatch):  # noqa: F811
+def test_blocks_stay_when_a_project_is_added_and_hide_once_one_is_lost(admin, world, scripted, monkeypatch):  # noqa: F811
     reply = _ask(admin, scripted, monkeypatch)
     with SessionLocal() as db:
-        db.add(Project(name='Fictional New Project', stage='Design'))     # the admin's visible projects change
+        db.add(Project(name='Fictional New Project', stage='Design'))     # nothing the admin could see is gone
+        db.commit()
+    saved = _history(admin, reply['session_id'])
+    assert saved['blocks'] == reply['blocks'] and 'blocks_unavailable' not in saved
+    with SessionLocal() as db:
+        db.get(Project, world[1]).deleted_at = now()                      # one of the projects behind the table is gone
         db.commit()
     saved = _history(admin, reply['session_id'])
     assert 'blocks' not in saved and saved['blocks_unavailable'] is True
