@@ -477,7 +477,7 @@ function homeView() {
   const heading = homeHeading(first ? `${greeting}, ${first}` : greeting, '', '', d?.date);
   const overdue = state.home.day?.items?.filter(item => item.reason === 'overdue').length || 0;
   const reminder = overdue ? `${overdue} overdue ${overdue === 1 ? 'task' : 'tasks'} on your agenda.`
-    : state.home.day?.items?.length ? 'Your agenda is ready. Choose a task to get started.' : 'Check your agenda and plan your next task.';
+    : state.home.day?.items?.length ? 'Your agenda is ready. Choose a task to get started.' : state.user?.role === 'viewer' ? 'Nothing on your agenda today.' : 'Check your agenda and plan your next task.';
   const day = d && studioDay(state.home.day);
   const focus = widgets.filter(w => w.kind === 'metric' && ['critical', 'warn'].includes(w.tone) && w.screen && navCanOpen(w.screen));
   const attentionWidgets = focus.filter(w => w !== priority);

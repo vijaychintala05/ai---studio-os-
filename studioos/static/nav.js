@@ -84,7 +84,7 @@ const NAV_SECTIONS = [
 // The headings of the Settings list, in the order they are shown.
 const NAV_SETTINGS_GROUPS = ['People', 'Work', 'AI', 'Records', 'Documents', 'System'];
 // Screens that have no tab of their own but belong to a section (so the menu still shows where you are).
-const NAV_BELONGS = {party: 'money', expenses: 'money', bills: 'money', orders: 'money', paid: 'money', contacts: 'money', project: 'projects', person: 'people'};
+const NAV_BELONGS = {party: 'money', expenses: 'money', bills: 'money', orders: 'money', paid: 'money', contacts: 'money', billsdue: 'money', project: 'projects', person: 'people'};
 // Screens reached from the top bar or the account block, not from a section.
 const NAV_EXTRA = [
   {view: 'assistant', label: 'Ask Sensy', words: 'chat ai question assistant sensy studio'},
@@ -158,7 +158,7 @@ function navSectionOf(view, ntTab) {
 
 function tabCount(t) {
   const c = state.inboxCounts || {};
-  const n = t.view === 'mywork' ? c.mywork : t.view === 'approvals' ? c.approvals : t.view === 'tickets' ? c.tickets : t.view === 'newtypes' && t.tab === 'waiting' ? c.parked : 0;
+  const n = t.view === 'mywork' ? c.mywork : t.view === 'approvals' ? c.approvals : t.view === 'tickets' ? c.tickets : t.view === 'timesheets' ? c.timesheets : t.view === 'newtypes' && t.tab === 'waiting' ? c.parked : 0;
   return n ? ` <span class="tab-count" aria-label="${n} waiting">${n}</span>` : '';
 }
 function navTabIsCurrent(tab, view, ntTab, section) {
@@ -289,7 +289,7 @@ function navRole() { return state.user && state.user.role; }
 // What is waiting for this person across Inbox: change requests plus money approvals. Read by the sidebar, the phone tab and the tabs.
 function navInboxWaiting() {
   const c = state.inboxCounts || {};
-  return (Number(c.tickets) || 0) + (Number(c.approvals) || 0);
+  return (Number(c.tickets) || 0) + (Number(c.approvals) || 0) + (Number(c.timesheets) || 0);
 }
 function navMenu() { return typeof ROLE_MENU !== 'undefined' ? ROLE_MENU[navRole()] : undefined; }
 
@@ -388,7 +388,7 @@ function workspaceGroups(id, section, role, menu) {
       {view:'expenses', label:'Expenses', words:'project costs receipts'},
       {view:'orders', label:'Purchase orders', words:'po order supplier materials'},
       {view:'bills', label:'All bills', words:'supplier invoice'},
-      {action:'due', label:'Bills due & Pay', words:'outstanding payments credits'},
+      {view:'billsdue', label:'Bills due & Pay', words:'outstanding payments credits'},
       {view:'paid', label:'Payments made', words:'supplier'},
       {tool:'items', label:'Item list', words:'materials units names'}
     );
@@ -557,20 +557,22 @@ function navRefresh() {
   const account = document.querySelector('.foot-user');
   if (account) { account.classList.toggle('active', state.view === 'account'); if (state.view === 'account') account.setAttribute('aria-current', 'page'); else account.removeAttribute('aria-current'); }
 
-  // The one count of things waiting for this person: change requests plus money approvals (the badge, the phone tab and the tabs all read it).
+  // The one count of things waiting for this person: change requests, money approvals and timesheets (the badge, the phone tab and the tabs all read it).
   const requests = state.workQueue?.waiting_tickets || 0;
   const money = isApprover() ? (state.approvals?.costs?.length || 0) + (state.approvals?.payments?.length || 0) : 0;
-  state.inboxCounts = {...(state.inboxCounts || {}), tickets: requests, approvals: money, parked: state.workQueue?.parked || 0};
+  const sheets = navCanOpen('timesheets') ? state.workQueue?.timesheets || 0 : 0;
+  state.inboxCounts = {...(state.inboxCounts || {}), tickets: requests, approvals: money, timesheets: sheets, parked: state.workQueue?.parked || 0};
   const waiting = navInboxWaiting();
   const badge = document.getElementById('approvalBadge');
   if (badge) { badge.innerHTML = typeof uiDigits === 'function' ? uiDigits(waiting, 'inbox-badge') : String(waiting); badge.hidden = !waiting; }   // the number rolls when it changes
   const inboxBtn = nav.querySelector('[data-section="inbox"]');
   if (inboxBtn) {
     // Opening Inbox lands where something is waiting: money approvals when no change request needs this person
-    inboxBtn.dataset.view = !requests && money ? 'approvals' : 'tickets';
+    inboxBtn.dataset.view = requests ? 'tickets' : money ? 'approvals' : sheets ? 'timesheets' : 'tickets';
     inboxBtn.setAttribute('aria-label', waiting ? `Inbox, ${waiting} waiting` : 'Inbox');
-    // The number counts change requests and money approvals only, so say so (new files and timesheets are not in it).
-    inboxBtn.title = waiting ? `${requests} change ${requests === 1 ? 'request' : 'requests'} and ${money} money ${money === 1 ? 'approval' : 'approvals'} waiting` : '';
+    // The number counts change requests, money approvals and timesheets, so say so (new files are not in it).
+    inboxBtn.title = waiting ? [requests && `${requests} change ${requests === 1 ? 'request' : 'requests'}`, money && `${money} money ${money === 1 ? 'approval' : 'approvals'}`,
+      sheets && `${sheets} ${sheets === 1 ? 'timesheet' : 'timesheets'}`].filter(Boolean).join(', ') + ' waiting' : '';
   }
   // Settings shows a "!" when the System check has failed (admins only). The button's name says so, since a badge span cannot be announced.
   const needsAttention = isAdmin() && state.safety?.overall === 'fail';
@@ -704,7 +706,7 @@ function navPinnedEntries() {
 
 // Every screen that can be pinned: the menu's screens, and the money lists that are pages of their own (moneylists.js).
 function navPinnable() {
-  const lists = navCanOpen('books') ? [['expenses', 'Expenses'], ['orders', 'Purchase orders'], ['bills', 'All bills'], ['paid', 'Payments made'], ['contacts', 'Contacts']] : [];
+  const lists = navCanOpen('books') ? [['expenses', 'Expenses'], ['orders', 'Purchase orders'], ['bills', 'All bills'], ['billsdue', 'Bills due & Pay'], ['paid', 'Payments made'], ['contacts', 'Contacts']] : [];
   return navEntriesFor(navRole(), navMenu()).concat(lists.map(([view, label]) => ({view, label})));
 }
 

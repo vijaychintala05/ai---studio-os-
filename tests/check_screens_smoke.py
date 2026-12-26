@@ -306,13 +306,17 @@ def test_home_quick_actions_open_the_existing_forms_and_destinations(admin, brow
         for label, destination in (
             ('Supplier bill', '#bkBillForm'),
             ('New supplier', '#bkVendorForm'),
-            ('Pay bills due', '#senseDrawer'),
         ):
             page.get_by_role('button', name='Quick actions', exact=True).click()
             actions.get_by_role('button', name=label, exact=True).click()
             expect(page.locator(destination)).to_be_visible()
             page.locator('#senseDrawerClose').click()
             expect(page.locator('#senseDrawer')).to_be_hidden()
+        page.get_by_role('button', name='Quick actions', exact=True).click()
+        actions.get_by_role('button', name='Pay bills due', exact=True).click()             # a page of its own, not a panel over Home
+        expect(page.get_by_role('heading', name='Bills due & Pay', exact=True)).to_be_visible()
+        expect(page.locator('#mainContent .bk-due-page')).to_be_visible()
+        screen.open_view('home')
         page.get_by_role('button', name='Quick actions', exact=True).click()
         actions.get_by_role('button', name='New project', exact=True).click()
         expect(page.locator('#entryDialog #f-name')).to_be_visible()
@@ -1192,7 +1196,7 @@ def test_every_new_menu_item_opens_its_own_form(admin, browser):
         'quote-new': '[data-sales-form="quote"]', 'invoice-new': '[data-sales-form="invoice"]',
         'receipt-new': '[data-sales-form="receipt"]', 'credit-new': '[data-sales-form="credit"]',
         'order-new': '#uPurchaseOrderForm', 'bill': '#bkBillForm', 'books-expense': '#moneyEntryForm',
-        'due': '#senseDrawerBody', 'client': '#senseClientForm', 'vendor': '#bkVendorForm', 'account': '#senseAccountForm',
+        'due': '#mainContent .bk-due-page', 'client': '#senseClientForm', 'vendor': '#bkVendorForm', 'account': '#senseAccountForm',
         'transfer': '#bkTransferForm', 'journal': '#bkJournalForm',
     }
     with browser.new_context(service_workers='block') as context:
@@ -1277,19 +1281,13 @@ def test_rejected_ticket_keeps_its_reason_in_inbox_and_chat(admin, browser):
         expect(card.get_by_role('heading', name='New project · Fictional Rejected Studio')).to_be_visible()
         expect(card.get_by_text(re.compile(rf'^Rejected .*Request #{ticket_id}$'))).to_be_visible()
         expect(card.get_by_text(f'Rejected: {reason}', exact=True)).to_be_visible()
-        card.get_by_role('button', name='Save review', exact=True).click()
-        expect(page.get_by_text('Record this review?', exact=True)).to_be_visible()
-        expect(page.locator('#undoBar')).not_to_be_visible()
-        with page.expect_response(lambda response: response.url.endswith(f'/api/tickets/{ticket_id}/commit')) as saved:
-            page.get_by_role('button', name='Continue', exact=True).click()
-        assert saved.value.ok and not saved.value.json()['committed_records']
-        expect(page.get_by_text('Review recorded. No changes were saved.', exact=True)).to_be_visible()
+        # A rejected request is finished: there is nothing left to press, for the owner or for the person who asked.
         expect(card.get_by_role('button', name='Save review', exact=True)).to_have_count(0)
         expect(row).to_be_visible()
         expect(card.get_by_role('button', name='Undo save', exact=True)).to_have_count(0)
         assert not any(row['name'] == 'Fictional Rejected Studio' for row in admin.get('/api/projects').json())
         ticket = admin.get(f'/api/tickets/{ticket_id}').json()
-        assert ticket['status'] == 'committed'
+        assert ticket['status'] != 'committed'
         assert ticket['review_status'] == 'rejected'
         session_id = ticket['session_id']
         # A form is not a chat, so it is not in the list of chats; its own page still opens and says what happened.
@@ -2624,7 +2622,7 @@ def test_apply_supplier_credit_from_bill_payment_then_pay_remaining(admin, brows
         save(admin, {'ticket_id': ticket})
         page.reload()
         screen.open_view('books')
-        page.get_by_role('button', name='Bills due & Pay', exact=True).click()
+        page.locator('#mainContent').get_by_role('button', name='Bills due & Pay', exact=True).click()
         remaining = page.locator(f'input[name="due_amt_direct_bill_{bill}"]')
         expect(remaining).to_have_value('21400.00')
         expect(page.get_by_text('₹3,000 supplier credit available', exact=True)).to_be_visible()
@@ -3172,8 +3170,10 @@ def test_operations_place_drawing_pin(admin, browser, tmp_path, monkeypatch):
         dialog = page.locator('#entryDialog')
         dialog.get_by_label('Task title', exact=False).fill('Review counter height')
         dialog.get_by_label('Drawing revision').select_option(str(drawing['id']))
-        dialog.get_by_text('Place pin on image').click()
+        # The drawing shows by itself once a revision is chosen; the numbers stay folded away for anyone who wants to type them.
         canvas = dialog.locator('canvas')
+        expect(canvas).to_be_visible()
+        expect(dialog.locator('#tp-tf-x')).not_to_be_visible()
         canvas.scroll_into_view_if_needed()
         box = canvas.bounding_box()
         x, y = int(box['x'] + box['width'] / 2), int(box['y'] + box['height'] / 2)

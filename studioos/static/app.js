@@ -619,7 +619,7 @@ function ticketDetail(t){
  const flags=pending.flatMap(item=>item.flags||[]).join(' ').toLowerCase();
  const checks=`${/possible_duplicate|near_match_existing/.test(flags)?'<label><input type="checkbox" name="change-check" value="duplicate"> I checked for a duplicate</label>':''}
  ${/unusually_high_amount|amount_from_file/.test(flags)?'<label><input type="checkbox" name="change-check" value="amount"> I checked the amount</label>':''}`;
- const canSave=active && t.can_commit===true;
+ const canSave=active && t.can_commit===true && reviewStatus!=='rejected' && reviewStatus!=='withdrawn' && reviewStatus!=='replaced';   // a request that was refused has nothing to save
  const buttons=(i)=>!active||i.status==='rejected'?'':i.status==='returned'?`<p>Returned for correction: ${esc(plainChangeCopy(i.note||''))}</p>${state.user?.id===t.submitter_id||isAdmin()?`
  <button class="btn btn-secondary" data-action="edit-ticket-item" data-id="${i.id}">Fix change</button><button class="btn btn-primary" data-action="resubmit-item" data-id="${i.id}">Send again</button>`:''}`:
  `${i.can_approve===true&&(!oneStep||pending.length>1)?`<button class="btn btn-primary" data-action="approve-ticket-item" data-id="${i.id}">Approve item</button>`:''}
@@ -635,7 +635,7 @@ function ticketDetail(t){
  ${approvalWarnings(i)}<div class="approval-buttons">${buttons(i)}</div></div>`).join('')}
  ${oneStep?`<div class="change-approval">${checks}<button class="btn btn-primary" data-action="approve-save-change" data-id="${t.id}">${pending.length>1?"Approve and save all":"Approve and save"}</button></div>`:''}
  ${active&&t.can_approve!==true&&pending.length>0?`<p class="muted">${esc(t.reason||'An authorized reviewer needs to review this change.')}</p>`:''}
- ${canSave?`<button class="btn btn-primary" data-action="commit-ticket" data-id="${t.id}" ${reviewStatus==='rejected'?'data-record-review="true"':''}>${reviewStatus==='rejected'?'Save review':'Save approved changes'}</button>`:''}
+ ${canSave?`<button class="btn btn-primary" data-action="commit-ticket" data-id="${t.id}">Save approved changes</button>`:''}
  ${active&&state.user?.id===t.submitter_id&&t.items.some(i=>['pending','returned'].includes(i.status))&&!t.items.some(i=>i.status==='approved')?`<button class="btn btn-secondary" data-action="withdraw-ticket" data-id="${t.id}">Take this request back</button>`:''}
  ${reviewStatus==='committed'&&isAdmin()?`<button class="btn btn-danger" data-action="reverse-ticket" data-id="${t.id}">Undo save</button>`:''}
  <details><summary>History of this request</summary><div class="ticket-transcript">${(t.conversation||[]).map(m=>`<p>${m.speaker==='user'?'':m.speaker==='system'?'':'<strong>Ask Sensy:</strong> '}${text(m.speaker==='user'&&!m.text.startsWith('Typed form reviewed as a draft')?m.text:changeRequestSummary(m.text))}</p>`).join('')}</div></details>

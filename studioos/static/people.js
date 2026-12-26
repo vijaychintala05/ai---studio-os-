@@ -47,10 +47,16 @@ function peOrgChart(people) {
     const list = (byManager.get(key) || []).filter(p => !drawn.has(p.id));
     if (!list.length) return '';
     list.forEach(p => drawn.add(p.id));
-    return `<ul class="g-link-list">${list.map(p => `<li>${peOpen(p.id, p.name)}` +
-      (p.designation ? ` <small class="muted">${esc(p.designation)}</small>` : '') + branch(p.id) + '</li>').join('')}</ul>`;
+    return `<ul class="pe-org">${list.map(p => `<li>${card(p)}${branch(p.id)}</li>`).join('')}</ul>`;
   };
+  const card = p => `<div class="pe-org-card">${peMember(p)}<small class="muted">${esc([p.designation, p.department].filter(Boolean).join(', ') || 'No designation yet')}</small></div>`;
+  // Someone with nobody above or below them is not part of the chart yet: listed after it, so the chart itself stays readable.
+  const tops = byManager.get(0) || [], alone = tops.filter(p => !byManager.has(p.id));
+  byManager.set(0, tops.filter(p => byManager.has(p.id)));
   let out = branch(0);
+  alone.forEach(p => drawn.add(p.id));
+  if (alone.length) out += `<h3 class="pe-org-loose-title">No manager set yet (${alone.length})</h3><p class="muted">Open a person and use Change to say who they report to.</p>` +
+    `<ul class="pe-org-loose">${alone.map(p => `<li>${card(p)}</li>`).join('')}</ul>`;
   const left = people.filter(p => !drawn.has(p.id));   // only people caught in a loop of managers are left
   if (left.length) out += `<p class="muted">These people report to each other in a loop; change one of their managers:</p>` +
     `<ul class="g-link-list">${left.map(p => `<li>${peOpen(p.id, p.name)}</li>`).join('')}</ul>`;
@@ -360,6 +366,7 @@ function pePersonView() {
       `<div class="g-values">${peKv('Open tasks', String(Number(w.open_tasks)))}${peKv('Time logged', esc(peHours(w.logged_minutes)))}` +
       `${peKv('Time they can work', esc(peHours(w.capacity_minutes)))}${peKv('Use', esc(use))}${peKv('Leave days this year', esc(peDays(w.leave_days_this_year)))}</div>`)]);
   }
+  if (d.projects) parts.push(['projects', 'Projects', () => pePersonProjects(p, d)]);
   if (d.cost) {
     const c = d.cost;
     const notes = [!c.state_set && 'their state is not set, so only firm-wide holidays count',
@@ -394,6 +401,29 @@ function pePersonView() {
   return head(p.name, [p.designation, p.department].filter(Boolean).join(', ')) + back + picker + gkSections('pePersonSection', parts);
 }
 
+/* The projects a person is on, and (for the owner) a way to add them to one from here. */
+function pePersonProjects(p, d) {
+  if (d.projects.all) return gkPanel('Projects', '', '<p class="muted">Their role sees every project, so they are not added one by one.</p>');
+  const on = new Set(d.projects.list.map(x => x.id));
+  const rest = (state.projects || []).filter(x => !on.has(x.id));
+  const rows = d.projects.list.length ? `<ul class="g-link-list">${d.projects.list.map(x =>
+    `<li>${gkButton('openProject', x.name, `data-id="${Number(x.id)}"`)}</li>`).join('')}</ul>` : '<p>Not on any project yet, so they see no project work.</p>';
+  const add = !d.is_owner ? '<p class="muted">The owner adds people to a project.</p>'
+    : rest.length ? gkForm('addToProject', gkSelect('Add to a project', 'project_id', [['', 'Choose a project'], ...rest.map(x => [x.id, x.name])], '', 'required'), 'Add', `data-id="${Number(p.id)}"`)
+      : '<p class="muted">They are on every project.</p>';
+  return gkPanel('Projects', 'They see the tasks, files and site reports of these projects only.', rows + add);
+}
+
+async function peAddToProject(form) {
+  const project = Number(gkValues(form).project_id), person = Number(form.dataset.id);
+  if (!project) throw new Error('Choose a project first.');
+  const url = `/api/projects/${project}/members`;
+  const now = (await api(url)).members.map(m => m.user_id);
+  if (!now.includes(person)) await api(url, {method: 'PUT', body: JSON.stringify({user_ids: [...now, person]})});
+  gkForget('pe:person');
+  notify('Added to the project.');
+}
+
 function peNumberOrNull(raw, what) {
   if (raw === '' || raw === undefined) return null;
   const n = Number(raw);
@@ -418,11 +448,13 @@ gkScreen('person', {
       switchView('people');
     },
     openPerson: el => peOpenPerson(el.dataset.id),
+    openProject: el => openProject(Number(el.dataset.id)),
     backToPeople: () => switchView('people'),
     month: el => { state.gk.ui.peMonth = el.dataset.month; },
   },
   submit: {
     fix: peSendFix,
+    addToProject: peAddToProject,
     adjust: async form => {
       const v = gkValues(form), days = Number(v.days);
       if (!v.days || !Number.isFinite(days) || days * 2 !== Math.round(days * 2)) throw new Error('Give the days in half days, like 1.5 or -2.');
@@ -470,10 +502,10 @@ function peLeaveStart(year, cal) {
 function peLeaveForm(year, policy, monthly, expiry) {
   const rows = [...(policy || [])];
   while (rows.length < PE_LEAVE_ROWS) rows.push({name: '', yearly_days: '', carry_forward_max: ''});
-  return gkForm('leavePolicy', rows.map((t, i) =>
+  return gkForm('leavePolicy', rows.map((t, i) => `<div class="pe-leave-type">` +
     gkInput(`Leave type ${i + 1}`, `name${i}`, 'maxlength="60"', 'text', t.name) +
     gkInput('Days a year', `days${i}`, 'inputmode="numeric"', 'text', t.yearly_days ?? '') +
-    gkInput('Most days carried to next year (empty for no limit)', `carry${i}`, 'inputmode="numeric"', 'text', t.carry_forward_max ?? '')).join('') +
+    gkInput('Most days carried to next year (empty for no limit)', `carry${i}`, 'inputmode="numeric"', 'text', t.carry_forward_max ?? '') + '</div>').join('') +
     gkInput('Most paid leave days in a month (empty for no limit)', 'monthly_limit', 'inputmode="numeric"', 'text', monthly ?? '') +
     gkInput('Comp-off lapses after this many days (empty: it does not lapse)', 'comp_off_expiry_days', 'inputmode="numeric"', 'text', expiry ?? ''),
   `Draft leave policy for ${year}`, `data-year="${Number(year)}"`);

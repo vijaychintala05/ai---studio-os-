@@ -54,3 +54,57 @@
   .pe-tools .btn, .pe-members label { min-height: 44px; }
   .pe-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* One leave type a row: its name, days a year and days carried over stay side by side. */
+.pe-leave-type {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 2fr 1fr 2fr;
+  gap: 12px 16px;
+  align-items: end;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+/* Org chart: a card for each person, joined by lines to the people who report to them. */
+.pe-org, .pe-org-loose { list-style: none; margin: 0; padding: 0; }
+.pe-org .pe-org { margin-inline-start: 26px; }
+.pe-org li { position: relative; padding-top: 12px; }
+.pe-org .pe-org > li { padding-inline-start: 26px; }
+.pe-org .pe-org > li::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0;
+  width: 26px;
+  height: 42px;
+  border-inline-start: 1.5px solid var(--edge);
+  border-bottom: 1.5px solid var(--edge);
+}
+.pe-org .pe-org > li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0;
+  bottom: 0;
+  border-inline-start: 1.5px solid var(--edge);
+}
+.pe-org-card {
+  display: inline-grid;
+  gap: 2px;
+  min-width: min(260px, 100%);
+  max-width: 100%;
+  padding: 10px 14px;
+  background: var(--card);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.pe-org-loose-title { margin: 28px 0 4px; font-size: 15px; }
+.pe-org-loose { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 10px; margin-top: 12px; }
+.pe-org-loose .pe-org-card { display: grid; min-width: 0; }
+@media (max-width: 600px) {
+  .pe-leave-type { grid-template-columns: minmax(0, 1fr); }
+  .pe-org .pe-org { margin-inline-start: 12px; }
+  .pe-org .pe-org > li { padding-inline-start: 16px; }
+  .pe-org .pe-org > li::before { width: 16px; }
+}

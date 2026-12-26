@@ -383,6 +383,7 @@
 .acb-index button:focus-visible,.acb-index summary:focus-visible{outline:2px solid var(--sense-amber);outline-offset:-2px}
 .acb-waiting:not(:empty){min-width:22px;padding:0 var(--space-1);border-radius:var(--radius-pill);background:var(--warn-bg);color:var(--warn);font-size:var(--fs-caption);font-weight:600;text-align:center}
 .acb-page{min-width:0;margin:0;padding:var(--space-5) var(--space-6) var(--space-6);scroll-margin-top:80px}
+#uLedgerOutput.acb-page{max-height:none;overflow:visible}   /* the page scrolls, not a short box that hides the form's buttons */
 .acb-page h3{margin:0 0 var(--space-3);font-size:var(--fs-title-s);line-height:var(--lh-title-s)}
 .acb-page .w-table-wrap{margin:0}
 .acb-start{max-width:52ch}
@@ -471,3 +472,4 @@
   .ac-day .ac-row{grid-template-columns:72px minmax(0,1fr)}
   .ac-who{grid-column:2;text-align:left;margin-top:calc(var(--space-2) * -1)}
 }
+.bk-due-page>.panel>.panel-head,.bk-due-page>.money-inline-panel>.panel-head{display:none}   /* the page's own title says it */

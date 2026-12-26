@@ -398,6 +398,13 @@ for (const [kind, def] of Object.entries(ML_LISTS)) {
   gkScreen(kind, {title: def.title, roles: BK_WRITE_ROLES, view: () => mlView(kind), click: ML_CLICKS, change: ML_CHANGES});
 }
 
+function bkDuePage() {
+  if (!state.bk.dueData && !state.bk.dueError) bkLoadDue();
+  return head('Bills due & Pay', 'Tick unpaid bills to pay together in one approval.') +
+    (state.bk.dueError ? `<p class="notice fail" role="alert">${esc(state.bk.dueError)}</p>` : `<div class="bk-due-page">${bkBillsDueHtml()}</div>`);
+}
+gkScreen('billsdue', {title: 'Bills due & Pay', roles: BK_WRITE_ROLES, view: bkDuePage});
+
 document.addEventListener('input', e => {
   if (e.target.matches?.('[data-ml-search]')) { mlState(mlKindNow()).q = e.target.value; mlRedrawTable(); return; }
   const form = e.target.closest?.('#bkExpenseEditForm');

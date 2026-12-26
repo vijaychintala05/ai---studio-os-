@@ -201,7 +201,7 @@ function bkHomeView() {
   // The Money tabs above already reach Sales, Reports, Bank feed and Accounting, so Books does not repeat them as a second row.
   const addBillBtn = `<div class="money-action-bar" role="toolbar" aria-label="Books quick actions">` +
     `<button type="button" class="btn btn-accent" data-sense-new="bill" aria-pressed="${ap === 'bill'}"${off}>+ Supplier bill</button>` +
-    `<button type="button" class="btn btn-secondary" data-sense-new="due" aria-pressed="${ap === 'due'}"${off}>Bills due &amp; Pay</button>` +
+    `<button type="button" class="btn btn-secondary" data-sense-new="due"${off}>Bills due &amp; Pay</button>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="bills"${off}>All bills</button>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="expenses"${off}>Expenses</button>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="contacts">Contacts</button>` +
@@ -215,7 +215,7 @@ function bkHomeView() {
     `<button type="button" class="btn btn-secondary btn-sm" data-sense-new="journal" aria-pressed="${ap === 'journal'}"${off}>Manual journal</button>` +
     `<button type="button" class="btn btn-secondary btn-sm" data-sense-new="entries"${off}>Past journals &amp; moves</button>` +
     `</div></details></div>` +
-    (ap === 'vendor' ? bkVendorFormHtml() : ap === 'bill' ? bkBillFormHtml() : ap === 'due' ? bkBillsDueHtml() : ap === 'transfer' ? bkTransferFormHtml() : ap === 'journal' ? bkManualJournalFormHtml() : '');
+    (ap === 'vendor' ? bkVendorFormHtml() : ap === 'bill' ? bkBillFormHtml() : ap === 'transfer' ? bkTransferFormHtml() : ap === 'journal' ? bkManualJournalFormHtml() : '');
   return head('Books', projectId ? 'The project table shows the selected project. The company summary covers all projects.' : 'What is owed, what is in the bank, and which months are closed.') + addBillBtn + (cards || companyFirst()) + bkCompanyProjects(scoped(h.projects_without_company), 'Projects waiting for a company') + `<p class="muted">${esc(h.note)}</p>`;
 }
 
@@ -1656,17 +1656,22 @@ render = function () {
 
 function openParty(id) { Object.assign(state.bk, {partyId: Number(id), party: null, loading: null, partyEdit: false, applySource: null, refundSource: null, partyFrom: '', partyTo: ''}); switchView('party'); }
 
-async function openBooksDue() {
+/* Bills due & Pay: a page, so it keeps its place in the menu, has an address and comes back with Back. */
+function openBooksDue(vendor = null) {
+  Object.assign(state.bk, {dueFilterVendor: vendor, dueData: null, dueError: ''});
+  if (state.view === 'billsdue') render(); else switchView('billsdue');
+}
+
+async function bkLoadDue() {
+  if (state.bk.dueLoading) return;
   const session = state.session;
-  state.bk.dueOpen = true;
-  if (state.view === 'books') render();
-  else switchView('books');
+  state.bk.dueLoading = true;
   try {
     const data = await api('/api/books/bills-due');
-    if (state.session !== session) return;
-    state.bk.dueData = data;
-    if (state.view === 'books') render();
-  } catch (error) { notify(error.message, true); }
+    if (state.session === session) state.bk.dueData = data;
+  } catch (error) { if (state.session === session) state.bk.dueError = error.message; }
+  finally { state.bk.dueLoading = false; }
+  if (state.session === session && state.view === 'billsdue') render();
 }
 
 const _bkSwitchView = switchView;
@@ -1792,7 +1797,7 @@ document.addEventListener('click', e => {
     if (closePanel.closest('#senseDrawer')) closeSenseDrawer();
     state.bk.activePanel = null;
     state.bk.dueFilterVendor = null;
-    render();
+    if (state.view === 'billsdue') switchView('books'); else render();
     return;
   }
   if (e.target.closest('[data-bk="back-contacts"]')) {
@@ -1846,11 +1851,7 @@ document.addEventListener('click', e => {
   }
   const partyPayBills = e.target.closest('[data-bk="party-pay-bills"]');
   if (partyPayBills) {
-    state.bk.activePanel = 'due';
-    state.bk.dueFilterVendor = {id: Number(partyPayBills.dataset.vendor) || 0, name: partyPayBills.dataset.vendorName || 'Supplier'};
-    state.bk.dueData = null;
-    api('/api/books/bills-due').then(r => { state.bk.dueData = r; render(); }).catch(err => notify(err.message, true));
-    switchView('books');
+    openBooksDue({id: Number(partyPayBills.dataset.vendor) || 0, name: partyPayBills.dataset.vendorName || 'Supplier'});
     return;
   }
   if (e.target.closest('[data-bk="due-clear-vendor"]')) {
@@ -1902,13 +1903,6 @@ document.addEventListener('click', e => {
       rmJrLine.closest('.bk-jr-line')?.remove();
       bkUpdateJournalBalance(form);
     }
-    return;
-  }
-  const toggleDue = e.target.closest('[data-bk="toggle-due"]');
-  if (toggleDue) {
-    state.bk.dueFilterVendor = null;
-    if (state.bk.activePanel === 'due') { state.bk.activePanel = null; render(); }
-    else { state.bk.activePanel = 'due'; openBooksDue(); }
     return;
   }
   const toggle = e.target.closest('[data-bk="toggle-bill"]');

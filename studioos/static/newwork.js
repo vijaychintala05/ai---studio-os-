@@ -347,7 +347,10 @@ function nwViewsView() {
     `<div><button type="button" class="btn btn-secondary btn-sm" data-nw="use-template" data-key="${esc(t.key)}" data-scope="user">Add for me</button>` +
     `${roleIn('MANAGE_ROLES') && !t.in_use ? ` <button type="button" class="btn btn-primary btn-sm" data-nw="use-template" data-key="${esc(t.key)}" data-scope="system">Add for everyone</button>` : ''}</div></div>`).join('');
   const readyMade = tpl ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Ready-made views</div><div class="panel-sub">Adding one opens a change request; it appears once it is approved.</div></div></div><div class="panel-body">${tpl}</div></section>` : '';
-  const cvdNewBtn = typeof cvdCanBuildView === 'function' && cvdCanBuildView() ? '<div class="section-gap"><button type="button" class="btn btn-primary btn-sm" data-cvd="new-view">+ New custom view</button></div>' : '';
+  // One "New view" button: the builder of viewbar.js where it is on and this person may use it, else the three-step one.
+  const fb = state.nw.fb, bar = typeof fbBuilderPanel === 'function';
+  const oneStep = bar && (!fb?.catalog || (fb.catalog.enabled && FB_PROPOSERS.includes(state.user?.role)));
+  const cvdNewBtn = !oneStep && typeof cvdCanBuildView === 'function' && cvdCanBuildView() ? '<div class="section-gap"><button type="button" class="btn btn-primary" data-cvd="new-view">+ New view</button></div>' : '';
   return head('Saved views', 'Views set up by your team, run for you with your own access. New views and changes go through a change request.') + cvdNewBtn + (typeof fbBuilderPanel === 'function' ? fbBuilderPanel() : '') + readyMade +
     `<section class="panel"><div class="panel-head"><div class="panel-title">Views you can see</div></div><div class="w-types">${list || empty('◔', 'No saved views yet', 'A view is made by proposing it; an AI client can draft one for you to approve.', {label: 'Open dashboards', view: 'insights'})}</div></section>` + body;
 }

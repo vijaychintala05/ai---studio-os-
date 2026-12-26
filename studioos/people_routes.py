@@ -11,11 +11,11 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .access import assigned_to, visible_project_ids   # the one "whose task is it" rule
+from .access import assigned_to, sees_all_projects, visible_project_ids   # the one "whose task is it" rule
 from . import people_core as core
 from . import people_leave as leave
 from . import people_rules as rules
-from .db import Task, User
+from .db import Project, ProjectMember, Task, User
 from .deps import get_db
 from .roles import (ADMIN_ONLY, MANAGE_ROLES, PEOPLE_DIRECTORY_ROLES, PEOPLE_EDIT_ROLES, PEOPLE_INSIGHT_ROLES, RATE_ROLES,
                     STAFF_WRITE_ROLES)
@@ -291,6 +291,12 @@ def person(person_id: int, user: User = Depends(current_user), db: Session = Dep
             for entry in out['jobs']:
                 entry['manager_id'] = None
         out['work'] = _month_figures(db, who, job, user)
+    if user.role in MANAGE_ROLES:
+        # Who works on what: owner and managers only, the same people who can read a project's own list.
+        out['projects'] = {'all': sees_all_projects(who), 'list': [] if sees_all_projects(who) else [
+            {'id': pid, 'name': name} for pid, name in db.execute(
+                select(Project.id, Project.name).join(ProjectMember, ProjectMember.project_id == Project.id)
+                .where(ProjectMember.user_id == who.id, Project.deleted_at.is_(None)).order_by(Project.name))]}
     if user.role in RATE_ROLES:
         out['cost'] = rules.productive_figures(db, who)
     if user.role in ADMIN_ONLY:

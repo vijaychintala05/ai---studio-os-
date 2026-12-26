@@ -53,7 +53,7 @@ function flowLoad() {
 }
 const flowViews = saved => navEntriesFor(navRole(), navMenu()).map(entry => entry.view).concat(
   navCanOpen('projects') && state.projects.some(project => project.id === saved?.pid) ? ['project'] : [],
-  navCanOpen('books') ? ['expenses', 'orders', 'bills', 'paid', 'contacts'] : [],
+  navCanOpen('books') ? ['expenses', 'orders', 'bills', 'billsdue', 'paid', 'contacts'] : [],
   navCanOpen('books') && Number(saved?.pid) ? ['party'] : [],
   (navCanOpen('people') || navCanOpen('team')) && Number(saved?.pid) ? ['person'] : []
 );
@@ -160,7 +160,7 @@ function flowBack(y, loading) {
 }
 // Somebody followed a link to a screen their role does not have: say so, rather than quietly showing another one.
 function flowRefused(asked) {
-  const known = navEntriesFor('admin', undefined).map(x => x.view).concat(['expenses', 'orders', 'bills', 'paid', 'contacts']);
+  const known = navEntriesFor('admin', undefined).map(x => x.view).concat(['expenses', 'orders', 'bills', 'billsdue', 'paid', 'contacts']);
   if (known.includes(asked.v) && !flowViews(asked).includes(asked.v)) notify('You don’t have access to this screen.', true);
 }
 

@@ -148,6 +148,7 @@ function bfImportHtml() {
         '</select></label>'
       ).join('') + '</div>' + sampleHtml + '</fieldset>'
     : '';
+  const why = !csv ? 'Choose the statement CSV first.' : bfColumnsReady(csv.columns) ? '' : 'Choose the date column and the amount columns first.';   // a grey button says what it waits for
   return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><h2 class="panel-title">Import a bank statement</h2>` +
     `<p class="panel-sub">Choose the CSV from your bank. It is kept in Documents as the proof, or choose a statement already kept there. ` +
     `The rows become one change request; nothing is added to the books until it is approved.</p></div><button type="button" class="btn btn-secondary btn-sm" data-bf="toggle-import">Close</button></div>` +
@@ -156,7 +157,7 @@ function bfImportHtml() {
     `<input type="file" id="bfCsvFile" class="form-input" accept=".csv,text/csv"></label>` +
     `<label class="g-field"><span>Proof (bank statement PDF, CSV or Excel)</span>` +
     `<select id="bfEvidence" class="form-input">${docOpts}</select></label>` +
-    `</div>${preview}<div class="money-form-actions"><button type="button" class="btn btn-primary btn-sm" data-bf="import"${csv && bfColumnsReady(csv.columns) ? '' : ' disabled'}>Draft import for approval</button><button type="button" class="btn btn-secondary btn-sm" data-bf="toggle-import">Cancel</button></div>` +
+    `</div>${preview}<div class="money-form-actions"><button type="button" class="btn btn-primary btn-sm" data-bf="import"${why ? ' disabled aria-describedby="bfImportWhy"' : ''}>Draft import for approval</button><button type="button" class="btn btn-secondary btn-sm" data-bf="toggle-import">Cancel</button></div>${why ? `<p class="muted" id="bfImportWhy">${why}</p>` : ''}` +
     `</div></section>`;
 }
 

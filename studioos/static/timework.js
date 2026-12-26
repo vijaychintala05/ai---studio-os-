@@ -23,9 +23,16 @@ const twSubmitting = new Set();
 let twSavingEntry = false;
 
 async function twPropose(kind, data, requestKey = null) {
-  await gkDraft('/api/time/propose', {kind, data, ...(requestKey ? {request_key: requestKey} : {})});
+  // Time typed in is only kept: it reaches a manager once it is submitted, so the message says so and leads there.
+  const kept = kind === 'time_log' ? ['Saved, but not submitted yet. A manager sees it after you submit it.', {label: 'Submit it', run: twOpenSubmit}] : [];
+  await gkDraft('/api/time/propose', {kind, data, ...(requestKey ? {request_key: requestKey} : {})}, 'Drafted', ...kept);
   gkForget('tw:');
   if (state.nw) state.nw.time = null;
+}
+
+function twOpenSubmit() {
+  state.gk.ui.twSection = 'submit';
+  if (state.view === 'mytime') render(); else switchView('mytime');
 }
 
 /* ------------------------------------------------------------ added to My time ------------------------ */
@@ -78,9 +85,10 @@ function twMyPanels() {
   const estimate = roleIn('TASK_CREATE_ROLES') && tasks.length
     ? gkPanel('Estimate a task', 'Used by the workload warning.', gkForm('estimate', gkSelect('Task', 'task_id', tasks.map(t => [t.id, t.title]), tasks[0].id) +
       gkInput('Estimate in hours', 'hours', 'required inputmode="decimal"'), 'Draft estimate')) : '';
+  const toSubmit = Array.isArray(mine) ? mine.filter(e => e.status === 'draft').length : 0;
   return gkSections('twSection', [
-    state.nw?.time?.settings?.can_log_time !== false && ['add', 'Add time', () => gkPanel('Add time', 'For work the timer did not catch.', add)],
-    ['submit', 'Submit', () => gkPanel('Submit your time', 'Submitted time goes to a manager.', list)],
+    state.nw?.time?.settings?.can_log_time !== false && ['add', 'Add time', () => gkPanel('Add time', 'For work the timer did not catch. Saving keeps it; a manager sees it after you submit it.', add)],
+    ['submit', toSubmit ? `Submit (${toSubmit})` : 'Submit', () => gkPanel('Submit your time', 'Submitted time goes to a manager.', list)],
     ['leave', 'My leave', () => gkPanel('My leave', '', leave + leaveForm)],
     estimate && ['estimate', 'Estimate a task', () => estimate],
   ]);

@@ -465,12 +465,15 @@ def collect_work_items(
     ).all()
     own_open_ids = [tk.id for tk in own_tickets if tk.status != 'committed' and tk.id not in seen_ticket_ids]
     own_item_statuses: dict[int, set[str]] = {}
+    own_decided_at: dict[int, object] = {}
     if own_open_ids:
-        for tid, st in db.execute(
-            select(ApprovalTicketItem.ticket_id, ApprovalTicketItem.status)
+        for tid, st, at in db.execute(
+            select(ApprovalTicketItem.ticket_id, ApprovalTicketItem.status, ApprovalTicketItem.decided_at)
             .where(ApprovalTicketItem.ticket_id.in_(own_open_ids))
         ).all():
             own_item_statuses.setdefault(int(tid), set()).add(str(st or '').casefold())
+            if at is not None:
+                own_decided_at[int(tid)] = at
 
     for tk in own_tickets:
         if tk.id in seen_ticket_ids:
@@ -503,13 +506,12 @@ def collect_work_items(
             continue
 
         statuses = own_item_statuses.get(tk.id, set())
-        if statuses & {'rejected', 'returned'}:
-            back = 'returned' in statuses
+        if 'returned' in statuses:
             items.append(core.make_work_item(
                 item_id=f'ticket:{tk.id}',
                 title=about(tk),
                 work_type='approval',
-                expected_outcome='Fix it and send it again' if back else 'Rejected',
+                expected_outcome='Fix it and send it again',
                 project_id=None,
                 project_name='Studio',
                 responsible_person=user_label,
@@ -517,7 +519,7 @@ def collect_work_items(
                 priority='high',
                 due_date='',
                 status='open',
-                next_action='Fix and send again' if back else 'Read why it was rejected',
+                next_action='Fix and send again',
                 today=today,
                 source={
                     'entity_type': 'ticket',
@@ -526,11 +528,38 @@ def collect_work_items(
                     'screen': 'tickets',
                     'tab': '',
                 },
-                impact='Sent back to you for a fix' if back else 'Rejected',
+                impact='Sent back to you for a fix',
                 updated_at=_iso(tk.created_at),
-                is_fix_and_resubmit=back,
+                is_fix_and_resubmit=True,
             ))
-        elif 'pending' in statuses:
+        elif statuses == {'rejected'}:
+            # The answer is no and there is nothing left to do: it belongs with what is finished, not with the work ahead.
+            decided = own_decided_at.get(tk.id) or tk.created_at
+            items.append(core.make_work_item(
+                item_id=f'ticket:{tk.id}',
+                title=about(tk),
+                work_type='approval',
+                expected_outcome='Rejected',
+                project_id=None,
+                project_name='Studio',
+                responsible_person=user_label,
+                assigned_by=user_label,
+                priority='low',
+                due_date='',
+                status='done',
+                next_action='Rejected. Open it to read why.',
+                today=today,
+                source={
+                    'entity_type': 'ticket',
+                    'entity_id': tk.id,
+                    'label': f'Change request #{tk.id}',
+                    'screen': 'tickets',
+                    'tab': '',
+                },
+                updated_at=_iso(decided),
+                completed_at=_iso(decided),
+            ))
+        elif 'pending' in statuses or statuses == {'approved', 'rejected'}:
             items.append(core.make_work_item(
                 item_id=f'ticket:{tk.id}',
                 title=about(tk),
@@ -658,7 +687,7 @@ def collect_work_items(
             hrs = round((te.minutes or 0) / 60, 2)
             items.append(core.make_work_item(
                 item_id=f'timesheet:{te.id}',
-                title=f"Timesheet: {who} ({hrs:g} h on {te.work_date.day} {te.work_date:%b %Y})",
+                title=f"Timesheet: {who} ({hrs:g} h on {rhythm_core.day_text(te.work_date)})",
                 work_type='timesheet_approval',
                 expected_outcome='Approve or return the timesheet entry',
                 project_id=proj_id,
