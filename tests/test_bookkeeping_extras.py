@@ -43,7 +43,7 @@ def test_client_statement_pdf_and_chat_link(admin, books):
     vendor_pdf = admin.get(links_of(vendor)[0]['href'])
     assert vendor_pdf.status_code == 200 and vendor_pdf.content.startswith(b'%PDF')
     vendor_body = text_of(vendor_pdf.content)
-    assert 'Vendor statement' in vendor_body and 'FICT-CHAT-B1' in vendor_body
+    assert 'Supplier statement' in vendor_body and 'FICT-CHAT-B1' in vendor_body
     assert '700.00' in vendor_body and 'INV-CHAT-1' not in vendor_body
     site, _ = staff(admin, 'ext.stmt.site', 'site_engineer')
     try:

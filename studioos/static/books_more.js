@@ -251,14 +251,14 @@ function bmAssetOutForm(list) {
   const x = list.find(row => Number(row.asset_id) === Number(state.bm.assetOut));
   if (!x) return '';
   const how = state.bm.assetHow || 'sold', f = state.bm.assetKept || {};
-  const pick = (name, label, options, help) => `<label class="g-field"><span>${label}</span><select name="${name}" class="form-input" required><option value="">Choose an account</option>${options}</select><small class="muted">${help}</small></label>`;
+  const pick = (name, label, options, help) => bmField(label, `<select name="${name}" class="form-input" required><option value="">Choose an account</option>${options}</select>`, help);
   return `<form id="bmAssetOutForm" class="section-gap" data-id="${Number(x.asset_id)}"><h3>Sell or remove: ${bmEsc(x.name)}</h3><p class="muted">In the books now: ${bmEsc(bmRs(x.book_value_paise))}. It leaves the list once this is approved.</p><div class="g-form">` +
-    `<label class="g-field"><span>What happened</span><select name="how" class="form-input">${[['sold', 'Sold'], ['scrapped', 'Thrown away or lost'], ['mistake', 'Entered by mistake']].map(([k, t]) => `<option value="${k}"${k === how ? ' selected' : ''}>${t}</option>`).join('')}</select></label>` +
-    `<label class="g-field"><span>Date</span><input type="date" name="date" class="form-input" required max="${localTodayIso()}" value="${bmEsc(f.date || localTodayIso())}"></label>` +
-    (how === 'sold' ? `<label class="g-field"><span>Sold for (₹)</span><input name="amount" class="form-input" required inputmode="decimal" value="${bmEsc(f.amount || '')}"></label>` +
+    bmField('What happened', `<select name="how" class="form-input">${[['sold', 'Sold'], ['scrapped', 'Thrown away or lost'], ['mistake', 'Entered by mistake']].map(([k, t]) => `<option value="${k}"${k === how ? ' selected' : ''}>${t}</option>`).join('')}</select>`) +
+    bmField('Date', `<input type="date" name="date" class="form-input" required max="${localTodayIso()}" value="${bmEsc(f.date || localTodayIso())}">`) +
+    (how === 'sold' ? bmField('Sold for (₹)', `<input name="amount" class="form-input" required inputmode="decimal" value="${bmEsc(f.amount || '')}">`) +
       pick('received', 'Money came into', bmAccountOptions(a => ['bank', 'cash'].includes(a.kind)), 'The bank or cash account that received it.') : '') +
     (how === 'mistake' ? '' : pick('result', 'Account for the profit or loss', bmAccountOptions(a => ['income', 'expense'].includes(a.kind), a => /sale of|profit|gain|loss/i.test(a.name)), 'The difference from its value in the books goes here.')) +
-    `<label class="g-field"><span>${how === 'mistake' ? 'What was wrong' : 'Note (optional)'}</span><input name="reason" class="form-input" maxlength="300"${how === 'mistake' ? ' required minlength="3"' : ''} value="${bmEsc(f.reason || '')}"></label></div>` +
+    bmField(how === 'mistake' ? 'What was wrong' : 'Note (optional)', `<input name="reason" class="form-input" maxlength="300"${how === 'mistake' ? ' required minlength="3"' : ''} value="${bmEsc(f.reason || '')}">`) + '</div>' +
     (how === 'mistake' ? '<p class="muted">Any depreciation already posted for it is taken back. Then register it again with the right details.</p>' : '') +
     '<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button><button type="button" class="btn btn-secondary" data-action="bm-asset-out" data-id="0">Cancel</button></div></form>';
 }
@@ -281,7 +281,7 @@ function bmAssetsPanel() {
     `<td class="b-num">${bmEsc(bmRs(x.book_value_paise))}</td><td>${x.next_charge_paise ? `${bmEsc(bmMonth(x.next_month))}: ${bmEsc(bmRs(x.next_charge_paise))}` : 'Nothing left to post'}</td><td><button type="button" class="btn btn-secondary btn-sm" data-action="bm-asset-out" data-id="${Number(x.asset_id)}" aria-label="Sell or remove ${bmEsc(x.name)}">Sell or remove</button></td></tr>`).join('');
   const losesValue = x => /deprec/i.test(x.name);
   const owned = x => x.account_type === 'fixed_asset', spent = x => ['expense', 'other_expense'].includes(x.account_type);
-  const sel = (n, l, options, help) => `<label class="g-field"><span>${l}</span><select name="${n}" class="form-input" required><option value="">Choose an account</option>${options}</select><small class="muted">${help}</small></label>`;
+  const sel = (n, l, options, help) => bmField(l, `<select name="${n}" class="form-input" required><option value="">Choose an account</option>${options}</select>`, help);
   const all = state.bm.accounts || [], missing = [!all.some(x => spent(x) && losesValue(x)) && 'Depreciation, under expenses', !all.some(x => !spent(x) && losesValue(x)) && 'Accumulated Depreciation, under Fixed Assets'].filter(Boolean);
   const first = missing.length ? `<p class="notice">Add ${missing.length > 1 ? 'these accounts' : 'this account'} first, so depreciation is kept apart from your other spending: ${missing.map(m => `<strong>${m}</strong>`).join(' and ')}. ` +
     '<button type="button" class="cx-link" data-view="chart">Open the chart of accounts</button></p>' : '';
@@ -306,7 +306,9 @@ document.addEventListener('change', e => {
   if (!form || e.target.name !== 'method') return;
   form.querySelectorAll('[data-bm-method]').forEach(el => { el.hidden = el.dataset.bmMethod !== e.target.value; });
 });
-function bmMonth(ym) { const d = new Date(`${ym}-01T00:00:00Z`); return Number.isNaN(d.getTime()) ? String(ym || '') : d.toLocaleDateString('en-IN', {month: 'long', year: 'numeric', timeZone: 'UTC'}); }
+// One labelled box of these forms: its name, the control and a line of help.
+function bmField(label, control, help = '') { return `<label class="g-field"><span>${label}</span>${control}${help ? `<small class="muted">${help}</small>` : ''}</label>`; }
+function bmMonth(ym) { return /^\d{4}-\d{2}$/.test(ym || '') ? homeDate(`${ym}-01`, {month: 'long', year: 'numeric'}) : String(ym || ''); }
 
 function bmJournalPanel() {
   const j = state.bm.journals || [], t = state.bm.templates || [];
@@ -343,8 +345,8 @@ function bmBudgetPanel() {
   const monthly = b => { const paid = Object.values(b.months), even = paid.every(x => Math.abs(x - paid[0]) < 1200); return even ? `${bmRs(paid[0])} a month` : 'Different each month'; };
   const rows = saved ? saved.budgets.map(b => `<tr><td>${bmEsc(b.name)}</td><td>${bmEsc(monthly(b))}</td><td class="b-num">${bmEsc(bmRs(b.total_paise))}</td><td><button type="button" class="btn btn-secondary btn-sm" data-action="bm-budget-change" data-id="${Number(b.account_id)}" data-paise="${Number(b.total_paise)}" aria-label="Change the budget for ${bmEsc(b.name)}">Change</button></td></tr>`).join('') : '';
   return bmPanel('Yearly budgets', 'What you plan to spend or earn in a financial year (April to March), account by account. The Budget vs actual report compares it with the books.',
-    `<h3>Budgets already set</h3><div class="g-form"><label class="g-field"><span>Financial year</span><select data-bm-budget="year" class="form-input">${yearOptions([yr - 1, yr, yr + 1], pick.year)}</select></label>` +
-    `<label class="g-field"><span>For</span><select data-bm-budget="project" class="form-input">${projects(pick.project)}</select></label></div>` +
+    `<h3>Budgets already set</h3><div class="g-form">` + bmField('Financial year', `<select data-bm-budget="year" class="form-input">${yearOptions([yr - 1, yr, yr + 1], pick.year)}</select>`) +
+    bmField('For', `<select data-bm-budget="project" class="form-input">${projects(pick.project)}</select>`) + '</div>' +
     (saved ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Account</th><th scope="col">By month</th><th scope="col">For the year</th><th scope="col"><span class="sr-only">Change</span></th></tr></thead><tbody>${rows || '<tr><td colspan="4">No budgets are set for this year yet.</td></tr>'}</tbody>` +
       `${rows ? `<tfoot><tr><th scope="row" colspan="2">Total</th><td class="b-num"><strong>${bmEsc(bmRs(saved.total_paise))}</strong></td><td></td></tr></tfoot>` : ''}</table></div>` : '<div class="loading">Loading…</div>') +
     `<form id="bmBudgetYearForm" class="section-gap"><h3>Set a year</h3><div class="g-form"><label class="g-field"><span>Account</span><select name="account" class="form-input" required><option value="">Choose an account</option>${accts}</select></label>` +

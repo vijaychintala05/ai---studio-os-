@@ -472,7 +472,7 @@ def _open_pdf(db, user, match, message) -> dict:
 
 
 def _open_statement(db, user, match) -> dict:
-    """Vendor statement (amount roles) or client statement (finance roles), whichever contact the name matches."""
+    """Supplier statement (amount roles) or client statement (finance roles), whichever contact the name matches."""
     from .books_chat import _visible_vendors
     name = match.group('name').strip().strip('"\'')
     vendors = [p for p in _visible_vendors(db, user) if p.name.casefold() == name.casefold()]

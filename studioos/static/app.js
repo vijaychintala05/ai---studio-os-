@@ -461,7 +461,7 @@ function newTypesView(){let rows=state.newTypes||[];return head('Waiting for a p
    and nobody has to press a second Approve on the task. */
 function reviewWorkItem(t){
  const item=(t?.items||[]).length===1?t.items[0]:null, data=item?.after||item?.after_data||{};
- return item?.item_type==='update_task'&&data.status==='in_review'&&(data.review_history||[]).at(-1)?.action==='submitted'&&['admin','manager','architect'].includes(state.user?.role)?data:null;
+ return item?.item_type==='update_task'&&data.status==='in_review'&&(data.review_history||[]).at(-1)?.action==='submitted'&&roleIn('TASK_CREATE_ROLES')?data:null;
 }
 async function finishReviewedWork(t){
  const work=reviewWorkItem(t);
@@ -557,6 +557,17 @@ function reviewLabel(item,key){
 function changeFacts(item){
  return `<dl class="change-values">${item.facts.map(f=>`<dt>${esc(f.label)}</dt><dd>${esc(f.value)}</dd>`).join('')}</dl>`;
 }
+// Twelve monthly budgets sent together are one yearly budget: the year for each account comes first, the months are folded away.
+function yearBudgetFacts(items){
+ if((items||[]).length<2||items.some(i=>i.item_type!=='finance_account_budget'||!i.facts?.length))return '';
+ const fact=(i,label)=>i.facts.find(f=>f.label===label)?.value||'';
+ const years=new Map();
+ for(const i of items){const k=[fact(i,'Account'),fact(i,'Financial year'),fact(i,'Project')].join('|');years.set(k,[...(years.get(k)||[]),i]);}
+ const row=(a,b)=>b?`<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`:'';
+ return `<dl class="change-values">${row('Company',fact(items[0],'Company'))}${[...years.values()].map(l=>
+  row('Account',fact(l[0],'Account'))+row('Financial year',fact(l[0],'Financial year'))+row('Project',fact(l[0],'Project'))+
+  row('For the whole year',paiseText(l.reduce((n,i)=>n+Number(i.after?.budget_paise||0),0)))).join('')}</dl>`;
+}
 function proposedValues(item, data){
  if(data===item.after&&item.facts?.length)return changeFacts(item);
  if(item.item_type==='person_custom_fields'&&data?.custom){
@@ -644,6 +655,7 @@ function ticketDetail(t){
  const reviewStatus=t.review_status||t.status;
  const pending=t.items.filter(item=>item.status==='pending');
  const bank=bankBatchReview(t);
+ const yearBudget=yearBudgetFacts(t.items);
  const oneStep=active && !bank && t.can_approve===true && pending.length>0;
  const checks=changeChecksHtml(pending);
  const canSave=active && t.can_commit===true && reviewStatus!=='rejected' && reviewStatus!=='withdrawn' && reviewStatus!=='replaced';   // a request that was refused has nothing to save
@@ -655,11 +667,11 @@ function ticketDetail(t){
  ${i.can_reject===true?`<button class="btn btn-danger" data-action="reject-ticket-item" data-id="${i.id}">Reject change</button>`:''}`;
  return `<section class="panel section-gap ticket-review" id="ticketReview"><div class="panel-head"><div><h2 class="panel-title">${esc(requestTitle(t))}</h2>
  <p class="panel-sub">${esc([ticketStatusWords(reviewStatus),requestBy(t),time(t.created_at),'Request #'+Number(t.id)].filter(Boolean).join(' · '))}</p></div><button class="btn btn-secondary" data-action="close-ticket">Close</button></div>
- <div class="panel-body">${bank}${t.items.map(i=>`<div class="approval-card"><h3>${esc(plainChangeCopy(i.title||'Proposed change'))}</h3>${isReplacedItem(i)?pill(statusWords('replaced'),ticketTone('replaced')):pill(statusWords(t.status==='committed'&&i.status==='approved'?'committed':i.status),ticketTone(t.status==='committed'&&i.status==='approved'?'committed':i.status))}
+ <div class="panel-body">${bank}${yearBudget?`<div class="approval-card"><h3>Yearly budget</h3>${yearBudget}</div><details><summary>Each month</summary>`:''}${t.items.map(i=>`<div class="approval-card"><h3>${esc(plainChangeCopy(i.title||'Proposed change'))}</h3>${isReplacedItem(i)?pill(statusWords('replaced'),ticketTone('replaced')):pill(statusWords(t.status==='committed'&&i.status==='approved'?'committed':i.status),ticketTone(t.status==='committed'&&i.status==='approved'?'committed':i.status))}
  ${i.status==='rejected'&&i.note?`<p>${isReplacedItem(i)?'':'Rejected: '}${esc(i.note)}</p>`:''}
  ${i.item_type === 'update_task' ? submissionEvidence(i.after?.review_history?.at(-1)) : ''}
  ${active && typeof wmPreviewControl === "function" ? wmPreviewControl(i,t.id) : ""}${proposedValues(i,i.after)}${approvalFiles(i)}<details><summary>Every field</summary>${i.before?`<h4>Before</h4>${proposedValues(i,i.before)}<h4>After</h4>`:''}${evidenceGrid(i)}</details>
- ${approvalWarnings(i)}<div class="approval-buttons">${buttons(i)}</div></div>`).join('')}
+ ${approvalWarnings(i)}<div class="approval-buttons">${buttons(i)}</div></div>`).join('')}${yearBudget?'</details>':''}
  ${oneStep?`<div class="change-approval">${checks}<button class="btn btn-primary" data-action="approve-save-change" data-id="${t.id}">${pending.length>1?"Approve and save all":reviewWorkItem(t)?"Approve the work":"Approve and save"}</button></div>`:''}
  ${active&&t.can_approve!==true&&pending.length>0?`<p class="muted">${esc(t.reason||'An authorized reviewer needs to review this change.')}</p>`:''}
  ${canSave?`<button class="btn btn-primary" data-action="commit-ticket" data-id="${t.id}">Save approved changes</button>`:''}
@@ -1210,7 +1222,7 @@ async function loadSiteExpenseOptions(initial=false){
     <input type="hidden" name="receipt_intake_id"><small id="se-photo-status" aria-live="polite"></small>
     <button type="button" class="btn btn-secondary btn-sm" id="se-remove-photo" hidden>Remove photo</button></div>
     ${select('receipt_id','Or choose a filed receipt',[['','No filed receipt'],...options.receipts.map(r=>[r.id,r.name])])}</div>
-    ${options.company_name||!options.categories?.length?`<p>${[options.company_name&&'Company: '+esc(options.company_name)+'.',!options.categories?.length&&'Filed under the default site expense category.'].filter(Boolean).join(' ')}</p>`:''}`;
+    ${options.company_name||!options.categories?.length?`<p>${[options.company_name&&'Company: '+esc(options.company_name)+'.',!options.categories?.length&&!options.kinds?.length&&'Filed under the default site expense category.'].filter(Boolean).join(' ')}</p>`:''}`;
   restoreEntryDraft(dialog,'project_id');
   syncSiteVendorChoice(form);
   showSitePhotoState(form);
@@ -1527,12 +1539,10 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
     try{
       const done=await api('/api/tickets/'+id+'/approve-and-save',{method:'POST',body:JSON.stringify(review)});
       if(session!==state.session)return;
-      await finishReviewedWork(state.ticketDetail?.id===id?state.ticketDetail:null);
-      if(state.ticketDetail?.id===id){
-        const saved=await api('/api/tickets/'+id);
-        if(session!==state.session)return;
-        if(state.ticketDetail?.id===id)state.ticketDetail=saved;
-      }
+      const saved=await api('/api/tickets/'+id);      // this very request: they may have opened another one while it saved
+      if(session!==state.session)return;
+      await finishReviewedWork(saved);
+      if(state.ticketDetail?.id===id)state.ticketDetail=saved;
       invalidateMoneyCaches();
       await refresh();if(session===state.session){notify('Change saved.',false,null,savedNext(done));if(typeof senseAfterDecision==='function')senseAfterDecision(id);}
     }finally{b.disabled=false;}
@@ -1792,7 +1802,7 @@ document.addEventListener('input',e=>{const el=e.target;if(!el||el.tagName!=='IN
 // The line that reads an amount back, for this very box: a form with several items has a box of the same name in each.
 function amountEchoNote(el){
  const find=root=>root?.querySelector('[data-amount-for="'+CSS.escape(el.name)+'"]');
- const beside=find(el.parentElement)||find(el.closest('.field,.g-field,label'));
+ const beside=find(el.parentElement)||find(el.closest('.field,label'));
  if(beside||!el.form)return beside||null;
  const named=el.form.elements[el.name];
  return named instanceof RadioNodeList?null:find(el.form);

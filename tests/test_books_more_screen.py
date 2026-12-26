@@ -22,6 +22,7 @@ global.render = () => {};
 global.fileChosenHtml = () => '';
 global.accountLabel = a => [a.code, a.name].filter(Boolean).join(' ');
 global.dayText = d => String(d || '');
+global.homeDate = d => String(d || '');
 global.api = async () => ({});
 global.rpReportsView = () => '<div>reports</div>';
 global.RP_VIEWS = {reports: ['Financial Reports', global.rpReportsView]};

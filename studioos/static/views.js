@@ -172,7 +172,7 @@ function viewsView() {
         if (state.v === view && state.view === 'insights') render();
       });
   }
-  const money = ['admin', 'accounts'].includes(state.user?.role);
+  const money = roleIn('BOOKS_ROLES');
   const suggestions = [money ? 'Expenses this month by project' : 'Open issues by owner', 'Late tasks by person', money ? 'Unpaid invoices' : 'Total hours this week by person'];
   return homeHeading('Dashboards', '') +
     `<section class="panel v-pad hub-report" aria-labelledby="hub-report-title"><h2 id="hub-report-title">Ask about your records</h2>

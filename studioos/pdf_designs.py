@@ -925,7 +925,7 @@ def _vs_a(d, look):
     story += [grid([['Reference', 'Date', 'Method', 'Amount']] + [[p.get('reference'), pretty_date(p.get('payment_date')), str(p.get('kind') or 'bank').title(), num(p.get('amount_paise', 0))] for p in pays],
                    [150, 110, 130, 125], look, ['l', 'l', 'l', 'r'], head_fill=look.t1, bold_last=True, row_pad=7) if pays else P('No payments recorded.', look, size=9.5, color=MUTED)]
     story += _vs_account(d, look)
-    return build_pdf(story, look, f"Vendor statement {today.strftime('%b %Y')}", f"Statement {party['name']}")
+    return build_pdf(story, look, f"Supplier statement {today.strftime('%b %Y')}", f"Statement {party['name']}")
 
 
 def _vs_b(d, look):
@@ -954,4 +954,4 @@ def _vs_b(d, look):
                   CW, fill=look.t1, pad=(16, 12)), gap(10),
               P(f"Unused advance: {rs(d.get('unallocated_advance_paise', 0))}.  Please check each payment against your own records.", look, size=9.5, color=MUTED)]
     story += _vs_account(d, look)
-    return build_pdf(story, look, f"Vendor statement {today.strftime('%b %Y')}", f"Statement {party['name']}")
+    return build_pdf(story, look, f"Supplier statement {today.strftime('%b %Y')}", f"Statement {party['name']}")

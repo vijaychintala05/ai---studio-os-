@@ -76,17 +76,28 @@ function uiToastLayout() {
    an open side panel the page is out of reach, so its corner is free. */
 const UI_TOAST_SPOTS = ['', 'at-left', 'at-top', 'at-top-left'];
 const UI_TOAST_AVOID = 'button,a[href],input:not([type=hidden]),select,textarea,summary,output,[role="button"],[role="alert"],.ui-sum,.bk-totals,.money-total,[data-total]';
-/* A page that redraws after a file is chosen makes a new, empty file box: the name that was chosen is said under it. */
-const uiChosenFiles = {};
+/* A page that redraws after a file is chosen makes a new, empty file box, which reads "No file chosen". A box marked with
+   fileChosenHtml() gets its file back after the redraw, and forgets it once the box has left the page. */
+const uiChosenFiles = new Map();
 function fileChosenHtml(id) {
-  return `<small class="muted" data-file-chosen="${esc(id)}">${uiChosenFiles[id] ? 'Chosen: ' + esc(uiChosenFiles[id]) : ''}</small>`;
+  return `<span hidden data-file-chosen="${esc(id)}"></span>`;
+}
+function uiKeepFiles() {
+  for (const [id, files] of uiChosenFiles) {
+    const box = document.getElementById(id);
+    if (!box) uiChosenFiles.delete(id);
+    else if (!box.files.length) box.files = files;
+  }
 }
 document.addEventListener('change', e => {
   const box = e.target;
   if (box?.type !== 'file' || !box.id || !document.querySelector(`[data-file-chosen="${CSS.escape(box.id)}"]`)) return;
-  uiChosenFiles[box.id] = box.files?.[0]?.name || '';
-  document.querySelector(`[data-file-chosen="${CSS.escape(box.id)}"]`).textContent = uiChosenFiles[box.id] ? 'Chosen: ' + uiChosenFiles[box.id] : '';
+  if (!box.files.length) { uiChosenFiles.delete(box.id); return; }
+  if (!uiChosenFiles.size) uiFileWatch.observe(document.body, {childList: true, subtree: true});
+  uiChosenFiles.set(box.id, box.files);
 }, true);
+const uiFileWatch = typeof MutationObserver === 'undefined' ? null
+  : new MutationObserver(() => { uiKeepFiles(); if (!uiChosenFiles.size) uiFileWatch.disconnect(); });
 
 function uiToastPlace() {
   const box = uiToastBox();

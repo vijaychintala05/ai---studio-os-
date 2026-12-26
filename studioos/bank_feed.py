@@ -604,18 +604,22 @@ ENTRY_RECORDS = {
 }
 
 
-def entry_details(db: Session, journal_ids) -> dict[int, str]:
-    """What tells two entries of one kind apart: who it was with, the bill or invoice, and the payment number."""
+def entry_details(db: Session, journal_ids, lines=None) -> dict[int, str]:
+    """What tells two entries of one kind apart: who it was with, the bill or invoice, and the payment number.
+
+    ``lines``: the entries' own lines when the caller has read them already, as (entry, event, source, contact, contact's name)."""
     from . import db as M
     wanted, out = sorted({j for j in journal_ids if type(j) is int}), {}
     for at in range(0, len(wanted), 500):
         ids = wanted[at:at + 500]
         journals, party_of, names, said = {}, {}, {}, {}
-        for jid, event, source, party, name in db.execute(
-                select(GLJournal.id, GLJournal.source_event, GLJournal.source_id, Party.id, Party.name)
-                .join(GLLine, GLLine.journal_id == GLJournal.id)
-                .outerjoin(Party, Party.id == func.coalesce(GLLine.party_id, GLLine.supplier_id))
-                .where(GLJournal.id.in_(ids)).order_by(GLLine.id)):
+        here = set(ids)
+        read = [x for x in lines if x[0] in here] if lines is not None else db.execute(
+            select(GLJournal.id, GLJournal.source_event, GLJournal.source_id, Party.id, Party.name)
+            .join(GLLine, GLLine.journal_id == GLJournal.id)
+            .outerjoin(Party, Party.id == func.coalesce(GLLine.party_id, GLLine.supplier_id))
+            .where(GLJournal.id.in_(ids)).order_by(GLLine.id))
+        for jid, event, source, party, name in read:
             journals[jid] = (event, source)
             if party:
                 party_of.setdefault(jid, party)
@@ -625,7 +629,13 @@ def entry_details(db: Session, journal_ids) -> dict[int, str]:
             if not sources:
                 continue
             record = getattr(M, model)
-            rows = db.scalars(select(record).where(record.id.in_(sources))).all()
+            who_at = next((c for c in (getattr(record, n, None) for n in ('client_id', 'supplier_id', 'vendor_id')) if c is not None), None)
+            named = select(record, Party.id, Party.name).outerjoin(Party, Party.id == who_at) if who_at is not None else select(record)
+            rows = []
+            for row, *owner in db.execute(named.where(record.id.in_(sources))):
+                rows.append(row)
+                if owner and owner[0]:
+                    names[owner[0]] = owner[1]
             bills = {}
             if parent:
                 owner = getattr(M, parent_model)

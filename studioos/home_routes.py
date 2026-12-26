@@ -238,8 +238,8 @@ def first_steps(db: Session) -> dict:
     from .db import AccountingEntity, GLAccount, GLJournal
     company = db.scalar(select(AccountingEntity.id).limit(1)) is not None
     return {'company': company,
-            # The first invoice and bill need accounts to post to: an income account and a client account say the chart is in place.
-            'accounts': {'income', 'debtor'} <= set(db.scalars(select(GLAccount.kind).where(GLAccount.kind.in_(('income', 'debtor'))).distinct())),
+            # The first invoice needs an income account, which only the chart of accounts brings: making a company adds none.
+            'accounts': db.scalar(select(GLAccount.id).where(GLAccount.kind == 'income').limit(1)) is not None,
             'opening': db.scalar(select(GLJournal.id).where(GLJournal.source_event == 'OPENING_BALANCES').limit(1)) is not None,
             'project': db.scalar(select(Project.id).where(Project.deleted_at.is_(None)).limit(1)) is not None,
             'people': (db.scalar(select(func.count()).select_from(User).where(User.active.is_(True))) or 0) > 1}

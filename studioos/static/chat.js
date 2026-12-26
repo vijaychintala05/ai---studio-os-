@@ -1202,6 +1202,7 @@ function humanFlag(f) {
   if (/invalid_phone/i.test(s)) return 'The phone number does not look like a 10-digit mobile number.';
   if (/^MISSING:/i.test(s)) return 'Missing: ' + s.replace(/^MISSING:\s*/i, '').replace(/_paise\b/g, '').replace(/_/g, ' ');
   if (/^Reminder: No approved budget/i.test(s)) return s.replace(/^Reminder:\s*/i, '').replace(/ This cost will.*$/i, '');
+  if (/^gstin_missing$/i.test(s)) return 'No GSTIN given. Without it, GST on this supplier’s bills can’t be claimed.';
   if (/date[_ ]interpretation[_ ]shown/i.test(s)) return 'Check the date above.';
   if (/low[_ ]confidence/i.test(s)) return 'The AI is not sure about this one. Check the values.';
   return s.replace(/_/g, ' ');

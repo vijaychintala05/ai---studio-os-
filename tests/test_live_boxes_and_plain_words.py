@@ -126,3 +126,15 @@ def test_a_site_expense_asks_the_kind_of_cost(admin, monkeypatch):
         else:
             raise AssertionError('Office rent is not a site cost')
         db.rollback()
+
+
+def test_the_first_steps_see_the_accounts_once_they_are_there(admin):
+    from studioos.home_routes import first_steps
+    entity_id, *_ = _setup_company_and_vendor(admin)
+    with SessionLocal() as db:
+        db.query(GLAccount).filter(GLAccount.kind == 'income').update({'kind': 'expense'})
+        assert first_steps(db)['accounts'] is False and first_steps(db)['company'] is True
+        db.add(GLAccount(entity_id=entity_id, code='FINC', name='Fictional design fees', kind='income', active=True, posting_allowed=True))
+        db.flush()
+        assert first_steps(db)['accounts'] is True and first_steps(db)['opening'] is False
+        db.rollback()

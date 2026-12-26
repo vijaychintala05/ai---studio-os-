@@ -299,6 +299,8 @@ function senseReviewRows(items) {
   };
   const words = key => String(key).replace(/_paise$/, '').replace(/_bps$/, '').replace(/_id$/, '').replace(/_/g, ' ');
   const hidden = ['request_key', 'idempotency_key', 'receipt_ids'];   // files are shown as files below
+  const year = yearBudgetFacts(items);
+  if (year) return `<dt><strong>Change</strong></dt><dd><strong>Yearly budget</strong>${year}${items.map(approvalWarnings).join('')}</dd>`;
   return (items || []).map(it => {
     if (it.shared_review || it.facts?.length) {
       return `<dt><strong>Change</strong></dt><dd><strong>${esc(it.title)}</strong>${proposedValues(it, it.after)}${approvalFiles(it)}${approvalWarnings(it)}</dd>`;
@@ -465,7 +467,7 @@ document.addEventListener('click', async e => {
     approveBtn.disabled = true;
     try {
       const saved = await api(`/api/tickets/${tid}/approve-and-save`, {method: 'POST', body: JSON.stringify({confirmed: checks.map(check => check.value)})});
-      await finishReviewedWork(SENSE_DRAWER.review);
+      await finishReviewedWork(await api(`/api/tickets/${tid}`));
       document.querySelectorAll(`#toasts [data-pending-ticket="${tid}"]`).forEach(node => node.remove());
       notify('Approved and saved.', false, null, savedNext(saved));
       closeSenseDrawer();

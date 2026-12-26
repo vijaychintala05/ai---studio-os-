@@ -992,14 +992,19 @@ def bank_book(bank_id:int,user:User=Depends(current_user),db:Session=Depends(_db
     from .bank_matching import matched_journal_ids
     from .financial_statements import _effective_date
     matched = matched_journal_ids(db)   # old one-to-one matches and the new matching alike
-    lines = db.execute(
-        select(GLLine.journal_id, GLLine.side, GLLine.amount_paise, GLJournal.entry_date, GLJournal.posted_at,
-               GLJournal.source_event)
+    # Every line of the entries that touch this bank: its own lines are the movements, the others say who each was with.
+    here = select(GLLine.journal_id).where(GLLine.account_id == bank.gl_account_id)
+    every = db.execute(
+        select(GLLine.journal_id, GLLine.account_id, GLLine.side, GLLine.amount_paise, GLJournal.entry_date, GLJournal.posted_at,
+               GLJournal.source_event, GLJournal.source_id, Party.id.label('party_id'), Party.name.label('party_name'))
         .join(GLJournal, GLJournal.id == GLLine.journal_id)
-        .where(GLLine.account_id == bank.gl_account_id)
+        .outerjoin(Party, Party.id == func.coalesce(GLLine.party_id, GLLine.supplier_id))
+        .where(GLLine.journal_id.in_(here))
         .order_by(GLLine.journal_id, GLLine.id)
     ).all()
-    details = entry_details(db, [line.journal_id for line in lines])
+    lines = [line for line in every if line.account_id == bank.gl_account_id]
+    details = entry_details(db, [line.journal_id for line in lines],
+                            [(x.journal_id, x.source_event, x.source_id, x.party_id, x.party_name) for x in every])
     return {'bank':bank.display_name,'currency':'INR',
             'movements':[{'journal_id':line.journal_id,'side':line.side,'amount_paise':line.amount_paise,
                           'date':_effective_date(line.entry_date, line.posted_at) or None,

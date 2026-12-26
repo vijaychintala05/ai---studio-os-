@@ -266,7 +266,8 @@ def test_a_hidden_project_and_a_role_without_money_get_no_figures(admin, site):
     from studioos.project_question import answer
     question = 'What is the profit of Fictional Second Villa?'
     with SessionLocal() as db:
-        assert answer(db, SimpleNamespace(role='site_engineer', id=999), question) is None       # not on the project
+        hidden = answer(db, SimpleNamespace(role='site_engineer', id=999), question)               # not on the project: the same words, and no name
+        assert 'role' in hidden['text'] and '₹' not in hidden['text'] and 'Second Villa' not in hidden['text']
         from studioos.db import ProjectMember
         member = db.scalar(select(User.id))
         db.add(ProjectMember(project_id=site['second'], user_id=member))

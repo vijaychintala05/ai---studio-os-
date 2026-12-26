@@ -48,7 +48,7 @@ LABELS = {
     **FIELD_LABELS,
     'title': 'Title', 'user_id': 'Person', 'lead_id': 'Team lead', 'member_ids': 'Members', 'manager_id': 'Reports to', 'effective_from': 'From',
     'designation': 'Job title', 'department': 'Department', 'work_state': 'State', 'work_location': 'Place of work', 'daily_minutes': 'Hours a day',
-    'work_week': 'Working days', 'leave_type': 'Leave type', 'from_date': 'From', 'to_date': 'To', 'half_day': 'Half day', 'days': 'Days',
+    'work_week': 'Working days', 'leave_type': 'Leave type', 'from_date': 'From', 'to_date': 'To', 'half_day': 'Full or half day', 'days': 'Days',
     'year': 'Year', 'types': 'Leave types', 'monthly_limit': 'Most days a month', 'comp_off_expiry_days': 'Comp-off runs out after (days)',
     'year_month': 'Month', 'area': 'Part of the books', 'task_id': 'Task', 'minutes': 'Time', 'work_date': 'Day', 'activity': 'Activity',
     'rate_paise_per_hour': 'Cost an hour', 'monthly_salary_paise': 'Salary a month', 'bank_id': 'Bank account', 'po_id': 'Purchase order',
@@ -218,6 +218,10 @@ def value_words(db: Session, key: str, value, shown: dict) -> str | None:
         return str(shown[key])
     if key in CHOICES and isinstance(value, str) and value in CHOICES[key]:
         return CHOICES[key][value]
+    if key in ('tds_section', 'default_tds_section') and isinstance(value, str):
+        from .tax_engine import tds_words
+        words = tds_words(value, shown.get('_day'))
+        return words[0].upper() + words[1:]
     if isinstance(value, bool):
         return 'Yes' if value else 'No'
     if key == 'status' and isinstance(value, str):
@@ -600,6 +604,8 @@ def facts(db: Session, item, shown: dict | None = None, review: dict | None = No
     skip = HIDDEN | SAID.get(item.item_type, set())
     if item.item_type == 'metadata_record' and isinstance(data.get('values'), dict):
         data = {**{k: v for k, v in data.items() if k != 'values'}, **data['values']}
+    if data.get('bill_date'):
+        shown['_day'] = str(data['bill_date'])      # the law of that day names its TDS section
     changed = _changes(db, item, shown)
     if changed is not None:
         return [{'label': a, 'value': b} for a, b in changed + extra]
