@@ -309,7 +309,7 @@ function swSnagForm(start = {}) {
   const d = sw.data, p = swProject()?.on ? swProject() : null, due = start.due_date || '', blank = (label, rows) => [{id: '', name: label}, ...rows];
   const pick = (label, name, rows, o = {}) => fieldChip({id: 'sw-' + name, label, icon: o.icon, prefix: o.prefix, clear: o.clear, tone: o.tone, detail: o.detail, control:
     `<select class="form-input" id="sw-${name}" name="${name}"${o.required ? ' required' : ''}>${rows.map(r => `<option value="${esc(r.id)}"${o.dots ? ` class="fc-dot ${tpPriorityToneClass(r.id)}"` : ''}${String(r.id) === String(o.value ?? '') ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select>`});
-  const chosen = swProject(), project = !start.choose ? '' : pick('Project', 'project', blank('Choose a project…', d.projects), {icon: 'projects', required: true, value: chosen?.id});
+  const chosen = swProject(), project = !start.choose ? '' : pick('Project', 'project', blank('Choose a project…', d.projects), {icon: 'projects', required: true, value: !state.scope?.project_id && d.projects.length > 1 ? '' : chosen?.id});
   const lead = fcLead('sw-title', 'What is wrong', 'name="title" maxlength="200" required', {tag: 'textarea', placeholder: 'What is wrong?', value: start.title || ''});
   const ready = d.snags_ready !== false;                               // the kept copy of an older visit does not say
   if (!p || !ready) {   // something has to be set up first: say what, and let the person who can do it start from here

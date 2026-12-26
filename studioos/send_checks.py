@@ -373,7 +373,7 @@ def _ask_invoice(db, data, skip):
         out.append('The invoice will not say how to pay you. Add your bank details in Settings, PDF payment details.')
     from .db import Party
     client = db.get(Party, data['client_id']) if type(data.get('client_id')) is int else None
-    missing = [who for who, there in (('your firm’s address (Settings, PDF templates)', str(brand.get('address') or '').strip()),
+    missing = [who for who, there in (('your firm’s address (Settings, Document look)', str(brand.get('address') or '').strip()),
                                       ('the client’s address (Money, Contacts, the client)', client is None or str(client.billing_address or '').strip())) if not there]
     if missing:
         out.append(f'A tax invoice should carry both addresses. Missing: {" and ".join(missing)}.')

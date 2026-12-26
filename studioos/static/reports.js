@@ -406,7 +406,7 @@ function rpBodyHtml() {
       (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Invoice</th><th>Supplier</th><th>PAN</th><th>Section</th><th class="num">Taxable</th><th class="num">TDS</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No TDS deducted in this period.</p>');
   }
   if (state.rp.tab === 'cf') {
-    const rows = (d.by_event || []).map(x => `<tr><td>${esc(rpEventLabel(x.event_type))}</td><td class="num">${esc(bkRs(x.net_paise))}</td></tr>`).join('');
+    const rows = (d.by_event || []).map(x => `<tr><td>${esc(x.label || rpEventLabel(x.event_type))}</td><td class="num">${esc(bkRs(x.net_paise))}</td></tr>`).join('');
     // Money moved between the studio's own bank and cash accounts is not money in or out, so it is left out here.
     return `<div class="v-tiles">` +
       `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.opening_cash_paise || 0))}</div><div class="v-tile-label">Cash at start</div></div>` +

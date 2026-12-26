@@ -71,7 +71,7 @@ function bmReportsPanel() {
     '<label class="g-field"><span>From (custom)</span><input type="date" name="date_from" class="form-input" value="' + bmEsc(ran.get('date_from') || '') + '"></label><label class="g-field"><span>To (custom)</span><input type="date" name="date_to" class="form-input" value="' + bmEsc(ran.get('date_to') || '') + '"></label>' +
     '</div></fieldset><fieldset class="form-section"><legend>Narrow it down</legend><p class="form-section-hint">Optional. Leave these as they are to cover everything.</p><div class="form-section-body"><label class="g-field"><span>Tag name (for “by tag”)</span><input name="tag" class="form-input" maxlength="60"></label>' +
     `<label class="g-field"><span>Compare projects (profit and loss, cash flow; pick 2 to 6)</span><select name="projects" class="form-input" multiple size="4">${((state.rp.opts && state.rp.opts.projects) || []).filter(p => Number(p.company_id) === bmEntity()).map(p => `<option value="${Number(p.id)}">${bmEsc(p.name)}</option>`).join('')}</select></label>` +
-    `<label class="g-field"><span>Only this account (day book, journals, ledger, expenses)</span><select name="account" class="form-input"><option value="">All accounts</option>${(b.jaccounts || []).map(a => `<option value="${Number(a.id)}">${bmEsc(a.code)} · ${bmEsc(a.name)}</option>`).join('')}</select></label>` +
+    `<label class="g-field"><span>Only this account (day book, journals, ledger, expenses)</span><select name="account" class="form-input"><option value="">All accounts</option>${(b.jaccounts || []).map(a => `<option value="${Number(a.id)}">${bmEsc(bmAccountLabel(a))}</option>`).join('')}</select></label>` +
     `<label class="g-field"><span>Only this supplier or client</span><select name="party" class="form-input"><option value="">Everyone</option>${(b.jparties || []).map(p => `<option value="${Number(p.id)}">${bmEsc(p.name)}</option>`).join('')}</select></label>` +
     '<label class="g-field"><span>Earlier periods to compare</span><input type="number" name="compare" class="form-input" min="0" max="5" value="0"></label></div></fieldset>' +
     `<div class="money-form-actions"><button type="submit" class="btn btn-primary">Run</button> ${pdf}</div></form>` +
@@ -242,15 +242,43 @@ function bmAccountOptions(keep, first = () => false) {
   return rows.map(x => `<option value="${Number(x.id)}">${bmEsc(bmAccountLabel(x))}</option>`).join('');
 }
 function bmAccountLabel(x) {
-  const code = x.display_code || (/\d/.test(x.code || '') ? x.code : '');
-  return code ? `${code} · ${accountName(x)}` : accountName(x);
+  return accountLabel(x);
 }
 const BM_ASSET_METHODS = {slm: 'Same amount every month', wdv: 'Share of what is left'};
+
+// Taking an asset off the list: sold, thrown away, or entered by mistake (then it can be registered again, correctly).
+function bmAssetOutForm(list) {
+  const x = list.find(row => Number(row.asset_id) === Number(state.bm.assetOut));
+  if (!x) return '';
+  const how = state.bm.assetHow || 'sold', f = state.bm.assetKept || {};
+  const pick = (name, label, options, help) => `<label class="g-field"><span>${label}</span><select name="${name}" class="form-input" required><option value="">Choose an account</option>${options}</select><small class="muted">${help}</small></label>`;
+  return `<form id="bmAssetOutForm" class="section-gap" data-id="${Number(x.asset_id)}"><h3>Sell or remove: ${bmEsc(x.name)}</h3><p class="muted">In the books now: ${bmEsc(bmRs(x.book_value_paise))}. It leaves the list once this is approved.</p><div class="g-form">` +
+    `<label class="g-field"><span>What happened</span><select name="how" class="form-input">${[['sold', 'Sold'], ['scrapped', 'Thrown away or lost'], ['mistake', 'Entered by mistake']].map(([k, t]) => `<option value="${k}"${k === how ? ' selected' : ''}>${t}</option>`).join('')}</select></label>` +
+    `<label class="g-field"><span>Date</span><input type="date" name="date" class="form-input" required max="${localTodayIso()}" value="${bmEsc(f.date || localTodayIso())}"></label>` +
+    (how === 'sold' ? `<label class="g-field"><span>Sold for (₹)</span><input name="amount" class="form-input" required inputmode="decimal" value="${bmEsc(f.amount || '')}"></label>` +
+      pick('received', 'Money came into', bmAccountOptions(a => ['bank', 'cash'].includes(a.kind)), 'The bank or cash account that received it.') : '') +
+    (how === 'mistake' ? '' : pick('result', 'Account for the profit or loss', bmAccountOptions(a => ['income', 'expense'].includes(a.kind), a => /sale of|profit|gain|loss/i.test(a.name)), 'The difference from its value in the books goes here.')) +
+    `<label class="g-field"><span>${how === 'mistake' ? 'What was wrong' : 'Note (optional)'}</span><input name="reason" class="form-input" maxlength="300"${how === 'mistake' ? ' required minlength="3"' : ''} value="${bmEsc(f.reason || '')}"></label></div>` +
+    (how === 'mistake' ? '<p class="muted">Any depreciation already posted for it is taken back. Then register it again with the right details.</p>' : '') +
+    '<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button><button type="button" class="btn btn-secondary" data-action="bm-asset-out" data-id="0">Cancel</button></div></form>';
+}
+function bmAssetsGone() {
+  const past = state.bm.assets?.gone || [];
+  return past.length ? `<details class="section-gap"><summary>Sold or removed (${past.length})</summary><div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Asset</th><th scope="col">What happened</th><th scope="col">Date</th><th scope="col">Cost</th><th scope="col">Sold for</th></tr></thead><tbody>` +
+    past.map(x => `<tr><td>${bmEsc(x.name)}</td><td>${bmEsc(x.how)}</td><td>${bmEsc(dayText(x.date))}</td><td class="b-num">${bmEsc(bmRs(x.cost_paise))}</td><td class="b-num">${x.amount_paise ? bmEsc(bmRs(x.amount_paise)) : ''}</td></tr>`).join('') + '</tbody></table></div></details>' : '';
+}
+document.addEventListener('change', e => {
+  const form = e.target.closest?.('#bmAssetOutForm');
+  if (!form || e.target.name !== 'how') return;
+  Object.assign(state.bm, {assetHow: e.target.value, assetKept: Object.fromEntries(new FormData(form))});
+  render();
+  document.querySelector('#bmAssetOutForm [name="how"]')?.focus();
+});
 
 function bmAssetsPanel() {
   const list = (state.bm.assets && state.bm.assets.assets) || [];
   const rows = list.map(x => `<tr><td>${bmEsc(x.name)}</td><td>${bmEsc(BM_ASSET_METHODS[x.method] || x.method)}</td><td class="b-num">${bmEsc(bmRs(x.cost_paise))}</td><td class="b-num">${bmEsc(bmRs(x.depreciation_paise))}</td>` +
-    `<td class="b-num">${bmEsc(bmRs(x.book_value_paise))}</td><td>${x.next_charge_paise ? `${bmEsc(bmMonth(x.next_month))}: ${bmEsc(bmRs(x.next_charge_paise))}` : 'Nothing left to post'}</td></tr>`).join('');
+    `<td class="b-num">${bmEsc(bmRs(x.book_value_paise))}</td><td>${x.next_charge_paise ? `${bmEsc(bmMonth(x.next_month))}: ${bmEsc(bmRs(x.next_charge_paise))}` : 'Nothing left to post'}</td><td><button type="button" class="btn btn-secondary btn-sm" data-action="bm-asset-out" data-id="${Number(x.asset_id)}" aria-label="Sell or remove ${bmEsc(x.name)}">Sell or remove</button></td></tr>`).join('');
   const losesValue = x => /deprec/i.test(x.name);
   const owned = x => x.account_type === 'fixed_asset', spent = x => ['expense', 'other_expense'].includes(x.account_type);
   const sel = (n, l, options, help) => `<label class="g-field"><span>${l}</span><select name="${n}" class="form-input" required><option value="">Choose an account</option>${options}</select><small class="muted">${help}</small></label>`;
@@ -258,7 +286,7 @@ function bmAssetsPanel() {
   const first = missing.length ? `<p class="notice">Add ${missing.length > 1 ? 'these accounts' : 'this account'} first, so depreciation is kept apart from your other spending: ${missing.map(m => `<strong>${m}</strong>`).join(' and ')}. ` +
     '<button type="button" class="cx-link" data-view="chart">Open the chart of accounts</button></p>' : '';
   return bmPanel('Fixed assets', 'Things you own and use for years, such as a scooter or a laptop. Register each one, then post its depreciation every month.',
-    `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Asset</th><th scope="col">How it loses value</th><th scope="col">Cost</th><th scope="col">Depreciation so far</th><th scope="col">Book value</th><th scope="col">Next to post</th></tr></thead><tbody>${rows || '<tr><td colspan="6">No assets yet.</td></tr>'}</tbody></table></div>` +
+    `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Asset</th><th scope="col">How it loses value</th><th scope="col">Cost</th><th scope="col">Depreciation so far</th><th scope="col">Book value</th><th scope="col">Next to post</th><th scope="col"><span class="sr-only">Change</span></th></tr></thead><tbody>${rows || '<tr><td colspan="7">No assets yet.</td></tr>'}</tbody></table></div>` + bmAssetOutForm(list) + bmAssetsGone() +
     (list.length ? '<form id="bmDepForm" class="section-gap"><div class="g-form"><label class="g-field"><span>Post depreciation for month</span><input type="month" name="ym" class="form-input" required></label></div><div class="money-form-actions"><button type="submit" class="btn btn-secondary">Send for approval</button></div></form>' : '') +
     `<form id="bmAssetForm" class="section-gap"><h3>Register an asset</h3>${first}<fieldset class="form-section"><legend>Asset</legend><div class="form-section-body"><label class="g-field"><span>Name</span><input name="name" class="form-input" required maxlength="150"></label>` +
     '<label class="g-field"><span>Purchase date</span><input type="date" name="purchase_date" class="form-input" required></label>' +
@@ -554,6 +582,22 @@ document.addEventListener('click', async e => {
       if (!p.has('entity_id')) p.set('entity_id', String(bmEntity()));
       b.query = p.toString(); b.result = await api('/api/books/reports/run?' + b.query); render(); return;
     }
+    if (a === 'bm-asset-out') {
+      Object.assign(b, {assetOut: Number(el.dataset.id) || null, assetHow: 'sold', assetKept: null});
+      render();
+      document.getElementById('bmAssetOutForm')?.scrollIntoView({block: 'nearest'});
+      return;
+    }
+    if (a === 'bm-budget-change') {
+      const form = document.getElementById('bmBudgetYearForm'), pick = b.budgetPick || {};
+      form.account.value = el.dataset.id;
+      if (pick.year) form.year.value = pick.year;
+      form.project.value = pick.project || '';
+      form.annual.value = (Number(el.dataset.paise) / 100).toFixed(2);
+      form.scrollIntoView({block: 'center'});
+      form.annual.focus(); form.annual.select();
+      return;
+    }
     if (a === 'bm-remove-saved') {
       await api(`/api/books/reports/saved/${Number(el.dataset.id)}/remove`, {method: 'POST', body: JSON.stringify({})});
       b.saved = (await api('/api/books/reports/saved')).reports; render(); return;
@@ -655,7 +699,7 @@ document.addEventListener('change', async e => {
 });
 
 document.addEventListener('submit', async e => {
-  const f = e.target.closest('#bmMatchForm, #bmTagFindForm, #bmTagEntriesForm, #bmTdsForm, #bmReportForm, #bmSaveForm, #bmPeriodForm, #bmTagForm, #bmAssetForm, #bmDepForm, #bmLinesForm, #bmBackForm, #bmDepositForm, #bmAccessForm, #bmScheduleForm, #bmCatForm, #bmSplitForm, #bmBulkForm, #bmFindForm, #bmImportForm, #bmJTemplateForm, #bmJImportForm, #bmBudgetYearForm, #bmBudgetCopyForm');
+  const f = e.target.closest('#bmMatchForm, #bmTagFindForm, #bmTagEntriesForm, #bmTdsForm, #bmReportForm, #bmSaveForm, #bmPeriodForm, #bmTagForm, #bmAssetForm, #bmAssetOutForm, #bmDepForm, #bmLinesForm, #bmBackForm, #bmDepositForm, #bmAccessForm, #bmScheduleForm, #bmCatForm, #bmSplitForm, #bmBulkForm, #bmFindForm, #bmImportForm, #bmJTemplateForm, #bmJImportForm, #bmBudgetYearForm, #bmBudgetCopyForm');
   if (!f) return;
   e.preventDefault();
   const b = state.bm, ent = bmEntity();
@@ -808,9 +852,18 @@ document.addEventListener('submit', async e => {
     if (f.id === 'bmDepForm') {
       bmTicket(await api('/api/books/fixed-assets/depreciate', {method: 'POST', body: JSON.stringify({entity_id: ent, year_month: f.ym.value})}), 'Approve it to post the depreciation.'); return;
     }
+    if (f.id === 'bmAssetOutForm') {
+      const how = f.how.value, amount = how === 'sold' ? bmPaise(f.amount.value) : 0;
+      if (amount === null || amount < 0) { notify('Enter what it was sold for, like 45000 or 45000.50.', true); return; }
+      const body = {entity_id: ent, asset_id: Number(f.dataset.id), how, date: f.date.value, amount_paise: amount, reason: f.reason.value.trim()};
+      if (how === 'sold') body.received_account_id = Number(f.received.value);
+      if (how !== 'mistake') body.result_account_id = Number(f.result.value);
+      const r = await api('/api/books/fixed-assets/dispose', {method: 'POST', body: JSON.stringify(body)});
+      b.assetOut = null; render(); bmTicket(r, 'Approve it to take the asset off the list.'); return;
+    }
     if (f.id === 'bmAssetForm') {
       const cost = bmPaise(f.cost.value), salvage = bmPaise(f.salvage.value || '0');
-      if (cost === null || salvage === null) { notify('Enter the cost and salvage value like 45000 or 45000.50', true); return; }
+      if (cost === null || salvage === null) { notify('Enter the cost, and its worth at the end, like 45000 or 45000.50.', true); return; }
       const body = {entity_id: ent, name: f.name.value.trim(), purchase_date: f.purchase_date.value, cost_paise: cost, salvage_paise: salvage, method: f.method.value,
         asset_account_id: Number(f.asset_account_id.value), expense_account_id: Number(f.expense_account_id.value), accum_account_id: Number(f.accum_account_id.value)};
       if (f.method.value === 'slm') body.life_months = Number(f.life.value);

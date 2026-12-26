@@ -32,7 +32,7 @@ function tpResetDraft(opts = {}) {
   const startPersonal = editing
     ? Boolean(opts.personal) || pre.task_type === 'personal' || pre.project_id == null
     : Boolean(opts.personal) || pre.task_type === 'personal' || !canProject || (!hasProjects && !opts.projectId && !pre.project_id);
-  const defaultProject = startPersonal ? '' : String(opts.projectId || pre.project_id || (state.projects[0]?.id || ''));
+  const defaultProject = startPersonal ? '' : String(opts.projectId || pre.project_id || tpOnlyProject());
   tpState.originalAssignee = editing ? pre.assignee : null;
   // The owner's extra fields, read as the server sends them: a list of {name, label, value} (or a plain map from a chat prefill).
   const custom = Array.isArray(pre.custom)
@@ -263,6 +263,12 @@ function tpStageWords(stage) {
 }
 
 // 135 minutes reads as "2 h 15 min"; under an hour stays in minutes.
+// The project a new task starts on: the one being worked in, or the only one there is. Otherwise it is asked.
+function tpOnlyProject() {
+  if (state.scope?.project_id) return state.scope.project_id;
+  return state.projects?.length === 1 ? state.projects[0].id : '';
+}
+
 function tpHoursText(minutes) {
   const m = Math.max(0, Math.round(Number(minutes) || 0));
   const h = Math.floor(m / 60), rest = m % 60;
@@ -653,6 +659,8 @@ function tpReviewEvidence() {
   const url = ($('tpRevEvidenceUrl')?.value || '').trim();
   // F8: an uploaded drawing or photo goes to the reviewer under its own file name.
   const evidence = url ? {links: [{label: tpUploadedNames.get(url) || 'Review evidence', url}]} : {};
+  const uploaded = tpState.uploadedEvidence;                  // a file sent up from here is named beside the button, not pasted as an address
+  if (uploaded && uploaded.taskId === Number(tpState.activeTaskId)) evidence.links = [...(evidence.links || []), uploaded.link];
   const option = $('tpExistingEvidence')?.selectedOptions[0];
   if (option?.value) {
     const kind = option.dataset.kind;
@@ -694,8 +702,9 @@ async function openTaskDetailDrawer(taskId) {
     const reviewLabels = {submitted: 'Submitted for review', request_changes: 'Changes requested', approve: 'Review approved'};
     const revRows = (t.review_history || []).slice().reverse().map(r => `<div class="tp-comment">
       <strong>${esc(reviewLabels[r.action] || r.action)}</strong>
-      <small class="muted">${esc(tpStageWords(r.stage))} · ${esc(r.actor || '')} · ${esc(time(r.at))}</small>
+      <small class="muted">${esc(r.action === 'submitted' ? tpStageWords(r.stage) : String(r.stage || '').startsWith('client') ? 'Client approval' : 'Internal review')} · ${esc(r.actor || '')} · ${esc(time(r.at))}</small>
       ${r.note ? `<div class="tp-comment-body">${esc(r.note)}</div>` : ''}
+      ${r.action === 'submitted' ? submissionEvidence(r) : ''}
     </div>`).join('');
     const needsReview = (t.review_requirement || 'none') !== 'none';
     const canSubmitReview = !t.automation && !(t.is_closed ?? t.status === 'done') && t.status !== 'in_review' && !t.review_waiting_for_registration;   // nothing to review on finished or cancelled work
@@ -987,6 +996,7 @@ document.addEventListener('click', async e => {
     const body = {note: 'Submitted for review', ...tpReviewEvidence()};
     try {
       const res = await api(`/api/tasks/${taskId}/submit-review`, {method: 'POST', body: JSON.stringify(body)});
+      tpState.uploadedEvidence = null;
       notify(`Sent for review. Track it in Inbox under Change requests (#${res.ticket_id}).`);
       if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'task-detail' &&
           tpState.activeTaskId === taskId && b.isConnected) await openTaskDetailDrawer(taskId);
@@ -1034,7 +1044,7 @@ document.addEventListener('click', async e => {
     } else {
       d.task_type = 'general';
       d.visibility = 'project';
-      d.project_id = String(state.projects?.[0]?.id || '');
+      d.project_id = String(tpOnlyProject());
       d.tags = d.tags.filter(t => t.toLowerCase() !== 'personal');
       if (d.project_id) {
         try { await tpLoadOptions(d.project_id); } catch (_) {}
@@ -1523,6 +1533,7 @@ function tpRenderTimeline(list, {showProject}) {
         ${TP_KANBAN_COLUMNS.map(c => `<span><span class="tp-tl-swatch tp-tl-swatch-${c.key}"></span>${esc(c.label)}</span>`).join('')}
         <span><span class="tp-tl-swatch tp-tl-swatch-cancelled"></span>Cancelled</span>
         <span><span class="tp-tl-swatch tp-tl-swatch-overdue"></span>Overdue</span>
+        <span><span class="tp-tl-swatch tp-tl-swatch-today"></span>Today</span>
       </div>
     </div>
     <table class="tp-timeline-table">
@@ -1836,7 +1847,8 @@ document.addEventListener('click', async e => {
         });
         const urlInp = $('tpRevEvidenceUrl');
         tpUploadedNames.set(window.location.origin + data.url, data.name);
-        if (urlInp) urlInp.value = window.location.origin + data.url;
+        tpState.uploadedEvidence = {taskId: Number(id), link: {label: data.name, url: window.location.origin + data.url}};
+        actEl.insertAdjacentHTML('afterend', ` <span class="muted" id="tpUploadedName">${esc(data.name)} is ready to send.</span>`);
         notify(`Uploaded "${data.name}". Press Submit for review when you are ready to send it.`);
       } catch (err) {
         notify(err.message || 'Could not upload evidence file.', true);

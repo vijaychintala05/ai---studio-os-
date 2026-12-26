@@ -169,7 +169,7 @@ function runSummary(run) {
 function taskFlowPanel(task, canEdit) {
   const w = task.automation;
   const proof = key => {
-    if (key === 'different_person') return '<p>The previous actor cannot take this step.</p>';
+    if (key === 'different_person') return '<p class="muted">Somebody else has to do this step, not the person who did the last one.</p>';
     if (key === 'photo') return `<label>Project photo<select class="form-input" name="photo_document_id" required>
       <option value="">${w.photos.length ? 'Choose a photo' : 'No photo in this project yet'}</option>
       ${w.photos.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label>
@@ -256,16 +256,21 @@ function operationsHub() {
       </form></details>`).join('') || '<p>No published templates yet.</p>'}</section>`;
 }
 
+// site_issue_approval -> Site issue approval
+const senseWords = key => { const words = String(key || '').replaceAll('_', ' ').trim(); return words.charAt(0).toUpperCase() + words.slice(1); };
+
 function taskAutomationPreview(opts, key) {
   const flow = opts.automations.find(w => w.key === key);
   if (!flow) return '<p>Refresh the automation list.</p>';
   const members = opts.project_context?.members || [];
+  const step = key => (flow.statuses || flow.definition?.statuses || []).find(s => s.key === key)?.label || senseWords(key);
+  const proof = {photo: 'a photo', measurement: 'a measurement', comment: 'a comment', signoff: 'a sign-off', different_person: 'a different person from the last step'};
   return `<details open><summary>Review steps and required proof</summary>
     ${flow.transitions.map(a => {
       const names = members.filter(m => a.roles.includes(m.role)).map(m => m.display_name);
-      return `<p><strong>${esc(a.name.replaceAll('_',' '))}</strong> · ${esc(a.from)} → ${esc(a.to)}
+      return `<p><strong>${esc(senseWords(a.name))}</strong>: from ${esc(step(a.from))} to ${esc(step(a.to))}
         <br>${esc(names.join(', ') || 'No matching team member. Check project membership.')}
-        <br>Proof · ${esc((a.requires || []).join(', ') || 'None')}</p>`;
+        <br>Needs ${esc((a.requires || []).map(k => proof[k] || senseWords(k)).join(', ') || 'nothing else')}</p>`;
     }).join('')}</details>`;
 }
 

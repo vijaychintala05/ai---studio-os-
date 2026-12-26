@@ -2233,6 +2233,9 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
     request=rtypes.build_request_for(db,user,held,[p['name'] for p in filter_projects(project_data(db),visible_project_ids(db,user))]) if held else None
     visible=[p['name'] for p in filter_projects(project_data(db),visible_project_ids(db,user))]
     card=None if request else (chat_card(db,user,ticket) if has_items else None)
+    if card is not None:
+        made=db.scalar(select(func.max(ApprovalTicketItem.source_message_id)).where(ApprovalTicketItem.ticket_id==ticket.id))
+        if made:card={**card,'made_at_message':made}      # the draft shows under the answer that made it, not under the newest one
     # v0.9.0: a reopened conversation shows its open questions again (e.g. drafted waiting entries).
     ask=[]
     if card and card.get('can_approve') is not None and ticket.status not in ('committed','reversed'):

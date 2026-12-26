@@ -48,7 +48,7 @@ function toViews() {
     (ui.toValid && ui.toValid.valid ? gkButton('proposeView', 'Draft this new view for approval', '', true) : '');
   const roles = [['', 'Me'], ['manager', 'Manager'], ['architect', 'Architect'], ['site_engineer', 'Site engineer'], ['accounts', 'Accounts'], ['viewer', 'Viewer']];
   const tryIt = Array.isArray(views) && views.length ? gkForm('tryView', gkSelect('Saved view', 'key', views.map(v => [v.key, v.name || v.key]), ui.toView) +
-    gkSelect('See it as', 'as_role', roles, ui.toRole || ''), 'Try it') + toShow('toTried') : '<p class="muted">No saved view yet. Make one in Work, Views.</p>';
+    gkSelect('See it as', 'as_role', roles, ui.toRole || ''), 'Try it') + toShow('toTried') : '<p class="muted">No saved view yet. Make one under Projects, Records and workflows, Views & Dashboards.</p>';
   return gkPanel('Try a view', 'See whether a view works, and what another role would see in it. Nothing is saved.', tryIt) +
     gkPanel('View history', 'Older versions of saved views.', history) + gkPanel('For someone who writes definitions', 'Nothing is saved while checking.', toCode('Paste a view definition', allowed + check));
 }

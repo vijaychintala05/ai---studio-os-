@@ -76,7 +76,7 @@ function zohoExpenseView(m, v, r) {
     for (const x of r.items) {
       const g = x.account_type_label || x.group || 'Other';
       if (!groups.has(g)) groups.set(g, []);
-      groups.get(g).push([x.id, (x.code ? x.code + ' · ' : '') + x.name]);
+      groups.get(g).push([x.id, accountLabel(x)]);
     }
     return (blank ? `<option value="">${esc(blank)}</option>` : '') +
       [...groups.entries()].map(([g, list]) => `<optgroup label="${esc(g)}">${opts(list, value, '')}</optgroup>`).join('');
@@ -84,7 +84,7 @@ function zohoExpenseView(m, v, r) {
   const billable = Boolean(v.billable) && Boolean(v.customer_id);
   const gst = r.gst || {rates_bps: ZX_NO_RATES(), company_state: zxCompanyState(), intra_ready: true, inter_ready: true};
   const itemised = v.itemize === '1';
-  const accountRows = r.items.map(x => [x.id, (x.code ? x.code + ' · ' : '') + x.name]);
+  const accountRows = r.items.map(x => [x.id, accountLabel(x)]);
   const rateRows = (gst.rates_bps || ZX_NO_RATES()).map(b => [String(b), b === 0 ? 'Non-taxable' : `GST ${b / 100}%`]);
   const items = itemised ? (m.items || (m.items = [{account: '', desc: '', amount: '', tax: '0'}])) : [];
   const figures = zxFigures(v, gst);

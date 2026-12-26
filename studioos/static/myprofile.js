@@ -55,7 +55,7 @@
     // The link is kept as a fingerprint only, so it can be shown just once. It stays here with a Copy button until the next one is made.
     const shown = el('div', 'invite-link'); shown.hidden = true;
     const showLink = (who, d) => {
-      note.textContent = d.sent ? 'Invitation emailed to ' + who + '. You can also send the link yourself.' : 'Copy this link and send it to ' + who + '. It works once, for 7 days.';
+      note.textContent = d.sent ? 'Invitation emailed to ' + who + '. You can also send the link yourself.' : 'No email was sent, because email is not set up in StudioOS. Copy this link and send it to ' + who + ' yourself. It works once, for 7 days.';
       const link = el('input', 'form-input'); link.readOnly = true; link.value = d.link; link.setAttribute('aria-label', 'Invitation link for ' + who);
       const copy = el('button', 'btn btn-primary', 'Copy link'); copy.type = 'button';
       copy.addEventListener('click', async () => {
@@ -89,7 +89,7 @@
     rows.replaceChildren();
     if (items.length) rows.appendChild(el('h3', 'w-sub', 'Waiting for them to join'));
     for (const item of items) {
-      const row = el('div', 'invite-row'); row.appendChild(el('span', '', item.name + ' (' + item.email + ')'));
+      const row = el('div', 'invite-row'); row.appendChild(el('span', '', item.name + ' (' + item.email + '), ' + roleDisplayLabel(item.role)));
       const again = el('button', 'btn btn-secondary btn-sm', 'Make a new link'); again.type = 'button';
       again.addEventListener('click', () => { again.disabled = true; ask(item.name, item.email, item.role).then(async d => { showLink(item.name, d); list(await api('/api/invitations')); }).catch(e => { note.textContent = e.message; again.disabled = false; }); });
       row.appendChild(again);

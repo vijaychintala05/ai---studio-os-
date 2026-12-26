@@ -81,7 +81,7 @@ def paid_claims(db, entity_id):
     return [
         {'id': pay.id, 'claim_id': claim.id, 'staff': display or username, 'note': claim.note,
          'amount_paise': claim.amount_paise, 'payment_date': pay.payment_date,
-         'paid_through': f'{account.code} {account.name}', 'bank_matched': bool(_reconciled(db, pay.journal_id))}
+         'paid_through': account_label(account), 'bank_matched': bool(_reconciled(db, pay.journal_id))}
         for pay, claim, display, username, account in db.execute(query)
     ]
 

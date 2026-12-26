@@ -1017,7 +1017,7 @@ function bkExpenseEditHtml(x) {
   for (const a of r.items || []) {
     const g = a.account_type_label || 'Other';
     if (!groups.has(g)) groups.set(g, []);
-    groups.get(g).push(opt(a.id, (a.code ? a.code + ' · ' : '') + a.name, x.expense_account_id));
+    groups.get(g).push(opt(a.id, accountLabel(a), x.expense_account_id));
   }
   const accounts = (has(r.items, x.expense_account_id) ? '' : opt(x.expense_account_id, 'The account it was posted to', x.expense_account_id)) +
     [...groups.entries()].map(([g, list]) => `<optgroup label="${esc(g)}">${list.join('')}</optgroup>`).join('');

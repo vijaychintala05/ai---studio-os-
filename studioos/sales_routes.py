@@ -432,7 +432,7 @@ def _invoice_dict(db: Session, inv: SalesInvoice, reversed_ids: set[int], lines=
     return {
         'id': inv.id, 'entity_id': inv.entity_id, 'company_name': ent.name if ent else '',
         'client_id': inv.client_id, 'client_name': client.name if client else '',
-        'client_gstin': client.gstin if client else None,
+        'client_gstin': client.gstin if client else None, 'client_address': ' '.join((client.billing_address or '').split()) if client else '',
         'project_id': inv.project_id, 'quote_id': inv.quote_id,
         'invoice_number': inv.invoice_number, 'invoice_date': inv.invoice_date,
         'due_date': inv.due_date, 'place_of_supply': inv.place_of_supply,

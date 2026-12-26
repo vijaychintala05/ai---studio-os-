@@ -332,13 +332,14 @@ function salesQuoteDetail(quote, book) {
     quote.accepted_date ? ['Accepted on', salesDay(quote.accepted_date)] : null,
     quote.declined ? ['Declined on', salesDay(quote.declined_date)] : null, quote.declined && quote.decline_reason ? ['Why', quote.decline_reason] : null,
     quote.note ? ['Notes', quote.note] : null].filter(Boolean);
-  const lines = quote.lines.map(line => `<tr><td>${esc(line.description)}</td><td class="num">${esc(String(line.quantity))}</td><td class="num">${esc(salesMoney(line.rate_paise))}</td>
+  const cut = quote.lines.some(line => Number(salesLineDiscount(line)) > 0);
+  const lines = quote.lines.map(line => `<tr><td>${esc(salesUnitOf(line.description)[0])}</td><td class="num">${esc(String(line.quantity))}${salesUnitOf(line.description)[1] ? ' ' + esc(salesUnitOf(line.description)[1]) : ''}</td><td class="num">${esc(salesMoney(salesLineRate(line)))}</td>${cut ? `<td class="num">${salesLineDiscount(line) ? esc(Number(salesLineDiscount(line)) + '%') : ''}</td>` : ''}
     <td class="num">${Number(line.tax_rate_bps) / 100}%</td><td class="num">${esc(salesMoney(line.line_total_paise))}</td></tr>`);
   const open = st.active && !quote.accepted && !quote.invoice_id;
   const id = Number(quote.id);
   return `<div class="modal-head"><h3 id="salesQuoteTitle">Quote ${esc(quote.quote_number)}</h3><button type="button" class="icon-btn" data-quote-shut aria-label="Close" title="Close">✕</button></div>
     <p>${pill(st.label, st.tone)}</p><dl class="dp-facts">${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
-    ${salesTable(['Item', 'Quantity', 'Rate', 'GST', 'Total'], lines, 'No items.')}
+    ${salesTable(['Item', 'Quantity', 'Rate', ...(cut ? ['Discount'] : []), 'GST', 'Total'], lines, 'No items.')}
     <p class="num"><strong>Total ${esc(salesMoney(quote.total_paise))}</strong> <span class="muted">including GST ${esc(salesMoney(quote.tax_paise))}</span></p>
     <div class="modal-actions"><a href="/api/sales/quotes/${id}/pdf" target="_blank" rel="noopener" class="btn btn-secondary">Open PDF</a>` +
     (open ? salesButton('decline', 'Client declined', id) + salesButton('accept', 'Mark accepted', id) + salesButton('revise', 'Revise', id) : '') +
@@ -598,6 +599,14 @@ function salesLineRate(line) {
   return line.discount_bps && line.list_rate_paise ? Number(line.list_rate_paise) : Number(line.rate_paise || 0);
 }
 
+/* The unit a rate is for ("Wall panelling, per sq ft"). It is kept in the item's words, so it is on every quote and invoice PDF too. */
+const SALES_UNITS = ['sq ft', 'sq m', 'running ft', 'running m', 'nos', 'set', 'kg', 'cu ft', 'day', 'hour', 'month', 'lump sum'];
+function salesUnitOf(description) {
+  const m = /^(.*), per (sq ft|sq m|running ft|running m|nos|set|kg|cu ft|day|hour|month|lump sum)( \([^()]*\))?$/.exec(String(description || ''));
+  return m ? [m[1] + (m[3] || ''), m[2]] : [String(description || ''), ''];
+}
+const salesWithUnit = (words, unit) => unit && words ? `${words.slice(0, 250 - unit.length - 6)}, per ${unit}` : words;
+
 function salesLineDiscount(line) {
   if (line.discount_pct !== undefined && line.discount_pct !== null && line.discount_pct !== '') return line.discount_pct;
   return line.discount_bps && line.list_rate_paise ? String(Number(line.discount_bps) / 100) : '';
@@ -613,7 +622,7 @@ function salesStageLines(quote, stage) {
   const sum = String(stage).startsWith('sum:') ? Number(String(stage).slice(4)) : 0;      // a typed amount before GST, in paise
   const share = stage === 'rest' ? left / quote.subtotal_paise : sum ? sum / quote.subtotal_paise : Number(stage) / 100;
   const label = stage === 'rest' ? 'balance' : sum ? 'part bill' : `${Number(stage)}% stage`;
-  const lines = quote.lines.map(line => ({description: `${line.description.slice(0, 230)} (${label})`, sac_hsn: line.sac_hsn || line.billed_sac_hsn || '', quantity: 1,
+  const lines = quote.lines.map(line => ({description: `${salesUnitOf(line.description)[0].slice(0, 230)} (${label})`, sac_hsn: line.sac_hsn || line.billed_sac_hsn || '', quantity: 1,
     rate_paise: Math.round(salesLineValue(line) * share), tax_rate_bps: line.tax_rate_bps}));
   if (stage === 'rest' || sum) lines[lines.length - 1].rate_paise += (sum || left) - lines.reduce((total, line) => total + line.rate_paise, 0);   // no paisa left behind
   return lines.filter(line => line.rate_paise > 0);
@@ -646,10 +655,11 @@ function salesLine(line = {}, index = 0, company = null, isInvoice = false) {
     ? `<label class="field"><span>Income account</span><select class="form-input" name="line_income_account_id" required>${salesOption('', 'Choose income account', chosenIncome) + salesOptions(incomeChoices, chosenIncome)}</select></label>`
     : '';
   return `<fieldset class="sales-line section-gap" data-sales-line><legend data-sales-item-legend>Item ${index + 1}</legend><div class="form-grid">
-    ${salesInput('description', 'Description', line.description, 'text', ' required maxlength="250"')}
+    ${salesInput('description', 'Description', salesUnitOf(line.description)[0], 'text', ' required maxlength="250"')}
     <label class="field"><span>SAC or HSN</span><input class="form-input" name="sac_hsn" list="sales-sac" maxlength="20" placeholder="Choose or type SAC/HSN" value="${esc(line.sac_hsn || '')}"></label>
     ${incomeSelect}
     ${salesInput('quantity', 'Quantity', line.quantity ?? 1, 'number', ' required min="0.001" step="0.001"')}
+    ${salesSelect('unit', 'Unit (optional)', salesOption('', 'No unit', salesUnitOf(line.description)[1]) + SALES_UNITS.map(u => salesOption(u, u, salesUnitOf(line.description)[1])).join(''), false)}
     ${salesAmount('rate', 'Rate (₹)', line.rate_input ?? (salesLineRate(line) ? (salesLineRate(line) / 100).toFixed(2) : ''))}
     ${salesInput('discount_pct', 'Discount (%)', salesLineDiscount(line), 'number', ' min="0" max="99.99" step="0.01" placeholder="0"')}
     ${salesGstSelect(line.tax_rate_bps ?? (typeof defaultGstRateBps === 'function' ? defaultGstRateBps() : 1800))}
@@ -1049,7 +1059,7 @@ function salesReadLines(form) {
         !Number.isInteger(gst) || gst < 0 || gst > 2800) throw new Error('Check the quantity (up to three decimals, such as 2.5), rate, discount, and GST on each item.');
     if (salesLineBase(milli, rate) < 1n) throw new Error('A quantity times its rate comes to less than one paisa. Check the quantity and rate.');
     const incomeId = Number(value('line_income_account_id')) || null;
-    const line = {description: value('description'), sac_hsn: value('sac_hsn'), quantity, rate_paise: rate, tax_rate_bps: gst};
+    const line = {description: salesWithUnit(value('description'), value('unit')), sac_hsn: value('sac_hsn'), quantity, rate_paise: rate, tax_rate_bps: gst};
     if (incomeId) line.income_account_id = incomeId;
     // The discount and the rate before it go along, so the line comes to the same paise on the quote and its invoice.
     if (rate !== rawRate) {
@@ -1273,7 +1283,7 @@ function salesKeepForm(form) {
   const lines = [...form.querySelectorAll('[data-sales-line]')].map(row => {
     const value = name => (row.querySelector(`[name="${name}"]`)?.value ?? '').trim();
     const rate = rupeesToPaise(value('rate'));
-    return {description: value('description'), sac_hsn: value('sac_hsn'), quantity: Number(value('quantity')) || 1,
+    return {description: salesWithUnit(value('description'), value('unit')), sac_hsn: value('sac_hsn'), quantity: Number(value('quantity')) || 1,
       rate_paise: Number.isSafeInteger(rate) && rate > 0 ? rate : 0, discount_pct: value('discount_pct'),
       tax_rate_bps: Math.round(Number(value('gst') || (typeof defaultGstRateBps === 'function' ? defaultGstRateBps() : 1800) / 100) * 100),
       income_account_id: Number(value('line_income_account_id')) || null};

@@ -155,7 +155,8 @@ function plain(s) { return String(s ?? '').replace(/\*\*/g, ''); }
 const greeting = () => studioGreeting();   // one greeting for the whole app (app.js)
 function cleanStored(text) { return String(text || '').split('\nPROPOSED ACTION:')[0]; }
 function cxOpenDraft() {
-  const card = [...state.messages].reverse().find(m => m.card)?.card;
+  const last = [...state.messages].reverse().find(m => m.role === 'assistant');
+  const card = last?.card;                                    // only while the draft is the newest thing said
   return card && !['committed', 'reversed'].includes(card.status) && (card.items || []).some(it => it.status === 'pending') ? card : null;
 }
 function cxCanSend() { return !state.thinking && (Boolean(String(state.draftText || '').trim()) || state.attachments.length > 0); }
@@ -1675,7 +1676,16 @@ function cxLooksLikeEdit(text) {
   return /\b(?:is|to|=|:)\s+\S/.test(t) && [...words].some(w => new RegExp('\\b' + w + '\\b').test(t));
 }
 
+/* An answer brings a draft card only when the draft is new or was changed by it. An old draft stays where it was made. */
+function cxSameDraft(card) {
+  if (!card) return false;
+  const before = [...state.messages].reverse().find(m => m.card)?.card;
+  const looks = c => JSON.stringify([c.ticket_id ?? c.id, c.status, (c.items || []).map(i => [i.id, i.status, i.fields, i.after, i.flags])]);
+  return Boolean(before) && looks(before) === looks(card);
+}
+
 function pushReply(r, extra = {}) {
+  if (cxSameDraft(r.preview || r.card)) r = {...r, preview: null, card: null, ask: []};
   state.messages.push({role: 'assistant', id: r.message_id, reply: r.reply || '', card: r.preview || r.card || null, ask: r.ask || [], holding_item: r.holding_item, build_request: r.build_request || null, links: r.links || [], sources: r.sources || [], balanceChoices: r.balance_choices, figures: r.figures, blocks: r.blocks || [], recordCards: r.record_cards, recordSummary: r.record_summary, approvalReview: r.approval_review, suggestions: r.suggestions || [], createdAt: new Date().toISOString(), fresh: !REDUCED_MOTION, ...extra});
 }
 
@@ -2287,7 +2297,8 @@ async function openSession(id) {
     const firstAfter = state.messages.findIndex(m => m.afterSaving);
     const roles = state.messages.map(m => m.role);
     const before = firstAfter >= 0 ? roles.slice(0, firstAfter) : roles;
-    const last = before.lastIndexOf('assistant');
+    const made = h.card?.made_at_message ? state.messages.findIndex(m => m.role === 'assistant' && Number(m.id) > Number(h.card.made_at_message)) : -1;
+    const last = made >= 0 && made < before.length ? made : before.lastIndexOf('assistant');
     if (last >= 0) Object.assign(state.messages[last], extra); else state.messages.push({role: 'assistant', reply: '', ...extra});
   }
   state.historyOpen = false;

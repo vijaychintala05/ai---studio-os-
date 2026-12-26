@@ -87,7 +87,7 @@ def expense_rows(db: Session, rows: list[FinanceExpense]) -> list[dict]:
             'id': r.id, 'entity_id': r.entity_id, 'company': name(companies, r.entity_id), 'date': r.date,
             'vendor': name(parties, r.vendor_id) or r.no_vendor_name or '', 'note': r.note,
             'category': name(categories, r.category_id), 'project': name(projects, r.project_id),
-            'paid_through': f'{paid.code} {paid.name}' if paid else '', 'staff_claim': bool(paid and paid.kind in ('payable', 'liability')),
+            'paid_through': account_label(paid) if paid else '', 'staff_claim': bool(paid and paid.kind in ('payable', 'liability')),
             'amount_paise': r.amount_paise, 'tax_paise': r.tax_paise or 0,
             'reference_number': r.reference_number or '', 'billing': billing,
             'vendor_id': r.vendor_id, 'expense_account_id': r.expense_account_id, 'project_id': r.project_id,

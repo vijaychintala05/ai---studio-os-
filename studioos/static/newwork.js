@@ -102,8 +102,9 @@ function nwTimerPanel(tm) {
       `<p class="muted">Stopping drafts a time entry. Nothing is recorded until it is approved.</p></div>`;
   }
   const openTasks = (state.tasks || []).filter(t => !(t.is_closed ?? t.status === 'done'));
+  const taskGroup = (label, rows) => rows.length ? `<optgroup label="${label}">${rows.map(t => `<option value="${Number(t.id)}">${esc(t.title)}${t.project ? ' (' + esc(t.project) + ')' : ''}</option>`).join('')}</optgroup>` : '';
   const taskControl = openTasks.length
-    ? `<select class="form-input" name="task_id" aria-label="Task"><option value="">Choose a task (optional)</option>${openTasks.map(t => `<option value="${Number(t.id)}">#${Number(t.id)} · ${esc(t.title)}${t.project ? ' (' + esc(t.project) + ')' : ''}</option>`).join('')}</select>`
+    ? `<select class="form-input" name="task_id" aria-label="Task"><option value="">Choose a task (optional)</option>${taskGroup('My tasks', openTasks.filter(tpIsMine))}${taskGroup('Everyone else’s', openTasks.filter(t => !tpIsMine(t)))}</select>`
     : `<input class="form-input" name="task_id" inputmode="numeric" placeholder="Task number" aria-label="Task number">`;
   return `<form class="panel-body" id="nwTimerForm"><div class="v-ask">${taskControl}` +
     `<input class="form-input" name="activity" maxlength="80" placeholder="Activity, e.g. site visit" aria-label="General activity">` +

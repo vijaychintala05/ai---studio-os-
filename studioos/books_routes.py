@@ -28,7 +28,7 @@ from .db import (AccountingEntity, ApprovalTicket, ChatMessage, ChatSession, Clo
                  FinanceSupplierCashAdvance, FinanceSupplierCashPayment, FinanceSupplierPayment,
                  FinanceExpenseLine, GLJournal, GLLine, Party, Project, RegisteredBank, User)
 from .deps import get_db
-from .money_format import inr
+from .money_format import account_label, inr
 from .operating_totals import company_expense_totals, monthly_expense_totals, portfolio_totals
 from .project_budget import effective_budget_paise
 from .project_links import CLIENT_KINDS
@@ -1017,7 +1017,7 @@ def journals_and_transfers(user: User = Depends(permit(*AMOUNT_ROLES)), db: Sess
     from .db import FinanceManualJournal, FinanceTransfer
     allowed = visible_project_ids(db, user)
     names = {e.id: e.name for e in db.scalars(select(AccountingEntity))}
-    accounts = {a.id: f'{a.code} {a.name}' for a in db.scalars(select(GLAccount))}
+    accounts = {a.id: account_label(a) for a in db.scalars(select(GLAccount))}
     reversed_ids = set(db.scalars(select(FinanceReversal.original_journal_id)))
     from .bank_matching import matched_journal_ids
     matched_ids = matched_journal_ids(db)   # old one-to-one matches and the new matching, undone ones left out
@@ -1125,7 +1125,13 @@ def party_statement_pdf(party_id: int, date_from: str | None = None, date_to: st
     if kind in CLIENT_KINDS and kind != 'both':
         period = urlencode({k: v for k, v in (('date_from', date_from), ('date_to', date_to)) if v})
         return RedirectResponse(f'/api/sales/clients/{party_id}/statement.pdf' + (f'?{period}' if period else ''))
-    pdf_bytes = render_vendor_statement_pdf(data, load_brand(db))
+    # The firm the supplier deals with: the company on their newest bill or order, or the only company there is.
+    from .purchase_pdfs import _company_gstin
+    entity = db.scalar(select(FinanceDirectBill.entity_id).where(FinanceDirectBill.supplier_id == party_id).order_by(FinanceDirectBill.id.desc()).limit(1)) \
+        or db.scalar(select(FinancePurchaseOrder.entity_id).where(FinancePurchaseOrder.supplier_id == party_id).order_by(FinancePurchaseOrder.id.desc()).limit(1)) \
+        or db.scalar(select(AccountingEntity.id).order_by(AccountingEntity.id).limit(1))
+    company = db.get(AccountingEntity, entity) if entity else None
+    pdf_bytes = render_vendor_statement_pdf({**data, 'company_name': company.name if company else ''}, load_brand(db), _company_gstin(db, entity) if entity else '')
     safe_name = ''.join(ch if ch.isalnum() or ch in ('-', '_') else '_' for ch in data['party']['name'])[:40] or 'vendor'
     return Response(
         content=pdf_bytes,
@@ -2027,6 +2033,24 @@ def fixed_assets_register(entity_id: int, user: User = Depends(permit(*AMOUNT_RO
 @router.post('/fixed-assets')
 def register_asset_draft(v: AssetIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     return _bank_draft(db, user, 'finance_asset_register', v, 'Fixed asset registered in Books')
+
+
+class DisposeIn(BaseModel):
+    entity_id: int
+    asset_id: int
+    how: str = Field(max_length=10)
+    date: str = Field(min_length=10, max_length=10)
+    amount_paise: int = 0
+    received_account_id: int | None = None
+    result_account_id: int | None = None
+    reason: str = Field(default='', max_length=300)
+    request_key: str | None = Field(default=None, max_length=80)
+
+
+@router.post('/fixed-assets/dispose')
+def dispose_asset_draft(v: DisposeIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """An asset sold, thrown away or entered by mistake. Nothing changes until the request is approved."""
+    return _bank_draft(db, user, 'finance_asset_dispose', v, 'Fixed asset taken off the list in Books')
 
 
 @router.post('/fixed-assets/depreciate')

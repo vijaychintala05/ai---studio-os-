@@ -390,7 +390,7 @@ function homeFirstSteps(d) {
   const steps = d?.first_steps;
   if (!steps) return '';
   const waiting = companySetupWaiting();
-  const row = (done, title, words, button) => `<li class="hm-row"><span class="hm-ico hm-ico-${done ? 'good' : 'none'}">${icon(done ? 'done' : 'task', 16)}</span><div class="hm-grow"><strong>${esc(title)}</strong><p class="hub-empty">${esc(done ? 'Done' : words)}</p></div>${done ? '' : button}</li>`;
+  const row = (done, title, words, button) => `<li class="hm-row"><span class="hm-ico hm-ico-${done ? 'good' : 'none'}">${done ? icon('done', 16) : '<span aria-hidden="true">○</span>'}</span><div class="hm-grow"><strong>${esc(title)}</strong><p class="hub-empty">${esc(done ? 'Done' : words)}</p></div>${done ? '' : button}</li>`;
   // Folded to one line on a phone, so the day's figures stay in view.
   const done = [steps.company, steps.people, steps.project].filter(Boolean).length, open = !window.matchMedia?.('(max-width: 740px)').matches;
   const next = !steps.company ? 'your company' : !steps.people ? 'your team' : 'your first project';

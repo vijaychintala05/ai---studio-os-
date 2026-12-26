@@ -180,7 +180,7 @@ def _invoice_a(d, look, history):
                  *([P(f"Due {pretty_date(pay_by)}", look, 'Helvetica-Bold', 10.5)] if due or not held else []),
                  *([P(f"{rs(held)} held back until {pretty_date(d['held_until'])}", look, 'Helvetica', 9, MUTED)] if held else []),
                  gap(8), Badge(status)], 222, fill=look.t1)
-    story = [columns([left, [panel]], [CW - 232, 232]), gap(16), *_party(look, 'Bill to', d.get('client_name'),
+    story = [columns([left, [panel]], [CW - 232, 232]), gap(16), *_party(look, 'Bill to', d.get('client_name'), d.get('client_address') or '',
              f"GSTIN {d['client_gstin']}" if d.get('client_gstin') else '', f"Place of supply: {d.get('place_of_supply') or '-'}"), gap(14)]
     rows = [['Service', 'SAC', 'Qty', 'Rate', 'Taxable', 'GST', 'GST amt', 'Total']]
     for ln, gst, pct in lines:
@@ -215,7 +215,7 @@ def _invoice_b(d, look, history):
     story = [head, gap(26), P(d['invoice_number'], look, 'Courier-Bold', 38, look.text, leading=42), Rule(look.colour, 2.2, space=3), gap(8),
              columns([field(look, 'Invoice date', pretty_date(d['invoice_date'])), field(look, 'Due date', pretty_date(d.get('pay_by') or d['due_date'])),
                       field(look, 'Place of supply', d.get('place_of_supply') or '-')], [CW * 0.3, CW * 0.3, CW * 0.4]), gap(14),
-             *_party(look, 'Bill to', d.get('client_name'), f"GSTIN {d['client_gstin']}" if d.get('client_gstin') else ''), gap(14)]
+             *_party(look, 'Bill to', d.get('client_name'), d.get('client_address') or '', f"GSTIN {d['client_gstin']}" if d.get('client_gstin') else ''), gap(14)]
     rows = [['Service', 'SAC', 'Qty', 'Taxable', 'GST rate', 'Total']]
     for ln, gst, pct in lines:
         rows.append([ln['description'], ln.get('sac_hsn') or '', _qty(ln), num(ln['taxable_paise']), f'{pct}%', num(ln['line_total_paise'])])
@@ -546,12 +546,12 @@ def _po_lines(d):
 
 
 def _po_totals(d, look, kind=''):
-    return totals([('Order value', num(d['amount_paise']), 'strong'), ('Billed to date', num(d['billed_paise'])),
-                   ('Remaining to bill', rs(d['remaining_paise']), 'rule')], look, 250)
+    return [totals([('Order value before GST', rs(d['amount_paise']), 'rule')], look, 250), gap(6),
+            P('GST is extra, at the rate on your tax invoice.', look, size=8.5, color=MUTED, align=2)]
 
 
 def _po_approval(d, look):
-    inner = [Label(f"Approved  /  Ticket {d.get('ticket_id') or '-'}", INK), gap(2), signature(look, width=CW - 28)]
+    inner = [Label('Approved', INK), gap(2), signature(look, width=CW - 28)]
     return keep([gap(18), box(inner, CW, stroke=LINE)])
 
 
@@ -572,7 +572,7 @@ def _po_a(d, look):
         rows.append([f'{i:02d}', f'{item}  -  {desc}' if desc else item, str(q), num(r), num(tot)])
     story += [grid(rows, [34, 265, 50, 80, 86], look, ['l', 'l', 'r', 'r', 'r'], bold_last=True, row_pad=7), _lines_note(look), gap(12)]
     terms = [Label('Terms', look.text), gap(4), P(d['terms'], look, size=8.5, color=MUTED)] if d.get('terms') else []
-    story.append(columns([terms, [_po_totals(d, look)]], [CW - 260, 260]))
+    story.append(columns([terms, _po_totals(d, look)], [CW - 260, 260]))
     story += [_po_approval(d, look)]
     return build_pdf(story, look, d['po_number'], f"Purchase order {d['po_number']}")
 
@@ -600,7 +600,7 @@ def _po_b(d, look):
                                  ('LEFTPADDING', (0, 0), (-1, -1), 14), ('RIGHTPADDING', (0, 0), (-1, -1), 12), ('TOPPADDING', (0, 0), (-1, -1), 10),
                                  ('BOTTOMPADDING', (0, 0), (-1, -1), 10)]))
         story += [keep([row]), gap(12)]
-    story += [gap(4), _po_totals(d, look), keep([gap(14), box([columns([[Label(f"Approved  /  Ticket {d.get('ticket_id') or '-'}")],
+    story += [gap(4), *_po_totals(d, look), keep([gap(14), box([columns([[Label('Approved')],
                                                                     [P('All amounts in INR', look, size=8.5, color=MUTED, align=2)]], [CW * 0.5 - 14, CW * 0.5 - 14]),
                                                           gap(8), signature(look, 'Prepared by', 'Authorised signatory', CW - 28)], CW, stroke=LINE)])]
     return build_pdf(story, look, d['po_number'], f"Purchase order {d['po_number']}", deco_all=deco)

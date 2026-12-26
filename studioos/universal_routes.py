@@ -833,7 +833,8 @@ def inventory_overview(entity_id:int,user:User=Depends(current_user),db:Session=
     policy=db.scalar(select(FinanceInventoryPolicy).where(FinanceInventoryPolicy.entity_id==entity_id))
     def account(ident):
         row=db.get(GLAccount,ident)
-        return f'{row.code} {row.name}' if row else ''
+        from .money_format import account_label
+        return account_label(row) if row else ''
     return {'entity_id':entity_id,'currency':'INR','stock_tracking':policy is not None,
             'accounts':[account(policy.inventory_account_id),account(policy.grni_account_id)] if policy else [],
             **stock_orders.overview(db,entity_id,visible_project_ids(db,user))}

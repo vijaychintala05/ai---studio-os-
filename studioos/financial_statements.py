@@ -246,6 +246,7 @@ def cash_flow_statement(db: Session, entity_id: int, *, project_id: int | None =
     money moved between the studio's own accounts is left out, as are an entry and its undo inside the period."""
     if not db.get(AccountingEntity, entity_id):
         raise ValueError('Company not found.')
+    from .bank_feed import entry_kind_label
     from .db import FinanceReversal
     cash_kinds = ('bank', 'cash')
     net_by_journal: dict[int, int] = defaultdict(int)
@@ -280,7 +281,7 @@ def cash_flow_statement(db: Session, entity_id: int, *, project_id: int | None =
         'inflow_paise': inflow, 'outflow_paise': outflow,
         'net_cash_change_paise': inflow - outflow,
         'closing_cash_paise': opening + inflow - outflow,
-        'by_event': [{'event_type': k, 'net_paise': v} for k, v in sorted(by_event.items())],
+        'by_event': [{'event_type': k, 'label': entry_kind_label(k), 'net_paise': v} for k, v in sorted(by_event.items())],
     }
 
 
@@ -613,7 +614,7 @@ def report_to_csv(kind: str, data: dict) -> str:
     elif kind == 'cash-flow':
         w.writerow(['Activity', 'Net (INR)'])
         for row in data['by_event']:
-            label = row['event_type'].replace('_', ' ').capitalize()
+            label = row.get('label') or row['event_type'].replace('_', ' ').capitalize()
             w.writerow([label, rs(row['net_paise'])])
         for label, key in (('Cash at start', 'opening_cash_paise'), ('Money In', 'inflow_paise'),
                            ('Money Out', 'outflow_paise'), ('Net Cash Change', 'net_cash_change_paise'),
