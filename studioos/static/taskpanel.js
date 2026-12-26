@@ -708,7 +708,7 @@ async function openTaskDetailDrawer(taskId) {
     const reviewLabels = {submitted: 'Submitted for review', request_changes: 'Changes requested', approve: 'Review approved'};
     const revRows = (t.review_history || []).slice().reverse().map(r => `<div class="tp-comment">
       <strong>${esc(reviewLabels[r.action] || r.action)}</strong>
-      <small class="muted">${esc(r.action === 'submitted' ? tpStageWords(r.stage) : String(r.stage || '').startsWith('client') ? 'Client approval' : 'Internal review')} · ${esc(r.actor || '')} · ${esc(time(r.at))}</small>
+      <small class="muted">${String(r.stage || '').startsWith('client') ? 'Client approval' : 'Internal review'} · ${esc(r.actor || '')} · ${esc(time(r.at))}</small>
       ${r.note ? `<div class="tp-comment-body">${esc(r.note)}</div>` : ''}
       ${r.action === 'submitted' && !(canDecideReview && r === lastSubmission) ? submissionEvidence(r, 'Evidence sent') : ''}
     </div>`).join('');
