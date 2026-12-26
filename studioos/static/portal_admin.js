@@ -28,7 +28,8 @@ async function paLoad(pid) {
     a.status = status; a.inbox = inbox;
     if (a.tab === 'chat') a.chat = (await api(`/api/portal/${pid}/chat`)).messages;
     if (a.tab === 'files' || a.tab === 'records') {
-      [a.deliverables, a.documents] = await Promise.all([api(`/api/portal/${pid}/deliverables`).then(r => r.deliverables), api(`/api/portal/${pid}/documents`).then(r => r.documents)]);
+      const [shared, held] = await Promise.all([api(`/api/portal/${pid}/deliverables`), api(`/api/portal/${pid}/documents`)]);
+      a.deliverables = shared.deliverables; a.documents = held.documents; a.others = held.others || [];
     }
     // What the client answered, kept with the files; only the owner and managers may read it.
     if (a.tab === 'files' && roleIn('CLIENT_LINK_ROLES')) a.decisions = (await api(`/api/portal/${pid}/decisions`)).decisions;
@@ -43,7 +44,7 @@ function paReload() { state.pa.busy = true; return paLoad(state.pa.pid); }
 /* Called by Home: open that project's page at its Client portal. */
 function paFocus(pid, tab) {
   state.pa = {pid, ...paFresh(), tab: tab === 'files' ? 'files' : 'chat', focus: true};
-  openProject(pid);
+  openProject(pid, 'files');      // the portal sits on the project's Files & Portal page
 }
 
 function paDraftBanner() {
@@ -68,13 +69,13 @@ function paChat() {
     <label><input type="checkbox" data-pa="pick" data-id="${Number(m.id)}"${a.picked.includes(m.id) ? ' checked' : ''} aria-label="Select this message for a record">
     <strong>${esc(m.from === 'client' ? m.author + ' (client)' : m.author)}</strong> <span class="muted">${esc(paWhen(m.at))}</span></label><div>${esc(m.body)}</div></li>`).join('');
   const n = a.picked.length;
-  return `<p class="muted">Clients see this thread. Internal talk stays in the Team chat below. Tick messages to write up what was agreed.</p>
+  return `<p class="muted">Clients see this thread. Internal talk stays in <button type="button" class="cx-link" data-pp="tab" data-tab="chat">Team chat</button>, which clients never see. Tick messages to write up what was agreed.</p>
     ${list ? `<ul class="pa-thread">${list}</ul>` : '<p class="muted">No messages yet.</p>'}
     <form data-pa-form="reply" class="section-gap"><label class="w-sub" for="paReply">Reply to the client</label>
       <textarea id="paReply" name="body" class="form-input" rows="2" maxlength="2000" required></textarea>
       <div class="mt-17"><button type="submit" class="btn btn-primary">Send</button> <button type="button" class="btn btn-secondary" data-pa="refresh">Refresh</button></div></form>
     <div class="section-gap"><button type="button" class="btn btn-secondary" data-pa="start-record"${n ? '' : ' disabled'}>Write up ${n} selected message${n === 1 ? '' : 's'}</button></div>
-    ${a.form === 'record' ? paRecordForm() : ''}`;
+    ${a.form === 'record' ? paNotReady() || paRecordForm() : ''}`;
 }
 function paRecordForm() {
   return `<form data-pa-form="record" class="pa-box"><div class="panel-title">New record of what was agreed</div>
@@ -94,28 +95,62 @@ function paFileForm(d) {
   return `<form data-pa-form="${d ? 'file-edit' : 'file-add'}" data-id="${id}" class="pa-box">
     <label class="w-sub" for="paFt${id}">Title the client sees</label><input id="paFt${id}" name="title" class="form-input" maxlength="300" required value="${esc(d?.title || '')}">
     <label class="w-sub" for="paFk${id}">Kind</label><select id="paFk${id}" name="kind" class="form-input">${paOpts(PA_KINDS, d?.kind)}</select>
-    <label class="w-sub" for="paFf${id}">File</label>${pick.length ? `<select id="paFf${id}" name="file" class="form-input">${paOpts(pick, d?.file?.id)}</select>` : '<p class="muted">No approved uploaded files on this project yet. Add the file through the Inbox first.</p>'}
+    <label class="w-sub" for="paFf${id}">File</label>${pick.length ? `<select id="paFf${id}" name="file" class="form-input">${paOpts(pick, d?.file?.id)}</select>` : '<p class="muted">No file on this project can be shared yet.</p>'}
+    ${paOthers()}
     <label class="w-sub" for="paFr${id}">Release</label><select id="paFr${id}" name="release" class="form-input">${paOpts(['Draft', 'Final', 'Superseded'], d?.release || 'Draft')}</select>
     <label class="pa-check"><input type="checkbox" name="shared"${d?.shared_with_client ? ' checked' : ''}> Share with the client (they see it only when also Final)</label>
     <label class="pa-check"><input type="checkbox" name="needs"${d?.needs_client_approval ? ' checked' : ''}> Ask the client to approve it</label>
     <label class="w-sub" for="paFn${id}">Short note for the client (optional)</label><textarea id="paFn${id}" name="note" class="form-input" rows="2" maxlength="4000">${esc(d?.note_for_client || '')}</textarea>
     <div class="mt-17"><button type="submit" class="btn btn-primary"${pick.length ? '' : ' disabled'}>Save as draft</button> <button type="button" class="btn btn-secondary" data-pa="cancel-form">Cancel</button></div></form>`;
 }
+// Files the project lists but StudioOS holds no copy of: say why they are not in the choice above, and where to add one.
+function paOthers() {
+  const names = state.pa.others || [];
+  const why = names.length ? `${names.slice(0, 5).map(n => `<strong>${esc(n)}</strong>`).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''} can’t be chosen: StudioOS knows where ${names.length === 1 ? 'it is' : 'they are'} but holds no copy to give a client. ` : '';
+  return `<p class="muted">${why}${why ? 'To share one' : 'To add a file'}, upload it to Files to sort, choose this project and approve it. <button type="button" class="cx-link" data-view="inbox">Upload a file</button></p>`;
+}
 function paFiles() {
   const a = state.pa, items = a.deliverables;
   if (!items) return '<div class="loading">Loading…</div>';
   const rows = items.map(d => {
-    const ap = d.approval ? `<span class="tag ${d.approval.state === 'approved' ? 'good' : 'warn'}">${esc({approved: 'Client approved', changes_requested: 'Client asked for changes', pending: 'Waiting for the client'}[d.approval.state] || d.approval.state)}</span>
+    const ap = d.approval ? `<span class="tag ${d.approval.state === 'approved' ? 'good' : d.approval.state === 'pending' && !d.client_sees ? 'gray' : 'warn'}">${esc({approved: 'Client approved', changes_requested: 'Client asked for changes', pending: d.client_sees ? 'Waiting for the client' : 'Client will be asked once they can see it'}[d.approval.state] || d.approval.state)}</span>
       ${d.approval.comment ? `<span class="muted">“${esc(d.approval.comment)}”</span>` : ''}${d.approval.earlier_version ? ' <span class="muted">(changed since their last answer)</span>' : ''}` : '';
     return `<li class="pa-item"><div><strong>${esc(d.title)}</strong> <span class="tag gray">${esc(d.kind)}</span> <span class="tag ${d.release === 'Final' ? 'good' : 'gray'}">${esc(d.release)}</span>
-      <span class="tag ${d.client_sees ? 'good' : 'gray'}">${d.client_sees ? 'Client can see it' : 'Hidden from client'}</span></div>
+      <span class="tag ${d.client_sees ? 'good' : 'gray'}">${d.client_sees ? 'Client can see it' : 'Hidden from client'}</span>${d.client_sees || !d.file ? '' : ` <span class="muted">${d.release !== 'Final' && !d.shared_with_client ? 'Set it to Final and share it' : d.release !== 'Final' ? 'Set it to Final' : 'Tick Share with the client'} to show it.</span>`}</div>
       <div class="muted">${d.file ? esc(d.file.name) : 'File missing'}${d.note_for_client ? ' · ' + esc(d.note_for_client) : ''}</div><div>${ap}</div>
       <button type="button" class="btn btn-secondary btn-sm" data-pa="edit-file" data-id="${Number(d.id)}">Edit</button>
       ${a.form === 'file-edit' && a.formId === d.id ? paFileForm(d) : ''}</li>`;
   }).join('');
+  const adding = a.form === 'file-add' && !paNotReady();
   return `<p class="muted">A client sees a file only when it is Final and shared. Every change is a draft a person approves.</p>
-    <div><button type="button" class="btn btn-primary btn-sm" data-pa="add-file">Add a file</button></div>
-    ${a.form === 'file-add' ? paFileForm(null) : ''}${rows ? `<ul class="pa-list section-gap">${rows}</ul>` : '<p class="muted">Nothing shared yet.</p>'}${paDecisions()}`;
+    ${paNotReady() || '<div><button type="button" class="btn btn-primary btn-sm" data-pa="add-file">Add a file</button></div>'}
+    ${adding ? paFileForm(null) : ''}${rows ? `<ul class="pa-list section-gap">${rows}</ul>` : '<p class="muted">Nothing shared yet.</p>'}${paDecisions()}`;
+}
+
+// Sharing files and writing up what was agreed are switched on once for the studio, by the owner.
+function paNotReady() {
+  if (state.pa.status?.files_ready !== false) return '';
+  return `<div class="notice warn"><span><strong>Sharing files with clients is not switched on yet.</strong> ${isAdmin() ? 'You do this once, for every project.' : 'Ask the owner to switch it on here.'}</span>
+    ${isAdmin() ? '<button type="button" class="btn btn-primary btn-sm" data-pa="files-on">Switch on file sharing</button>' : ''}</div>`;
+}
+async function paFilesOn(pid) {
+  const r = await paPost(`/api/portal/${pid}/files-on`);
+  if (!r.ready) await paPost(`/api/tickets/${Number(r.ticket_id)}/approve-and-save`);
+  state.pa.status = null;
+}
+
+// The client's address with what you do with it: open it, copy it, or copy a message to send.
+const paUrl = portal => `https://${portal.address}`;
+function paAddress(portal) {
+  if (!portal) return 'Not set up for this project yet.';
+  if (!portal.address) return `Clients open <strong>${esc(portal.slug)}</strong> (${portal.enabled ? 'on' : 'off'}).`;
+  return `Clients open <a href="${esc(paUrl(portal))}" target="_blank" rel="noopener"><strong>${esc(portal.address)}</strong></a> (${portal.enabled ? 'on' : 'off'}).
+    <span class="row-actions"><a class="btn btn-secondary btn-sm" href="${esc(paUrl(portal))}" target="_blank" rel="noopener">Open</a>
+    <button type="button" class="btn btn-secondary btn-sm" data-pa="copy-address">Copy address</button>
+    <button type="button" class="btn btn-secondary btn-sm" data-pa="copy-message">Copy a message for the client</button></span>`;
+}
+async function paCopy(text, done) {
+  try { await navigator.clipboard.writeText(text); notify(done); } catch (_) { notify('Could not copy. Select the address and copy it.', true); }
 }
 
 function paDecisions() {
@@ -153,7 +188,7 @@ function paRecordEditForm(rec) {
 function paRecords() {
   const a = state.pa, r = a.records;
   if (!r) return '<div class="loading">Loading…</div>';
-  const warn = r.thread_ok ? '' : '<div class="notice fail"><span><strong>The conversation thread failed its integrity check.</strong> Proof tags below show as not verified. Tell the owner.</span></div>';
+  const warn = paNotReady() + (r.thread_ok ? '' : '<div class="notice fail"><span><strong>The conversation thread failed its integrity check.</strong> Proof tags below show as not verified. Tell the owner.</span></div>');
   const cards = r.records.map(rec => {
     const good = rec.messages.length && rec.messages.every(m => m.verified);
     const acts = rec.actions.map(x => `<li class="pa-item"><span class="tag ${x.state === 'Done' ? 'good' : 'warn'}">${esc(x.state)}</span> ${esc(x.text)}
@@ -183,10 +218,10 @@ function paSetup() {
     <td>${owner ? `<button type="button" class="btn btn-secondary btn-sm" data-pa="contact" data-id="${Number(c.id)}" data-on="${c.active ? '0' : '1'}">${c.active ? 'Switch off' : 'Switch on'}</button>` : ''}
     ${c.active && portal?.enabled ? `<button type="button" class="btn btn-secondary btn-sm" data-pa="contact-link" data-id="${Number(c.id)}">Sign-in link</button><button type="button" class="btn btn-secondary btn-sm" data-pa="contact-recover" data-id="${Number(c.id)}">Lost device</button>` : ''}</td></tr>`).join('');
   if (!owner) {
-    return `<p class="muted">${portal ? `Clients open <strong>${esc(portal.address || portal.slug)}</strong> (${portal.enabled ? 'on' : 'off'}).` : 'The portal is not set up for this project yet. Ask the owner.'} Give a client their one-time link in person or by phone or WhatsApp. It works once and expires in 24 hours.</p>
+    return `<p class="muted">${portal ? paAddress(portal) : 'The portal is not set up for this project yet. Ask the owner.'} Give a client their one-time link in person or by phone or WhatsApp. It works once and expires in 24 hours.</p>
       ${contacts ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Status</th><th>Passkeys</th><th></th></tr></thead><tbody>${contacts}</tbody></table></div>` : '<p class="muted">Nobody can sign in yet. Ask the owner to add the client.</p>'}`;
   }
-  return `<p class="muted">${portal ? `Clients open <strong>${esc(portal.address || portal.slug)}</strong> (${portal.enabled ? 'on' : 'off'}).` : 'Not set up for this project yet.'}${s.domain_set ? '' : ' Clients can’t open their page yet: StudioOS has no web address for client pages. Whoever installed StudioOS adds it once in the server settings (STUDIOOS_PORTAL_DOMAIN, in the installation guide under Client portal). You can add people here meanwhile.'}</p>
+  return `<p class="muted">${paAddress(portal)}${s.domain_set ? '' : ' Clients can’t open their page yet: StudioOS has no web address for client pages. Whoever installed StudioOS adds it once in the server settings (STUDIOOS_PORTAL_DOMAIN, in the installation guide under Client portal). You can add people here meanwhile.'}</p>
     <form data-pa-form="portal"><label class="w-sub" for="paSlug">Address name (letters, numbers, hyphens)</label>
       <input id="paSlug" name="slug" class="form-input" maxlength="40" required value="${esc(portal?.slug || '')}">
       <label class="pa-check"><input type="checkbox" name="enabled"${!portal || portal.enabled ? ' checked' : ''}> Portal is on</label>
@@ -213,7 +248,7 @@ function paProjectPanel(pid) {
     inner = `<div class="notice warn"><span>The portal is not set up for this project.${isAdmin() ? '' : ' Ask the owner to set it up.'}</span>${isAdmin() ? '<button type="button" class="btn btn-secondary btn-sm" data-pa="tab" data-tab="setup">Set it up</button>' : ''}</div>`;
   } else inner = ({chat: paChat, files: paFiles, records: paRecords, setup: paSetup}[x.tab] || paChat)();
   const unread = Number(x.inbox?.unread || 0);
-  const news = (x.inbox?.items || []).filter(i => i.unread).slice(0, 5).map(i => `<li><span class="tag warn">new</span> ${esc(i.summary)} <span class="muted">${esc(paWhen(i.at))}</span></li>`).join('');
+  const news = (x.inbox?.items || []).filter(i => i.unread).slice(0, 5).map(i => `<li><span class="tag warn">new</span> <span class="pa-news">${esc(i.summary)}</span> <span class="muted">${esc(paWhen(i.at))}</span></li>`).join('');
   const sub = x.status?.portal ? `Clients open ${esc(x.status.portal.address || x.status.portal.slug)} · ${Number(x.status.contacts)} person${x.status.contacts === 1 ? '' : 's'} can sign in` : 'What this project\'s client sees, and what they say.';
   return `<section class="panel section-gap" id="pp-portal"><div class="panel-head"><div><div class="panel-title">Client portal</div><div class="panel-sub">${sub}</div></div>
     ${unread ? `<button type="button" class="btn btn-secondary btn-sm" data-pa="seen">${unread} new · Mark as read</button>` : ''}</div>
@@ -245,7 +280,9 @@ async function paSubmit(form) {
   const f = new FormData(form), kind = form.dataset.paForm, id = Number(form.dataset.id || 0), pid = state.pa.pid, g = k => String(f.get(k) || '').trim();
   const blank = v => (v === '' ? null : Number(v));
   try {
-    if (kind === 'reply') { await paPost(`/api/portal/${pid}/chat`, {body: g('body')}); await paReload(); return; }
+    if (kind === 'reply') { await paPost(`/api/portal/${pid}/chat`, {body: g('body')});
+      if (state.pa.inbox?.unread) await paPost(`/api/portal/${pid}/inbox/seen`).catch(() => {});      // whoever replies has read what came in
+      await paReload(); return; }
     if (kind === 'record') {
       const actions = g('actions').split('\n').map(x => x.trim()).filter(Boolean).map(text => ({text, message_ids: state.pa.picked}));
       await paDrafted(await paPost(`/api/portal/${pid}/conversation-records`, {title: g('title'), summary: g('summary'), message_ids: state.pa.picked, shared_with_client: f.get('shared') === 'on', actions}));
@@ -267,7 +304,9 @@ async function paSubmit(form) {
       if (blank(g('deliverable')) !== null) body.resolution_deliverable = blank(g('deliverable')); else clear.push('resolution_deliverable');
       await paDrafted(await paPost(`/api/portal/${pid}/conversation-actions/${id}/edit`, {...body, clear}));
     } else if (kind === 'portal') {
-      await paPost(`/api/portal/${pid}`, {slug: g('slug'), enabled: f.get('enabled') === 'on'}, 'PUT'); notify('Portal saved.'); await paReload();
+      await paPost(`/api/portal/${pid}`, {slug: g('slug'), enabled: f.get('enabled') === 'on'}, 'PUT');
+      if (state.pa.status?.files_ready === false) await paFilesOn(pid);      // the owner sets the portal up once: sharing files comes with it
+      notify('Portal saved.'); await paReload();
     } else if (kind === 'contact-add') {
       await paPost(`/api/portal/${pid}/contacts`, {name: g('name'), phone: g('phone'), email: g('email')}); notify('Person added.'); await paReload();
     }
@@ -298,6 +337,13 @@ document.addEventListener('click', async e => {
   if (act === 'tab') { a.tab = b.dataset.tab; a.form = ''; a.picked = []; a.records = a.setup = a.deliverables = null; await paReload(); }
   else if (act === 'refresh') await paReload();
   else if (act === 'seen') { try { await paPost(`/api/portal/${a.pid}/inbox/seen`); } catch (err) { notify(err.message, true); } await paReload(); }
+  else if (act === 'files-on') { try { await paFilesOn(a.pid); notify('File sharing is on.'); } catch (err) { notify(err.message, true); } await paReload(); }
+  else if (act === 'copy-address' || act === 'copy-message') {
+    const portal = a.setup?.portal || a.status?.portal, name = state.pp.data?.project?.name || 'your project';
+    if (portal?.address) await paCopy(act === 'copy-address' ? paUrl(portal)
+      : `Hello, this is your page for ${name}: ${paUrl(portal)}\nSign in with the phone number or email address you gave us. You can see the files we share, approve them and write to us there.`,
+    act === 'copy-address' ? 'Address copied.' : 'Message copied. Paste it in WhatsApp or email.');
+  }
   else if (act === 'dismiss') { a.draft = null; paDraw(); }
   else if (act === 'approve') {
     try { await paPost(`/api/tickets/${id}/approve-and-save`); notify('Approved and saved.'); a.draft = null; a.records = a.deliverables = null; } catch (err) { notify(err.message, true); }

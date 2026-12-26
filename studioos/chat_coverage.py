@@ -90,6 +90,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^GET /api/system/.*$', LINK, 'safety'),
     (r'^\w+ /api/auth/(2fa.*|change-password|passkeys.*|passkey/confirm/options)$', LINK, 'account'),
     (r'^POST /api/portal/\{project_id\}/contacts/\{contact_id\}/enrolment\-link$', LINK, 'projects'),   # a one-time client sign-in link
+    (r'^POST /api/portal/\{project_id\}/files\-on$', LINK, 'projects'),   # the owner switches file sharing on, on the project's own screen
     (r'^GET /api/portal/\{project_id\}$', LINK, 'projects'),   # who can sign in to a project's portal: the owner and managers; chat only opens the screen
     (r'^\w+ /api/agents.*$', LINK, 'agents'),
     (r'^GET /api/export$', LINK, 'settings'),
@@ -179,7 +180,8 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^GET /api/books/expenses$', LINK, 'books'),   # the expenses list: reverse or correct on the Books screen
     (r'^GET /api/finance-ledger/chart/\{entity_id\}$', READY, 'books_ledger_query'),
     (r'^(GET /api/finance-ledger/account/\{entity_id\}/\{account_id\}|GET /api/finance-ledger/watchlist|PUT /api/finance-ledger/account/\{entity_id\}/\{account_id\}/watch)$', LINK, 'books'),   # the account page and Home watch list on the Books screen (chat reads: plan step 12)
-    (r'^GET /api/finance-ledger/(advances|bank-book|bank-reconciliations|bank-statement-lines|banks|bills|entities|inventory/po|paid-through|reversals|staff-claims|staff-payments|supplier-payments|text-entries)(/.*)?$', LINK, 'ledger'),
+    (r'^POST /api/finance-ledger/inventory/po/\{po_id\}/bill$', LINK, 'ledger'),   # the supplier's bill for goods in stock: chat opens the screen
+    (r'^GET /api/finance-ledger/(advances|bank-book|bank-reconciliations|bank-statement-lines|banks|bills|entities|inventory|inventory/po|paid-through|reversals|staff-claims|staff-payments|supplier-payments|text-entries)(/.*)?$', LINK, 'ledger'),
     (r'^POST /api/finance-ledger/(banks/\{bank_id\}/reconciliation-draft|proposals)$', READY, 'books_ledger_draft'),
     (r'^(GET /api/costs|(GET|POST) /api/payments)$', READY, 'costs_and_payments'),
     (r'^(POST /api/costs/\{cost_id\}/(approve|correct|reject)|PATCH /api/costs/\{cost_id\}/recognize|POST /api/payments/\{payment_id\}/(approve|reject|reverse))$', READY, 'cost_payment_review'),

@@ -44,6 +44,9 @@
 
   function standalone() { return window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; }
   function isApple() { return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); }
+  const device = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ? 'phone' : 'computer';
+  const alerts = device === 'phone' ? 'phone alerts' : 'alerts';
+  const Alerts = device === 'phone' ? 'Phone alerts' : 'Alerts';
   function keyBytes(text) {
     const pad = '='.repeat((4 - text.length % 4) % 4);
     const raw = atob((text + pad).replace(/-/g, '+').replace(/_/g, '/'));
@@ -116,16 +119,16 @@
   async function turnOn(note) {
     try {
       const status = await api('/api/notifications/push/status');
-      if (!status.configured) { note.textContent = 'Phone alerts are not switched on for this StudioOS yet. Ask the owner to finish the alert setup.'; return; }
+      if (!status.configured) { note.textContent = `${Alerts} are not switched on for this StudioOS yet. Ask the owner to finish the alert setup.`; return; }
       const reg = await registration();
       if (!reg || !('PushManager' in window)) { note.textContent = 'This browser cannot receive alerts. On an iPhone, add StudioOS to the Home Screen and open it from there.'; return; }
       const permission = await Notification.requestPermission();
-      if (permission !== 'granted') { note.textContent = 'Alerts are blocked. Open Settings on your phone, find StudioOS, and allow Notifications.'; return; }
+      if (permission !== 'granted') { note.textContent = device === 'phone' ? 'Alerts are blocked. Open Settings on your phone, find StudioOS, and allow Notifications.' : 'Alerts are blocked. Open this site’s settings in your browser and allow Notifications.'; return; }
       await connectPhone(reg, status.public_key);
       remember(OFF_KEY, ''); remember(LATER_KEY, '');
       const test = await api('/api/notifications/push/test', {method: 'POST'});
-      const text = test.sent ? 'Done. A test alert is on its way to this phone.'
-        : 'This phone is ready, but the test alert could not be sent. Ask the owner to check the alert setup.';
+      const text = test.sent ? `Done. A test alert is on its way to this ${device}.`
+        : `This ${device} is ready, but the test alert could not be sent. Ask the owner to check the alert setup.`;
       note.textContent = text;
       render();
       return true;
@@ -138,7 +141,7 @@
       const reg = await registration();
       const sub = reg && await reg.pushManager.getSubscription();
       if (sub) { await api('/api/notifications/push/unsubscribe', {method: 'POST', body: JSON.stringify({endpoint: sub.endpoint})}); await sub.unsubscribe(); }
-      note.textContent = 'Phone alerts are off for this phone.';
+      note.textContent = `${Alerts} are off for this ${device}.`;
       render();
     } catch (e) { note.textContent = e.message || 'Could not turn off alerts.'; }
   }
@@ -153,15 +156,15 @@
       note.textContent = 'To get alerts on this iPhone: tap the Share button, choose Add to Home Screen, then open StudioOS from the Home Screen and tap the bell.';
       box.appendChild(note);
     } else if (subscribedHere) {
-      note.textContent = 'Phone alerts are on for this phone.';
+      note.textContent = `${Alerts} are on for this ${device}.`;
       const off = el('button', 'btn btn-secondary btn-sm', 'Turn off'); off.type = 'button'; off.addEventListener('click', () => turnOff(note));
       const test = el('button', 'btn btn-secondary btn-sm', 'Send me a test'); test.type = 'button';
       test.addEventListener('click', () => api('/api/notifications/push/test', {method: 'POST'}).then(r => { note.textContent = r.sent ? 'Test sent.' : 'The test alert could not be sent. Ask the owner to check the alert setup.'; }).catch(e => { note.textContent = e.message; }));
       box.append(note, test, off);
     } else {
-      note.textContent = status.configured ? 'Get an alert on this phone when something needs you.' : 'Phone alerts are not switched on for this StudioOS yet. Ask the owner to finish the alert setup.';
+      note.textContent = status.configured ? `Get an alert on this ${device} when something needs you.` : `${Alerts} are not switched on for this StudioOS yet. Ask the owner to finish the alert setup.`;
       box.appendChild(note);
-      if (status.configured) { const on = el('button', 'btn btn-primary btn-sm', 'Turn on phone alerts'); on.type = 'button'; on.addEventListener('click', () => turnOn(note)); box.appendChild(on); }
+      if (status.configured) { const on = el('button', 'btn btn-primary btn-sm', `Turn on ${alerts}`); on.type = 'button'; on.addEventListener('click', () => turnOn(note)); box.appendChild(on); }
     }
     return box;
   }
@@ -269,9 +272,10 @@
   let renderVersion = 0;
   /* A notice opens the very thing it is about: the request or the task, not only the app's first screen. */
   async function openNoticeLink(link) {
-    const found = /^\/?#\/(tickets|task|approvals)(?:\/(\d+))?$/.exec(link || '');
+    const found = /^\/?#\/(tickets|task|approvals|portal)(?:\/(\d+))?$/.exec(link || '');
     if (!found) return false;
     if (found[1] === 'task') { openTaskDetailDrawer(Number(found[2])); return true; }
+    if (found[1] === 'portal') { paFocus(Number(found[2])); return true; }      // the client portal of that project
     try {
       const ticket = found[2] ? await api('/api/tickets/' + Number(found[2])) : null;
       switchView(found[1]);
@@ -282,7 +286,10 @@
     return true;
   }
   // The same link opened from a phone alert or an email arrives in the address, once the person is signed in.
-  const arrived = /^#\/(tickets|task)\/\d+$/.test(location.hash) ? location.hash : '';
+  const noticeLink = /^#\/(tickets|task|portal)\/\d+$/;
+  const arrived = noticeLink.test(location.hash) ? location.hash : '';
+  // ... or in a StudioOS that is already open.
+  if (typeof window.addEventListener === 'function') window.addEventListener('hashchange', () => { if (state.user && !state.mustSetup2fa && !history.state && noticeLink.test(location.hash)) openNoticeLink(location.hash); });
   if (arrived && typeof onAfterRender === 'function') {
     let done = false;
     onAfterRender(() => { if (done || !state.user || state.mustSetup2fa || !Array.isArray(state.tickets)) return; done = true; openNoticeLink(arrived); });
@@ -311,13 +318,16 @@
         try { await api(`/api/notifications/${item.id}/read`, {method: 'POST'}); } catch (e) { /* still open it */ }
         refreshCount();
         if (await openNoticeLink(item.link)) { panel.hidden = true; btn.setAttribute('aria-expanded', 'false'); renderVersion++; return; }
-        if (item.link && item.link !== '/' && item.link.startsWith('/') && !item.link.startsWith('//')) location.assign(item.link); else render();
+        if (item.link && item.link !== '/' && item.link.startsWith('/') && !item.link.startsWith('//')) { panel.hidden = true; btn.setAttribute('aria-expanded', 'false'); renderVersion++; location.assign(item.link); } else render();
       });
       panel.appendChild(row);
     }
-    const fillWhenReady = (request, destination) => request.then(box => {
-      if (box && version === renderVersion && !panel.hidden) destination.appendChild(box);
-    });
+    // The boxes always stand in the same order: one that is ready early waits for those above it.
+    const settled = new Map();
+    const fillWhenReady = (request, parent) => {
+      const above = settled.get(parent) || Promise.resolve();
+      settled.set(parent, above.then(() => request).then(box => { if (box && version === renderVersion && !panel.hidden) parent.appendChild(box); }));
+    };
     // Optional settings can wait on push, email, calendar or quiet-hours services.
     // Render notices first, then let each settings section arrive independently.
     fillWhenReady(setupBox(), pushSlot);

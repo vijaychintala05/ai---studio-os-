@@ -14,7 +14,16 @@ ITEM_TITLES = {
     'staff_salary_set': 'Set a salary',
     'person_profile_set': "Change a person's details", 'person_job_change': "Change a person's job",
     'people_team_create': 'Create team', 'people_states_set': 'States you employ people in', 'people_leave_policy_set': 'Set the leave policy for a year',
-    'finance_po': 'Purchase order', 'finance_payment': 'Bill payment',
+    'finance_po': 'Purchase order', 'finance_payment': 'Bill payment', 'finance_reverse_payment': 'Bill payment reversal',
+    'finance_bill': 'Supplier bill for a purchase order', 'finance_reverse_bill': 'Supplier bill reversal',
+    'finance_enable_inventory': 'Turn stock tracking on', 'finance_goods_receipt': 'Goods received',
+    'finance_inventory_bill': 'Supplier bill for goods received', 'finance_material_issue': 'Material issued to site',
+    'finance_enable_advances': 'Turn supplier advances on', 'finance_advance': 'Supplier advance',
+    'finance_allocate_advance': 'Apply a supplier advance to a bill', 'finance_enable_cash': 'Set up Cash in Hand',
+    'finance_open_petty_cash': 'Assign petty cash', 'finance_close_period': 'Close an accounting period',
+    'finance_bank_statement_line': 'Bank statement line', 'finance_reconcile_bank': 'Match a bank line to an entry',
+    'metadata_document_issue': 'Issue a document', 'metadata_document_revision': 'New version of a document',
+    'metadata_document_withdraw': 'Withdraw a document',
     'finance_expense_category': 'Set the default account for an expense category',
     'finance_expense_category_retire': 'Retire an expense category',
     'finance_item': 'Add or change an item on the item and material list',
@@ -167,6 +176,16 @@ BOILERPLATE = ('Draft preview ready. No business record was saved.',
 from .money_format import inr   # the one rupee formatter
 
 
+def item_title(item_type: str, data=None, default: str = 'Change') -> str:
+    """The plain name of a proposed change. One kind undoes a supplier bill, a goods receipt or an issue to site: say which."""
+    if item_type == 'finance_reverse_bill' and isinstance(data, dict):
+        if data.get('receipt_id'):
+            return 'Undo goods received'
+        if data.get('issue_id'):
+            return 'Undo material issued to site'
+    return ITEM_TITLES.get(item_type, default)
+
+
 def _line_words(line: dict) -> str:
     said = f"{line.get('description') or 'Line'} · {line.get('quantity', 1)} × {inr(line.get('rate_paise') or 0)}"
     rate = line.get('tax_rate_bps')
@@ -254,8 +273,14 @@ def item_line(item: dict) -> str:
     return ' · '.join(dict.fromkeys(parts))
 
 
-def draft_summary(items: list[dict], asks: list[dict]) -> str:
+def draft_summary(items: list[dict], asks: list[dict], new_ids: set | None = None) -> str:
+    """``new_ids``: the drafts this message made. Older drafts still open on the card are counted, not claimed as new."""
     pending = [i for i in items if i.get('status') == 'pending']
+    if new_ids and 0 < sum(i.get('id') in new_ids for i in pending) < len(pending):
+        fresh = [i for i in pending if i.get('id') in new_ids]
+        older = len(pending) - len(fresh)
+        said = draft_summary(fresh, asks)
+        return said + f' {older} earlier {"draft is" if older == 1 else "drafts are"} still open on the same card.'
     if not pending:
         return ''
     if len(pending) == 1:

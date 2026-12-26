@@ -1326,7 +1326,7 @@ def chat_action_reply(db, user, message: str, source_id: int):
     if MY_PROJECTS_Q.match(msg):
         return handle_projects_and_tasks(db, user, 'projects')
     if MY_TASKS_Q.match(msg):
-        return handle_projects_and_tasks(db, user, 'tasks')
+        return handle_projects_and_tasks(db, user, 'my_tasks')
     if WAITING_APPROVALS_Q.match(msg):
         return handle_tickets_and_approvals(db, user)
     if RECORD_TYPES_Q.match(msg):

@@ -73,6 +73,8 @@ def orders_list(db: Session, user) -> dict:
     for ln in db.scalars(select(PoLine).where(PoLine.po_id.in_([po.id for po in orders] or [-1])).order_by(PoLine.id)):
         lines.setdefault(ln.po_id, []).append({'item': ln.item, 'qty': ln.qty, 'unit_rate_paise': ln.unit_rate_paise})
     details = order_details(db, orders)
+    from .stock_orders import received_words, with_stock
+    stocked = with_stock(db, [po.id for po in orders])
     rows = []
     for po in orders:
         billed = po_billed_paise(db, po.id)
@@ -81,5 +83,6 @@ def orders_list(db: Session, user) -> dict:
         rows.append({'id': po.id, 'po_number': po.po_number, 'supplier_id': po.supplier_id, 'supplier_name': names.get(po.supplier_id, ''),
                      'project_ids': [po.project_id], 'project': projects.get(po.project_id, ''), 'company': companies.get(po.entity_id, ''),
                      'amount_paise': po.amount_paise, 'billed_paise': billed, 'left_paise': left, 'status': status,
+                     'received': received_words(db, po) if po.id in stocked else '',
                      'lines': lines.get(po.id, []), 'items': ', '.join(ln['item'] for ln in lines.get(po.id, [])), **details[po.id]})
     return {'orders': rows, 'total': total}

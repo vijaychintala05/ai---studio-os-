@@ -38,9 +38,9 @@ def test_a_finished_task_has_one_definition():
 def test_every_screen_and_the_chat_agree_on_open_tasks(admin):
     project(admin)
     pid = next(p['id'] for p in admin.get('/api/projects').json())
-    made = {}
+    made, me = {}, admin.get('/api/auth/me').json()['user']['username']         # "my open tasks" are the ones given to me
     for title in ('Open one', 'Done one', 'Cancelled one', 'Closed one'):
-        made[title] = approved_form(admin, 'post', '/api/tasks', {'project_id': pid, 'title': title}).json()['id']
+        made[title] = approved_form(admin, 'post', '/api/tasks', {'project_id': pid, 'title': title, 'assignee': me}).json()['id']
     with SessionLocal() as db:
         for title, status in (('Open one', 'open'), ('Done one', 'done'), ('Cancelled one', 'cancelled'), ('Closed one', 'closed')):
             db.get(Task, made[title]).status = status

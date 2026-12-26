@@ -31,37 +31,67 @@ def _no(what: str) -> dict:
     return _reply(f'Your role does not include {what}. Ask the Admin or manager.')
 
 
+def _count_line(what: str, total: int, most: int) -> str:
+    return f'{what} ({total}):' if total <= most else f'{what} (the first {most} of {total}):'
+
+
+def _day(value) -> str:
+    from .approval_facts import day_words
+    return day_words(value)
+
+
 def handle_projects_and_tasks(db, user, kind: str = 'projects') -> dict:
     if user is None:
         return _no('viewing projects and tasks')
     from .main import get_projects, get_tasks
 
-    if kind == 'tasks':
-        tasks = [task for task in get_tasks(user=user, db=db) if task['status'] not in CLOSED_TASK_STATUSES][:10]
+    if kind in ('tasks', 'my_tasks'):
+        link = [{'label': 'Open Tasks', 'view': 'tasks', 'kind': 'screen'}]
+        everyone = tasks = [task for task in get_tasks(user=user, db=db) if task['status'] not in CLOSED_TASK_STATUSES]
+        if kind == 'my_tasks':      # "my open tasks" means the ones given to me, soonest due first
+            from .access import person_keys
+            keys = person_keys(user)
+            tasks = sorted((t for t in tasks if (t.get('assignee') or '').strip().lower() in keys), key=lambda t: t.get('due_date') or '9999')
         if not tasks:
-            return _reply('You have no open tasks you can see.', [{'label': 'Open Tasks', 'view': 'tasks', 'kind': 'screen'}])
-        lines = [f'Open tasks ({len(tasks)} shown):'] + [f"- {task['title']} ({task['status']})" for task in tasks]
-        return _reply('\n'.join(lines), [{'label': 'Open Tasks', 'view': 'tasks', 'kind': 'screen'}])
-    projects = get_projects(user=user, db=db)[:10]
+            others = f' {len(everyone)} open {"task is" if len(everyone) == 1 else "tasks are"} given to other people or nobody yet.' if everyone else ''
+            return _reply(('No open task is given to you.' if kind == 'my_tasks' else 'You have no open tasks you can see.') + others, link)
+        lines = [_count_line('Your open tasks' if kind == 'my_tasks' else 'Open tasks', len(tasks), 10)]
+        for task in tasks[:10]:
+            more = [x for x in (task.get('project') or '', f"due {_day(task['due_date'])}" if task.get('due_date') else '') if x]
+            lines.append(f"- {task['title']}" + (f" ({', '.join(more)})" if more else ''))
+        return _reply('\n'.join(lines), link)
+    everything = get_projects(user=user, db=db)
+    projects = everything[:10]
     if not projects:
         return _reply('No projects are assigned to your account yet.', [{'label': 'Open Projects', 'view': 'projects', 'kind': 'screen'}])
-    lines = [f'Projects you can access ({len(projects)} shown):'] + [f"- {project['name']} ({project['stage']})" for project in projects]
+    lines = [_count_line('Projects you can access', len(everything), 10)] + [f"- {project['name']} ({project['stage']})" for project in projects]
     return _reply('\n'.join(lines), [{'label': 'Open Projects', 'view': 'projects', 'kind': 'screen'}])
 
 
 def handle_tickets_and_approvals(db, user) -> dict:
     if user is None:
         return _no('viewing change requests')
-    from .main import _waiting_ticket_filter
-    from .tickets import visible_ticket_query
+    from .db import ApprovalTicketItem
+    from .tickets import visible_ticket_query, waiting_for
 
-    stmt = visible_ticket_query(user).where(_waiting_ticket_filter()).order_by(ApprovalTicket.id.desc())
-    pending = list(db.scalars(stmt.limit(10)))
+    waiting = waiting_for(db, user)[::-1]       # the same requests as Home and Approvals count, newest first
+    if not waiting:                             # someone who approves nothing sees where their own requests stand
+        undecided = select(ApprovalTicketItem.id).where(ApprovalTicketItem.ticket_id == ApprovalTicket.id, ApprovalTicketItem.status == 'pending').exists()
+        waiting = list(db.scalars(visible_ticket_query(user).where(ApprovalTicket.status.notin_(('committed', 'reversed')), undecided)
+                                  .order_by(ApprovalTicket.id.desc())))
+    pending = waiting[:10]
     if not pending:
         return _reply('There are no open change requests waiting right now.', [{'label': 'Open Inbox', 'view': 'inbox', 'kind': 'screen'}])
-    lines = [f'Open change requests ({len(pending)} shown) — approve or reject only via the confirm button, never by typing "yes":']
+    from .approval_facts import request_words
+    items: dict[int, list] = {}
+    for item in db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id.in_([t.id for t in pending])).order_by(ApprovalTicketItem.id)):
+        items.setdefault(item.ticket_id, []).append(item)
+    lines = [_count_line('Requests waiting for approval', len(waiting), 10)]
     for t in pending:
-        lines.append(f'- Ticket #{t.id}: {t.summary} ({t.status})')
+        said = request_words(db, t, items.get(t.id, []))
+        who = f", from {said['requested_by']}" if said.get('requested_by') else ''
+        lines.append(f"- #{t.id}: {said['headline']}{who}")
+    lines.append('Open one to approve or send it back. Typing "yes" here approves nothing.')
     # Each opens the full review screen, where the person sees every detail and warning before deciding.
     review = [{'label': f'Review #{t.id}', 'kind': 'ticket', 'id': t.id} for t in pending]
     return _reply('\n'.join(lines), [*review, {'label': 'Open Inbox', 'view': 'inbox', 'kind': 'screen'}])

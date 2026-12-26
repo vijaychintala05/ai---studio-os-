@@ -147,7 +147,7 @@ ALLOWED_FIELDS={
  'finance_bill':{'po_id','invoice_number','amount_paise',*BILL_DATE_FIELDS},
  'finance_payment':{'bill_id','bank_id','paid_through_id','amount_paise','payment_reference','idempotency_key','receipt_ids',*PAYMENT_DATE_FIELDS},
  'finance_reverse_payment':{'payment_id','cash_payment_id','reason'},
- 'finance_reverse_bill':{'bill_id','reason'},
+ 'finance_reverse_bill':{'bill_id','receipt_id','issue_id','reason'},
  'finance_reverse_advance_allocation':{'allocation_id','cash_allocation_id','reason'},
  'finance_reverse_advance':{'advance_id','cash_advance_id','reason'},
  'finance_close_period':{'entity_id','year_month','reason'},
@@ -155,9 +155,9 @@ ALLOWED_FIELDS={
  'finance_advance':{'entity_id','supplier_id','project_id','bank_id','paid_through_id','amount_paise','payment_reference','idempotency_key',*PAYMENT_DATE_FIELDS},
  'finance_allocate_advance':{'advance_id','cash_advance_id','bill_id','amount_paise','idempotency_key'},
  'finance_enable_inventory':{'entity_id','inventory_code','grni_code'},
- 'finance_goods_receipt':{'po_id','quantity','unit_cost_paise','receipt_reference','idempotency_key'},
+ 'finance_goods_receipt':{'po_id','po_line_id','quantity','unit_cost_paise','receipt_reference','idempotency_key'},
  'finance_inventory_bill':{'po_id','invoice_number','amount_paise',*BILL_DATE_FIELDS},
- 'finance_material_issue':{'po_id','quantity','issue_reference','idempotency_key'},
+ 'finance_material_issue':{'po_id','po_line_id','quantity','issue_reference','idempotency_key'},
  'finance_bank_statement_line':{'bank_id','booking_date','statement_reference','description','signed_amount_paise','evidence_document_id','evidence_intake_id','closing_balance_paise'},
  'finance_reconcile_bank':{'statement_line_id','journal_id'}}
 ALLOWED_FIELDS.update(CHART_FIELDS)   # chart item fields: owned by chart_of_accounts.py
@@ -1382,7 +1382,7 @@ def review_details(db, item):
 
 def public_ticket(db:Session,ticket,include_conversation=False,items=None):
     from .expense_images import for_ticket_item
-    from .chat_ux import ITEM_TITLES
+    from .chat_ux import item_title
     if items is None:items=db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id==ticket.id).order_by(ApprovalTicketItem.id)).all()
     def current_flags(item):
         if ticket.status not in ('committed', 'reversed') and item.status != 'rejected':
@@ -1541,7 +1541,7 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
          'headline':(approval_facts.headline(db, live[0], said[live[0].id]) + (f' and {len(live) - 1} more' if len(live) > 1 else '')) if live else 'New information to sort',
          'summary':ticket.summary,'status':ticket.status,'created_at':ticket.created_at.isoformat(),
          'reversed_at':ticket.reversed_at.isoformat() if ticket.reversed_at else None,
-         'items':[{'id':i.id,'title':{'time_submit': 'Submit time entry', 'leave_cancel': 'Cancel leave'}.get(i.item_type, ITEM_TITLES.get(i.item_type,'Proposed change')),'item_type':i.item_type,'status':i.status,'before':i.before_data,
+         'items':[{'id':i.id,'title':{'time_submit': 'Submit time entry', 'leave_cancel': 'Cancel leave'}.get(i.item_type, item_title(i.item_type,i.after_data,'Proposed change')),'item_type':i.item_type,'status':i.status,'before':i.before_data,
                    'after':i.after_data,'diff':item_diff(i.before_data,i.after_data),'flags':current_flags(i),
                    'field_evidence':{**({'name':{'marker':'missing','source_words':None}} if i.item_type=='create_project' and not i.after_data.get('name') else {}),
                                      **({'location':{'marker':'missing','source_words':None}} if i.item_type=='create_project' and not i.after_data.get('location') else {}),

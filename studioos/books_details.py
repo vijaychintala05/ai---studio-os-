@@ -141,8 +141,15 @@ def receipt(db: Session, receipt_id: int, today: dt.date) -> list[dict]:
 
 # ---------------------------------------------------------------- reversals
 
+_STOCK_WORDS = {'GOODS_RECEIPT_GRNI': 'Goods received', 'MATERIAL_CONSUMED': 'Material issued to site',
+                'SUPPLIER_INVENTORY_BILL': 'Supplier bill for goods received'}
+
+
 def _plain(event: str) -> str:
+    if event in _STOCK_WORDS:
+        return _STOCK_WORDS[event]
     text = (event or '').replace('.', ' ').replace('_', ' ').strip()
+    text = text.lower() if text.isupper() else text
     return text[:1].upper() + text[1:] if text else 'Books entry'
 
 

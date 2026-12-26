@@ -698,12 +698,21 @@ def payable_register(entity_id:int,user:User=Depends(current_user),db:Session=De
     if not db.get(AccountingEntity,entity_id):raise HTTPException(404,'Legal entity not found')
     rows = bill_rows(db, u._today(), entity_id=entity_id, allowed_projects=visible_project_ids(db, user))
     pending = pending_payment_totals(db)
+    names = {i: (n, po) for i, n, po in db.execute(select(FinancePurchaseOrder.id, Party.name, FinancePurchaseOrder.po_number)
+                                                   .join(Party, Party.id == FinancePurchaseOrder.supplier_id)
+                                                   .where(FinancePurchaseOrder.entity_id == entity_id))}
+    from .db import FinanceDirectBill
+    on_order = dict(db.execute(select(FinanceDirectBill.id, FinanceDirectBill.po_id).where(
+        FinanceDirectBill.entity_id == entity_id, FinanceDirectBill.po_id.is_not(None))).tuples().all())
     bills, direct = [], []
     for row in rows:
+        if row.get('direct_bill'):
+            row = {**row, 'po_id': on_order.get(row['id'])}   # a part bill for an order says which order
         result = {key: row[key] for key in ('po_id', 'supplier_id', 'invoice_number', 'reversed',
                                             'journal_id', *f.BILL_DATE_FIELDS)}
         result.update(bill_id=row['id'], project_id=row.get('project_id'), gross_paise=row['amount_paise'],
-                      outstanding_paise=row['owed_paise'])
+                      outstanding_paise=row['owed_paise'], supplier_name=names.get(row['po_id'], ('', ''))[0],
+                      po_number=names.get(row['po_id'], ('', ''))[1])
         result.update(payment_availability(row, pending))
         (direct if row.get('direct_bill') else bills).append(result)
     return {'entity_id': entity_id, 'currency': 'INR', 'bills': bills[:500], 'direct_bills': direct[:500],
@@ -742,6 +751,7 @@ def supplier_payment_register(entity_id:int,user:User=Depends(current_user),db:S
 
 @finance.get('/project-costs/{project_id}')
 def project_posted_costs(project_id:int,user:User=Depends(current_user),db:Session=Depends(_db)):
+    from .bank_feed import entry_kind_label
     from .operating_totals import project_expense
 
     if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
@@ -753,12 +763,15 @@ def project_posted_costs(project_id:int,user:User=Depends(current_user),db:Sessi
        .where(GLLine.project_id==project_id,GLJournal.status=='posted',GLAccount.kind=='expense')
        .order_by(GLJournal.id,GLLine.id).limit(1001)).all()
     entries=[{'journal_id':j.id,'source_event':j.source_event,'source_id':j.source_id,
+             'account_name':a.name,'date':j.entry_date or j.posted_at.date().isoformat(),'what':entry_kind_label(j.source_event),
              'account_code':a.code,'side':l.side,'amount_paise':l.amount_paise,'ticket_id':j.ticket_id}
              for l,j,a in lines[:1000]]
     from .project_split import split_costs
     shared=split_costs(db,GLAccount.kind=='expense',project_id=project_id)
     if shared:   # a bill shared between projects on one account: this project's part of it
         entries=sorted(entries+[{'journal_id':c.journal.id,'source_event':c.journal.source_event,'source_id':c.journal.source_id,
+                                 'account_name':c.account.name,'date':c.journal.entry_date or c.journal.posted_at.date().isoformat(),
+                                 'what':entry_kind_label(c.journal.source_event),
                                  'account_code':c.account.code,'side':c.line.side,'amount_paise':c.parts[project_id],
                                  'ticket_id':c.journal.ticket_id} for c in shared],key=lambda e:e['journal_id'])
     net, _ = project_expense(db, project_id)
@@ -802,23 +815,92 @@ def closed_periods(entity_id:int,user:User=Depends(current_user),db:Session=Depe
              'closed_at':(t.committed_at or t.created_at).isoformat() if t else None} for p,t in rows]
 
 
-@finance.get('/inventory/po/{po_id}')
-def inventory_stock(po_id:int,user:User=Depends(current_user),db:Session=Depends(_db)):
+def _stock_order(db, user, po_id):
     if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
     po=db.get(FinancePurchaseOrder,po_id)
     if not po:raise HTTPException(404,'Purchase order not found')
     require_project_access(db,user,po.project_id)
+    return po
+
+
+@finance.get('/inventory/{entity_id}')
+def inventory_overview(entity_id:int,user:User=Depends(current_user),db:Session=Depends(_db)):
+    """Orders whose goods can come into stock, and the material in hand, by item."""
+    from . import stock_orders
+    from .db import FinanceInventoryPolicy
+    if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
+    if not db.get(AccountingEntity,entity_id):raise HTTPException(404,'Legal entity not found')
+    policy=db.scalar(select(FinanceInventoryPolicy).where(FinanceInventoryPolicy.entity_id==entity_id))
+    def account(ident):
+        row=db.get(GLAccount,ident)
+        return f'{row.code} {row.name}' if row else ''
+    return {'entity_id':entity_id,'currency':'INR','stock_tracking':policy is not None,
+            'accounts':[account(policy.inventory_account_id),account(policy.grni_account_id)] if policy else [],
+            **stock_orders.overview(db,entity_id,visible_project_ids(db,user))}
+
+
+@finance.get('/inventory/po/{po_id}')
+def inventory_stock(po_id:int,user:User=Depends(current_user),db:Session=Depends(_db)):
+    from . import stock_orders as so
+    from .db import FinanceInventoryPolicy
+    po=_stock_order(db,user,po_id)
     receipts=db.scalars(select(FinanceGoodsReceipt).where(FinanceGoodsReceipt.po_id==po_id).order_by(FinanceGoodsReceipt.id)).all()
     issues=db.scalars(select(FinanceMaterialIssue).where(FinanceMaterialIssue.po_id==po_id).order_by(FinanceMaterialIssue.id)).all()
     stock=f._stock(db,po_id)
-    from .db import FinanceInventoryPolicy
     tracking=db.scalar(select(FinanceInventoryPolicy.id).where(FinanceInventoryPolicy.entity_id==po.entity_id)) is not None
+    items=so.items(db,po_id)
+    names={i['po_line_id']:i['item'] for i in items}
+    came,went=so.named_lines(db,so.order_lines(db,po_id),receipts,issues)
+    chosen={**{('r',k):v for k,v in came.items()},**{('i',k):v for k,v in went.items()}}
+    def row(kind,x,reference,value,field):
+        undone=f._is_reversed(db,x.journal_id)
+        return {'id':x.id,'quantity':x.quantity,'value_paise':value,'reference':reference,'date':so.journal_day(db,x.journal_id),
+                'item':names.get(chosen[(kind,x.id)]) or (items[0]['item'] if len(items)==1 else ''),'reversed':undone,
+                'can_undo':not undone and so.can_undo(db,{field:x.id}),'journal_id':x.journal_id,'ticket_id':x.ticket_id}
+    supplier=db.get(Party,po.supplier_id)
+    received,billed=so.received_paise(db,po_id),so.stock_billed_paise(db,po_id)
     return {'po_id':po_id,'stock_tracking':tracking,'project_id':po.project_id,'currency':'INR',**stock,
-        'valuation':'Fixed exact paise per unit per PO; no mixed costs, tax, returns or FX',
-        'receipts':[{'id':r.id,'quantity':r.quantity,'unit_cost_paise':r.unit_cost_paise,
-                     'value_paise':r.total_paise,'journal_id':r.journal_id,'ticket_id':r.ticket_id} for r in receipts],
-        'issues':[{'id':i.id,'quantity':i.quantity,'value_paise':i.amount_paise,
-                   'journal_id':i.journal_id,'ticket_id':i.ticket_id} for i in issues]}
+        'valuation':'Each item at the exact cost it came in at; the oldest stock goes out first',
+        'items':items,'billed_paise':billed,'to_bill_paise':received-billed,
+        'supplier_gstin':bool(supplier and (supplier.gstin or '').strip()),
+        'payment_terms_days':supplier.payment_terms_days if supplier else None,
+        'receipts':[{**row('r',r,r.receipt_reference,r.total_paise,'receipt_id'),'unit_cost_paise':r.unit_cost_paise} for r in receipts],
+        'issues':[row('i',i,i.issue_reference,i.amount_paise,'issue_id') for i in issues]}
+
+
+class StockBillIn(BaseModel):
+    invoice_number:str=Field(min_length=1,max_length=120)
+    amount_paise:int=Field(gt=0)   # before GST
+    gst_rate_bps:int=0
+    bill_date:str=Field(min_length=10,max_length=10)
+    due_date:str=Field(min_length=10,max_length=10)
+    payment_terms_days:int=Field(ge=0)
+    request_key:str|None=Field(default=None,max_length=120)
+
+
+@finance.post('/inventory/po/{po_id}/bill')
+def inventory_supplier_bill(po_id:int,body:StockBillIn,user:User=Depends(current_user),db:Session=Depends(_db)):
+    """The supplier's bill for goods already received into stock, for all of them or a part, with its GST."""
+    from . import stock_orders as so
+    from .books_routes import DirectBillIn, create_bill_draft
+    from .db import FinanceInventoryPolicy
+    from .expense_lines import company_state
+    po=_stock_order(db,user,po_id)
+    policy=db.scalar(select(FinanceInventoryPolicy).where(FinanceInventoryPolicy.entity_id==po.entity_id))
+    if policy is None:
+        raise HTTPException(422,'Switch stock tracking on for this company first.')
+    supplier=db.get(Party,po.supplier_id)
+    state=((supplier.gstin if supplier else '') or '').strip()[:2]
+    home=company_state(db,po.entity_id)
+    names=', '.join(i['item'] for i in so.items(db,po.id) if i['received_quantity'])
+    return create_bill_draft(DirectBillIn(
+        entity_id=po.entity_id,supplier_id=po.supplier_id,po_id=po.id,invoice_number=body.invoice_number.strip(),
+        bill_date=body.bill_date,due_date=body.due_date,payment_terms_days=body.payment_terms_days,
+        supply_type='inter' if state.isdigit() and home and state!=home else 'intra',
+        amount_paise=body.amount_paise+(body.amount_paise*body.gst_rate_bps+5000)//10000,
+        lines=[{'account_id':policy.grni_account_id,'project_id':po.project_id,'amount_paise':body.amount_paise,
+                'description':(f'Goods received on order {po.po_number}: {names}')[:200],'tax_rate_bps':body.gst_rate_bps}],
+        request_key=body.request_key),user=user,db=db)
 
 
 @finance.get('/bank-statement-lines/{bank_id}')

@@ -89,6 +89,7 @@
 /api/finance-ledger/account/{entity_id}/{account_id}
 /api/finance-ledger/integrity/{entity_id}
 /api/finance-ledger/inventory/po/{po_id}
+/api/finance-ledger/inventory/{entity_id}
 /api/finance-ledger/journals/{entity_id}
 /api/finance-ledger/paid-through/{entity_id}
 /api/finance-ledger/payables/{entity_id}
@@ -280,6 +281,7 @@
 /portal-api/conversations/actions/{action_id}/file
 /portal-api/deliverables
 /portal-api/deliverables/{record_id}/file
+/portal-api/deliverables/{record_id}/picture
 /portal-api/me
 /portal-api/money
 /portal-api/money/invoices/{invoice_id}/pdf

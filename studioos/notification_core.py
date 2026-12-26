@@ -71,9 +71,19 @@ def channel_for(urgency: str, push_ready: bool) -> str:
 
 
 def has_amount(text: str) -> bool:
-    """True when the text looks like it holds money or a long number (the same test the lock-screen title rule uses).
-    Email and calendar text for people who may not see amounts is checked with this before it leaves StudioOS."""
+    """True when the text looks like it holds money or a long number (the test the lock-screen title rule uses)."""
     return bool(_MONEY_PATTERN.search(text or ''))
+
+
+# A year (2027) and a number that is part of a code (T00043, PO-1204) are not amounts.
+_SPOKEN_MONEY = re.compile(r'₹|\bRs\b\.?|\bINR\b|\brupees?\b|\b(?:lakhs?|crores?)\b|\d{1,3}(?:,\d{2,3})+|'
+                           r'(?<![A-Za-z0-9])(?<![A-Za-z][-/#])(?!(?:19|20)\d\d(?!\d|\s*/-))\d{4,}', re.IGNORECASE)
+
+
+def names_amount(text: str) -> bool:
+    """True when an email or calendar line names money. Used for people who may not see amounts, whose own tasks may still carry
+    a year or a code in their name; the lock-screen title rule above stays stricter."""
+    return bool(_SPOKEN_MONEY.search(text or ''))
 
 
 def lock_screen_title_problems(title: str) -> list[str]:

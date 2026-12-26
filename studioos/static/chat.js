@@ -1575,7 +1575,8 @@ function afterChatRender() {
 }
 function showReply(i) {
   // Show a new reply from its start if it is taller than the visible chat, like Claude or ChatGPT.
-  const scroll = $('chatMessages'); const msg = document.querySelector(`.cx-text[data-i="${i}"]`)?.closest('.cx-msg');
+  const scroll = $('chatMessages'); const msg = document.querySelector(`.cx-text[data-i="${i}"]`)?.closest('.cx-msg')
+    || (i === state.messages.length - 1 ? [...document.querySelectorAll('#chatMessages .cx-msg')].at(-1) : null);      // a table answer draws its own words, with no number on them
   if (!scroll || !msg) return;
   cxScrollToReply(scroll, msg);
 }

@@ -610,7 +610,8 @@ render = function () {
   document.body.classList.remove('chat-mode');
   updateIdentity();
   $('mainContent').innerHTML = v[1]().replace(/STUDIOOS \/ [A-Z]+/, 'STUDIOOS / ' + v[0].toUpperCase());
-  $('breadcrumb').textContent = v[0];
+  // Item list, Fixed assets and the other Books tools open on this screen but are pages of their own.
+  $('breadcrumb').textContent = (state.view === 'reports' && typeof BM_PAGES === 'object' && BM_PAGES[state.bm?.page]?.[0]) || v[0];
   const budgetForm = $('rpBudgetForm');
   if (budgetForm) rpLoadBudgetAccounts(budgetForm);
   const recurringForm = $('rpRecurringForm');

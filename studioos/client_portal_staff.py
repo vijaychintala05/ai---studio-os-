@@ -17,7 +17,7 @@ from .client_conversation import PROPOSERS
 from .client_portal_content import DELIVERABLE_TYPE, client_visible, current_version, decision_state, _document_for
 from .client_portal_models import ClientContact, PortalActivity, PortalActivityRead, ProjectPortal
 from .client_portal_routes import portal_domain
-from .db import Document, FlexibleRecord, Project
+from .db import Document, FlexibleRecord, Project, RecordType
 from .deps import get_db
 from .security import permit
 
@@ -57,7 +57,7 @@ def staff_status(project_id: int, user=Depends(permit(*PROPOSERS)), db=Depends(g
     portal = db.scalar(select(ProjectPortal).where(ProjectPortal.project_id == project_id))
     domain = portal_domain()
     contacts = db.scalar(select(func.count()).select_from(ClientContact).where(ClientContact.project_id == project_id, ClientContact.active.is_(True))) or 0
-    return {'domain_set': bool(domain), 'contacts': contacts,
+    return {'domain_set': bool(domain), 'contacts': contacts, 'files_ready': files_ready(db),
             'portal': {'slug': portal.slug, 'enabled': portal.enabled, 'address': f'{portal.slug}.{domain}' if domain else ''} if portal else None}
 
 
@@ -97,6 +97,31 @@ def staff_inbox_seen(project_id: int, user=Depends(permit(*PROPOSERS)), db=Depen
 
 # ------------------------------------------------------------------ client files (deliverables)
 
+PACK = 'client_portal'
+NOT_READY = 'Sharing files with clients is not switched on yet. Ask the owner to open Client portal on this project and press “Switch on file sharing”.'
+
+
+def files_ready(db) -> bool:
+    """Client files and records of what was agreed are kept as records of the client portal pack, which the owner switches on once."""
+    kept = {rt.key: rt.status for rt in db.scalars(select(RecordType).where(RecordType.key.in_((DELIVERABLE_TYPE, 'conversation_record'))))}
+    return len(kept) == 2 and set(kept.values()) == {'active'}
+
+
+@router.post('/api/portal/{project_id}/files-on')
+def staff_files_on(project_id: int, user=Depends(permit('admin')), db=Depends(get_db)):
+    """Asks to switch on file sharing for the studio, as a change request like any other. The owner's screen approves it next."""
+    from .graph_query import _pending_pack_tickets, available_packs
+    _project(db, user, project_id)
+    if files_ready(db):
+        return {'ready': True}
+    waiting = _pending_pack_tickets(db).get(PACK)
+    if waiting:
+        return {'ready': False, 'ticket_id': waiting}
+    found = available_packs()[PACK]
+    return {'ready': False, **_draft(db, user, 'metadata_pack_install', {'pack': PACK, 'version': found['pack']['version'], 'sha256': found['sha256']},
+                                     'Switch on file sharing with clients')}
+
+
 class DeliverableIn(BaseModel):
     title: str = Field(min_length=2, max_length=300)
     kind: KINDS
@@ -119,10 +144,14 @@ class DeliverableEditIn(BaseModel):
 
 @router.get('/api/portal/{project_id}/documents')
 def staff_documents(project_id: int, user=Depends(permit(*PROPOSERS)), db=Depends(get_db)):
-    """Files that can be shared with a client: approved uploads that belong to this project."""
+    """Files that can be shared with a client: approved uploads that belong to this project. ``others`` names the project's files that
+    cannot be, because StudioOS only knows where they are and does not hold a copy to give the client."""
     _project(db, user, project_id)
     rows = db.scalars(select(Document).where(Document.project_id == project_id).order_by(Document.id.desc()).limit(500)).all()
-    return {'documents': [{'id': d.id, 'name': d.name, 'size_bytes': d.size_bytes} for d in rows if re.fullmatch(r'intake/[0-9a-f]{64}', d.relative_path or '')]}
+    held = [d for d in rows if re.fullmatch(r'intake/[0-9a-f]{64}', d.relative_path or '')]
+    ids = {d.id for d in held}
+    return {'documents': [{'id': d.id, 'name': d.name, 'size_bytes': d.size_bytes} for d in held],
+            'others': [d.name for d in rows if d.id not in ids][:50]}
 
 
 @router.get('/api/portal/{project_id}/deliverables')
@@ -152,6 +181,8 @@ def _draft(db, user, kind, data, evidence):
 @router.post('/api/portal/{project_id}/deliverables')
 def staff_add_deliverable(project_id: int, v: DeliverableIn, user=Depends(permit(*PROPOSERS)), db=Depends(get_db)):
     _project(db, user, project_id)
+    if not files_ready(db):
+        raise HTTPException(422, NOT_READY)
     values = v.model_dump()
     if not values['note_for_client'].strip():
         values.pop('note_for_client')

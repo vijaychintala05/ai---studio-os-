@@ -42,6 +42,9 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none}
 .tag.warn{background:var(--warn-bg);color:var(--warn)}
 .approval{margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)}
 .approval .buttons{display:flex;flex-wrap:wrap;gap:8px}
+.change-form{margin-top:18px;padding-top:2px;border-top:1px solid var(--line)}
+.picture{display:block;margin:12px 0 0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--page)}
+.picture img{display:block;width:100%;max-height:420px;object-fit:contain}
 .thread{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:10px}
 .bubble{max-width:88%;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--card);overflow-wrap:anywhere;white-space:pre-wrap}
 .bubble.client{margin-left:auto;background:var(--sel)}

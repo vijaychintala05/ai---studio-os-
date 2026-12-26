@@ -99,6 +99,8 @@ function uiToastLeave(node) {
 function uiToastLeaveErrors() {
   uiToastBox()?.querySelectorAll('.toast.error:not(.is-leaving)').forEach(node => { if (Date.now() - Number(node.dataset.at || 0) > 1500) uiToastLeave(node); });
 }
+// Trying again puts away the old problem: if it is still there, the new answer says so.
+if (typeof document !== 'undefined') document.addEventListener('submit', uiToastLeaveErrors, true);
 // Called by notify() in app.js with the finished message node.
 function uiToastAdd(node) {
   const box = uiToastBox();

@@ -46,6 +46,8 @@ KINDS = {
     'approve_wait': ('drafts waiting for approval', 'Open the drafts in StudioOS and approve them or send them back.'),
     'approved': ('your draft was approved', 'Nothing to do.'),
     'bank_open': ('bank lines to match', 'Match these bank lines to their records in Books.'),
+    'client_msg': ('message from a client', 'Read it on the project, under Files & Portal, and reply there.'),
+    'client_ans': ('answer from a client', 'Open the project, Files & Portal, to see what the client said.'),
     'budget': ('project budget passed', 'Check the project costs and the budget in StudioOS.'),
     'month': ('month not closed', 'Run the month-end check in Books and close the month.'),
 }
@@ -91,7 +93,7 @@ def describe(task: Task, project: str, today: dt.date) -> dict:
 def _may_read(user: User, item: dict) -> bool:
     if user.role in AMOUNT_ROLES:
         return True
-    return not any(core.has_amount(item[k]) for k in ('title', 'project'))
+    return not any(core.names_amount(item[k]) for k in ('title', 'project'))
 
 
 def _task_ids(db: Session, event: NotificationEvent, user: User) -> list[int]:
