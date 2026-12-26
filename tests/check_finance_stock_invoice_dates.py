@@ -119,6 +119,8 @@ def test_stock_invoice_dates_are_required_and_touch_submits_matching_terms(admin
         # One message says where it went, with a way to open it, in place of the old box.
         expect(page.get_by_role('status').filter(has_text='Sent for approval').first).to_be_visible()
         expect(page.get_by_role('button', name='See it')).to_be_visible()
+        # On a phone the message lies over the button for a few seconds, so go on once it has left by itself.
+        expect(page.get_by_role('button', name='See it')).to_have_count(0, timeout=20_000)
 
         form = page.locator('form[data-gk-submit="invbill"]')
         form.get_by_label('Supplier invoice number').fill('FICT-INV-SAMEDAY')
