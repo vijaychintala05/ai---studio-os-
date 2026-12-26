@@ -571,7 +571,8 @@ function navRefresh() {
     inboxBtn.dataset.view = requests ? 'tickets' : money ? 'approvals' : sheets ? 'timesheets' : 'tickets';
     inboxBtn.setAttribute('aria-label', waiting ? `Inbox, ${waiting} waiting` : 'Inbox');
     // The number counts change requests, money approvals and timesheets, so say so (new files are not in it).
-    inboxBtn.title = waiting ? `${requests} change ${requests === 1 ? 'request' : 'requests'} and ${money} money ${money === 1 ? 'approval' : 'approvals'}${sheets ? ` and ${sheets} ${sheets === 1 ? 'timesheet' : 'timesheets'}` : ''} waiting` : '';
+    inboxBtn.title = waiting ? [requests && `${requests} change ${requests === 1 ? 'request' : 'requests'}`, money && `${money} money ${money === 1 ? 'approval' : 'approvals'}`,
+      sheets && `${sheets} ${sheets === 1 ? 'timesheet' : 'timesheets'}`].filter(Boolean).join(', ') + ' waiting' : '';
   }
   // Settings shows a "!" when the System check has failed (admins only). The button's name says so, since a badge span cannot be announced.
   const needsAttention = isAdmin() && state.safety?.overall === 'fail';

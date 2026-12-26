@@ -5,7 +5,7 @@ backend inside one SQL transaction. Advisory flags do not replace validation.
 """
 from __future__ import annotations
 import json
-from sqlalchemy import event, func, select
+from sqlalchemy import event, func, select, text
 from sqlalchemy.orm import Session
 from . import form_field_defs   # the one field registry
 from .accounting_kernel import BILL_DATE_FIELDS, PAYMENT_DATE_FIELDS
@@ -266,7 +266,6 @@ def lock_approver(db:Session,user_id:int)->None:
     """On PostgreSQL, serialise one manager's approvals until the transaction ends, so two approvals at once
     cannot both read the same total. SQLite runs one writer at a time, so nothing is needed there."""
     if db.get_bind().dialect.name=='postgresql':
-        from sqlalchemy import text
         db.execute(text('SELECT pg_advisory_xact_lock(:k)'),{'k':int(user_id)+7_000_000})
 
 @event.listens_for(Session, 'before_flush')
@@ -280,6 +279,8 @@ def _next_request_number(session, flush_context, instances):
     last = session.connection().scalar(select(func.max(ApprovalTicket.id))) or 0
     for offset, ticket in enumerate(new, 1):
         ticket.id = last + offset
+    # Keep PostgreSQL's own counter at or past the last number, for anything that still asks it for one.
+    session.execute(text("SELECT setval(pg_get_serial_sequence('approval_tickets', 'id'), :n)"), {'n': last + len(new)})
 
 
 def visible_ticket_query(user):
