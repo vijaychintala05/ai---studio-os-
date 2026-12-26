@@ -282,6 +282,7 @@
 /portal-api/deliverables
 /portal-api/deliverables/{record_id}/file
 /portal-api/deliverables/{record_id}/picture
+/portal-api/login/ways
 /portal-api/me
 /portal-api/money
 /portal-api/money/invoices/{invoice_id}/pdf

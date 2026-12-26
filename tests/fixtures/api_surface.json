@@ -574,6 +574,7 @@
   "GET /api/connector-calls",
   "DELETE GET PATCH PUT /mcp",
   "POST /mcp",
+  "GET /portal-api/login/ways",
   "POST /portal-api/login/request",
   "POST /portal-api/login/verify",
   "GET /portal-api/me",
@@ -689,6 +690,7 @@
   "GET /portal-api/deliverables",
   "GET /portal-api/deliverables/{record_id}/file",
   "GET /portal-api/deliverables/{record_id}/picture",
+  "GET /portal-api/login/ways",
   "GET /portal-api/me",
   "GET /portal-api/money",
   "GET /portal-api/money/invoices/{invoice_id}/pdf",
@@ -721,7 +723,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 645,
+ "route_count": 646,
  "routes": [
   {
    "dependencies": [],
@@ -8525,6 +8527,15 @@
     "POST"
    ],
    "path": "/portal-api/login/verify",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "login_ways",
+   "methods": [
+    "GET"
+   ],
+   "path": "/portal-api/login/ways",
    "status_code": null
   },
   {

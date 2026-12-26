@@ -31,12 +31,24 @@ def backend() -> str:      # kept for callers that ask for one name
     return names[0] if names else 'off'
 
 
-def _text(code: str) -> str:
-    return f'Your sign-in code is {code}. It works for {MINUTES} minutes. If you did not ask for it, ignore this message.'
+def ways() -> dict[str, bool]:
+    """Which kinds of address a code can go to here."""
+    names = backends()
+    both = 'memory' in names or 'webhook' in names
+    return {'email': both or 'smtp' in names, 'phone': both}
 
 
-def _send_smtp(to: str, code: str) -> bool:
-    return _smtp_mail(to, 'Your sign-in code', _text(code))
+def _text(code: str, project: str = '', studio: str = '') -> str:
+    opens = f' It opens the client page for {project}' + (f' from {studio}.' if studio else '.') if project else ''
+    return f'Your sign-in code is {code}.{opens} It works for {MINUTES} minutes. If you did not ask for it, ignore this message.'
+
+
+def _one_line(text: str) -> str:
+    return ' '.join((text or '').split())
+
+
+def _send_smtp(to: str, code: str, project: str = '', studio: str = '') -> bool:
+    return _smtp_mail(to, f'{project}: your sign-in code' if project else 'Your sign-in code', _text(code, project, studio))
 
 
 def can_mail() -> bool:
@@ -86,11 +98,11 @@ def _webhook_url_ok(url: str) -> bool:
     return bool(parts.hostname) and (parts.scheme == 'https' or (parts.scheme == 'http' and local))
 
 
-def _send_webhook(to: str, via: str, code: str) -> bool:
+def _send_webhook(to: str, via: str, code: str, project: str = '', studio: str = '') -> bool:
     url = os.getenv('STUDIOOS_PORTAL_WEBHOOK_URL', '').strip()
     if not url or not _webhook_url_ok(url):
         return False
-    body = json.dumps({'to': to, 'via': via, 'text': _text(code)}).encode()
+    body = json.dumps({'to': to, 'via': via, 'text': _text(code, project, studio)}).encode()
     request = urllib.request.Request(url, data=body, method='POST', headers={'Content-Type': 'application/json'})
     token = os.getenv('STUDIOOS_PORTAL_WEBHOOK_TOKEN', '')
     if token:
@@ -109,8 +121,10 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def send_code(contact, via: str, code: str) -> bool:
-    """Deliver `code` to the contact by 'phone' or 'email'. Returns True only if it was handed to a provider."""
+def send_code(contact, via: str, code: str, project: str = '', studio: str = '') -> bool:
+    """Deliver `code` to the contact by 'phone' or 'email'. Returns True only if it was handed to a provider.
+    The message says which project the code opens and which studio it comes from, so a client can tell it is real."""
+    project, studio = _one_line(project), _one_line(studio)
     to = contact.email if via == 'email' else contact.phone
     names = backends()
     if 'memory' in names:
@@ -119,7 +133,7 @@ def send_code(contact, via: str, code: str) -> bool:
     if not to:
         return False
     if via == 'email' and 'smtp' in names:
-        return _send_smtp(to, code)
+        return _send_smtp(to, code, project, studio)
     if 'webhook' in names:
-        return _send_webhook(to, via, code)
+        return _send_webhook(to, via, code, project, studio)
     return False
