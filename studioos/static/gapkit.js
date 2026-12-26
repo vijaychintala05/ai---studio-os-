@@ -114,9 +114,9 @@ function gkDrafted(ticket, what) {
 }
 
 /* Send a change for approval and say so. The server decides whether it is allowed. */
-async function gkDraft(url, body, what = 'Drafted') {
+async function gkDraft(url, body, what = 'Drafted', saved = 'Saved.', next = null) {
   const r = await api(url, {method: 'POST', body: JSON.stringify(body)});
-  if (r.direct_saved) { notify('Saved.'); refresh(); return r; }   // F15: saved in one step, no request to approve
+  if (r.direct_saved) { notify(saved, false, null, next); refresh(); return r; }   // F15: saved in one step, no request to approve
   const ticket = r.ticket_id || r.ticket?.id;
   gkDrafted(ticket, what);
   return r;

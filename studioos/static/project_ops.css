@@ -49,3 +49,6 @@
   .ops-actions { width: 100%; }
   .ops-actions .btn { flex: 1; }
 }
+.fc-type .tp-drawing,.fc-type .tp-pin-typed {grid-column:1/-1;min-width:0}
+.tp-pin-typed>summary {cursor:pointer;min-height:44px;padding-block:10px;color:var(--muted)}
+.ops-drawing [role=status] {display:block;margin-top:6px;font-weight:600}

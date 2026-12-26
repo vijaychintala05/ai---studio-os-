@@ -164,7 +164,15 @@ function tpRenderDynamicTypeFields(d) {
   const meta = tpTypeMeta(d.task_type);
   if (!meta.fields || !meta.fields.length) return '';
   if (d.task_type === 'personal') return '';   // its one setting, who can see it, is a chip
+  const typed = [];      // a drawing pin's numbers: tapping the drawing fills them, so they wait behind a line of their own
   const controls = meta.fields.map(f => {
+    if (d.task_type === 'drawing_pin' && ['x', 'y'].includes(f.key)) { typed.push(f); return ''; }
+    return control(f);
+  }).join('');
+  return `<div class="fc-grid fc-type" role="group" aria-label="${esc(meta.label)} details">${controls}${typed.length && d.type_fields.document_id
+    ? `<details class="tp-pin-typed"><summary>Type the position instead</summary><div class="fc-grid">${typed.map(control).join('')}</div></details>` : ''}</div>`;
+
+  function control(f) {
     const val = d.type_fields[f.key] || '';
     const id = 'tp-tf-' + f.key;
     const star = f.required ? ' <span class="req-star">*</span>' : '', need = f.required ? ' required' : '';
@@ -180,7 +188,7 @@ function tpRenderDynamicTypeFields(d) {
     if (f.type === 'drawing') {
       const revisions = tpState.options?.project_context?.revisions || [];
       const selected = revisions.find(r => String(r.id) === val);
-      return `<div class="field"><label for="${id}">Drawing revision${star}</label><select class="form-input"${need} id="${id}" data-tp-tf="revision_id"><option value="">${revisions.length ? 'Choose a revision' : 'Add a drawing with a file first'}</option>${revisions.map(r => `<option value="${Number(r.id)}"${String(r.id) === val ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select>
+      return `<div class="field tp-drawing"><label for="${id}">Drawing revision${star}</label><select class="form-input"${need} id="${id}" data-tp-tf="revision_id"><option value="">${revisions.length ? 'Choose a revision' : 'Add a drawing with a file first'}</option>${revisions.map(r => `<option value="${Number(r.id)}"${String(r.id) === val ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select>
         ${selected ? drawingPreview(d.type_fields, selected.image) : ''}</div>`;
     }
     if (f.type === 'select') {
@@ -190,8 +198,7 @@ function tpRenderDynamicTypeFields(d) {
       return `<div class="field"><label for="${esc(id)}">${esc(f.label)}${star}</label><textarea class="form-input" id="${esc(id)}" rows="2" placeholder="${esc(f.placeholder || '')}" data-tp-tf="${esc(f.key)}"${need}>${esc(val)}</textarea></div>`;
     }
     return `<div class="field"><label for="${esc(id)}">${esc(f.label)}${star}</label><input class="form-input" id="${esc(id)}" type="${['date','number'].includes(f.type) ? f.type : 'text'}"${f.type === 'number' ? ' step="any"' : ''} placeholder="${esc(f.placeholder || '')}" value="${esc(val)}" data-tp-tf="${esc(f.key)}"${need}></div>`;
-  }).join('');
-  return `<div class="fc-grid fc-type" role="group" aria-label="${esc(meta.label)} details">${controls}</div>`;
+  }
 }
 
 // Two people can share a name. Each then keeps their own choice, by sign-in name, as the owner box does.
@@ -465,6 +472,7 @@ function tpSyncMount() {
   host.innerHTML = tpRenderPanel();
   fcMount(host);
   putBack();
+  host.querySelector('[data-ops-preview][data-editable="true"]')?.click();      // the drawing shows by itself, ready to be tapped
   if (trayOpen) fcToggleTray(host, true);
   host.scrollTop = prevScroll;
   if (activeId) {
@@ -513,6 +521,7 @@ async function openTaskPanel(opts = {}) {
   if (opts.editTask) try { tpState.openedPayload = structuredClone(tpBuildPayload()); } catch (_) { /* a saved task that breaks a newer rule: every box is sent, as before */ }
   if (!d.open) d.showModal();
   $('f-title').focus();
+  $('modalFields').querySelector('[data-ops-preview][data-editable="true"]')?.click();
 }
 
 // "Create another": after a save the form stays, keeping where the work belongs and clearing what it is.

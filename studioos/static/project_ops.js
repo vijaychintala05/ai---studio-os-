@@ -432,7 +432,7 @@ document.addEventListener('click', async e => {
     canvas.parentElement.before(tools);
     btn.hidden = true;
     if (btn.dataset.editable === 'true') {
-      message.textContent = 'Tap the drawing or enter percentages below.';
+      message.textContent = Number.isFinite(px) && Number.isFinite(py) ? 'Pin placed. Tap another spot to move it.' : 'Tap the spot on the drawing where the pin goes.';
       canvas.addEventListener('click', event => {
         const box = canvas.getBoundingClientRect();
         const pos=inverse.transformPoint({x:(event.clientX-box.left)*canvas.width/box.width,y:(event.clientY-box.top)*canvas.height/box.height});
@@ -443,6 +443,7 @@ document.addEventListener('click', async e => {
           document.getElementById('tp-tf-' + key).value = String(value);
         }
         draw(x,y);
+        message.textContent = 'Pin placed. Tap another spot to move it.';
       });
     }
   } catch (_) {

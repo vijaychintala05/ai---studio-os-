@@ -237,17 +237,9 @@ async function senseOpenAction(actionId) {
     }
     return;
   }
-  if (actionId === 'due') {
-    openSenseDrawer('Bills due & Pay selected', 'Tick unpaid bills to pay together in one approval.', '<div class="loading">Loading bills due…</div>', '', 'due');
-    try {
-      state.bk.dueData = await api('/api/books/bills-due');
-      if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'due') {
-        $('senseDrawerBody').innerHTML = bkBillsDueHtml();
-      }
-    } catch (err) {
-      notify(err.message, true);
-      closeSenseDrawer();
-    }
+  if (actionId === 'due') {      // a page of its own (books.js), for every supplier
+    if (SENSE_DRAWER.open) closeSenseDrawer();
+    openBooksDue();
     return;
   }
   if (actionId === 'entries') {

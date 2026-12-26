@@ -4639,6 +4639,17 @@ def tickets_list(limit:int=100,offset:int=0,waiting:bool=False,status:str|None=N
             by_ticket[item.ticket_id].append(item)
     return [ticket_view(db,user,t,items=by_ticket[t.id]) for t in tickets]
 
+def _timesheets_to_decide(db, user):
+    """Submitted time this person may decide on: the owner decides on everyone's, a manager on everyone's but their own."""
+    if user.role not in APPROVERS:
+        return 0
+    from .time_models import TimeEntry
+    waiting = select(func.count()).select_from(TimeEntry).where(TimeEntry.status == 'submitted')
+    if user.role != 'admin':
+        waiting = waiting.where(TimeEntry.user_id != user.id)
+    return int(db.scalar(waiting) or 0)
+
+
 @app.get('/api/work-queue')
 def work_queue(user:User=Depends(current_user),db:Session=Depends(get_db)):
     """What is waiting for this person, counted over ALL their tickets (not one page): tickets with items to review, tickets whose
@@ -4659,6 +4670,7 @@ def work_queue(user:User=Depends(current_user),db:Session=Depends(get_db)):
             'to_review':count(has('pending')) if user.role not in ('manager',) else len(waiting_for(db,user)),
             'approved_to_save':count(has('approved'),~has('pending'),~has('returned')),
             'returned_for_correction':count(has('returned')),
+            'timesheets':_timesheets_to_decide(db,user),
             'parked':int(db.scalar(parked) or 0)}
 
 @app.get('/api/tickets/policy')

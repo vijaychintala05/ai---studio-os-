@@ -6,7 +6,7 @@
    unchanged and both are hidden above phone width (shell.css). Loaded after app.js and the screen modules. No inline styles. */
 
 const SHELL_HOME = {site_engineer: 'home', architect: 'home', manager: 'home', admin: 'home', accounts: 'home', viewer: 'home'};   // the Home screen builds each role's own widgets
-const SHELL_MONEY = ['books', 'sales', 'receipts', 'reports', 'taxtools', 'party', 'expenses', 'orders', 'bills', 'paid', 'contacts', 'ledger', 'chart', 'budget', 'activity', 'bankfeed', 'monthend', 'moneyfiles', 'periodclose', 'findetail', 'taxrules'];
+const SHELL_MONEY = ['books', 'sales', 'receipts', 'reports', 'taxtools', 'party', 'expenses', 'orders', 'bills', 'billsdue', 'paid', 'contacts', 'ledger', 'chart', 'budget', 'activity', 'bankfeed', 'monthend', 'moneyfiles', 'periodclose', 'findetail', 'taxrules'];
 
 function shellTabs(role, menu) {
   const home = {key: 'home', label: 'Home', icon: 'home', top: SHELL_HOME[role] || 'overview', views: ['home', 'today', 'overview', 'insights', 'mytime', 'myclaims', 'mywork']};

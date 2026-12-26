@@ -5,7 +5,7 @@ backend inside one SQL transaction. Advisory flags do not replace validation.
 """
 from __future__ import annotations
 import json
-from sqlalchemy import select
+from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 from . import form_field_defs   # the one field registry
 from .accounting_kernel import BILL_DATE_FIELDS, PAYMENT_DATE_FIELDS
@@ -31,7 +31,7 @@ from .finance_helpers import BOOKS_BILL_PAYMENT_KINDS, BOOKS_ENTRY_MESSAGE
 from .petty_cash import REVERSE_FIELDS, REVERSE_TOPUP, TOPUP, TOPUP_FIELDS
 from .db import (AccountingEntity,ApprovalTicket,ApprovalTicketItem,Document,GLAccount,TicketRecordLink,TicketRecordEvent,
     Config,Project,ProjectParty,Task,TaskComment,Cost,SiteReport,SchemaSuggestion,Party,FlexibleRecord,
-    ChatMessage,NewTypeInbox,SchemaDesign,RecordType,User,add_audit,now)
+    ChatMessage,NewTypeInbox,SchemaDesign,RecordType,User,add_audit,lock_history_chain,now)
 from .ticket_intelligence import source_evidence,review_flags,item_diff,clean_phone
 from .project_links import client_record, company_options, matching_clients, projects_for_first_company, validate_project_links
 from . import project_membership, project_parties, work_hub_tickets
@@ -268,6 +268,19 @@ def lock_approver(db:Session,user_id:int)->None:
     if db.get_bind().dialect.name=='postgresql':
         from sqlalchemy import text
         db.execute(text('SELECT pg_advisory_xact_lock(:k)'),{'k':int(user_id)+7_000_000})
+
+@event.listens_for(Session, 'before_flush')
+def _next_request_number(session, flush_context, instances):
+    """Request numbers run on without gaps. PostgreSQL's own counter moves on even when a form is refused and nothing is saved,
+    so the number is taken here, under the lock that every request already holds while it is written. SQLite counts this way itself."""
+    new = [o for o in session.new if type(o) is ApprovalTicket and o.id is None]
+    if not new or session.get_bind().dialect.name != 'postgresql':
+        return
+    lock_history_chain(session)
+    last = session.connection().scalar(select(func.max(ApprovalTicket.id))) or 0
+    for offset, ticket in enumerate(new, 1):
+        ticket.id = last + offset
+
 
 def visible_ticket_query(user):
     query = select(ApprovalTicket)

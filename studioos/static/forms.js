@@ -239,8 +239,10 @@ function checkEntryForm(form) {
   bar.className = 'notice fail';
   bar.setAttribute('role', 'alert');
   bar.textContent = names.length ? 'Not saved yet. Please fill in: ' + names.join(', ') + '.' : 'Not saved yet. Please check the highlighted fields.';
-  form.querySelector('.modal-actions')?.before(bar);
+  const fields = form.querySelector('#modalFields');      // inside the scrolling part, so it never sits over the form's own words
+  if (fields) fields.append(bar); else form.querySelector('.modal-actions')?.before(bar);
   const first = bad.find(control => control.type !== 'hidden') || bad[0];
+  first.closest('details')?.setAttribute('open', '');
   first.scrollIntoView?.({block: 'center', behavior: 'smooth'});
   first.focus?.({preventScroll: true});
   return false;
