@@ -167,9 +167,12 @@ def test_f14_and_f15_sense_review_rows_formats_bps_and_enums():
     start = js.index('function senseReviewRows')
     end = js.index('async function senseOfferImmediateReview')
     fn_src = js[start:end]
+    app = (ROOT / 'studioos' / 'static' / 'app.js').read_text(encoding='utf-8')
+    year_src = app[app.index('function yearBudgetFacts'):]
+    year_src = year_src[:year_src.index('\n}\n') + 3]
     script = (
         'const esc = s => String(s); const inr = n => "₹" + n;\n'
-        + fn_src
+        + year_src + fn_src
         + '\nconsole.log(JSON.stringify(senseReviewRows([{item_type: "finance_expense", '
         + 'after: {amount_paise: 150000, markup_bps: 1000, billable: true, scope: "not_decided"}}])));'
     )

@@ -122,9 +122,9 @@ def test_home_hub_opens_project_and_covers_home_tabs(admin, browser, width):
         home_screen('Dashboards')
         expect(page.get_by_role('heading', name='Ask about your records')).to_be_visible()
         with page.expect_response(lambda response: urlsplit(response.url).path == '/api/views/ask') as response:
-            page.get_by_role('button', name='Open issues by owner', exact=True).click()
+            page.get_by_role('button', name='Expenses this month by project', exact=True).click()   # what someone who works with money is offered
         assert response.value.ok
-        expect(page.get_by_role('textbox', name='Your question')).to_have_value('Open issues by owner')
+        expect(page.get_by_role('textbox', name='Your question')).to_have_value('Expenses this month by project')
         expect(page.get_by_role('region', name='Saved dashboards')).to_be_visible()
         assert page.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')
         assert not screen.errors, sorted(screen.errors)
@@ -1083,6 +1083,7 @@ def test_projectpanel_dates_fit_team_card_on_new_and_edit(admin, browser, width)
         page.locator('#mainContent [data-action="project"]').click()
         check_panel_dates('2026-11-02', '2027-04-29')
         page.locator('#cancelModal').click()
+        page.get_by_role('button', name='Close without saving', exact=True).click()   # typed dates are not lost without a question
         expect(page.locator('#entryDialog')).to_be_hidden()
 
         page.evaluate('(id) => openProject(id)', project['id'])
@@ -1191,7 +1192,7 @@ def test_every_new_menu_item_opens_its_own_form(admin, browser):
     vendor(admin)                                               # an order needs a supplier, and a project with a company
     approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Snag House', 'company_id': entity})
     forms = {
-        'task-new': '#entryDialog.tp-dialog', 'site-report': '#swSheet #sw-report-project', 'expense-new': '#se-photo', 'project-new': '#f-name', 'snag-new': '#swSheet #sw-title',
+        'task-new': '#entryDialog.tp-dialog', 'site-report': '#swSheet #sw-report-project', 'expense-new': '#entryDialog[data-type="siteexpense"] #siteExpensePayment', 'project-new': '#f-name', 'snag-new': '#swSheet #sw-title',
         'time-new': '#mainContent form', 'leave-new': '#mainContent form', 'person-new': '#f-username',
         'quote-new': '[data-sales-form="quote"]', 'invoice-new': '[data-sales-form="invoice"]',
         'receipt-new': '[data-sales-form="receipt"]', 'credit-new': '[data-sales-form="credit"]',
@@ -2080,6 +2081,7 @@ def test_my_work_open_record_hands_off_the_selected_task(admin, browser, width):
             box = control.bounding_box()
             assert box and 0 <= box['x'] and box['x'] + box['width'] <= width
 
+        activate(drawer.get_by_text('ask someone to review this anyway', exact=False))   # no review is asked for, so the box is folded
         drawer.get_by_placeholder('Paste evidence link', exact=False).fill('https://example.test/fictional-drawing')
         with page.expect_response(re.compile(r'/api/tasks/\d+/transition$')) as transition:
             activate(action)
@@ -2150,6 +2152,9 @@ def test_reopened_site_expense_requires_confirming_lost_receipt(
         form.get_by_label('Amount (₹, up to 5,000)').fill('123.45')
         form.locator('#se-vendor_id').select_option(value='none')
         form.locator('#se-unregistered-payee').fill('Fictional paper seller')
+        kinds = form.locator('#se-cost_account_id')
+        if kinds.count():                                  # the firm keeps no list of expense categories, so the form asks for the kind of cost
+            kinds.select_option(index=1)
         choose_receipt(form)
         form.get_by_role('button', name='Close', exact=True).tap()
         expect(form).not_to_be_visible()
@@ -3137,7 +3142,7 @@ def test_operations_task_creation_and_scope(admin, browser, width):
         dialog.get_by_role('textbox', name='Room or area').fill('Kitchen')
         dialog.get_by_label('Trade', exact=True).fill('Carpentry')
         dialog.get_by_label('Task automation', exact=True).select_option('survey')
-        expect(dialog.get_by_text('Proof · measurement', exact=False)).to_be_visible()
+        expect(dialog.get_by_text('Needs a measurement', exact=False)).to_be_visible()
         dialog.get_by_role('button', name='Save task').click()
         expect(dialog).not_to_be_visible()
         expect(page.locator('.ops-grid')).to_contain_text('0 of 1 tasks')

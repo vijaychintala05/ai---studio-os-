@@ -699,21 +699,21 @@ async function openTaskDetailDrawer(taskId) {
       <div class="tp-comment-head"><strong>${esc(c.author_name || 'Team member')}</strong><span>${esc(time(c.created_at))}</span></div>
       <div class="tp-comment-body">${esc(c.body)}</div>
     </div>`).join('');
-    const reviewLabels = {submitted: 'Submitted for review', request_changes: 'Changes requested', approve: 'Review approved'};
-    const revRows = (t.review_history || []).slice().reverse().map(r => `<div class="tp-comment">
-      <strong>${esc(reviewLabels[r.action] || r.action)}</strong>
-      <small class="muted">${esc(r.action === 'submitted' ? tpStageWords(r.stage) : String(r.stage || '').startsWith('client') ? 'Client approval' : 'Internal review')} · ${esc(r.actor || '')} · ${esc(time(r.at))}</small>
-      ${r.note ? `<div class="tp-comment-body">${esc(r.note)}</div>` : ''}
-      ${r.action === 'submitted' ? submissionEvidence(r) : ''}
-    </div>`).join('');
-    const needsReview = (t.review_requirement || 'none') !== 'none';
-    const canSubmitReview = !t.automation && !(t.is_closed ?? t.status === 'done') && t.status !== 'in_review' && !t.review_waiting_for_registration;   // nothing to review on finished or cancelled work
     // F9: the person who sent the work for review does not get the decision buttons.
     const lastSubmission = (t.review_history || []).findLast(entry => entry.action === 'submitted');
     const submittedByMe = !!lastSubmission && (lastSubmission.actor_id != null
       ? Number(lastSubmission.actor_id) === Number(state.user?.id)
       : lastSubmission.actor === (state.user?.display_name || state.user?.username));
     const canDecideReview = t.status === 'in_review' && !submittedByMe && roleIn('TASK_CREATE_ROLES');
+    const reviewLabels = {submitted: 'Submitted for review', request_changes: 'Changes requested', approve: 'Review approved'};
+    const revRows = (t.review_history || []).slice().reverse().map(r => `<div class="tp-comment">
+      <strong>${esc(reviewLabels[r.action] || r.action)}</strong>
+      <small class="muted">${esc(r.action === 'submitted' ? tpStageWords(r.stage) : String(r.stage || '').startsWith('client') ? 'Client approval' : 'Internal review')} · ${esc(r.actor || '')} · ${esc(time(r.at))}</small>
+      ${r.note ? `<div class="tp-comment-body">${esc(r.note)}</div>` : ''}
+      ${r.action === 'submitted' && !(canDecideReview && r === lastSubmission) ? submissionEvidence(r, 'Evidence sent') : ''}
+    </div>`).join('');
+    const needsReview = (t.review_requirement || 'none') !== 'none';
+    const canSubmitReview = !t.automation && !(t.is_closed ?? t.status === 'done') && t.status !== 'in_review' && !t.review_waiting_for_registration;   // nothing to review on finished or cancelled work
     const canEdit = t.is_personal || roleIn('WORK_ROLES');
     const canMove = canEdit || tpIsMine(t);                                  // somebody in accounts still starts and finishes their own task
     const canDeleteTask = roleIn('APPROVER_ROLES') || (t.is_personal && t.created_by_id === state.user?.id);
@@ -796,7 +796,7 @@ async function openTaskDetailDrawer(taskId) {
         </div>
       ${needsReview ? '</div>' : '</details>'}` : ''}
       ${t.review_waiting_for_registration ? '<p class="notice" role="status">Submitted. Waiting for someone to review the change request in Inbox.</p>' : ''}
-      ${canDecideReview ? submissionEvidence((t.review_history || []).findLast(entry => entry.action === 'submitted')) : ''}
+      ${canDecideReview ? submissionEvidence(lastSubmission) : ''}
       ${canDecideReview ? `<div class="tp-section"><div class="tp-section-title">Review decision (${esc(tpStageWords(t.review_stage || 'internal_pending'))})</div>
         <div class="row-actions">
           <button type="button" class="btn btn-primary btn-sm" data-tp-action="review-approve" data-id="${Number(t.id)}">Approve review</button>
@@ -1845,9 +1845,9 @@ document.addEventListener('click', async e => {
           method: 'POST',
           body: JSON.stringify({filename: f.name, base64: b64}),
         });
-        const urlInp = $('tpRevEvidenceUrl');
         tpUploadedNames.set(window.location.origin + data.url, data.name);
         tpState.uploadedEvidence = {taskId: Number(id), link: {label: data.name, url: window.location.origin + data.url}};
+        $('tpUploadedName')?.remove();
         actEl.insertAdjacentHTML('afterend', ` <span class="muted" id="tpUploadedName">${esc(data.name)} is ready to send.</span>`);
         notify(`Uploaded "${data.name}". Press Submit for review when you are ready to send it.`);
       } catch (err) {
