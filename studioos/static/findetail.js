@@ -15,8 +15,8 @@ function fdInvoiceForm(fields, busy) {
   return `<form class="g-form" data-gk-submit="invbill" aria-busy="${busy}">${controls}<div class="g-form-end"><button type="submit" class="btn btn-primary btn-sm"${busy ? ' disabled' : ''}>${busy ? 'Drafting…' : 'Draft stock invoice'}</button></div></form>`;
 }
 
-async function fdInvoicePropose(scope, url, data) {
-  const result = await api(url, {method: 'POST', body: JSON.stringify(data)});
+async function fdInvoicePropose(scope, order, data) {
+  const result = await api(`/api/finance-ledger/inventory/po/${Number(order)}/bill`, {method: 'POST', body: JSON.stringify(data)});
   if (result.direct_saved) {
     notify('Saved.');
     refresh();
@@ -297,7 +297,7 @@ gkScreen('findetail', {
       try {
         const paymentTerms = fdInvoiceTerms(v.terms, v.bill_date, v.due_date);
         const amountPaise = fdMoney(v.amount, 'the invoice amount');
-        await fdInvoicePropose(scope, `${fdStockUrl(ui)}/bill`, {invoice_number: v.invoice, amount_paise: amountPaise, gst_rate_bps: Number(v.gst) || 0,
+        await fdInvoicePropose(scope, ui.fdOrder, {invoice_number: v.invoice, amount_paise: amountPaise, gst_rate_bps: Number(v.gst) || 0,
           bill_date: v.bill_date, due_date: v.due_date, payment_terms_days: paymentTerms, request_key: gkKey()});
         delete ui.fdInvoiceDrafts[scope];
         delete ui.fdInvoiceErrors[scope];
