@@ -116,11 +116,11 @@ def dry_run(v: DryRun, user: User = Depends(permit('admin', 'manager')), db: Ses
 
 
 @router.post('/propose')
-def propose(v: Proposal, user: User = Depends(permit('admin', 'manager', 'architect', 'site_engineer')), db: Session = Depends(get_db)):
+def propose(v: Proposal, user: User = Depends(permit('admin', 'manager', 'architect', 'site_engineer', 'accounts')), db: Session = Depends(get_db)):
     """Draft a ticket for one work change. A person approves it before anything is written."""
     if v.kind not in WORK_TYPES:
         raise HTTPException(400, 'Unknown kind of work change')
-    # Everyone here may ask for a status change; whoever plans tasks may also ask to move their dates.
+    # Everyone here may ask for a status change (the workflow says which role may take each step); whoever plans tasks may also ask to move their dates.
     if v.kind != 'work_transition' and user.role not in (TASK_CREATE_ROLES if v.kind == 'work_reschedule' else PROJECT_MANAGE_ROLES):
         raise HTTPException(403, 'You do not have permission for this action')
     if v.kind in ('work_reschedule', 'work_import', 'work_client_schedule'):

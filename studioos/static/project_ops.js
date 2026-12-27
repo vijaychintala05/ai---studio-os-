@@ -166,8 +166,8 @@ function runSummary(run) {
     <small class="muted">${run.last_action ? esc(run.last_action.replaceAll('_',' ') + ' · ' + run.last_actor) : 'Started'} · ${esc(time(run.entered_at))}</small>`;
 }
 
-function taskFlowPanel(task, canEdit) {
-  const w = task.automation;
+function taskFlowPanel(task) {
+  const w = task.automation;   // the server lists only the steps, and the upgrade, that this person's role may ask for
   const proof = key => {
     if (key === 'different_person') return '<p class="muted">Somebody else has to do this step, not the person who did the last one.</p>';
     if (key === 'photo') return `<label>Project photo<select class="form-input" name="photo_document_id" required>
@@ -179,12 +179,12 @@ function taskFlowPanel(task, canEdit) {
   };
   return `<section class="tp-section"><strong>${esc(w.name)} v${w.version} · ${esc(w.label)}</strong>
     ${runSummary(w)}
-    ${canEdit && w.actions.length ? w.actions.map(a => `<form class="ops-row" data-ops-propose="work_transition">
+    ${w.actions.length ? w.actions.map(a => `<form class="ops-row" data-ops-propose="work_transition">
       <input type="hidden" name="expected_revision" value="${Number(task.revision_no)}"><input type="hidden" name="target_id" value="${Number(task.id)}"><input type="hidden" name="workflow_key" value="${esc(w.key)}">
       <input type="hidden" name="transition" value="${esc(a.name)}">${(a.requires || []).map(proof).join('')}
       <button class="btn btn-primary btn-sm">Propose ${esc(a.name.replaceAll('_',' '))}</button><p role="status"></p></form>`).join('') :
       '<p class="muted">No further action for you at this step.</p>'}
-    ${canEdit&&w.upgrade?`<details><summary>Review upgrade to v${w.upgrade.version}</summary>
+    ${w.upgrade?`<details><summary>Review upgrade to v${w.upgrade.version}</summary>
       <p>Keep ${esc(w.label)} and previous evidence. New actions apply after approval.</p>
       ${w.upgrade.actions.map(a=>`<p>${esc(a.name)} · ${esc(a.roles.join(', '))} · ${esc((a.requires||[]).join(', ')||'No proof required')}</p>`).join('')}
       <form data-ops-propose="work_upgrade"><input type="hidden" name="task_id" value="${task.id}"><input type="hidden" name="step" value="${esc(w.step)}">

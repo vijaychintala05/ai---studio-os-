@@ -1112,7 +1112,7 @@ def serialize_task_row(task: Task, project_name: str | None, *, stage_id: int | 
 
 def task_runs(db, tasks):
     """Summarise assigned flows in the caller's visible list without querying per task."""
-    from .roles import ALL_PROJECTS_ROLES, WORK_ROLES
+    from .roles import ALL_PROJECTS_ROLES, ALL_ROLES
     from .db import ApprovalTicket, ApprovalTicketItem
     from .work_rules import _aware
     from .work_models import WorkTransitionLog, WorkWorkflow
@@ -1131,7 +1131,7 @@ def task_runs(db, tasks):
     for project_id, user_id in db.execute(select(ProjectMember.project_id, ProjectMember.user_id).where(
             ProjectMember.project_id.in_({t.project_id for t in bound.values()}))):
         members.setdefault(project_id, set()).add(user_id)
-    people = db.scalars(select(User).where(User.active.is_(True), User.role.in_(WORK_ROLES))
+    people = db.scalars(select(User).where(User.active.is_(True), User.role.in_(ALL_ROLES))
                         .order_by(User.display_name, User.username)).all()
     latest = select(func.max(WorkTransitionLog.id)).where(
         WorkTransitionLog.target == 'task', WorkTransitionLog.target_id.in_(bound.keys())

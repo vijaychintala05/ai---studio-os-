@@ -1,22 +1,46 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Join StudioOS</title>
-<link rel="stylesheet" href="/static/enrol.css">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="theme-color" content="#EFEEEA" />
+  <title>Join StudioOS</title>
+  <link rel="stylesheet" href="/static/tokens.css" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/theme.css" />
+  <link rel="stylesheet" href="/static/sense.css" />
+  <script src="/static/theme.js"></script>
 </head>
 <body>
-<main>
-  <h1>Join StudioOS</h1>
-  <p id="inviteIntro">Checking your invitation…</p>
-  <form id="inviteForm" hidden>
-    <label for="inviteUsername">Choose a username</label><input id="inviteUsername" autocomplete="username" required minlength="3">
-    <label for="invitePassword">Choose a password (12 characters or more)</label><input id="invitePassword" type="password" autocomplete="new-password" required minlength="12">
-    <button type="submit">Make my account</button>
-  </form>
-  <p id="inviteError" role="alert"></p>
-</main>
-<script src="/static/invite.js"></script>
+  <main class="auth-layer">
+    <div class="auth-card">
+      <svg class="sense-logo-login" viewBox="0 0 420 214" role="img" aria-label="SENSE STUDIOS — Architecture, Interiors, Design">
+        <circle cx="72" cy="56" r="25" fill="#D7923C" />
+        <circle cx="141" cy="56" r="25" fill="#8A8178" />
+        <circle cx="210" cy="56" r="25" fill="#E6B14C" />
+        <circle cx="279" cy="56" r="25" fill="#84A19C" />
+        <circle cx="348" cy="56" r="25" fill="#606B40" />
+        <rect class="datum-cut" x="42" y="72" width="336" height="4" />
+        <text class="sense-wordmark" x="210" y="133" text-anchor="middle" font-size="54" letter-spacing="14">SENSE</text>
+        <text class="sense-wordmark" x="210" y="165" text-anchor="middle" font-size="18.5" letter-spacing="9">STUDIOS</text>
+        <text class="sense-tagline" x="210" y="188" text-anchor="middle" font-size="7.6">ARCHITECTURE   INTERIORS   DESIGN</text>
+        <circle cx="182.4" cy="185.2" r="1.8" fill="#D7923C" />
+        <circle cx="292.9" cy="185.2" r="1.8" fill="#84A19C" />
+      </svg>
+      <h1>Join StudioOS</h1>
+      <p id="inviteIntro">Checking your invitation…</p>
+      <form id="inviteForm" hidden>
+        <label for="inviteUsername">Choose a username (letters, numbers, . _ -)</label><input id="inviteUsername" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="100" pattern="[a-zA-Z0-9_.\-]+" title="Letters, numbers, dots, dashes and underscores only" required />
+        <label for="invitePassword">Choose a password (12 characters or more)</label><input id="invitePassword" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="200" required />
+        <label for="inviteRepeat">Type the password again</label><input id="inviteRepeat" name="repeat" type="password" autocomplete="new-password" minlength="12" maxlength="200" required />
+        <div class="auth-error" id="inviteError" role="alert"></div>
+        <button type="submit" class="btn btn-primary auth-submit">Make my account</button>
+      </form>
+      <a class="btn btn-secondary auth-submit" id="inviteSignIn" href="/" hidden>Go to sign in</a>
+      <div class="auth-foot">Your project records stay on your own server.</div>
+    </div>
+    <div class="auth-art"><div class="auth-art-title">Quiet craft.<br>Honest materiality.<br>Calm intelligence.</div><div class="auth-art-caption">Architecture, interiors and design, with financial clarity.</div></div>
+  </main>
+  <script src="/static/invite.js"></script>
 </body>
 </html>

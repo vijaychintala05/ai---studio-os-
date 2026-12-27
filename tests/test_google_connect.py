@@ -5,6 +5,7 @@ Google is never contacted: google_connect._http is replaced by a fake that recor
 import base64
 import datetime as dt
 import json
+import re
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -223,6 +224,15 @@ def test_the_owner_invites_and_the_link_works_once(admin):
     assert guest.get('/api/auth/me').json()['user']['role'] == 'architect'
     assert TestClient(app).post('/api/auth/invite/accept', json={**body, 'username': 'meena2'}).status_code == 404
     assert guest.get('/api/invitations').status_code == 403
+
+
+def test_the_invitation_page_uses_the_sign_in_design_and_asks_the_password_twice(client):
+    """A new person's first page looks like the sign-in screen, and every file it names is served without signing in."""
+    page = client.get('/static/invite.html')
+    assert page.status_code == 200 and 'class="auth-card"' in page.text and 'sense-logo-login' in page.text and 'id="inviteRepeat"' in page.text
+    assert 'style="' not in page.text and '<script>' not in page.text
+    for path in re.findall(r'(?:href|src)="(/static/[^"]+)"', page.text):
+        assert client.get(path).status_code == 200, path
 
 
 def test_nobody_is_invited_as_admin(admin):

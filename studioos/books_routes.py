@@ -2035,6 +2035,24 @@ def register_asset_draft(v: AssetIn, user: User = Depends(permit(*FINANCE_WRITE)
     return _bank_draft(db, user, 'finance_asset_register', v, 'Fixed asset registered in Books')
 
 
+class DisposeIn(BaseModel):
+    entity_id: int
+    asset_id: int
+    how: str = Field(max_length=10)
+    date: str = Field(min_length=10, max_length=10)
+    amount_paise: int = 0
+    received_account_id: int | None = None
+    result_account_id: int | None = None
+    reason: str = Field(default='', max_length=300)
+    request_key: str | None = Field(default=None, max_length=80)
+
+
+@router.post('/fixed-assets/dispose')
+def dispose_asset_draft(v: DisposeIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """An asset sold, thrown away or entered by mistake. Nothing changes until the request is approved."""
+    return _bank_draft(db, user, 'finance_asset_dispose', v, 'Fixed asset taken off the list in Books')
+
+
 @router.post('/fixed-assets/depreciate')
 def depreciate_assets_draft(v: DepreciateIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     return _bank_draft(db, user, 'finance_asset_depreciate', v, 'Monthly depreciation in Books')

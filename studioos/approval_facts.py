@@ -507,6 +507,26 @@ def _depreciation(db, item, d):
     return [('Total', inr(sum(x for _n, x in rows)))] + [(name or 'Asset', inr(x)) for name, x in rows] if rows else []
 
 
+def _asset_out(db, item, d):
+    """What happens to the asset and to the books: worked out now while the request waits, from the saved request after that."""
+    from . import fixed_assets as A
+    asset = db.get(M.FinanceFixedAsset, d.get('asset_id')) if type(d.get('asset_id')) is int else None
+    if asset is None:
+        return []
+    out = [('Asset', asset.name), ('What happened', A.WAYS_OUT.get(d.get('how'), '')), ('Date', day_words(d.get('date')))]
+    lost = sum(r.amount_paise for r in A.posted(db, asset.id))
+    if d.get('how') == 'mistake':
+        return out + [('Depreciation taken back', inr(lost)), ('Why', d.get('reason') or '')]
+    amount = d.get('amount_paise') or 0
+    result = amount - (asset.cost_paise - lost)
+    if d.get('how') == 'sold':
+        out += [('Sold for', inr(amount)), ('Money came into', record_name(db, 'GLAccount', d.get('received_account_id')))]
+    out.append(('Value in the books', inr(asset.cost_paise - lost)))
+    if result:
+        out.append(('Profit on it' if result > 0 else 'Loss on it', f'{inr(abs(result))}, in {record_name(db, "GLAccount", d.get("result_account_id"))}'))
+    return out + ([('Note', d['reason'])] if d.get('reason') else [])
+
+
 # What a workflow step can ask for before it lets a task move on.
 STEP_PROOF = {'photo': 'a photo', 'comment': 'a comment', 'signoff': 'a sign-off', 'different_person': 'a different person from the last step',
               'file': 'a file', 'approval': 'an approval', 'document': 'a document', 'checklist': 'a finished checklist'}
@@ -551,7 +571,7 @@ def _paid_to(db, item, d):
 
 EXTRA = {
     'sales_invoice': _invoice_sums, 'sales_credit_note': _credit_sums, 'finance_direct_bill': _bill_sums, 'finance_recurring_entry': _repeating,
-    'finance_opening_balances': _opening, 'work_variation': _scope_price, 'finance_asset_depreciate': _depreciation, 'work_workflow_publish': _workflow,
+    'finance_opening_balances': _opening, 'work_variation': _scope_price, 'finance_asset_depreciate': _depreciation, 'finance_asset_dispose': _asset_out, 'work_workflow_publish': _workflow,
     'finance_asset_register': _asset, 'metadata_dashboard': _dashboard, 'finance_expense': _paid_to,
     **dict.fromkeys(REVERSES, _reversal), **dict.fromkeys(('finance_goods_receipt', 'finance_material_issue', 'finance_inventory_bill'), _stock), 'people_leave_request': _leave, 'finance_bank_match': _bank_match, 'finance_reconcile_bank': _bank_match,
     'people_leave_policy_set': _leave_policy, 'time_setting': _time_setting, 'work_task_delete': _task, 'work_task_restore': _task,
@@ -562,13 +582,14 @@ EXTRA = {
 SAID = {'project_budget_from_invoice': {'basis', 'margin_bps'}, 'people_leave_policy_set': {'types'}, 'time_setting': {'key', 'value'}, 'finance_bank_match': {'statement_line_ids', 'journal_ids', 'adjustments'},
         'finance_recurring_entry': {'payload_json'}, 'finance_opening_balances': {'balances'}, 'work_variation': {'delta_paise', 'cost_paise', 'base_paise', 'reference'},
         'work_workflow_publish': {'definition', 'applies_to', 'key'}, 'finance_asset_register': {'method', 'life_months', 'rate_bps'},
+        'finance_asset_dispose': {'asset_id', 'how', 'date', 'amount_paise', 'received_account_id', 'result_account_id', 'reason'},
         'metadata_dashboard': {'tiles', 'key'}, 'finance_expense': {'no_vendor', 'no_vendor_name'}, 'finance_direct_bill': {'amount_paise', 'tds_paise'},
         'finance_reconcile_bank': {'statement_line_id', 'journal_id'}, 'period_area_reopen': {'lock_id'}, 'holiday_remove': {'holiday_id'},
         **{typ: {key} for typ, (key, _m) in REVERSES.items()}}
 
 # The totals and the details read better under the fields that name the record.
 OWN_FIELDS_FIRST = {'people_leave_request', 'sales_invoice', 'sales_credit_note', 'finance_direct_bill', 'finance_recurring_entry', 'finance_opening_balances',
-                    'work_variation', 'finance_asset_depreciate', 'work_workflow_publish', 'finance_asset_register', 'metadata_dashboard'}
+                    'work_variation', 'finance_asset_depreciate', 'finance_asset_dispose', 'work_workflow_publish', 'finance_asset_register', 'metadata_dashboard'}
 
 
 def facts(db: Session, item, shown: dict | None = None, review: dict | None = None) -> list[dict]:
@@ -648,7 +669,7 @@ def _changes(db: Session, item, shown):
 
 MAIN = ('Client', 'Supplier', 'Paid to', 'New supplier', 'Person', 'Team lead', 'Name', 'Company', 'Task', 'Title', 'Holiday', 'Setting', 'Month', 'Bank account',
         'Record', 'On the bank statement')
-NAMED = {'finance_recurring_entry': 'Title', 'finance_asset_register': 'Name', 'finance_asset_depreciate': 'Month', 'finance_account_budget': 'Account'}   # what tells two of a kind apart
+NAMED = {'finance_recurring_entry': 'Title', 'finance_asset_register': 'Name', 'finance_asset_depreciate': 'Month', 'finance_asset_dispose': 'Asset', 'finance_account_budget': 'Account'}   # what tells two of a kind apart
 NUMBER = ('Quote number', 'Invoice number', 'Order number', 'Credit note number', 'Reference')
 MONEY = ('Bill total', 'Total', 'Amount', 'Budget', 'Salary a month', 'Amount before GST')
 

@@ -302,6 +302,7 @@
   "POST /api/books/tags/assign",
   "GET /api/books/fixed-assets",
   "POST /api/books/fixed-assets",
+  "POST /api/books/fixed-assets/dispose",
   "POST /api/books/fixed-assets/depreciate",
   "POST /api/books/reports/gstr2b-reconcile",
   "GET /api/books/reports/tds-receivable",
@@ -724,7 +725,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 647,
+ "route_count": 648,
  "routes": [
   {
    "dependencies": [],
@@ -2307,6 +2308,19 @@
     "POST"
    ],
    "path": "/api/books/fixed-assets/depreciate",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "dispose_asset_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/fixed-assets/dispose",
    "status_code": null
   },
   {
@@ -8280,7 +8294,7 @@
    "dependencies": [
     "current_user",
     "get_db",
-    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer', 'accounts')]"
    ],
    "handler": "propose",
    "methods": [

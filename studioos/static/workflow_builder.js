@@ -24,6 +24,7 @@ const WF_ROLES = [
   ['manager', 'Manager'],
   ['architect', 'Architect'],
   ['site_engineer', 'Site engineer'],
+  ['accounts', 'Accounts'],
 ];
 
 const WF_EVIDENCE = [
