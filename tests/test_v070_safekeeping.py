@@ -239,3 +239,33 @@ def test_nested_inbox_files_are_required_by_a_populated_restore_drill(tmp_path,p
         (cfg.primary/'files/intake'/photo_hash).unlink()
         drill=sk.drill(cfg);assert not drill['ok']and drill['files_missing']==1,drill
     finally:sk.psql(env,'DROP TABLE IF EXISTS intake_items')
+
+
+@needs_pg
+def test_legacy_task_drawings_are_required_by_populated_restore_drill(tmp_path,pg):
+    # pg is the dedicated fictional safekeeping-test database, never app records.
+    import hashlib
+    _,env=pg
+    root=tmp_path/'files'
+    old='task_evidence/1/0123456789_fictional_plan.pdf'
+    new='task_evidence/1/'+hashlib.sha256(b'fictional new drawing').hexdigest()
+    for rel,data in ((old,b'fictional old drawing'),(new,b'fictional new drawing')):
+        path=root/rel;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(data)
+    cfg=cfg_for(tmp_path,STUDIOOS_FILES_DIR=str(root))
+    links=[{'url':'https://example.test/api/tasks/1/evidence/'+Path(old).name},{'url':'/api/tasks/1/evidence/'+Path(new).name}]
+    # Use the same link JSON shape as a submitted task review.
+    sk.psql(env,"CREATE TABLE tasks (id serial PRIMARY KEY, links jsonb, attachments jsonb, review_history jsonb)")
+    try:
+        sk.psql(env,"INSERT INTO tasks (links,review_history) VALUES ('"+json.dumps(links)+"','"+json.dumps([{'evidence':{'links':links}}])+"')")
+        assert sk.referenced_files(env,cfg.live_db)=={old,new}
+        out=sk.backup(cfg)
+        assert out['files']['copied']==2 and out['files']['offsite_copied']==2,out
+        assert sk.drill(cfg)['ok']
+        restored=sk.restore_files(cfg.primary,tmp_path/'restored',full_root=True)
+        assert restored['ok'] and restored['restored']==2
+        assert (tmp_path/'restored'/old).read_bytes()==b'fictional old drawing'
+        (cfg.primary/'files'/old).unlink()
+        failed=sk.drill(cfg)
+        assert not failed['ok'] and failed['files_missing']==1,failed
+    finally:
+        sk.psql(env,'DROP TABLE tasks')

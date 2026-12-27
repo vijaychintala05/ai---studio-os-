@@ -7,7 +7,7 @@ ROOT=Path(__file__).resolve().parents[1]
 
 def harness(tmp_path,fail_copy=False):
     src=tmp_path/'fictional-old';dst=tmp_path/'fictional-persistent';src.mkdir()
-    for name in ('intake','new_type_uploads'):
+    for name in ('intake','new_type_uploads','task_evidence'):
         (src/name).mkdir();(src/name/'fictional.bin').write_bytes(('FICTIONAL '+name).encode())
     envfile=tmp_path/'fictional.example';envfile.write_text('FILES_PATH='+str(dst)+'\n')
     log=tmp_path/'operations.txt'
@@ -19,6 +19,7 @@ dc() {
   if [[ "$1" == cp ]]; then
     [[ "$TASK_COPY_FAIL" == no ]] || return 1
     local part="${2#app:/app/data/}"
+    part="${part#app:/app/uploads/}"
     cp -a "$TASK_COPY_SOURCE/${part%/.}/." "$3"
     return
   fi
@@ -30,14 +31,14 @@ prepare_attachment_backup
     return result,src,dst,log
 
 
-def test_backup_preparation_preserves_both_attachment_trees_before_service_refresh(tmp_path):
+def test_backup_preparation_preserves_all_attachment_trees_before_service_refresh(tmp_path):
     result,src,dst,log=harness(tmp_path)
     assert result.returncode==0,result.stdout+result.stderr
-    for name in ('intake','new_type_uploads'):
+    for name in ('intake','new_type_uploads','task_evidence'):
         assert (dst/name/'fictional.bin').read_bytes()==(src/name/'fictional.bin').read_bytes()
     operations=log.read_text().splitlines()
     assert operations[-1]=='up -d --no-deps backup'
-    assert sum(x.startswith('cp ')for x in operations)==2
+    assert sum(x.startswith('cp ')for x in operations)==3
 
 
 def test_backup_preparation_stops_if_a_legacy_copy_fails(tmp_path):

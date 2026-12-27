@@ -330,12 +330,40 @@ def chain_heads(env: dict, db: str) -> dict:
 # ----------------------------------------------------------------- attached files
 
 HEX64 = re.compile(r'[0-9a-f]{64}')
+# v0.30 and earlier task uploads kept the original safe name after a random prefix.
+LEGACY_TASK_FILE = re.compile(r'[0-9a-f]{10}_[A-Za-z0-9._-]{1,60}\.(?:png|jpg|jpeg|webp|pdf|dwg|dxf)')
+
+
+def legacy_task_file(relative: Path) -> bool:
+    parts = relative.parts
+    return (len(parts) == 3 and parts[0] == 'task_evidence' and parts[1].isdigit()
+            and '..' not in parts[2] and LEGACY_TASK_FILE.fullmatch(parts[2]) is not None)
+
+
+def mirror_digest(path: Path, root: Path) -> str | None:
+    if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
+        return None
+    if HEX64.fullmatch(path.name):
+        return path.name
+    if not legacy_task_file(path.relative_to(root)):
+        return None
+    # The old name is not a digest. Its mirror must carry a separate, immutable checksum.
+    sidecar = path.with_name(path.name + '.sha256')
+    if (sidecar.is_symlink() or not sidecar.is_file()
+            or not sidecar.resolve().is_relative_to(root.resolve())):
+        return None
+    try:
+        digest = sidecar.read_text(encoding='ascii').strip()
+    except (OSError, UnicodeError):
+        return None
+    return digest if HEX64.fullmatch(digest) else None
+
 
 
 def attachment_files(root: Path):
-    """Regular fingerprint files in both current nested and historical flat layouts."""
+    """Fingerprint files plus legacy task evidence in its original relative path."""
     if not root.is_dir():return []
-    return sorted((p for p in root.rglob('*') if HEX64.fullmatch(p.name) and (p.is_file() or p.is_symlink())),key=lambda p:p.as_posix())
+    return sorted((p for p in root.rglob('*') if (HEX64.fullmatch(p.name) or legacy_task_file(p.relative_to(root))) and (p.is_file() or p.is_symlink())),key=lambda p:p.as_posix())
 
 
 def attachment_destination(root:Path,relative:Path):
@@ -359,24 +387,44 @@ def mirror_files(src: Path | None, dest: Path) -> dict:
         if source.is_symlink()or not source.resolve().is_relative_to(src.resolve()):
             out['problems'].append('Unsafe attachment path: '+relative.as_posix());continue
         out['bytes']+=source.stat().st_size
-        if sha256_of(source)!=source.name:
+        legacy = legacy_task_file(relative)
+        digest = sha256_of(source) if legacy else source.name
+        if sha256_of(source) != digest:
             out['problems'].append(source.name[:12]+'… does not match its fingerprint; not copied');continue
         try:final=attachment_destination(target,relative)
         except SafekeepingError as error:out['problems'].append(str(error));continue
         if final.exists():
-            if sha256_of(final)!=source.name:out['problems'].append('Existing attachment mirror is damaged: '+relative.as_posix())
+            if mirror_digest(final,target)!=digest or sha256_of(final)!=digest:out['problems'].append('Existing attachment mirror is damaged: '+relative.as_posix())
             continue
+        sidecar=final.with_name(final.name+'.sha256')
+        if legacy and (sidecar.exists() or sidecar.is_symlink()):
+            out['problems'].append('Legacy attachment checksum exists without its file: '+relative.as_posix());continue
         partial=final.with_name(final.name+'.partial')
         try:
+            if partial.is_symlink():raise OSError('Unsafe temporary attachment path')
             shutil.copyfile(source,partial)
             with partial.open('r+b')as fh:os.fsync(fh.fileno())
-            if sha256_of(partial)!=source.name:
+            if sha256_of(partial)!=digest:
                 partial.unlink(missing_ok=True);out['problems'].append('Copy did not verify: '+relative.as_posix());continue
+            # Write the checksum exclusively; never bless an existing mirror with a new digest.
+            if legacy:
+                with sidecar.open('x', encoding='ascii') as meta:
+                    meta.write(digest+'\n');meta.flush();os.fsync(meta.fileno())
             os.replace(partial,final);out['copied']+=1
         except OSError as err:
             partial.unlink(missing_ok=True)
             out['problems'].append(f'Could not copy {relative.as_posix()}: {err}')
     return out
+
+
+def orphan_legacy_checksums(files: Path) -> list[str]:
+    """A missing legacy payload cannot disappear from the check because only its checksum survives."""
+    missing=[]
+    for sidecar in files.rglob('*.sha256'):
+        path=sidecar.with_suffix('')
+        if legacy_task_file(path.relative_to(files)) and not path.is_file():
+            missing.append(path.relative_to(files).as_posix())
+    return missing
 
 
 def check_file_mirror(folder: Path, referenced: set[str]) -> dict:
@@ -386,8 +434,9 @@ def check_file_mirror(folder: Path, referenced: set[str]) -> dict:
         # Old new-data references contain only their hash. Inbox references retain
         # their folder, so a different family cannot disguise a missing Inbox file.
         if '/'not in relative or relative.startswith('new_type_uploads/'):present.add(path.name)
-        if path.is_symlink()or sha256_of(path)!=path.name:damaged.append(relative)
-    missing=sorted(referenced-present)
+        digest=mirror_digest(path,files)
+        if digest is None or sha256_of(path)!=digest:damaged.append(relative)
+    missing=sorted((referenced-present) | set(orphan_legacy_checksums(files)))
     return {'files_checked':len(paths),'files_damaged':len(damaged),'files_missing':len(missing),'missing_examples':[p[:12]for p in missing[:5]]}
 
 
@@ -395,21 +444,45 @@ def restore_files(source: Path, target: Path, *, full_root=False) -> dict:
     files=source/'files'
     if not files.is_dir():raise SafekeepingError(f'No attached-file backup found in {source}')
     target.mkdir(parents=True,exist_ok=True)
-    out={'source':str(source),'target':str(target),'restored':0,'already_present':0,'damaged_in_backup':[]}
+    out={'source':str(source),'target':str(target),'restored':0,'already_present':0,'damaged_in_backup':orphan_legacy_checksums(files)}
     for path in attachment_files(files):
         relative=path.relative_to(files)
         if full_root and relative.parent==Path('.'):relative=Path('new_type_uploads')/relative
-        if path.is_symlink()or sha256_of(path)!=path.name:
+        digest=mirror_digest(path,files)
+        if digest is None or sha256_of(path)!=digest:
             out['damaged_in_backup'].append(path.name[:12]);continue
         final=attachment_destination(target,relative)
         if final.exists():
-            if sha256_of(final)!=path.name:raise SafekeepingError('Existing restored attachment is damaged; not overwritten')
+            if sha256_of(final)!=digest:raise SafekeepingError('Existing restored attachment is damaged; not overwritten')
             out['already_present']+=1;continue
-        partial=final.with_name(final.name+'.partial');shutil.copyfile(path,partial)
-        if sha256_of(partial)!=path.name:
+        partial=final.with_name(final.name+'.partial')
+        if partial.is_symlink():raise SafekeepingError('Unsafe temporary attachment path')
+        shutil.copyfile(path,partial)
+        if sha256_of(partial)!=digest:
             partial.unlink(missing_ok=True);out['damaged_in_backup'].append(path.name[:12]);continue
         os.chmod(partial,0o400);os.replace(partial,final);out['restored']+=1
     out['ok']=not out['damaged_in_backup'];return out
+
+
+def task_evidence_references(value) -> set[str]:
+    """Recognize task-evidence URLs in persisted links and nested review history."""
+    if isinstance(value, list):
+        return set().union(*(task_evidence_references(item) for item in value))
+    if isinstance(value, dict):
+        return set().union(*(task_evidence_references(item) for item in value.values()))
+    if not isinstance(value, str) or '/api/tasks/' not in value:
+        return set()
+    try:
+        path = unquote(urlsplit(value).path)
+    except ValueError:
+        return set()
+    match = re.fullmatch(r'/api/tasks/([0-9]+)/evidence/([^/]+)', path)
+    if not match:
+        return set()
+    relative = Path('task_evidence') / match[1] / match[2]
+    if not HEX64.fullmatch(relative.name) and not legacy_task_file(relative):
+        raise SafekeepingError('Unrecognized task evidence filename in backup reference')
+    return {relative.as_posix()}
 
 
 def referenced_files(env: dict, db: str) -> set[str]:
@@ -423,6 +496,16 @@ def referenced_files(env: dict, db: str) -> set[str]:
             item=json.loads(line);digest=item['sha256'];name=Path(item['stored_path'].replace('\\','/')).name
             if not HEX64.fullmatch(digest)or name!=digest:raise SafekeepingError('Inbox attachment path does not match its fingerprint')
             referenced.add('intake/'+digest)
+    # Use to_jsonb on the row so missing historical optional columns read as null.
+    # Task links and approved or pending review evidence remain separate records.
+    if psql(env,"SELECT to_regclass('public.tasks') IS NOT NULL",db)=='t':
+        rows=psql(env,"SELECT jsonb_build_array(to_jsonb(t)->'links',to_jsonb(t)->'attachments',to_jsonb(t)->'review_history')::text FROM tasks t",db)
+        for line in rows.splitlines():
+            referenced.update(task_evidence_references(json.loads(line)))
+    if psql(env,"SELECT to_regclass('public.approval_ticket_items') IS NOT NULL",db)=='t':
+        rows=psql(env,"SELECT jsonb_build_array(to_jsonb(i)->'before_data',to_jsonb(i)->'after_data')::text FROM approval_ticket_items i WHERE item_type IN ('update_task','create_task') AND status NOT IN ('rejected')",db)
+        for line in rows.splitlines():
+            referenced.update(task_evidence_references(json.loads(line)))
     return referenced
 
 # ----------------------------------------------------------------- backup
