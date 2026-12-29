@@ -3347,6 +3347,11 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
     # v0.9.0: information for a record type that has been built goes straight to a draft.
     built=rtypes.match_active_type(db,msg)
     if built is not None:
+        if built.key in ('sop', 'sop_step'):
+            from .views_core import sop_step_handoff
+            handoff = sop_step_handoff(msg)
+            if handoff:
+                return _preview_reply(db,session,handoff)
         if re.match(r'^\s*(?:show|list|view|see|how many)\b',msg,re.I):
             return _preview_reply(db,session,_records_text(db,user,built))
         if not (session.pending or _open_draft(db,session)):

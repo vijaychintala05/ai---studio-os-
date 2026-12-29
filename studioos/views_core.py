@@ -503,6 +503,21 @@ def ai_prompt(catalog: dict, today: dt.date) -> str:
 AI_KEYS = {'base', 'filters', 'group_by', 'measures', 'columns', 'figure', 'sort', 'limit'}
 
 
+def sop_step_handoff(question: str) -> str | None:
+    """A request for one procedure's steps must not become a table of all procedures."""
+    if not re.search(r'\b(?:sop|standard operating procedure)\b', question, re.I):
+        return None
+    match = re.fullmatch(
+        r'\s*(?:show(?: me)?|list|view|see|what are)\s+(?:the |all )?(?:numbered )?'
+        r'(?:sop )?steps?\s+(?:for|in|of)\s+(.+?)\s*[?.!]?\s*', question, re.I)
+    if match:
+        name = re.sub(r'\s+SOP$', '', match[1], flags=re.I).strip()
+        if name.casefold() == 'sop':
+            return 'Open Work → Records → SOP and select the procedure by title or code to see its steps in order.'
+        return f'Open Work → Records → SOP and look for “{name}”. Select the procedure to see its steps in order.'
+    return None
+
+
 def question_to_report(question: str, catalog: dict, today: dt.date, gateway=None, aliases=None, people=(), user_id=None, *, projects=(), known=None) -> dict:
     """{'status': 'ok', 'report': definition, 'words': description, 'source': 'ai'|'offline'}
     or {'status': 'unsure', 'ask': question to the person}."""
@@ -538,6 +553,10 @@ def question_to_report(question: str, catalog: dict, today: dt.date, gateway=Non
                 gateway.log.append(mark_outcome(out['row'], 'invalid'))
         except GatewayRefused:
             pass
+    if 'sop' in catalog.get('types', {}):
+        handoff = sop_step_handoff(question)
+        if handoff:
+            return {'status': 'records_handoff', 'ask': handoff}
     try:
         # "by Sharma Carpentry" names a contractor; it does not ask to group by it
         asked = str(question or '')

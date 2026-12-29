@@ -288,3 +288,35 @@ def test_chat_built_type_can_be_adopted(admin):
     rec = save(admin, propose(admin, 'metadata_record', {'type_key': 'client_visit_feedback', 'project_id': None,
                                                          'values': {'visit_date': '2026-11-12', 'comments': 'Liked the veneer'}}))
     assert admin.get(f'/api/graph/record/{rec["id"]}').status_code == 200
+
+
+def test_architect_asking_for_one_sops_steps_gets_records_handoff(admin):
+    install(admin, 'sops')
+    owner = admin.get('/api/auth/me').json()['user']['id']
+    procedures = [
+        ('SOP-LIGHT', 'Fictional lighting handover', ['Check light switches', 'Record light fittings']),
+        ('SOP-ROOF', 'Fictional roof closeout', ['Check roof seal', 'Collect roof photos']),
+    ]
+    ids = []
+    for code, title, steps in procedures:
+        record = save(admin, propose(admin, 'metadata_record', {'type_key': 'sop', 'values': {
+            'sop_code': code, 'title': title, 'purpose': 'Check the handover', 'scope': 'All studios',
+            'owner': owner, 'sop_version': '1', 'sop_status': 'Approved'}}))
+        ids.append(record['id'])
+        for number, instruction in reversed(list(enumerate(steps, 1))):
+            save(admin, propose(admin, 'metadata_record', {'type_key': 'sop_step',
+                 'values': {'step_no': number, 'instruction': instruction},
+                 'links': [{'relation_key': 'step_of_sop', 'target_id': record['id']}]}))
+
+    add_user(admin, 'fixture.architect', 'architect')
+    with client_for('fixture.architect') as staff:
+        for record_id, (_, _, steps) in zip(ids, procedures):
+            page = staff.get(f'/api/graph/record/{record_id}').json()
+            linked = next(g['items'] for g in page['incoming'] if g['relation'] == 'step_of_sop')
+            assert [r['label'] for r in linked] == steps
+        listing = write(staff, 'post', '/api/views/ask', {'question': 'List our SOPs'}).json()
+        assert {r['label'] for r in listing['result']['rows']} == {title for _, title, _ in procedures}
+        for target in ('Fictional lighting handover SOP', 'SOP-ROOF', 'Fictional SOP', 'Missing SOP'):
+            answer = write(staff, 'post', '/api/views/ask', {'question': f'Show the steps for {target}'}).json()
+            assert answer['status'] == 'records_handoff' and 'result' not in answer
+            assert 'Records → SOP' in answer['ask'] and target.removesuffix(' SOP') in answer['ask']
