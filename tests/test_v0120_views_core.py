@@ -252,7 +252,8 @@ def test_offline_named_sop_steps_hand_off_without_a_report():
     for label in ('Fictional lighting handover SOP', 'SOP-ROOF', 'Fictional SOP', 'Unknown SOP'):
         answer = V.question_to_report('Show the steps for ' + label, catalog, TODAY)
         assert answer['status'] == 'records_handoff'
-        assert label.removesuffix(' SOP') in answer['ask'] and 'Records → SOP' in answer['ask']
+        assert label.removesuffix(' SOP') in answer['ask'] and 'Projects → Records and workflows → Records → SOP' in answer['ask']
+        assert 'If you cannot see this menu, ask your owner or manager for help.' in answer['ask']
         assert 'report' not in answer
     assert V.question_to_report('List our SOPs', catalog, TODAY)['report']['base'] == 'sop'
     assert V.question_to_report('Show open issues', catalog, TODAY, aliases=ALIASES)['report']['base'] == 'work_issue'

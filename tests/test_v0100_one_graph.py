@@ -319,4 +319,5 @@ def test_architect_asking_for_one_sops_steps_gets_records_handoff(admin):
         for target in ('Fictional lighting handover SOP', 'SOP-ROOF', 'Fictional SOP', 'Missing SOP'):
             answer = write(staff, 'post', '/api/views/ask', {'question': f'Show the steps for {target}'}).json()
             assert answer['status'] == 'records_handoff' and 'result' not in answer
-            assert 'Records → SOP' in answer['ask'] and target.removesuffix(' SOP') in answer['ask']
+            assert 'Projects → Records and workflows → Records → SOP' in answer['ask'] and target.removesuffix(' SOP') in answer['ask']
+            assert 'If you cannot see this menu, ask your owner or manager for help.' in answer['ask']

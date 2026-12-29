@@ -512,9 +512,10 @@ def sop_step_handoff(question: str) -> str | None:
         r'(?:sop )?steps?\s+(?:for|in|of)\s+(.+?)\s*[?.!]?\s*', question, re.I)
     if match:
         name = re.sub(r'\s+SOP$', '', match[1], flags=re.I).strip()
-        if name.casefold() == 'sop':
-            return 'Open Work → Records → SOP and select the procedure by title or code to see its steps in order.'
-        return f'Open Work → Records → SOP and look for “{name}”. Select the procedure to see its steps in order.'
+        path = 'Projects → Records and workflows → Records → SOP'
+        action = 'select the procedure by title or code' if name.casefold() == 'sop' else f'look for “{name}”'
+        return (f'Open {path} and {action}. Open the procedure to see its steps in order. '
+                'If you cannot see this menu, ask your owner or manager for help.')
     return None
 
 
