@@ -255,4 +255,4 @@ def test_offline_named_sop_steps_hand_off_without_a_report():
         assert label.removesuffix(' SOP') in answer['ask'] and 'Records → SOP' in answer['ask']
         assert 'report' not in answer
     assert V.question_to_report('List our SOPs', catalog, TODAY)['report']['base'] == 'sop'
-    assert V.question_to_report('Show open issues', catalog, TODAY)['report']['base'] == 'work_issue'
+    assert V.question_to_report('Show open issues', catalog, TODAY, aliases=ALIASES)['report']['base'] == 'work_issue'
