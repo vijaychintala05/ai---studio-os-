@@ -42,10 +42,11 @@ async function api(path,opts={}){
  let r;
  try{r=await fetch(path,{credentials:'same-origin',...opts,headers,...(ctrl?{signal:ctrl.signal}:{})});}
  catch(error){
-  // F18: a save that ran out of time may still have gone through (the same words as a gateway timeout); a read can simply be retried.
-  if(error?.name==='AbortError'&&ctrl?.signal?.aborted)throw new TypeError(['GET','HEAD'].includes(method)||path.startsWith('/api/auth/')?'The server took too long to respond. Check your connection and try again.':'The connection timed out. The change may already be saved, so refresh before you try again.',{cause:error});
+  // F18: a lost response does not prove a save failed; a read can simply be retried.
+  const readOrAuth=['GET','HEAD'].includes(method)||path.startsWith('/api/auth/');
+  if(error?.name==='AbortError'&&ctrl?.signal?.aborted)throw new TypeError(readOrAuth?'The server took too long to respond. Check your connection and try again.':'The connection timed out. The change may already be saved, so refresh before you try again.',{cause:error});
   if(!(error instanceof TypeError))throw error;
-  throw new TypeError('Check your connection and try again.',{cause:error});
+  throw new TypeError(readOrAuth?'Check your connection and try again.':'The connection failed. The change may already be saved, so refresh before you try again.',{cause:error});
  }finally{if(timer)clearTimeout(timer);}
  const data=r.ok && opts.responseType==='pdf' ? await r.blob() : await r.json().catch(()=>({}));
  if(session!==state.session)throw new DOMException('', 'AbortError');
