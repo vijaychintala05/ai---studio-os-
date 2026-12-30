@@ -1348,7 +1348,7 @@ function tpPeople(t) {
   if (!names.length) return '<span class="tp-av-none">Unassigned</span>';
   const letters = n => n.split(/\s+/).slice(0, 2).map(w => w[0].toUpperCase()).join('');
   return `<span class="tp-avs" role="img" aria-label="${esc(names.join(', '))}" title="${esc(names.join(', '))}">${names.slice(0, 3).map(n =>
-    `<span class="tp-av">${esc(letters(n))}</span>`).join('')}${names.length > 3 ? `<span class="tp-av">+${names.length - 3}</span>` : ''}</span>`;
+    `<span class="tp-av" data-person="${esc(n)}">${esc(letters(n))}</span>`).join('')}${names.length > 3 ? `<span class="tp-av">+${names.length - 3}</span>` : ''}</span>`;
 }
 
 function tpTaskBadgesHtml(t) {

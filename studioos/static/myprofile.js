@@ -117,7 +117,8 @@ async function smallPhoto(file) {
       return;
     }
     const find = name => photos[String(name || '').trim().toLowerCase()];
-    for (const node of marked) { node.dataset.photo = '1'; const src = find(node.dataset.person); if (src) node.prepend(picture(src)); }
+    for (const node of marked) { node.dataset.photo = '1'; const src = find(node.dataset.person); if (!src) continue;
+      if (node.classList.contains('tp-av')) node.replaceChildren(picture(src)); else node.prepend(picture(src)); }   // a task card's circle: the photo takes the initials' place
     for (const box of boxes) {
       box.dataset.photo = '1'; let shown = null;
       const show = () => { if (shown) shown.remove(); const src = find(box.value); shown = src ? picture(src) : null; if (shown) box.after(shown); };
