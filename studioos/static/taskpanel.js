@@ -686,7 +686,7 @@ async function openTaskDetailDrawer(taskId) {
     $('senseDrawerTitle').textContent = `${t.task_code} · ${t.title}`;
     $('senseDrawerSub').textContent = `${t.is_personal ? 'Personal task' : t.project} · ${t.task_type_label} · ${t.priority}`;
     const tfRows = Object.entries(t.type_fields || {}).map(([k, v]) => `<div class="tp-meta-card"><small>${esc(k.replaceAll('_', ' '))}</small><strong>${esc(v)}</strong></div>`).join('');
-    const subRows = (t.subtasks || []).map(s => `<div class="tp-list-row"><span>${esc(s.title)} (${esc(s.assignee || 'Unassigned')})</span>${tpStatusPillHtml(s.status)}</div>`).join('');
+    const subRows = (t.subtasks || []).map(s => `<div class="tp-list-row" data-person="${esc(s.assignee || '')}"><span>${esc(s.title)} (${esc(s.assignee || 'Unassigned')})</span>${tpStatusPillHtml(s.status)}</div>`).join('');
     const checklistItems = Array.isArray(t.checklist) ? t.checklist : [];
     const checklistSaving = tpChecklistSaving.has(Number(t.id));
     const checklistRows = checklistItems.map((c, idx) => {
@@ -1511,7 +1511,7 @@ function tpRenderTimeline(list, {showProject}) {
       return `<tr tabindex="0" data-record-type="task" data-record-id="${Number(t.id)}">
         <td class="tp-tl-info-col">
           <div><button type="button" class="link-btn" data-action="open-task-detail" data-id="${Number(t.id)}"><strong>${overdue ? '⚠ ' : (curStatus === 'done' && !cancelled ? '✓ ' : '')}${esc(t.title)}</strong></button></div>
-          <div class="muted">${showProject ? (t.is_personal ? 'Personal' : esc(t.project || '')) + ' · ' : ''}${esc(t.assignee || 'Unassigned')} · ${esc(dateLabel)}</div>
+          <div class="muted">${showProject ? (t.is_personal ? 'Personal' : esc(t.project || '')) + ' · ' : ''}<span data-person="${esc(t.assignee || '')}">${esc(t.assignee || 'Unassigned')}</span> · ${esc(dateLabel)}</div>
           ${tpTaskBadgesHtml(t)}
         </td>
         <td class="tp-tl-track-col">
@@ -1550,7 +1550,7 @@ function tpRenderTimeline(list, {showProject}) {
       <div class="tp-tl-unscheduled-title">Unscheduled tasks (no start or due date) · ${unscheduled.length}</div>
       <div class="tp-list-items">
         ${unscheduled.map(t => `<div class="tp-list-row">
-          <span><strong>${esc(t.title)}</strong> <span class="muted">${showProject ? (t.is_personal ? 'Personal' : esc(t.project || '')) + ' · ' : ''}${esc(t.assignee || 'Unassigned')}</span></span>
+          <span><strong>${esc(t.title)}</strong> <span class="muted">${showProject ? (t.is_personal ? 'Personal' : esc(t.project || '')) + ' · ' : ''}<span data-person="${esc(t.assignee || '')}">${esc(t.assignee || 'Unassigned')}</span></span></span>
           <button type="button" class="btn btn-secondary btn-sm" data-action="open-task-detail" data-id="${Number(t.id)}">Details</button>
         </div>`).join('')}
       </div>

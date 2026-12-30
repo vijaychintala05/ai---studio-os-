@@ -238,6 +238,10 @@
   "DELETE /api/invitations/{invitation_id}",
   "POST /api/auth/invite/info",
   "POST /api/auth/invite/accept",
+  "GET /api/auth/reset/status",
+  "POST /api/auth/reset/request",
+  "POST /api/auth/reset/info",
+  "POST /api/auth/reset/accept",
   "GET /api/budgets/project/{project_id}",
   "GET /api/budgets/project/{project_id}/money",
   "POST /api/budgets/propose",
@@ -679,6 +683,7 @@
   "GET /api/auth/google/start",
   "GET /api/auth/google/status",
   "GET /api/auth/passkey/status",
+  "GET /api/auth/reset/status",
   "GET /api/auth/setup",
   "GET /api/intake/whatsapp",
   "GET /api/settings",
@@ -711,6 +716,9 @@
   "POST /api/auth/login",
   "POST /api/auth/passkey/login/options",
   "POST /api/auth/passkey/login/verify",
+  "POST /api/auth/reset/accept",
+  "POST /api/auth/reset/info",
+  "POST /api/auth/reset/request",
   "POST /api/auth/setup",
   "POST /api/intake/whatsapp",
   "POST /mcp",
@@ -725,7 +733,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 648,
+ "route_count": 652,
  "routes": [
   {
    "dependencies": [],
@@ -1523,6 +1531,48 @@
     "DELETE"
    ],
    "path": "/api/auth/passkeys/{passkey_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "get_db"
+   ],
+   "handler": "accept",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/reset/accept",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "get_db"
+   ],
+   "handler": "info",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/reset/info",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "get_db"
+   ],
+   "handler": "ask",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/reset/request",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "status",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/auth/reset/status",
    "status_code": null
   },
   {

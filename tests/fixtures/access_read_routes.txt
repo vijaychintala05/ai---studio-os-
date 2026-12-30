@@ -13,6 +13,7 @@
 /api/auth/me
 /api/auth/passkey/status
 /api/auth/passkeys
+/api/auth/reset/status
 /api/auth/setup
 /api/books/attachments
 /api/books/attachments/entries

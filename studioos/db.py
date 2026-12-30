@@ -1614,6 +1614,19 @@ class Invitation(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+class PasswordReset(Base):
+    """One emailed "set a new password" link (password_reset_routes.py). Only fingerprints are kept: of the link, and of the
+    password it was asked to replace, so the link stops working if the password changes some other way."""
+    __tablename__ = 'password_resets'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    email: Mapped[str] = mapped_column(String(200))
+    password_fingerprint: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
 class CalendarFeed(Base):
     """One person's private calendar link. Only a fingerprint (SHA-256) of the secret part of the link is kept,
     so the link cannot be read back from the database; making a new link replaces the old one."""

@@ -87,6 +87,11 @@ def email_needed(user: User) -> bool:
     return not address_ok(user.email)
 
 
+def profile_needed(user: User) -> bool:
+    """A person is asked to set up their profile until a phone number is saved on their account. The photo is optional."""
+    return not (user.phone or '').strip()
+
+
 def mode_for(db: Session, user_id: int) -> str:
     row = db.get(NotificationEmailChoice, user_id)
     return row.mode if row is not None and row.mode in MODES else DEFAULT_MODE

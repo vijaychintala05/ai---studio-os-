@@ -30,7 +30,7 @@
       <h1>Join StudioOS</h1>
       <p id="inviteIntro">Checking your invitation…</p>
       <form id="inviteForm" hidden>
-        <label for="inviteUsername">Choose a username (letters, numbers, . _ -)</label><input id="inviteUsername" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="100" pattern="[a-zA-Z0-9_.\-]+" title="Letters, numbers, dots, dashes and underscores only" required />
+        <label for="inviteEmail">You will sign in with this email</label><input id="inviteEmail" name="username" type="email" autocomplete="username" readonly />
         <label for="invitePassword">Choose a password (12 characters or more)</label><input id="invitePassword" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="200" required />
         <label for="inviteRepeat">Type the password again</label><input id="inviteRepeat" name="repeat" type="password" autocomplete="new-password" minlength="12" maxlength="200" required />
         <div class="auth-error" id="inviteError" role="alert"></div>

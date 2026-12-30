@@ -29,7 +29,10 @@ class App:
     def login(self,username='admin',password=OWNER_PASSWORD):
         self.login_credentials=(username,password)
         signed=self.call('POST','/api/auth/login',{'username':username,'password':password})
-        if signed.get('email_needed'):self.call('POST','/api/auth/email',{'email':'person@example.com'})   # StudioOS does not open without one
+        if signed.get('email_needed'):self.call('POST','/api/auth/email',{'email':f'person{signed["user"]["id"]}@example.com'})   # StudioOS does not open without one
+        if signed.get('profile_needed'):   # nor without a phone number on the account
+            mine=self.call('GET','/api/me/profile')
+            self.call('PUT','/api/me/profile',{'display_name':mine['display_name'] or mine['username'],'phone':'9876543210'})
         return signed
 
     def approve(self,proposal,confirm=()):

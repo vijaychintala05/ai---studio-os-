@@ -8,9 +8,10 @@
     return data;
   }
   fetch('/api/auth/invite/info', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({token})}).then(answer).then(info => {
-    byId('inviteIntro').textContent = 'Hello ' + info.name + '. Make your account for ' + info.email + '.';
+    byId('inviteIntro').textContent = 'Hello ' + info.name + '. Choose a password to make your account.';
+    byId('inviteEmail').value = info.email;
     byId('inviteForm').hidden = false;
-    byId('inviteUsername').focus();
+    byId('invitePassword').focus();
   }).catch(e => { byId('inviteIntro').textContent = e.message; byId('inviteSignIn').hidden = false; });
   byId('inviteForm').addEventListener('submit', event => {
     event.preventDefault();
@@ -23,7 +24,7 @@
     }
     button.disabled = true;
     fetch('/api/auth/invite/accept', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({token, username: byId('inviteUsername').value.trim(), password: byId('invitePassword').value})}).then(answer)
+      body: JSON.stringify({token, password: byId('invitePassword').value})}).then(answer)
       .then(() => location.replace('/'))
       .catch(e => { error.textContent = e.message; button.disabled = false; });
   });

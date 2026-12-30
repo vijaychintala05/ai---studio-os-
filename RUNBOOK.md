@@ -264,6 +264,17 @@ The server must be able to reach Apple's push service (`web.push.apple.com`), Go
 5. Part-time staff: **People**, open the person, **Change**, **Job**, tick their own working days and times. Leave and capacity use those days too.
 Exact places and selfies are deleted from the database 50 days after the check-in; older database backups still hold them until those backups are removed. Before go-live, ask your lawyer or accountant to check the notice staff get about location and selfies, and how long attendance must be kept.
 
+## Inviting people, signing in and forgotten passwords
+1. Under **Team and roles**, press **Invite someone** and give their name, email and role. The link works once, for 7 days.
+   Invitations nobody used stay listed, marked **Link expired**, with a **Send again** button.
+2. They choose a password and then fill in their profile: name and phone are needed, a photo is optional and shows beside
+   their tasks. Anyone without a phone number on their account, the owner included, is asked for it once after signing in.
+3. People sign in with their **email or username**.
+4. **Forgot password?** emails a link that works once, for 30 minutes. It needs the mail settings and `STUDIOOS_APP_URL`
+   described under "Email notices" below. Without them the screen asks for the phone codes instead. Two-factor login is
+   still asked for after a new password.
+5. Email invitations and reset links are not used when passwords are switched off (passkeys only).
+
 ## Email notices
 Email notices are the same notices as the bell and phone alerts, also sent by email. Each person chooses under the bell,
 **Email and calendar**: **No email**, **Only things that need me** (Needs-action and Urgent, the default) or **Every notice**.

@@ -425,10 +425,14 @@ def browser():
 
 
 def give_email(client):
-    """Everyone needs an email address before StudioOS opens; tests that are not about that start with one."""
+    """Everyone needs an email address, and a finished profile, before StudioOS opens; tests that are not about that start with both."""
     me = client.get('/api/auth/me')
     if me.status_code == 200 and me.json().get('email_needed'):
-        assert write(client, 'post', '/api/auth/email', {'email': 'person@example.com'}).status_code == 200
+        assert write(client, 'post', '/api/auth/email', {'email': f'person{me.json()["user"]["id"]}@example.com'}).status_code == 200
+    if me.status_code == 200 and me.json().get('profile_needed'):
+        profile = client.get('/api/me/profile').json()
+        assert write(client, 'put', '/api/me/profile', {'display_name': profile['display_name'] or profile['username'],
+                                                        'phone': '9876543210'}).status_code == 200
 
 
 class Screen:

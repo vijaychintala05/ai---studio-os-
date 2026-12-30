@@ -1,4 +1,12 @@
 /* "My profile" on the My account screen, and "Invite by email" on Team and roles. Fills the empty slots those screens leave. */
+// A picture from a phone is large, so it is made small here before it is sent (also used by the profile setup screen in app.js).
+async function smallPhoto(file) {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 256 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas'); canvas.width = Math.round(bitmap.width * scale); canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
+}
 (function () {
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
   function field(form, label, name, value, type) {
@@ -12,14 +20,6 @@
     words.append(el('div', 'panel-title', title), el('div', 'panel-sub', sub)); head.appendChild(words);
     const body = el('div', 'panel-body'); section.append(head, body); return [section, body];
   }
-  // A picture from a phone is large, so it is made small here before it is sent.
-  async function small(file) {
-    const bitmap = await createImageBitmap(file);
-    const scale = Math.min(1, 256 / Math.max(bitmap.width, bitmap.height));
-    const canvas = el('canvas'); canvas.width = Math.round(bitmap.width * scale); canvas.height = Math.round(bitmap.height * scale);
-    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
-  }
   async function profile(slot) {
     let me; try { me = await api('/api/me/profile'); } catch (e) { return; }
     const [section, body] = panel('My profile', 'Your name, photo and details.');
@@ -30,7 +30,7 @@
     pick.addEventListener('change', async () => {
       if (!pick.files[0]) return;
       try {
-        const saved = await api('/api/me/profile/photo', {method: 'PUT', body: JSON.stringify({photo_base64: await small(pick.files[0])})});
+        const saved = await api('/api/me/profile/photo', {method: 'PUT', body: JSON.stringify({photo_base64: await smallPhoto(pick.files[0])})});
         photos = null; photo.src = saved.photo; photo.hidden = false; note.textContent = 'Photo saved.';
       } catch (e) { note.textContent = e.message || 'That picture could not be read.'; }
     });
@@ -55,7 +55,10 @@
     // The link is kept as a fingerprint only, so it can be shown just once. It stays here with a Copy button until the next one is made.
     const shown = el('div', 'invite-link'); shown.hidden = true;
     const showLink = (who, d) => {
-      note.textContent = d.sent ? 'Invitation emailed to ' + who + '. You can also send the link yourself.' : 'No email was sent, because email is not set up in StudioOS. Copy this link and send it to ' + who + ' yourself. It works once, for 7 days.';
+      const pass = ' Copy this link and send it to ' + who + ' yourself. It works once, for 7 days.';
+      note.textContent = d.sent ? 'Invitation emailed to ' + who + '. You can also send the link yourself.'
+        : d.outcome === 'failed' ? 'The email could not be sent. Check the mail settings.' + pass
+          : 'No email was sent, because email is not set up in StudioOS.' + pass;
       const link = el('input', 'form-input'); link.readOnly = true; link.value = d.link; link.setAttribute('aria-label', 'Invitation link for ' + who);
       const copy = el('button', 'btn btn-primary', 'Copy link'); copy.type = 'button';
       copy.addEventListener('click', async () => {
@@ -89,8 +92,8 @@
     rows.replaceChildren();
     if (items.length) rows.appendChild(el('h3', 'w-sub', 'Waiting for them to join'));
     for (const item of items) {
-      const row = el('div', 'invite-row'); row.appendChild(el('span', '', item.name + ' (' + item.email + '), ' + roleDisplayLabel(item.role)));
-      const again = el('button', 'btn btn-secondary btn-sm', 'Make a new link'); again.type = 'button';
+      const row = el('div', 'invite-row'); row.appendChild(el('span', '', item.name + ' (' + item.email + '), ' + roleDisplayLabel(item.role) + (item.expired ? ' · Link expired' : ' · Link works until ' + dayText(item.expires_on))));
+      const again = el('button', 'btn btn-secondary btn-sm', 'Send again'); again.type = 'button';
       again.addEventListener('click', () => { again.disabled = true; ask(item.name, item.email, item.role).then(async d => { showLink(item.name, d); list(await api('/api/invitations')); }).catch(e => { note.textContent = e.message; again.disabled = false; }); });
       row.appendChild(again);
       const cancel = el('button', 'btn btn-secondary btn-sm', 'Cancel'); cancel.type = 'button';
@@ -103,6 +106,7 @@
   }
   // Photos beside assignee names: any element marked data-person, and the assignee box while a task is being made.
   let photos = null, loading = false;
+  window.forgetPeoplePhotos = () => { photos = null; };
   function picture(src) { const img = el('img', 'person-photo'); img.src = src; img.alt = ''; img.width = 24; img.height = 24; return img; }
   function decorate() {
     const marked = document.querySelectorAll('[data-person]:not([data-photo])');
