@@ -416,7 +416,7 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
         if money and user and user.role in BOOKS_ROLES:
             tools.append(agent_workflows.PERFORMANCE_TOOL)
         changes = drafts_enabled() and not only_reading
-        system = system_prompt(drafts=changes) + masker.mask(tables_note(ws))
+        system = system_prompt(drafts=changes) + masker.mask(tables_note(ws, message))
         system += reach_note(user) + _guidance_for_turn(db, user, masker)
         first = ((user.display_name if user else '') or '').split()
         if first:   # the name from My profile; letters only, so a name cannot carry instructions
