@@ -31,6 +31,9 @@ def test_the_day_note_gives_past_dates():
     for part in ('Yesterday 2026-01-04', 'Last week 2025-12-29 to 2026-01-04', 'Last month 2025-12-01 to 2025-12-31',
                  'financial year 2025-04-01 to 2026-03-31'):
         assert part in note
+    assert 'Last week' in agent_chat._day_note(date(2026, 1, 5), 'What did we finish last week?')
+    plain = agent_chat._day_note(date(2026, 1, 5), 'Which tasks are open?')
+    assert 'Last week' not in plain and 'The coming days' in plain
 
 
 @pytest.mark.parametrize('provider,reply', [
@@ -45,5 +48,6 @@ def test_a_cut_off_answer_says_so(provider, reply):
 
 
 def test_the_person_is_told_what_could_not_be_checked():
-    assert 'procedures' in agent_chat.left_out_note({'find_sop', 'show'})
-    assert agent_chat.left_out_note({'show', 'sample'}) == ''
+    assert 'procedures' in agent_chat.left_out_note({'find_sop', 'show'}, 'Which SOP covers handover?')
+    assert agent_chat.left_out_note({'show', 'sample'}, 'Which SOP covers handover?') == ''
+    assert agent_chat.left_out_note({'find_sop'}, 'Create a project for Fictional Asha') == ''

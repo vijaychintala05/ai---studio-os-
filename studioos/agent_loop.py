@@ -109,7 +109,7 @@ def run(adapter, *, model, system, question, tools, execute, post, key, max_toke
                 round_number += 1
                 messages = [*messages, turn.raw, *adapter.start(note)]
                 continue
-            return turn.text.strip() + (CUT_NOTE if turn.cut else '')
+            return turn.text.strip() + (CUT_NOTE if getattr(turn, 'cut', False) else '')
         looked = True
         used.update(call.name for call in turn.calls)
         if last_round:

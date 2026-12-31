@@ -56,7 +56,12 @@ def cards_enabled() -> bool:
 CHANGES_BELOW = '\n- Today is '        # everything before this line is the same for every message, so it can be reused
 
 
-def _day_note(today=None) -> str:
+# Past periods are written out only when the question looks back or names a period, so other requests stay small.
+_PAST = re.compile(r'\b(yesterday|last|previous|past|ago|since|week|month|quarter|year|fy|kal|hafte?a?|mahin\w*|pichh?l\w*|saal|'
+                   r'ninna|nela|vaaram)\b|कल|हफ्त|महीन|पिछल|साल|నిన్న|వారం|నెల', re.IGNORECASE)
+
+
+def _day_note(today=None, message=None) -> str:
     if today is None:
         from .chart_of_accounts import local_today
         today = local_today()
@@ -69,7 +74,8 @@ def _day_note(today=None) -> str:
     past = (f'Yesterday {today - timedelta(days=1)}. This week {monday} to {monday + timedelta(days=6)}. '
             f'Last week {monday - timedelta(days=7)} to {monday - timedelta(days=1)}. This month from {first}. '
             f'Last month {before.replace(day=1)} to {before}. This financial year {year}-04-01 to {year + 1}-03-31.')
-    return (f'{CHANGES_BELOW}{today:%A} {today.isoformat()}. The coming days: {days}. {past} '
+    past = '' if message is not None and not _PAST.search(message) else f' {past}'
+    return (f'{CHANGES_BELOW}{today:%A} {today.isoformat()}. The coming days: {days}.{past} '
             'Use these dates; never work one out.')
 
 
@@ -326,19 +332,26 @@ def reach_note(user) -> str:
 # What the person is told could not be used, when a long chat left no room for it. The other spare tools only change how
 # an answer is shown.
 LEFT_OUT_NAMES = {
-    'find_sop': 'procedures', 'books_performance': 'budget performance', 'books_ageing': 'ageing totals',
-    'project_team_capacity': 'team capacity', 'approved_leave': 'leave', 'explain_delay': 'delay reasons',
-    'find_project_documents': 'documents', 'client_balance': 'client balances', 'project_work_register': 'the work register',
-    'books_report': 'Books reports',
+    'find_sop': ('procedures', r'\bsops?\b|procedure|how do we|checklist'),
+    'books_performance': ('budget performance', r'budget|performance|over ?spen'),
+    'books_ageing': ('ageing totals', r'ag(e)?ing|overdue|outstanding|dues'),
+    'project_team_capacity': ('team capacity', r'capacity|free|busy|workload|who can'),
+    'approved_leave': ('leave', r'\bleaves?\b|holiday|absent|chutti|छुट्टी|సెలవు'),
+    'explain_delay': ('delay reasons', r'delay|late|behind|stuck'),
+    'find_project_documents': ('documents', r'document|drawing|file|photo|pdf'),
+    'client_balance': ('client balances', r'balance|owes?|outstanding|dues'),
+    'project_work_register': ('the work register', r'register|variation|rfi|submittal|snag|issue'),
+    'books_report': ('Books reports', r'report|profit|ledger|trial|cash ?flow|balance sheet|gst'),
 }
 
 
-def left_out_note(names) -> str:
-    said = [LEFT_OUT_NAMES[n] for n in SPARE_TOOLS if n in names and n in LEFT_OUT_NAMES]
+def left_out_note(names, message: str) -> str:
+    said = [label for n in SPARE_TOOLS if n in names and n in LEFT_OUT_NAMES
+            for label, about in [LEFT_OUT_NAMES[n]] if re.search(about, message, re.IGNORECASE)]
     if not said:
         return ''
     return ('\n\n(This chat has grown long, so I could not check ' + ', '.join(said)
-            + ' for this answer. Start a new chat if you need them.)')
+            + ' for this answer. Start a new chat if you need that.)')
 
 
 SPARE_TOOLS = ('find_sop', 'books_performance', 'books_ageing', 'project_team_capacity', 'approved_leave', 'explain_delay',
@@ -432,7 +445,7 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             max_rounds = agent_loop.V2_MAX_ROUNDS_WITH_FORMS
             system += role_note(user, bool(forms or action)) if cards_enabled() else CARDS_OFF_NOTE
             reserve = _is_proposal_tool
-        system += _day_note() + _named_note(db, user, message, masker) + masker.mask(chat_context.mention_note(mentioned))
+        system += _day_note(message=message) + _named_note(db, user, message, masker) + masker.mask(chat_context.mention_note(mentioned))
         system += masker.mask(chat_context.screen_note(on_screen))
         chat_context.note_sources(sink, focus)
 
@@ -541,7 +554,7 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             text = without_false_draft(text, sink)
         if sink.get('corrected_day'):
             text = say_the_right_day(text, *sink['corrected_day'])
-        return masker.unmask(text) + left_out_note(dropped), sink.get('blocks', [])
+        return masker.unmask(text) + left_out_note(dropped, message), sink.get('blocks', [])
     finally:
         ws.close()
 
