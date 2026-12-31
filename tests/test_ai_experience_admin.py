@@ -336,3 +336,18 @@ def test_a_not_helpful_answer_is_shown_with_its_question_and_hidden_values(admin
     assert write(admin, 'post', '/api/chat/feedback', {'message_id': answer, 'rating': 'down'}).status_code == 200
     row = admin.get(URL).json()['reasons'][0]
     assert row['question'].startswith('Hello') and '9876543210' not in row['question'] and row['answer']
+
+
+def test_the_person_is_told_the_admin_can_read_it():
+    from pathlib import Path
+    page = (Path(__file__).resolve().parents[1] / 'studioos' / 'static' / 'chat.js').read_text(encoding='utf-8')
+    form = page[page.index('class="cx-feedback-form"'):page.index('Save feedback</button>')]
+    assert "rating === 'down'" in form and 'The Admin can now read this question and answer' in form
+
+
+def test_only_the_admin_reads_the_answers_marked_not_helpful(admin):
+    from studioos.roles import ALL_ROLES
+    for role in [r for r in ALL_ROLES if r != 'admin']:
+        add_user(admin, f'fictional.{role}', role)
+        with client_for(f'fictional.{role}') as person:
+            assert person.get(URL).status_code == 403, role

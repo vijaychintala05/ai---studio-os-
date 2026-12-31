@@ -394,6 +394,7 @@ function cxMessage(m, i, lastCardIndex) {
   const revisions = revised ? `<button type="button" class="cx-copy-btn" data-action="cx-regenerate" data-i="${i}">${cxIcon('refresh', 14, '')}<span>Regenerate</span></button><button type="button" class="cx-copy-btn" data-action="cx-edit-message" data-i="${i}">${cxIcon('draft', 14, '')}<span>Edit my last message</span></button>` : '';
   const meta = (stamp || copyBtn || feedback || revisions) ? `<div class="cx-meta">${stamp}${copyBtn}${feedback}${revisions}</div>` : '';
   const reason = m.id && state.feedbackFor === m.id ? `<form class="cx-feedback-form" data-i="${i}">
+    ${m.feedback?.rating === 'down' ? '<p class="cx-fine">The Admin can now read this question and answer, with client names and amounts hidden.</p>' : ''}
     <label for="cx-feedback-reason">Tell us why (optional)</label>
     <input id="cx-feedback-reason" class="form-input" name="reason" maxlength="300" value="${esc(m.feedback?.reason || '')}">
     <div class="row-actions"><button type="submit" class="btn btn-secondary btn-sm">Save feedback</button>
