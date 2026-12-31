@@ -266,11 +266,12 @@ function ppOverviewPanel(d, blocker) {
   const sitePanel = d.data?.site ? panel('Latest from site', report
     ? `<ol class="pp-diary"><li>${ppDiaryDate(report.date)}<p>${esc(report.note)}</p></li></ol>` : '<p class="muted">No site report yet.</p>', more('Site and snags', 'site')) : '';
   const people = d.data?.people ? panel('People', ppSection('people', d.data.people)) : '';
+  const written = d.as_role ? '' : puPanels(d.project.id, panel);   // weekly update and waiting on client (projectupdates.js)
   const setup = d.data?.tasks || d.data?.snags ? ppSetup(d) : '', setupPanel = setup ? panel('Finish setting up', setup) : '';
   const left = d.data?.tasks || d.data?.snags ? panel('Needs attention', blocker + ppAttention(d), d.data?.tasks ? more('All tasks', 'tasks') : '') : '';
   const right = moneyPanel + people;
-  if (!left) return `<div class="pp-stack">${right}${sitePanel}</div>`;
-  return right ? `<div class="pp-columns"><div class="pp-stack">${left}${sitePanel}${setupPanel}</div><div class="pp-stack">${right}</div></div>` : `<div class="pp-stack">${left}${sitePanel}${setupPanel}</div>`;
+  if (!left) return `<div class="pp-stack">${written}${right}${sitePanel}</div>`;
+  return written + (right ? `<div class="pp-columns"><div class="pp-stack">${left}${sitePanel}${setupPanel}</div><div class="pp-stack">${right}</div></div>` : `<div class="pp-stack">${left}${sitePanel}${setupPanel}</div>`);
 }
 
 function ppView() {

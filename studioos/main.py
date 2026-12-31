@@ -91,7 +91,7 @@ async def lifespan(_app):
         turn_worker.stop()
         stop_scheduler()
 
-APP_VERSION="0.39.0"
+APP_VERSION="0.40.0"
 app = FastAPI(title="StudioOS - Provider-neutral Architecture Operations", version=APP_VERSION, lifespan=lifespan)
 STATIC = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -5321,3 +5321,5 @@ from .ai_turn_routes import router as ai_turn_router
 app.include_router(ai_turn_router)
 from .ai_draft_routes import router as ai_draft_router
 app.include_router(ai_draft_router)
+from .project_updates import router as project_updates_router   # written updates, waiting on client, pins
+app.include_router(project_updates_router)

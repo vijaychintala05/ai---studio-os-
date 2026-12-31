@@ -328,7 +328,21 @@ const ppKanban = ctx.tpRenderTaskViews([sample[0]], { context: 'project', projec
 const ppTimeline = ctx.tpRenderTaskViews([sample[0]], { context: 'project', projectId: 1, view: 'timeline', canAct: true, canDelete: true });
 if (!listHtml.includes('<table class="data-table">')) throw new Error('missing list table');
 if (!kanbanHtml.includes('data-kanban-col="open"') || !kanbanHtml.includes('data-kanban-col="done"')) throw new Error('missing kanban cols');
-if (!cardHtml.includes('class="tp-card-grid"') || !cardHtml.includes('Visit client site')) throw new Error('missing cards');
+if (!cardHtml.includes('class="tp-card-grid"') || !cardHtml.includes('Draft terrace pergola')) throw new Error('missing cards');
+// Task lists open on pending work: finished tasks wait behind a button, except on the board and in a search.
+for (const [name, html] of [['list', listHtml], ['card', cardHtml], ['timeline', timelineHtml]]) {
+  if (html.includes('Visit client site') || !html.includes('Show completed (1)')) throw new Error('finished task not tucked away in ' + name);
+}
+if (!kanbanHtml.includes('Visit client site') || kanbanHtml.includes('data-tp-done')) throw new Error('board must keep finished tasks');
+vm.runInContext('tpViewPrefs.filters.global.showDone = true', ctx);
+const shown = ctx.tpRenderTaskViews(sample, { context: 'global', view: 'card' });
+if (!shown.includes('Visit client site') || !shown.includes('Hide completed')) throw new Error('show completed failed');
+vm.runInContext("tpViewPrefs.filters.global.showDone = false; tpViewPrefs.filters.global.q = 'client site'", ctx);
+if (!ctx.tpRenderTaskViews(sample, { context: 'global', view: 'list' }).includes('Visit client site')) throw new Error('search must find finished tasks');
+vm.runInContext("tpViewPrefs.filters.global.q = ''; tpViewPrefs.filters.global.status = 'done'", ctx);
+if (!ctx.tpRenderTaskViews(sample, { context: 'global', view: 'list' }).includes('Visit client site')) throw new Error('status filter must show finished tasks');
+vm.runInContext("tpViewPrefs.filters.global.status = 'all'", ctx);
+if (!ctx.tpRenderTaskViews([sample[1]], { context: 'global', view: 'list' }).includes('Nothing pending')) throw new Error('all-finished message missing');
 if (!timelineHtml.includes('class="tp-timeline-table"') || !timelineHtml.includes('tp-tl-bar')) throw new Error('missing timeline');
 if (!ppKanban.includes('data-tp-new-for-project="1"')) throw new Error('missing project new task button');
 if (!ppTimeline.includes('class="tp-timeline-table"')) throw new Error('missing project timeline');

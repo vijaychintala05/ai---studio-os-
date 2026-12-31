@@ -177,6 +177,26 @@ class ProjectScheduleSetting(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class ProjectUpdate(Base):
+    """A short written update on a project (project_updates.py). Never edited or removed: the newest row is the current one."""
+    __tablename__ = 'project_updates'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey('projects.id'), index=True)
+    health: Mapped[str] = mapped_column(String(20))              # on_track | at_risk | off_track
+    done: Mapped[str] = mapped_column(Text)
+    next_step: Mapped[str] = mapped_column(Text, default='')
+    author: Mapped[str] = mapped_column(String(150), default='')
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ProjectPin(Base):
+    """One person's pinned project, so it is listed first for them."""
+    __tablename__ = 'project_pins'
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey('projects.id'), primary_key=True)
+
+
 class ProjectWidgetOrder(Base):
     """Presentation only. Role defaults decide which widgets can appear."""
     __tablename__ = 'project_widget_order'

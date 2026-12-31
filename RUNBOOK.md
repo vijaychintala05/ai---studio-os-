@@ -264,6 +264,17 @@ The server must be able to reach Apple's push service (`web.push.apple.com`), Go
 5. Part-time staff: **People**, open the person, **Change**, **Job**, tick their own working days and times. Leave and capacity use those days too.
 Exact places and selfies are deleted from the database 50 days after the check-in; older database backups still hold them until those backups are removed. Before go-live, ask your lawyer or accountant to check the notice staff get about location and selfies, and how long attendance must be kept.
 
+## Tasks and projects day to day
+- **Tasks** (the Tasks page and each project's tasks) show what is still to do. **Show completed** under the list brings back finished
+  ones; a search finds them too. The board view always shows every stage.
+- **Projects** hides closed jobs. **Show closed** brings them back.
+- **Weekly update:** open a project, then **Overview**, **Write this week's update**. Admin, managers and architects can write one.
+  An update cannot be edited or deleted; post a newer one to correct it. There is no Friday reminder yet.
+- **Waiting on client** (same screen) lists files you asked the client to approve and, for Admin, managers and accounts, unpaid
+  invoices. Other things you are chasing are not listed there.
+- **Pin project** (same screen) puts it first in your own list.
+- **Sensy** follows the same rules and can tell you a project's latest update and what is waiting. It does not write updates.
+
 ## Inviting people, signing in and forgotten passwords
 1. Under **Team and roles**, press **Invite someone** and give their name, email and role. The link works once, for 7 days.
    Invitations nobody used stay listed, marked **Link expired**, with a **Send again** button.

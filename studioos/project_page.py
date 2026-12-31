@@ -131,6 +131,13 @@ def project_register(user: User = Depends(current_user), db: Session = Depends(g
         for r in db.scalars(select(SiteReport).where(SiteReport.project_id.in_(ids or [-1]), SiteReport.deleted_at.is_(None))):
             day = r.report_date or _firm_date(r.created_at).isoformat()
             rows[r.project_id]['last_report'] = max(day, rows[r.project_id]['last_report'])
+    from .project_updates import latest_updates, pinned_ids
+    updates, pins = latest_updates(db, user, ids), pinned_ids(db, user)
+    for i in ids:
+        if i in pins:
+            rows[i]['pinned'] = True
+        if i in updates:
+            rows[i]['update'] = updates[i]
     return {'today': today.isoformat(), 'stages': list(PROJECT_STAGES), 'projects': list(rows.values())}
 
 
