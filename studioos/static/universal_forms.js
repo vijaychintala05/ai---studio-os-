@@ -55,7 +55,7 @@ function ubBody(b) {
   }
   if (b.kind === 'new-workflow') {
     return ubText('Name', 'title', '', 'required minlength="2" maxlength="50" placeholder="Check new records"') + ubSelect('When', 'event', [['record_created', 'A new record is approved'], ['record_updated', 'A record is changed']]) +
-      ubText('Message', 'message', '', 'required minlength="5" maxlength="400" placeholder="Please review this record"');
+      ubText('Message', 'message', '', 'required minlength="5" maxlength="400" placeholder="Review this record"');
   }
   if (b.kind === 'link-record') {
     return ubSelect('Kind of link', 'relation', b.relations.map(x => [x.key, ubRelationName(x)]), {id: 'uLinkRelation', required: true}) +

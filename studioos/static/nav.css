@@ -507,7 +507,7 @@ body.chat-mode .section-tabs,body.chat-mode .section-subtabs{display:none}
   .bk-age-chart {flex-direction:column}
   .bk-age-chart ul {width:100%}
   .bk-ring {width:165px}
-  .bk-bars button {font-size:10px}
+  .bk-bars button {font-size:11px}
 }
 
 .workspace-directory button[aria-current="page"] {background:var(--desk-tint);color:var(--desk-accent);font-weight:600}

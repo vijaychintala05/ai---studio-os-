@@ -52,7 +52,7 @@ async function api(path,opts={}){
  const data=r.ok && opts.responseType==='pdf' ? await r.blob() : await r.json().catch(()=>({}));
  if(session!==state.session)throw new DOMException('', 'AbortError');
  if(r.status===401&&state.user){showLogin('Your session ended. Sign in again.');throw new DOMException('', 'AbortError');}
- if(r.ok && opts.responseType==='pdf' && data.type.split(';')[0]!=='application/pdf')throw new Error('No PDF was returned. Please try again.');
+ if(r.ok && opts.responseType==='pdf' && data.type.split(';')[0]!=='application/pdf')throw new Error('No PDF was returned. Try again.');
  if(r.status===409&&Array.isArray(data.check_first)&&!opts.checked){
   if(await askSendAnyway(data.check_first))return api(path,{...opts,checked:data.check_token});
   throw new DOMException('', 'AbortError');   // the person chose Go back: the form stays as it was

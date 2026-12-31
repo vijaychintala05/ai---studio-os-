@@ -20,7 +20,7 @@ def test_submit_names_the_missing_fields_before_doing_anything_else():
     body = app[app.index('async function submitModal'):]
     assert body.index('checkEntryForm(form)') < body.index("tpBuildPayload") < body.index('Saving')
     forms = _read('forms.js')
-    assert 'Not saved yet. Please fill in: ' in forms and "role', 'alert'" in forms
+    assert 'Not saved yet. Fill in: ' in forms and "role', 'alert'" in forms
     assert 'scrollIntoView' in forms and '.focus?.(' in forms
 
 
