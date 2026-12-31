@@ -296,17 +296,17 @@ TABLES: tuple[TableSpec, ...] = (
               (Column('id', 'id', 'Message number'), Column('project_id', 'project_id', 'Project number'),
                Column('author', 'author', 'Who wrote it'), Column('message', 'body', 'What was written'),
                Column('created_at', 'created_at', 'When (timestamp)')),
-              'projects', roles=CHAT_ROLES),
+              'project_chat', roles=CHAT_ROLES),
     TableSpec('client_messages', ClientChatMessage, 'Messages between the studio and a client, per project.',
               (Column('id', 'id', 'Message number'), Column('project_id', 'project_id', 'Project number'),
-               Column('from_side', 'sender_kind', 'Who sent it: client or studio'), Column('author', 'author', 'Name'),
+               Column('from_side', 'sender_kind', 'Who sent it: client or staff'), Column('author', 'author', 'Name'),
                Column('message', 'body', 'What was written'), Column('created_at', 'created_at', 'When (timestamp)')),
-              'projects', roles=PORTAL_STAFF_ROLES),
-    TableSpec('client_decisions', ClientDecision, 'What clients decided on items sent to them.',
+              'client_messages', roles=PORTAL_STAFF_ROLES),
+    TableSpec('client_decisions', ClientDecision, 'What clients decided on items sent to them. A client can answer again: the newest row for an item counts.',
               (Column('id', 'id', 'Row number'), Column('project_id', 'project_id', 'Project number'),
-               Column('client_person', 'contact_name', 'Who decided'), Column('decision', 'decision', 'Decision'),
+               Column('item_id', 'record_id', 'Number of the item sent to the client'), Column('client_person', 'contact_name', 'Who decided'), Column('decision', 'decision', 'approved or changes_requested'),
                Column('comment', 'comment', 'Their comment'), Column('created_at', 'created_at', 'When (timestamp)')),
-              'projects', roles=PORTAL_STAFF_ROLES),
+              'client_decisions', roles=PORTAL_STAFF_ROLES),
     TableSpec('attendance', CheckinRow,
               'Check-ins from the People tab, the only attendance record. state is waiting, approved or refused. '
               'A day with no row is not proof of absence: it may be leave or a day off.',
@@ -407,7 +407,18 @@ def _holiday_rows(db, user, allowed) -> list:
     return list(db.scalars(select(WorkHoliday).where(WorkHoliday.retired_at.is_(None))))
 
 
-READERS = {'quotes': _quote_rows, 'comments': _comment_rows, 'checkins': _checkin_rows, 'holidays': _holiday_rows}
+def _talk_rows(model):
+    """Messages and decisions of one project, as their screens show them: none of a deleted project, for any role."""
+    def rows(db, user, allowed) -> list:
+        query = (select(model).join(Project, Project.id == model.project_id).where(Project.deleted_at.is_(None))
+                 .order_by(model.id))
+        return [r for r in db.scalars(query) if allowed is None or r.project_id in allowed]
+    return rows
+
+
+READERS = {'quotes': _quote_rows, 'comments': _comment_rows, 'checkins': _checkin_rows, 'holidays': _holiday_rows,
+           'project_chat': _talk_rows(ProjectChatMessage), 'client_messages': _talk_rows(ClientChatMessage),
+           'client_decisions': _talk_rows(ClientDecision)}
 
 
 def _leave_rows(db, user) -> list:

@@ -72,3 +72,29 @@ def test_the_extra_columns_are_named_only_when_asked_about(world):  # noqa: F811
         assert 'quotations' in asked and 'location' in asked
     finally:
         ws.close()
+
+
+def test_messages_of_a_deleted_project_are_hidden_from_everyone(world):  # noqa: F811
+    """Their screens answer "not found" for a deleted project, also to the Admin."""
+    from studioos.client_portal_models import ClientChatMessage
+    with SessionLocal() as db:
+        _add(db)
+        for project in db.scalars(select(Project)):
+            db.add(ClientChatMessage(project_id=project.id, sender_kind='client', author='Fict Client', body=f'{project.name} asks'))
+        db.commit()
+    ws = _workspace('admin')
+    try:
+        assert set(_column(ws, 'project_chat', 'message')) == {'Fictional Lake House chat', 'Fictional Hill Office chat'}
+        assert 'Fictional Hill Office asks' in _column(ws, 'client_messages', 'message')
+        assert set(_column(ws, 'client_messages', 'from_side')) == {'client'}
+    finally:
+        ws.close()
+    with SessionLocal() as db:
+        db.scalar(select(Project).where(Project.name == 'Fictional Hill Office')).deleted_at = now()
+        db.commit()
+    ws = _workspace('admin')
+    try:
+        assert _column(ws, 'project_chat', 'message') == ['Fictional Lake House chat']
+        assert 'Fictional Hill Office asks' not in _column(ws, 'client_messages', 'message')
+    finally:
+        ws.close()
