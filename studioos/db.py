@@ -2743,7 +2743,7 @@ def _transactional_write_journal(session, flush_context):
 
 def record_is_locked(db, record_id) -> bool:
     with db.no_autoflush:
-        return bool(db.scalar(select(RecordLock.locked).where(RecordLock.record_id == record_id)
+        return bool(db.scalar(sql_select(RecordLock.locked).where(RecordLock.record_id == record_id)
                               .order_by(RecordLock.id.desc()).limit(1)))
 
 
