@@ -103,7 +103,7 @@ class Task(Base):
     project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id"), nullable=True, index=True)
     title: Mapped[str] = mapped_column(String(400))
     assignee: Mapped[str] = mapped_column(String(150), default="")
-    # v120: the account the assignee text names, when exactly one does. Kept by _link_task_assignee below; the text stays
+    # v121: the account the assignee text names, when exactly one does. Kept by _link_task_assignee below; the text stays
     # the record of who the task is for, and access still follows it (access.person_keys).
     assignee_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     due_date: Mapped[str] = mapped_column(String(30), default="")
@@ -2502,7 +2502,7 @@ _TRACKED = frozenset({
     'flexible_records', 'gl_account_profiles', 'gl_accounts', 'gl_journals', 'gl_lines', 'gl_posting_recipes',
     'intake_imports', 'legal_holds', 'name_aliases', 'parties', 'party_tax_profiles', 'payment_reversals',
     'payments', 'period_area_locks', 'portal_activity', 'portal_activity_reads', 'project_baselines', 'project_budget_revisions', 'project_chat_messages', 'project_members', 'project_parties', 'project_portals', 'project_schedule_settings',
-    'project_stages', 'projects', 'record_types', 'registered_banks', 'schema_designs', 'schema_suggestions',
+    'project_pins', 'project_stages', 'project_updates', 'projects', 'record_types', 'registered_banks', 'schema_designs', 'schema_suggestions',
     'site_reports', 'project_widget_order', 'snag_photos', 'staff_salaries', 'task_comments', 'task_estimates', 'task_links', 'task_structure', 'task_templates', 'tasks', 'tax_rules',
     'ticket_record_events', 'ticket_record_links', 'time_entries', 'time_entry_log', 'universal_calculations',
     'universal_document_definition_revisions', 'universal_document_issues', 'universal_document_templates',
@@ -2568,6 +2568,9 @@ _API_OPERATIONAL_WRITES = {
     'universal_workflow_notices': (r'api:GET /api/graph/notices', r'api:POST /api/graph/rules/run'),
     'documents': (r'api:POST /api/documents/index-nas',),
     'project_widget_order': (r'api:PUT /api/projects/preferences/widget-order',),
+    # A person's own pin, and their written update on a project. The AI can write neither.
+    'project_pins': (r'api:PUT /api/projects/[0-9]+/pin',),
+    'project_updates': (r'api:POST /api/projects/[0-9]+/updates',),
     'snag_photos': (r'api:POST /api/snags/[0-9]+/photos', r'api:POST /api/site/photos'),
     'site_photos': (r'api:POST /api/site/photos',),
     'photo_markups': (r'api:POST /api/site/(photos|markups)',),
@@ -2587,7 +2590,7 @@ _API_OPERATIONAL_WRITES = {
 }
 
 
-_INSERT_ONLY = ('snag_photos', 'site_photos', 'photo_markups', 'people_checkins', 'people_checkin_evidence', 'people_checkin_decisions')   # evidence: a photo is added by its route, never changed or removed by it
+_INSERT_ONLY = ('project_updates', 'snag_photos', 'site_photos', 'photo_markups', 'people_checkins', 'people_checkin_evidence', 'people_checkin_decisions')   # evidence: a photo is added by its route, never changed or removed by it
 
 
 def _requires_ticket(table, origin, ai_origin, *, inserting):

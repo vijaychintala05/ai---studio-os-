@@ -162,6 +162,8 @@
 /api/projects/{project_id}/chat
 /api/projects/{project_id}/members
 /api/projects/{project_id}/page
+/api/projects/{project_id}/updates
+/api/projects/{project_id}/waiting
 /api/record-types
 /api/record-types/{key}/records
 /api/reimbursements/mine

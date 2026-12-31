@@ -1181,6 +1181,10 @@ function tpFilterStatus(raw) {
   return TP_NON_COMPLETION.some(s => s.key === value) ? value : tpNormStatus(value);
 }
 
+function tpIsFinished(t) {
+  return ['done', 'closed', 'cancelled'].includes(tpFilterStatus(t.status));
+}
+
 function tpApplyInlineFilters(list, f, context) {
   const me = new Set([state.user?.display_name, state.user?.username].filter(Boolean).map(s => String(s).toLowerCase()));
   let out = list.slice();
@@ -1584,10 +1588,21 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
     ? (scope === 'personal' ? personalRows : scope === 'project' ? projectRows : allRows)
     : allRows;
   const f = tpViewPrefs.filters[context] || {q: '', status: 'all', priority: 'all', taskType: 'all', mine: false, sort: 'due'};
-  const list = tpApplyInlineFilters(scoped, f, context);
+  let list = tpApplyInlineFilters(scoped, f, context);
+  // A task list opens on what is still to do. Finished work comes back on asking: the button under the list, a status
+  // chosen in Filters, or a search. The board keeps all of it, because it shows every stage.
+  const tidy = view !== 'kanban' && f.status === 'all' && !(f.q || '').trim();
+  const finishedCount = tidy ? list.filter(tpIsFinished).length : 0;
+  if (finishedCount && !f.showDone) {
+    list = list.filter(t => !tpIsFinished(t));
+    for (const [key, rows] of [['all', allRows], ['project', projectRows], ['personal', personalRows]]) counts[key] = rows.filter(t => !tpIsFinished(t)).length;
+  }
+  const doneButton = finishedCount ? `<p class="actions"><button type="button" class="btn btn-secondary btn-sm" data-tp-done="${context}">${f.showDone ? 'Hide completed' : `Show completed (${finishedCount})`}</button></p>` : '';
+  const totalInScope = tidy && !f.showDone ? scoped.filter(t => !tpIsFinished(t)).length : scoped.length;
 
-  const bar = tpRenderTaskViewBar({context, view, scope, projectId, counts, totalInScope: scoped.length, shownCount: list.length, filter: f});
+  const bar = tpRenderTaskViewBar({context, view, scope, projectId, counts, totalInScope, shownCount: list.length, filter: f});
   if (!list.length) {
+    if (finishedCount) return bar + empty('☑', 'Nothing pending', 'Every task here is finished.') + doneButton;
     const readOnly = state.user?.role === 'viewer';
     const emptyMsg = tpHasActiveFilters(f)
       ? empty('☑', 'No tasks match your filters', 'Try clearing one or more filters above.')
@@ -1621,11 +1636,11 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
 
   if (view === 'card') {
     const cards = list.map(t => tpTaskCardHtml(t, {showProject: context === 'global', canAct, showMove: false})).join('');
-    return bar + `<div class="tp-card-grid">${cards}</div>`;
+    return bar + `<div class="tp-card-grid">${cards}</div>` + doneButton;
   }
 
   if (view === 'timeline') {
-    return bar + tpRenderTimeline(list, {showProject: context === 'global'});
+    return bar + tpRenderTimeline(list, {showProject: context === 'global'}) + doneButton;
   }
 
   // Default: List view
@@ -1649,7 +1664,7 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
 
   return bar + `<div class="table-wrap tp-list-wrap"><table class="data-table"><thead><tr>
     <th class="tp-col-task">Task</th>${showProject ? '<th class="tp-col-project">Project / Scope</th>' : ''}<th class="tp-col-compact">Assignee</th><th class="tp-col-compact">Start date</th><th class="tp-col-compact">Due date</th><th class="tp-col-compact">Priority</th><th class="tp-col-compact">Status</th>
-  </tr></thead><tbody>${rows}</tbody></table></div>`;
+  </tr></thead><tbody>${rows}</tbody></table></div>` + doneButton;
 }
 
 document.addEventListener('click', e => {
@@ -1678,6 +1693,13 @@ document.addEventListener('click', e => {
   const np = e.target.closest && e.target.closest('[data-tp-new-for-project]');
   if (np && typeof modal === 'function') {
     modal('task', {projectId: Number(np.dataset.tpNewForProject)});
+    return;
+  }
+  const doneBtn = e.target.closest && e.target.closest('[data-tp-done]');
+  if (doneBtn) {
+    const filters = tpViewPrefs.filters[doneBtn.dataset.tpDone];
+    filters.showDone = !filters.showDone;
+    if (typeof render === 'function') render();
     return;
   }
   const presetBtn = e.target.closest && e.target.closest('[data-tp-flt-preset]');

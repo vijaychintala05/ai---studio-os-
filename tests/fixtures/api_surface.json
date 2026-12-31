@@ -674,7 +674,11 @@
   "GET /api/ai/drafts/{draft_id}",
   "POST /api/ai/drafts/{draft_id}/edit",
   "POST /api/ai/drafts/{draft_id}/approve",
-  "GET /api/ai/drafts/{draft_id}/receipt"
+  "GET /api/ai/drafts/{draft_id}/receipt",
+  "GET /api/projects/{project_id}/updates",
+  "POST /api/projects/{project_id}/updates",
+  "PUT /api/projects/{project_id}/pin",
+  "GET /api/projects/{project_id}/waiting"
  ],
  "reviewed_open_routes": [
   "DELETE GET PATCH PUT /mcp",
@@ -733,7 +737,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 652,
+ "route_count": 656,
  "routes": [
   {
    "dependencies": [],
@@ -5789,6 +5793,54 @@
     "GET"
    ],
    "path": "/api/projects/{project_id}/page",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "pin_project",
+   "methods": [
+    "PUT"
+   ],
+   "path": "/api/projects/{project_id}/pin",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "list_updates",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/projects/{project_id}/updates",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "post_update",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/projects/{project_id}/updates",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "waiting_on_client",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/projects/{project_id}/waiting",
    "status_code": null
   },
   {
