@@ -26,7 +26,7 @@ def test_the_weekly_review_counts_logged_time_and_attendance(admin):
     r = write(admin, 'post', '/api/improve/review-draft', {'employee_id': asha, 'week_start': '2026-11-10'})
     assert r.status_code == 200, r.text
     numbers = r.json()['facts']['numbers']
-    assert numbers['hours'] == '3.5' and numbers['timesheet_entries'] == 2
+    assert numbers['hours'] == '3.50' and numbers['timesheet_entries'] == 2
     assert numbers['attendance_days'] == 2 and 'Present 2' in r.json()['facts']['text']
 
 
