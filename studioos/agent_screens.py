@@ -89,9 +89,17 @@ _FIND_ASKS = re.compile(r'\b(search|find|mention(s|ed)?|anywhere|everywhere|look
                         r'(say|write|note))\b|खोज|ढूंढ|వెతక', re.IGNORECASE)
 
 
+# Screens are offered only to a message that asks something. "Add an expense for cement" is a change, not a question,
+# and must not pay for the extra tool.
+_ASKING = re.compile(r'\?\s*$|^\s*(what|which|who|whose|when|where|why|how|show|list|any|is|are|do|does|did|has|have|can|'
+                     r'tell|give|open|read|check|see|summar)\b|\b(kya|kaun|kitna|kitne|kab|kahan|dikhao|batao)\b', re.IGNORECASE)
+
+
 def screen_names(message: str) -> list[str]:
     """The screens this message could be about. A screen's words only decide whether it is offered, never who may open it."""
-    return [name for name, spec in SCREENS.items() if re.search(spec[4], message or '', re.IGNORECASE)]
+    if not _ASKING.search((message or '').strip()):
+        return []
+    return [name for name, spec in SCREENS.items() if re.search(spec[4], message, re.IGNORECASE)]
 
 
 def asks_to_find(message: str) -> bool:
@@ -102,7 +110,7 @@ def tool_for(names: list[str]) -> dict:
     lines = '; '.join(f'{n}: {SCREENS[n][1]}' + (f' (id = {SCREENS[n][2]} id)' if SCREENS[n][2] in ('project', 'bank') else '')
                       for n in names)
     return {'name': READ, 'description': 'Read what one of the app screens shows this person. ' + lines + '.',
-            'input_schema': {'type': 'object', 'required': ['screen'], 'properties': {
+            'parameters': {'type': 'object', 'required': ['screen'], 'properties': {
                 'screen': {'type': 'string', 'enum': names},
                 'id': {'type': 'integer'},
                 'match': {'type': 'string', 'description': 'Keep only rows containing these words'},
@@ -111,7 +119,7 @@ def tool_for(names: list[str]) -> dict:
 
 FIND_SPEC = {'name': FIND, 'description': 'Search the words in every table you can query (titles, notes, comments, chat, names). '
              'Returns where they appear.',
-             'input_schema': {'type': 'object', 'required': ['words'], 'properties': {'words': {'type': 'string', 'maxLength': 100}}}}
+             'parameters': {'type': 'object', 'required': ['words'], 'properties': {'words': {'type': 'string', 'maxLength': 100}}}}
 
 
 # ---- running a screen -------------------------------------------------------------------------------------------------
