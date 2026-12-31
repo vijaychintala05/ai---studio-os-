@@ -30,6 +30,7 @@ from .snag_photos import IMAGE_TYPES, PER_SNAG, SLOTS, SnagPhoto, photo_root
 from .work_mgmt_models import DrawingRevision
 from .work_models import ProjectArea
 from .work_rules_core import CLOSED_TASK_STATUSES
+from .trade_list import firm_trades
 
 router = APIRouter(prefix='/api/site', tags=['Site work'])
 
@@ -230,6 +231,7 @@ def site_home(project_id: int | None = None, user: User = Depends(permit(*WORK_R
             Task.project_id == project.id, Task.deleted_at.is_(None), Task.status.not_in(CLOSED_TASK_STATUSES)).order_by(Task.title).limit(300))],
         rooms=[{'id': a.id, 'name': ' / '.join(x for x in (a.zone, a.name) if x)} for a in areas if a.kind == 'room'],
         trades=[{'id': a.id, 'name': a.name} for a in areas if a.kind == 'trade'],
+        firm_trades=firm_trades(db),
         contractors=[{'id': i, 'name': n} for i, n in db.execute(select(Party.id, Party.name).where(Party.deleted_at.is_(None), Party.id.in_(
             select(ProjectParty.party_id).where(ProjectParty.project_id == project.id, ProjectParty.removed_at.is_(None),
                                                 ProjectParty.role.in_(('vendor', 'contractor'))))).order_by(Party.name)).all()],

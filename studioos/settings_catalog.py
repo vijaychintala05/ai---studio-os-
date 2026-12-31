@@ -36,7 +36,7 @@ GROUPS = (
     ('server', 'Server setup', 'Addresses, folders and the time zone the server runs in.'),
 )
 GROUP_IDS = tuple(g[0] for g in GROUPS)
-KINDS = ('bool', 'int', 'decimal', 'money', 'choice', 'text', 'url')
+KINDS = ('bool', 'int', 'decimal', 'money', 'choice', 'text', 'url', 'list')
 
 _URL = re.compile(r'https?://[A-Za-z0-9.-]+(?::\d{1,5})?')
 _PREFIX = re.compile(r'[A-Z][A-Z0-9-]{0,7}')
@@ -166,6 +166,10 @@ SETTINGS: tuple[Setting, ...] = (
        'and drafted as a supplier bill for approval. The photo itself goes to the AI provider.', kind='bool', edit=PANEL,
        default=True, note='Needs the paid AI master switch on the server and an AI that '
        'reads photos (Claude, OpenAI or Gemini).'),
+
+    # ---- Projects and tasks
+    _s('trade_list', 'work', 'Trade list', 'The trades your firm uses, one on each line. Every project picks its trades from this '
+       'list. Leave it empty to type any name.', kind='list', edit=PANEL, default='', words='carpenter electrician contractor work type'),
 
     # ---- Money and Books
     _s('expense_no_vendor_limit', 'money', 'Largest expense without a supplier', 'An expense above this must name a '
@@ -319,6 +323,18 @@ def parse(spec: Setting, raw) -> object:
         if any(ord(char) < 32 and char not in '\n\t\r' for char in raw):
             raise ValueError(f'{spec.label} contains an unsupported control character.')
     text = str(raw).strip()
+    if spec.kind == 'list':
+        names = {}
+        for line in text.splitlines():
+            name = ' '.join(line.split())
+            if not name:
+                continue
+            if len(name) > 80:
+                raise ValueError(f'{spec.label}: use up to 80 characters on each line.')
+            names.setdefault(name.casefold(), name)          # the same name twice is one entry
+        if len(names) > 60:
+            raise ValueError(f'{spec.label}: use up to 60 lines.')
+        return '\n'.join(names.values())
     if spec.kind == 'bool':
         low = text.casefold()
         if low in ('true', '1', 'yes', 'on'):

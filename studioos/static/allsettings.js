@@ -34,6 +34,9 @@ function asInput(s) {
   if (s.kind === 'guidance') {
     return `<textarea class="form-input" name="${name}" aria-label="${esc(s.label)}" maxlength="200" rows="3">${esc(s.value || '')}</textarea>`;
   }
+  if (s.kind === 'list') {
+    return `<textarea class="form-input" name="${name}" aria-label="${esc(s.label)}" rows="6" placeholder="One on each line">${esc(s.value || '')}</textarea>`;
+  }
   if (s.kind === 'bool') {
     return `<select class="form-input" name="${name}" aria-label="${esc(s.label)}">${gkOptions([['true', 'On'], ['false', 'Off']], String(Boolean(s.value)))}</select>`;
   }
