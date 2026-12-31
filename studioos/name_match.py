@@ -30,7 +30,40 @@ FUZZY_MIN = 0.84         # below this a spelling is not "close"
 FUZZY_LEAD = 0.06        # the best fuzzy score must lead the next by this much
 
 
+# Telugu names are written in Latin letters in the app, so "మగన" has to read as "magana". Each pair is a letter and its sound.
+_TE_VOWELS = dict(zip('అఆఇఈఉఊఋఎఏఐఒఓఔ', 'a aa i ee u oo ru e e ai o o au'.split()))
+_TE_SIGNS = dict(zip('ాిీుూృెేైొోౌ', 'aa i ee u oo ru e e ai o o au'.split()))
+_TE_CONSONANTS = dict(zip('కఖగఘఙచఛజఝఞటఠడఢణతథదధనపఫబభమయరఱలళవశషసహ',
+                          'k kh g gh n ch chh j jh n t th d dh n t th d dh n p ph b bh m y r r l l v sh sh s h'.split()))
+_TE_VIRAMA, _TE_ANUSVARA = '్', 'ం'
+TELUGU = re.compile('[\u0c00-\u0c7f]')
+
+
+def telugu_to_latin(s: str) -> str:
+    out, open_vowel = [], False      # a consonant carries "a" until a sign or the virama says otherwise
+    for ch in s.replace('\u200c', '').replace('\u200d', ''):
+        if ch in _TE_SIGNS:
+            out.append(_TE_SIGNS[ch])
+            open_vowel = False
+            continue
+        if ch == _TE_VIRAMA:
+            open_vowel = False
+            continue
+        if open_vowel:
+            out.append('a')
+        open_vowel = ch in _TE_CONSONANTS
+        if ch == _TE_ANUSVARA:
+            out.append('n')
+        else:
+            out.append(_TE_CONSONANTS.get(ch) or _TE_VOWELS.get(ch) or ch)
+    if open_vowel:
+        out.append('a')
+    return ''.join(out)
+
+
 def _ascii(s: str) -> str:
+    if TELUGU.search(s):
+        s = telugu_to_latin(s)
     return unicodedata.normalize('NFKD', s).encode('ascii', 'ignore').decode()
 
 

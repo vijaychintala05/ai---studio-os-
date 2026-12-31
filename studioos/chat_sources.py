@@ -84,7 +84,7 @@ def note_tool(sink: dict, ws, name: str, args: dict, payload: dict) -> None:
                 note(sink, 'sop', record_id, f'rev:{revision}')
         specs = _specs()
         for table in sorted(tables):
-            if specs.get(table) in ('finance', 'quotes') or table == 'purchase_orders':
+            if str(specs.get(table)).startswith(('finance', 'quotes', 'lines_')) or table == 'purchase_orders':
                 note(sink, 'finance', 0, table)
         # Milestones, drawings, RFIs and quantities belong to a project too: losing the project hides the answer.
         if not (tables & set(PROJECT_TABLES) or any(specs.get(table) == 'project_records' for table in tables)):

@@ -30,74 +30,117 @@ MAX_CHARS = 9_000
 # id: '' none, 'project' or 'bank' (given by the model), 'entity' (the company; filled in when there is only one).
 SCREENS: dict[str, tuple[str, str, str, str, str]] = {
     'people': ('/api/people', 'staff list: job title, department, team, manager, work location, joining date, status', '',
-               'all', r'\bteams?\b|job title|designation|department|reports? to|employee code|joining date|staff list|work location'),
+               'all', r'\bteams?\b|job title|designation|department|reports? to|employee code|joining date|staff list|work location' + r'|టీమ్|బృందం|హోదా|విభాగం|team lo'),
     'leave_inbox': ('/api/people/requests', 'leave waiting for a decision, and my own leave and claim requests', '', 'all',
-                    r'leave request|pending leave|approve.{0,20}leave|leave.{0,20}approv|my requests'),
-    'team_leave': ('/api/people/leave', 'who is on leave this month', '', 'all', r'team leave|who.{0,20}on leave|leave calendar'),
+                    r'leave request|pending leave|approve.{0,20}leave|leave.{0,20}approv|my requests' + r'|సెలవు.{0,40}(అభ్యర్థన|ఆమోద)|(అభ్యర్థన|ఆమోద).{0,40}సెలవు'),
+    'team_leave': ('/api/people/leave', 'who is on leave this month', '', 'all', r'team leave|who.{0,20}on leave|leave calendar' + r'|సెలవు|selavu'),
     'work_calendar': ('/api/people/calendar', 'weekly offs, holidays and working days', '', '',
-                      r'holiday|weekly off|working days?|work calendar'),
-    'announcements': ('/api/announcements/mine', 'announcements on my Home', '', '', r'announcement|notice|broadcast'),
+                      r'holiday|weekly off|working days?|work calendar' + r'|పండుగ|హాలిడే|panduga'),
+    'announcements': ('/api/announcements/mine', 'announcements on my Home', '', '', r'announcement|notice|broadcast' + r'|ప్రకటన|నోటీస్|అనౌన్స్'),
     'approvals': ('/api/tickets', 'approval tickets: drafts and changes waiting for or already decided', '', 'all',
-                  r'approv|waiting for me|pending|ticket|मंज़ूरी|ఆమోద'),
-    'notifications': ('/api/notifications/mine', 'my notifications and reminders', '', '', r'notification|remind|alert'),
+                  r'approv|waiting for me|pending|ticket|मंज़ूरी|ఆమోద' + r'|అప్రూవల్|పెండింగ్'),
+    'notifications': ('/api/notifications/mine', 'my notifications and reminders', '', '', r'notification|remind|alert' + r'|నోటిఫికేషన్|రిమైండర్|గుర్తుచేయ'),
     'project_updates': ('/api/projects/{project_id}/updates', 'the written updates on one project', 'project', 'project',
-                        r'\bupdates?\b'),
+                        r'\bupdates?\b' + r'|అప్‌?‌?డేట్'),
     'waiting_on_client': ('/api/projects/{project_id}/waiting', 'what one project is waiting on the client for', 'project',
-                          'project', r'waiting on|waiting for.{0,20}client|client.{0,20}(pending|approval)'),
+                          'project', r'waiting on|waiting for.{0,20}client|client.{0,20}(pending|approval)' + r'|క్లయింట్.{0,40}(ఎదురు|పెండింగ్|ఆగ)'),
     'site': ('/api/site/home', 'site work for one project: site check answers, snags, site reports with workers and materials, photos',
-             'project', 'project', r'site (check|report|work|visit)|check ?list|inspection|snags?|workers?|labou?r|material|photos?|साइट|సైట్'),
+             'project', 'project', r'site (check|report|work|visit)|check ?list|inspection|snags?|workers?|labou?r|material|photos?|साइट|సైట్' + r'|తనిఖీ|కూలీ|కార్మిక|మెటీరియల్|ఫోటో'),
     'stages': ('/api/work/projects/{project_id}/structure', 'stages and task structure of one project', 'project', 'project',
-               r'\bstages?\b|\bphases?\b'),
+               r'\bstages?\b|\bphases?\b' + r'|దశ|స్టేజ్'),
     'project_team': ('/api/projects/{project_id}/members', 'who is on one project', 'project', 'project',
-                     r'who.{0,20}(is|are) on|project team|members?\b'),
+                     r'who.{0,20}(is|are) on|project team|members?\b' + r'|ఎవరు.{0,30}(టీమ్|ప్రాజెక్ట్)|ఎవరెవరు'),
     'documents': ('/api/documents', 'files in the document library (names and categories)', '', 'all',
-                  r'documents?|\bfiles?\b'),
+                  r'documents?|\bfiles?\b' + r'|ఫైల్|డాక్యుమెంట్|పత్ర'),
     'schedule': ('/api/work/projects/{project_id}/schedule', 'schedule of one project', 'project', 'project',
-                 r'schedule|timeline|critical path|milestone'),
+                 r'schedule|timeline|critical path|milestone' + r'|షెడ్యూల్'),
     'workload': ('/api/work/workload', 'planned hours per person for the coming weeks', '', 'all',
-                 r'workload|over ?loaded|who is (free|busy)|bandwidth'),
-    'petty_cash': ('/api/petty-cash/mine', 'my petty cash', '', 'money', r'petty ?cash|imprest'),
-    'my_claims': ('/api/reimbursements/mine', 'my expense claims', '', 'money', r'reimburs|\bclaims?\b|my expense'),
-    'items': ('/api/books/items', 'items and their rates', '', 'money', r'\bitems?\b|price list|item rate|\brates? of\b'),
-    'purchase_orders': ('/api/books/orders-list', 'purchase orders', '', 'money', r'purchase order|\bpos?\b'),
-    'bills': ('/api/books/bills-list', 'supplier bills', '', 'money', r'\bbills?\b'),
-    'payments_made': ('/api/books/payments-made', 'payments made to suppliers and staff', '', 'money', r'payments? made|\bpaid\b'),
+                 r'workload|over ?loaded|who is (free|busy)|bandwidth' + r'|పనిభారం|ఎవరు.{0,20}(ఖాళీ|బిజీ)'),
+    'petty_cash': ('/api/petty-cash/mine', 'my petty cash', '', 'money', r'petty ?cash|imprest' + r'|చిల్లర|పెట్టీ క్యాష్'),
+    'my_claims': ('/api/reimbursements/mine', 'my expense claims', '', 'money', r'reimburs|\bclaims?\b|my expense' + r'|రీయింబర్స్|క్లెయిమ్'),
+    'items': ('/api/books/items', 'items and their rates', '', 'money', r'\bitems?\b|price list|item rate|\brates? of\b' + r'|ఐటమ్|ఐటెమ్|ధరల'),
+    'purchase_orders': ('/api/books/orders-list', 'purchase orders', '', 'money', r'purchase order|\bpos?\b' + r'|పర్చేజ్|కొనుగోలు ఆర్డర్'),
+    'bills': ('/api/books/bills-list', 'supplier bills', '', 'money', r'\bbills?\b' + r'|బిల్లు|బిల్'),
+    'payments_made': ('/api/books/payments-made', 'payments made to suppliers and staff', '', 'money', r'payments? made|\bpaid\b' + r'|చెల్లించ|చెల్లింపు'),
     'journals_and_transfers': ('/api/books/journals-and-transfers', 'journals and bank transfers', '', 'money',
                                r'journal|transfer'),
     'fixed_assets': ('/api/books/fixed-assets', 'fixed assets', 'entity', 'money', r'fixed asset|depreciat|\bassets?\b'),
     'stock': ('/api/finance-ledger/inventory/{entity_id}', 'stock in hand and orders whose goods can come in', 'entity', 'money',
-              r'\bstock\b|inventory|goods received|स्टॉक|స్టాక్'),
+              r'\bstock\b|inventory|goods received|स्टॉक|స్టాక్' + r'|సరుకు'),
     'banks': ('/api/finance-ledger/banks/{entity_id}', 'bank and cash accounts (gives bank ids)', 'entity', 'money',
-              r'\bbanks?\b|cash account'),
+              r'\bbanks?\b|cash account' + r'|బ్యాంక్'),
     'bank_lines': ('/api/finance-ledger/bank-statement-lines/{bank_id}', 'bank statement lines of one bank', 'bank', 'money',
-                   r'statement|bank (line|entr|transaction)|reconcil'),
+                   r'statement|bank (line|entr|transaction)|reconcil' + r'|బ్యాంక్.{0,30}(స్టేట్‌?మెంట్|లావాదేవీ)'),
     'ledger_journals': ('/api/finance-ledger/journals/{entity_id}', 'the journal register', 'entity', 'money', r'journal|posting'),
     'staff_claims': ('/api/finance-ledger/staff-claims/{entity_id}', 'staff claims still to be paid', 'entity', 'money',
                      r'staff claim|reimburs'),
     'supplier_advances': ('/api/finance-ledger/advances/{entity_id}', 'advances paid to suppliers', 'entity', 'money',
-                          r'advance'),
+                          r'advance' + r'|అడ్వాన్స్'),
     'trial_balance': ('/api/books/reports/trial-balance', 'trial balance', 'entity', 'money', r'trial balance'),
-    'balance_sheet': ('/api/books/reports/balance-sheet', 'balance sheet', 'entity', 'money', r'balance ?sheet'),
-    'gst_summary': ('/api/books/reports/gstr3b', 'GST summary (GSTR-3B figures)', 'entity', 'money', r'\bgst'),
-    'tds': ('/api/books/reports/tds-register', 'TDS register', 'entity', 'money', r'\btds\b'),
+    'balance_sheet': ('/api/books/reports/balance-sheet', 'balance sheet', 'entity', 'money', r'balance ?sheet' + r'|బ్యాలెన్స్ షీట్'),
+    'gst_summary': ('/api/books/reports/gstr3b', 'GST summary (GSTR-3B figures)', 'entity', 'money', r'\bgst' + r'|జీఎస్టీ'),
+    'tds': ('/api/books/reports/tds-register', 'TDS register', 'entity', 'money', r'\btds\b' + r'|టీడీఎస్'),
+    'waiting': ('/api/waiting', 'everything waiting for this person to act on', '', 'all',
+        r"waiting (for|on) me|needs? my|my inbox|to decide|నా కోసం|నేను.{0,30}(చూడాలి|ఆమోదించాలి)"),
+    'activity': ('/api/activity', 'who did what and when in the app', '', 'all',
+        r"who (changed|did|added|deleted|approved)|activity|history|ఎవరు.{0,30}(మార్చ|చేశ|తీసేశ)"),
+    'attendance_today': ('/api/attendance/board', "today's check-ins of the team", '', 'all',
+        r"checked in|attendance today|who is in|హాజరు|వచ్చారు"),
+    'inbox_uploads': ('/api/intake/items', 'files and messages waiting to be filed', '', 'all',
+        r"uploaded|unfiled|upload inbox|అప్‌?లోడ్"),
+    'project_budget': ('/api/budgets/project/{project_id}/money', 'budget and money position of one project', 'project', 'money',
+        r"budget|బడ్జెట్"),
+    'project_costs': ('/api/finance-ledger/project-costs/{project_id}', 'costs posted to one project', 'project', 'money',
+        r"project costs?|cost(s|ed)? so far|spent on|ఖర్చు"),
+    'unbilled_time': ('/api/sales/unbilled-time', 'time on one project not yet billed', 'project', 'money',
+        r"unbilled|not (yet )?billed"),
+    'quotations_list': ('/api/sales/quotes', 'quotations', '', 'money',
+        r"quotes?\b|quotations?|కొటేషన్"),
+    'invoices_list': ('/api/sales/invoices', 'client invoices and what is due on them', '', 'money',
+        r"invoices?|ఇన్‌?వాయిస్"),
+    'payables': ('/api/finance-ledger/payables/{entity_id}', 'what is owed to suppliers', 'entity', 'money',
+        r"payables?|we owe|to be paid|బాకీ"),
+    'supplier_payments': ('/api/finance-ledger/supplier-payments/{entity_id}', 'register of payments to suppliers', 'entity', 'money',
+        r"supplier payments?|vendor payments?"),
+    'staff_payments': ('/api/finance-ledger/staff-payments/{entity_id}', 'register of claim payments to staff', 'entity', 'money',
+        r"staff payments?|paid to staff"),
+    'reversals': ('/api/finance-ledger/reversals/{entity_id}', 'reversed entries', 'entity', 'money',
+        r"revers(ed|al)"),
+    'closed_periods': ('/api/finance-ledger/closed-periods/{entity_id}', 'accounting periods that are closed', 'entity', 'money',
+        r"closed (period|month|year)|period (is )?(closed|locked)"),
+    'chart_of_accounts': ('/api/finance-ledger/chart/{entity_id}', 'chart of accounts', 'entity', 'money',
+        r"chart of accounts|account codes?|ledger accounts?"),
+    'recurring': ('/api/books/recurring', 'recurring entries', '', 'money',
+        r"recurring|every month"),
+    'profit_loss': ('/api/books/reports/pnl', 'profit and loss', 'entity', 'money',
+        r"profit|p ?& ?l|\bpnl\b|లాభం|నష్టం"),
+    'cash_flow': ('/api/books/reports/cash-flow', 'cash flow', 'entity', 'money',
+        r"cash ?flow"),
 }
 
 _HIDDEN_WORDS = {'password', 'passwd', 'secret', 'token', 'otp', 'totp', 'salary', 'salaries', 'ctc', 'aadhaar', 'aadhar',
                  'pan', 'ifsc', 'credential', 'credentials', 'apikey'}
 _HIDDEN_PARTS = ('pay_history', 'account_number', 'account_no', 'api_key', 'feed_url', 'push_endpoint')
 _FIND_ASKS = re.compile(r'\b(search|find|mention(s|ed)?|anywhere|everywhere|look (it )?up|which .{0,20}(says?|has)|did (anyone|we|i) '
-                        r'(say|write|note))\b|खोज|ढूंढ|వెతక', re.IGNORECASE)
+                        r'(say|write|note))\b|\b(vetuku|vethuku|vetakandi)\b|खोज|ढूंढ|వెతుకు|వెతక|వెదక', re.IGNORECASE)
 
 
 # Screens are offered only to a message that asks something. "Add an expense for cement" is a change, not a question,
 # and must not pay for the extra tool.
 _ASKING = re.compile(r'\?\s*$|^\s*(what|which|who|whose|when|where|why|how|show|list|any|is|are|do|does|did|has|have|can|'
-                     r'tell|give|open|read|check|see|summar)\b|\b(kya|kaun|kitna|kitne|kab|kahan|dikhao|batao)\b', re.IGNORECASE)
+                     r'tell|give|open|read|check|see|summar)\b|\b(kya|kaun|kitna|kitne|kab|kahan|dikhao|batao)\b|'
+                     # Telugu, in its own script and as typed in English letters.
+                     r'\b(evaru|entha|enta|enni|eppudu|ekkada|emiti|enti|ela|cheppu|chupinchu|choopinchu|unda|undha|unnaya|unnara)\b|'
+                     r'ఏమి|ఏంటి|ఏది|ఏవి|ఎవర|ఎంత|ఎన్ని|ఎప్పుడు|ఎక్కడ|ఎలా|చూపి|చెప్ప|ఉందా|ఉన్నాయా|ఉన్నారా', re.IGNORECASE)
+
+
+def is_asking(message: str) -> bool:
+    return bool(_ASKING.search((message or '').strip()))
 
 
 def screen_names(message: str) -> list[str]:
     """The screens this message could be about. A screen's words only decide whether it is offered, never who may open it."""
-    if not _ASKING.search((message or '').strip()):
+    if not is_asking(message):
         return []
     return [name for name, spec in SCREENS.items() if re.search(spec[4], message, re.IGNORECASE)]
 
@@ -151,11 +194,10 @@ class _CannotRun(Exception):
 
 def _resolve(call, user, db):
     """What FastAPI would have passed for this dependency. Anything this does not understand is refused."""
-    from .deps import get_db
-    from .universal_routes import _db
     if call is current_user:
         return user
-    if call is get_db or call is _db:
+    # Several route files open their own session under one of these two names. The screen gets the read-only one.
+    if getattr(call, '__name__', '') in ('get_db', '_db') and getattr(call, '__module__', '').startswith('studioos.'):
         return db
     if inspect.isgeneratorfunction(call) or inspect.iscoroutinefunction(call):
         raise _CannotRun()

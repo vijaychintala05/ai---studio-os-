@@ -243,6 +243,17 @@ details, journal or ticket numbers, keys or secrets. A table not listed here doe
 | `client_messages`, `client_decisions` | Client conversation and decisions | Roles that may speak to a client, their projects |
 | `attendance` | People check-ins with their approval | Own; everyone's for admin and manager |
 | `holidays` | Studio holidays | Everyone |
+| `invoice_lines` | Lines of client invoices | Money roles; lines follow the record they belong to |
+| `quote_lines` | Lines of quotations | Money roles; lines follow the record they belong to |
+| `order_lines` | Lines of purchase orders | Money roles; lines follow the record they belong to |
+| `bill_lines` | Lines of supplier bills | Money roles; lines follow the record they belong to |
+| `expense_lines` | Lines of split expenses | Money roles; lines follow the record they belong to |
+| `supplier_credits` | Credits from suppliers | Money roles; lines follow the record they belong to |
+| `order_bills` | Supplier bills raised against purchase orders | Money roles; lines follow the record they belong to |
+| `order_bill_bank_payments` | Bank payments of those bills | Money roles; lines follow the record they belong to |
+| `order_bill_cash_payments` | Cash payments of those bills | Money roles; lines follow the record they belong to |
+| `client_refunds` | Money returned to clients | Money roles; lines follow the record they belong to |
+| `supplier_refunds` | Money suppliers returned | Money roles; lines follow the record they belong to |
 | `record_<key>` | One table per active custom record type (section 2), created by the firm | Same rules as the screens: rows of visible projects, company-wide only where the type allows, money fields only for finance roles |
 
 **Money figures use the app's own reports.** Raw tables can mislead for accounting (reversals, locked periods,
@@ -274,7 +285,8 @@ A supplier is stored as `parties.kind = vendor`. The agent is given the stored k
 
 Beyond the copy, the chat agent can open a fixed list of the app's own screens (`studioos/agent_screens.py`). Each
 screen runs its own role and project checks for that person, saves nothing, and pay, keys and account numbers are removed
-from the answer. `tests/agent_coverage.py` sorts every table into: in the copy, read through a screen, never read, or
+from the answer. `read_files` opens approved PDF and text uploads the person may download; scans and photos have no words to read.
+`tests/agent_coverage.py` sorts every table into: in the copy, read through a screen, never read, or
 not wired yet; a test fails when a new table is not sorted.
 
 ---
