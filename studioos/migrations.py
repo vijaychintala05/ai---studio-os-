@@ -829,6 +829,7 @@ def _sqlite_make_tasks_project_nullable(engine) -> None:
         cur.execute('ALTER TABLE tasks_v72_new RENAME TO tasks')
         cur.execute('CREATE INDEX IF NOT EXISTS ix_tasks_project_id ON tasks (project_id)')
         cur.execute('CREATE INDEX IF NOT EXISTS ix_tasks_created_by_id ON tasks (created_by_id)')
+        cur.execute('CREATE INDEX IF NOT EXISTS ix_tasks_assignee_id ON tasks (assignee_id)')
         raw.commit()
         cur.execute('PRAGMA foreign_keys=ON')
         cur.close()
