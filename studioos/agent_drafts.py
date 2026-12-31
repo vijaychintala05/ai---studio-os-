@@ -145,6 +145,8 @@ def open_form_tool(user, forms: dict) -> dict:
 # A message that plainly asks for one of these gets its form in the first request. Opening it is otherwise a whole extra
 # round trip to the AI (several seconds, and the full prompt again) before anything can be drafted.
 _PLAIN_REQUESTS = (
+    (re.compile(r'\b(?:add|create|new|report|raise|log)\b[^.?!]{0,25}\b(?:snag|defect)s?\b|^\s*(?:snag|defect)\s*:', re.I),
+     'timer_and_work_propose'),
     (re.compile(r'\b(?:add|create|make|new|assign|set up)\b[^.?!]{0,40}\b(?:task|to-?do|reminder)s?\b|\bremind me\b', re.I),
      'timer_and_work_propose'),
     (re.compile(r'\b(?:add|create|new)\b[^.?!]{0,25}\b(?:client|customer|supplier|vendor|project)\b(?!\s+(?:note|task|report))', re.I),
@@ -212,6 +214,14 @@ def propose(key: str, args: dict, user, source_id: str, sink: dict | None = None
         payload['user_id'] = user.id
     elif kind in (LEAVE_REQUEST_TYPE, 'people_attendance_fix'):
         payload.setdefault('user_id', user.id)
+    elif kind == 'sitework_snag':
+        from . import snag_draft
+        if db is None:
+            return {'error': 'That action is not available here.'}
+        try:
+            payload = snag_draft.settle(db, user, payload)
+        except ValueError as error:
+            return {'error': str(error)}
     elif kind == 'create_task':
         from .task_panel import settle_personal_task
         payload = settle_personal_task(payload, user)
