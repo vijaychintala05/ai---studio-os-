@@ -122,7 +122,8 @@ def test_token_is_encrypted_and_disconnecting_does_not_add_twice_later(todoist):
     run()
     with SessionLocal() as db:
         assert TOKEN not in db.get(TodoistConnection, uid).token_enc
-    assert write(c, 'delete', '/api/todoist/connection').json()['connected'] is False
+    csrf = {'X-CSRF-Token': c.cookies.get('studioos_csrf', '')}
+    assert c.delete('/api/todoist/connection', headers=csrf).json()['connected'] is False
     assert run() == 0
     assert write(c, 'put', '/api/todoist/connection', {'token': TOKEN}).status_code == 200
     assert run() == 0 and todoist.made == 1

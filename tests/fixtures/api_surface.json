@@ -229,6 +229,9 @@
   "POST /api/auth/google/connect",
   "DELETE /api/auth/google/connection",
   "GET /api/auth/google/callback",
+  "GET /api/todoist/connection",
+  "PUT /api/todoist/connection",
+  "DELETE /api/todoist/connection",
   "GET /api/me/profile",
   "PUT /api/me/profile",
   "PUT /api/me/profile/photo",
@@ -733,7 +736,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 652,
+ "route_count": 655,
  "routes": [
   {
    "dependencies": [],
@@ -7347,6 +7350,42 @@
     "GET"
    ],
    "path": "/api/time/workload",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "disconnect",
+   "methods": [
+    "DELETE"
+   ],
+   "path": "/api/todoist/connection",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "connection",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/todoist/connection",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "connect",
+   "methods": [
+    "PUT"
+   ],
+   "path": "/api/todoist/connection",
    "status_code": null
   },
   {

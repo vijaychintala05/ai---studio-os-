@@ -117,6 +117,8 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^GET /api/auth/google/(status|start|callback)$', NEVER, 'Used on the sign-in screen and when Google sends the person back.'),
     (r'^(GET|DELETE) /api/auth/google/connection$|^POST /api/auth/google/connect$', NEVER,
      'Connecting a Google account is a tap under the bell: Google must ask the person in their own browser.'),
+    (r'^(GET|PUT|DELETE) /api/todoist/connection$', NEVER,
+     'Connecting Todoist takes a private token, pasted under the bell. It must never be typed into the chat.'),
     (r'^(GET|PUT) /api/me/profile(/photo)?$', NEVER, 'A person fills in their own profile and photo on the My account screen.'),
     (r'^(GET|POST) /api/invitations$|^DELETE /api/invitations/\{invitation_id\}$', NEVER,
      'Invitation links give access, so they are made under Team and roles and never written into chat history.'),
