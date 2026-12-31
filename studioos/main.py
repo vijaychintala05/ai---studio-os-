@@ -147,6 +147,8 @@ from .calendar_routes import router as calendar_router   # private calendar link
 app.include_router(calendar_router)
 from .google_routes import router as google_router   # sign in with Google, task reminders in Google Calendar
 app.include_router(google_router)
+from .todoist_routes import router as todoist_router   # each person's tasks in their own Todoist
+app.include_router(todoist_router)
 from .profile_invite_routes import router as profile_invite_router   # "My profile" and the owner's email invitations
 app.include_router(profile_invite_router)
 from .password_reset_routes import router as password_reset_router   # "Forgot password" by email
@@ -2592,9 +2594,13 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
                                          history=history, live=live, mentioned=mentioned, files=files, on_screen=on_screen)
     except TurnStopped:
         raise
-    except AgentError:
+    except AgentError as error:
         if not _ordinary_chat_can_answer(msg):
-            return ('I could not complete this request. Try a smaller step or open the relevant screen.', [], None, {})
+            said = str(error).casefold()
+            why = ('The answer was too long to finish. Ask for one project, person or month at a time.' if 'cut off' in said
+                   else 'The AI service sent back no answer. Send the message again.' if 'did not return' in said
+                   else 'The AI reply could not be used. Send the message again, or ask for one thing at a time.')
+            return (f'I could not complete this request. {why} No record changed.', [], None, {})
         return None             # the ordinary chat answers instead, so the person still gets an answer or a form
     except Exception as error:      # the cost cap, a provider error: say so plainly, change nothing
         if _TRIAL_BALANCE.search(msg):
@@ -2605,6 +2611,9 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
         return (f'Sensy could not answer. {friendly_ai_error(error)} No record changed, and your screens and forms work as usual.',
                 [], None, {})
     extra = {}
+    if agent_loop.CUT_NOTE.strip() in text:
+        from .chat_gaps import record_gap
+        record_gap(db, {'reason': 'cut_short'})
     if sink.get('sources'):
         db.info['reply_sources'] = set(sink['sources'])     # picked up (and cleared) by finish_chat for this reply
     if sink.get('balance_choices'):

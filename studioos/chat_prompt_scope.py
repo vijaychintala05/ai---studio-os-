@@ -37,11 +37,22 @@ def read_only_question(message):
 _RECORDS = re.compile(
     r"\b(?:tasks?|projects?|sites?|snags?|issues?|drawings?|rfis?|milestones?|boq|invoices?|bills?|payments?|receipts?|"
     r"clients?|suppliers?|vendors?|expenses?|leaves?|hours|timesheets?|team|staff|approvals?|tickets?|overdue|late|delayed|"
-    r"behind|pending|due|owes?|owed|deadline|progress|kaam|baaki)\b", re.I)
+    r"behind|pending|due|dues|owes?|owed|deadline|progress|kaam|baaki|outstanding|collections?|quotations?|quotes?|"
+    r"attendance|orders?)\b"
+    # Hindi and Telugu words for work, task, project, bill and payment (no \b: their vowel signs are not word characters)
+    r"|काम|टास्क|प्रोजेक्ट|बिल|भुगतान|बाकी|పని|టాస్క్|ప్రాజెక్ట్|బిల్|చెల్లింపు", re.I)
+# A question in any of the studio's languages, wherever the question word sits in it.
+_QUESTION = re.compile(
+    r"\?\s*$|^\s*(?:how|any|anything)\b|\b(?:kya|kaun|kitn[aei]|kab|kahan|kaisa|kaise|dikhao|batao|enti|emiti|eppudu|ekkada|"
+    r"evaru|entha|cheppu|chupinchu)\b|क्या|कौन|कितन|कब|कहाँ|कहां|कैसा|बताओ|दिखाओ|ఏమి|ఎవరు|ఎంత|ఎప్పుడు|ఎక్కడ|చెప్పు|చూపించు", re.I)
+# "How should an architect charge?" asks for advice, not for a record.
+_ADVICE = re.compile(r"^\s*(?:how\s+(?:should|would|do\s+(?:i|we|you)|can|to)|what\s+should)\b", re.I)
 _MONEY = re.compile(
     r"\b(?:money|invoices?|bills?|billed|billing|pay|paid|payments?|payables?|receivables?|receipts?|owes?|owed|owing|cost\w*|"
     r"budget\w*|profit\w*|loss|margin|cash|bank|ledger|balance|gst|tds|tax|revenue|sales|income|expens\w*|fees?|spen[dt]\w*|"
-    r"advances?|credit|debit|ageing|aging|accounts?|books|rupees?|lakhs?|crores?|paisa|paise|hisab)\b|\u20b9|\[AMOUNT_", re.I)
+    r"advances?|credit|debit|ageing|aging|accounts?|books|rupees?|lakhs?|crores?|paisa|paise|hisab|outstanding|dues|"
+    r"(?:un)?settled|settlements?|collections?|collected|arrears|udhaa?r|vasooli)\b|\u20b9|\[AMOUNT_"
+    r"|पैसा|पैसे|बकाया|भुगतान|డబ్బు|బాకీ|చెల్లింపు", re.I)
 _ASKS_WHICH = re.compile(
     r"\bwhich\s+(?:specific\s+|particular\s+)?(?:project|site|client|person|company|one|task|month|record)|"
     r"\b(?:could|can|would)\s+you\s+(?:please\s+)?(?:tell|specify|clarify|provide|confirm|share|name|let)|"
@@ -50,7 +61,12 @@ _ASKS_WHICH = re.compile(
 
 def about_records(message):
     """True when a question is about things StudioOS keeps, so an answer (or a question back) needs a lookup first."""
-    return isinstance(message, str) and bool(_OPENING.match(message.strip()) and _RECORDS.search(message))
+    if not isinstance(message, str):
+        return False
+    text = message.strip()
+    if _ADVICE.match(text) or not _RECORDS.search(text):
+        return False
+    return bool(_OPENING.match(text) or (_QUESTION.search(text) and not _CHANGE.search(text)))
 
 
 def about_money(*texts):
