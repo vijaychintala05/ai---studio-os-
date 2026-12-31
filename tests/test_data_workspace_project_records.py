@@ -49,3 +49,17 @@ def test_the_boq_rate_is_only_for_rate_roles(world):  # noqa: F811
         assert 'rate_paise' not in str(next(t for t in dw.describe(ws) if t['table'] == 'boq_items'))
     finally:
         ws.close()
+
+
+def test_an_answer_from_these_records_is_tied_to_its_project(world):  # noqa: F811
+    """So a person who leaves the project can no longer read the answer in their old chat."""
+    from studioos import chat_sources
+    mine, _other = _add()
+    ws = _workspace('site.dw')
+    try:
+        for name in NAMES:
+            sql, sink = f'SELECT project_id FROM {name}', {}
+            chat_sources.note_tool(sink, ws, 'query', {'sql': sql}, dw.query(ws, sql))
+            assert ('project', mine) in {(kind, ident) for kind, ident, _ in sink.get('sources', ())}, name
+    finally:
+        ws.close()
