@@ -684,12 +684,13 @@
   "GET /api/projects/{project_id}/waiting",
   "GET /api/universal/records/{type_key}/{record_id}/comments",
   "PUT /api/universal/records/{type_key}/{record_id}/lock",
+  "PUT /api/universal/records/{type_key}/{record_id}/follow",
+  "POST /api/universal/records/{type_key}/{record_id}/comments",
   "GET /api/universal/stage-times/{type_key}",
   "GET /api/universal/records/{type_key}/{record_id}/my-note",
   "PUT /api/universal/records/{type_key}/{record_id}/my-note",
   "GET /api/universal/edit-rule",
-  "PUT /api/universal/edit-rule",
-  "POST /api/universal/records/{type_key}/{record_id}/comments"
+  "PUT /api/universal/edit-rule"
  ],
  "reviewed_open_routes": [
   "DELETE GET PATCH PUT /mcp",
