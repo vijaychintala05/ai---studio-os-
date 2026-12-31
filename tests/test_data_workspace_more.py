@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from sqlalchemy import select
 
+from studioos.agent_prompt import tables_note
 from studioos.attendance_models import CheckIn
 from studioos.db import Party, Project, SessionLocal, Task, TaskComment, User, now
 from studioos.projectchat import ProjectChatMessage
@@ -15,6 +16,7 @@ def _column(ws, table, name):
 
 def _add(db):
     projects = {p.name: p for p in db.scalars(select(Project))}
+    writer = db.scalar(select(User).where(User.username == 'manager.dw'))
     lake, hill = projects['Fictional Lake House'], projects['Fictional Hill Office']
     lake.location, hill.location = 'Fictional Lane', 'Fictional Ridge'
     lake.contract_value_paise = 5_000_00
@@ -22,7 +24,7 @@ def _add(db):
         task = db.scalar(select(Task).where(Task.project_id == project.id))
         task.checklist = [{'text': f'{project.name} item'}]
         db.add(TaskComment(task_id=task.id, author_name='Fict Author', body=f'{project.name} comment'))
-        db.add(ProjectChatMessage(project_id=project.id, author='Fict Author', body=f'{project.name} chat'))
+        db.add(ProjectChatMessage(project_id=project.id, user_id=writer.id, author='Fict Author', body=f'{project.name} chat'))
     for user in db.scalars(select(User).where(User.username.in_(['site.dw', 'manager.dw']))):
         db.add(CheckIn(user_id=user.id, work_date='2026-11-18', request_key=f'fict-{user.id}', tapped_at=now(),
                        in_office=True))
@@ -57,5 +59,16 @@ def test_a_manager_sees_money_contacts_and_everyone_who_checked_in(world):  # no
         assert len(_rows(ws, 'attendance')) == 2
         for table in ('quotations', 'purchase_orders', 'credit_notes', 'client_advances', 'write_offs', 'expenses'):
             assert table in ws.tables
+    finally:
+        ws.close()
+
+
+def test_the_extra_columns_are_named_only_when_asked_about(world):  # noqa: F811
+    ws = _workspace('manager.dw')
+    try:
+        plain = tables_note(ws, 'Which tasks are open?')
+        assert 'quotations' not in plain and 'checklist' not in plain and 'tasks' in plain
+        asked = tables_note(ws, 'Which quotations are waiting, and what is the site location?')
+        assert 'quotations' in asked and 'location' in asked
     finally:
         ws.close()
