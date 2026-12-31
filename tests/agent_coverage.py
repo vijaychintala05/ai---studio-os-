@@ -45,6 +45,22 @@ SCREEN = {
     'closed_periods': 'closed_accounting_periods',
     'recurring': 'finance_recurring_entries finance_recurring_entry_stops',
     'reversals': 'finance_reversals',
+    'report_tags': 'finance_reporting_tags',
+    'saved_reports': 'finance_saved_reports',
+    'account_watchlist': 'finance_account_watches',
+    'period_locks': 'period_area_locks',
+    'legal_holds': 'legal_holds',
+    'tax_profile': 'party_tax_profiles',
+    'bank_summary': 'finance_bank_period_recs',
+    'bank_rules': 'finance_bank_rules',
+    'bank_matches': 'finance_bank_reconciliations',
+    'expense': 'finance_attachments',
+    'person_leave': 'people_leave_adjustments people_attendance_corrections',
+    'snag': 'snag_photos',
+    'running_timer': 'time_timers',
+    'documents_due': 'universal_document_templates',
+    'issued_documents': 'universal_document_issues',
+    'workflow_notices': 'universal_workflow_notices',
 }
 
 # Never read by Sensy on purpose.
@@ -90,16 +106,16 @@ NEVER = {
 # Not connected. Parts may still show on a screen; move a line up when Sensy can read it.
 NOT_YET = """
     accounting_policies client_contacts costs drawing_lineups drawing_pin_reviews drawing_pins drawing_site_use
-    finance_account_budgets finance_account_watches finance_advance_policies finance_attachments
-    finance_auto_reversals finance_bank_access finance_bank_period_recs finance_bank_reconciliations
-    finance_bank_rules finance_chart_settings finance_default_accounts finance_deposits
-    finance_inventory_policies finance_project_companies finance_report_schedules finance_reporting_tags
-    finance_saved_reports finance_tax_settings finance_text_entries financial_adjustments gl_account_profiles
-    intake_imports legal_holds party_tax_profiles payments people_attendance_corrections people_checkin_evidence
-    people_leave_adjustments period_area_locks photo_markups portal_activity project_areas
+    finance_account_budgets finance_advance_policies
+    finance_auto_reversals finance_bank_access
+    finance_chart_settings finance_default_accounts finance_deposits
+    finance_inventory_policies finance_project_companies finance_report_schedules
+    finance_tax_settings finance_text_entries financial_adjustments gl_account_profiles
+    intake_imports payments people_checkin_evidence
+    photo_markups portal_activity project_areas
     project_classifications project_delivery_versions project_parties project_portals record_attachments
-    site_check_templates site_settings snag_photos task_estimates task_templates tax_rules time_timers
-    universal_calculations universal_document_issues universal_document_templates universal_edges
-    universal_reports universal_saved_views universal_workflow_notices universal_workflows work_templates
+    site_check_templates site_settings task_estimates task_templates tax_rules
+    universal_calculations universal_edges
+    universal_reports universal_saved_views universal_workflows work_templates
     work_workflows
 """.split()
