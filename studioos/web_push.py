@@ -118,6 +118,14 @@ def ready_for(db: Session, user_id: int) -> bool:
     return configured() and has_subscription(db, user_id)
 
 
+def health(db: Session, user_id: int) -> dict:
+    """How one person's phone alerts are doing, without the phones' addresses."""
+    rows = db.scalars(select(PushSubscription).where(PushSubscription.user_id == user_id)).all()
+    reached = max((r.last_ok_at for r in rows if r.last_ok_at), default=None)
+    return {'devices': len(rows), 'last_reached': reached.isoformat() if reached else None,
+            'failing': bool(rows) and all(r.failures for r in rows)}
+
+
 def subscribe(db: Session, user_id: int, endpoint: str) -> dict:
     if not endpoint_allowed(endpoint):
         raise ValueError('That phone address is not one StudioOS can send alerts to.')

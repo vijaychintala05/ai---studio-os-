@@ -61,11 +61,30 @@ function anSentHtml(m) {
     `${m.state === 'recalled' ? '' : gkButton('recall', m.state === 'planned' ? 'Cancel it' : 'Take it back', `data-id="${Number(m.id)}"`)}</div></li>`;
 }
 
+/* Who is getting phone alerts, and what to check on an Android phone that stops them. */
+function anAlertState(p) {
+  if (!p.devices) return 'Not turned on';
+  if (p.failing) return 'Turned on, but the last alert did not get through';
+  return p.last_reached ? `Last alert reached ${time(p.last_reached)}` : 'Turned on, nothing sent yet';
+}
+
+function anAlertsHtml(data) {
+  if (!data.alerts_set_up) return '<p class="muted">Phone alerts are not set up on this server yet (see RUNBOOK, “Phone alerts”).</p>';
+  const trouble = (data.people || []).filter(p => !p.devices || p.failing).length;
+  return `<p>${trouble ? `${trouble} of ${data.people.length} are not getting alerts.` : 'Everyone has alerts turned on.'}</p>` +
+    `<ul class="an-list">${data.people.map(p => `<li><strong>${esc(p.name)}</strong> <span class="muted">${esc(anAlertState(p))}</span></li>`).join('')}</ul>` +
+    '<p><strong>Android phone not ringing?</strong> Menu names differ by phone. In the phone’s Settings, open the browser or StudioOS app, then:</p>' +
+    '<ul><li>Allow notifications.</li><li>Set battery use to “Unrestricted” or “No restrictions”.</li>' +
+    '<li>On Xiaomi, Redmi, Oppo, Realme or Vivo, also turn on “Auto-start”.</li></ul>' +
+    '<p class="muted">On an iPhone, StudioOS must be added to the Home Screen and opened from there.</p>';
+}
+
 function anView() {
   const data = gkGet('an:all', () => api('/api/announcements'));
   const top = head('Message everyone', 'Send one message to the whole studio, a role, a project team or chosen people.');
   if (!data || data.gkError) return top + gkWait(data);
   return top + gkPanel('New message', `Up to ${data.normal_per_day} normal messages a day, so people keep reading them.`, anFormHtml(anDraft(), data)) +
+    gkPanel('Phone alerts', 'Who is reachable on their phone.', anAlertsHtml(data)) +
     gkPanel('Sent messages', 'Only the Admin sees who has read a message.', data.messages.length
       ? `<ul class="an-list">${data.messages.map(anSentHtml).join('')}</ul>` : '<p class="muted">No messages yet.</p>');
 }

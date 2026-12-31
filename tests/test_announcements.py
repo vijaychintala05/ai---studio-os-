@@ -201,3 +201,19 @@ def test_the_screen_counts_people_and_sends_the_choice():
 
 def test_the_page_loads_the_screen():
     assert_wired('announce.js', 'announcements', accounts=False)
+
+
+def test_the_admin_sees_whose_phone_alerts_are_not_on_without_their_addresses(admin, team):
+    from studioos.db import PushSubscription
+    with SessionLocal() as db:
+        user_id = db.scalar(select(User.id).where(User.role == 'admin'))
+        db.add(PushSubscription(user_id=user_id, endpoint='https://web.push.apple.com/fictional-health-test', failures=2))
+        db.commit()
+    reply = admin.get('/api/announcements')
+    people = {p['id']: p for p in reply.json()['people']}
+    assert people[user_id]['devices'] == 1 and people[user_id]['failing'] is True and people[user_id]['last_reached'] is None
+    assert all(p['devices'] == 0 and p['failing'] is False for i, p in people.items() if i != user_id)
+    assert 'fictional-health-test' not in reply.text
+    with SessionLocal() as db:
+        db.query(PushSubscription).filter_by(user_id=user_id).delete()
+        db.commit()

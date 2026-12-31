@@ -67,7 +67,9 @@ def sent(user: User = Depends(permit(*ADMIN_ONLY)), db: Session = Depends(get_db
         teams.setdefault(project_id, []).append(user_id)
     people = db.scalars(select(User).where(User.active.is_(True)).order_by(User.display_name, User.username)).all()
     return {'messages': A.sent_list(db), 'roles': list(ALL_ROLES), 'normal_per_day': A.NORMAL_PER_DAY,
-            'people': [{'id': u.id, 'name': u.display_name or u.username, 'role': u.role, 'phone': web_push.ready_for(db, u.id)} for u in people],
+            'people': [{'id': u.id, 'name': u.display_name or u.username, 'role': u.role, 'phone': web_push.ready_for(db, u.id),
+                        **web_push.health(db, u.id)} for u in people],
+            'alerts_set_up': web_push.configured(),
             'projects': [{'id': p.id, 'name': p.name, 'user_ids': teams[p.id]} for p in db.scalars(
                 select(Project).where(Project.deleted_at.is_(None), Project.id.in_(list(teams) or [-1])).order_by(Project.name))]}
 
