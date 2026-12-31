@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 
 from sqlalchemy import select
 
+from .work_mgmt_models import BoqItem, DrawingRevision, ProjectMilestone, ProjectRfi
 from . import access, snag_facts
 from .chart_rules import postable_clause
 from .db import (AccountingEntity, FinanceDirectBill, FinanceDirectBillPayment, FinanceExpenseCategory, FinanceReversal,
@@ -32,7 +33,7 @@ from .db import (AccountingEntity, FinanceDirectBill, FinanceDirectBillPayment, 
 from .party_access import visible_party_ids
 from .roles import ALL_ROLES, MONEY_READ_ROLES, PEOPLE_INSIGHT_ROLES, RATE_ROLES
 from .time_models import TimeEntry, WorkLeave
-from .work_mgmt_models import BoqItem, DrawingRevision, LeaveRequest, ProjectMilestone, ProjectRfi
+from .work_mgmt_models import LeaveRequest
 
 
 MAX_ROWS = 200
@@ -64,7 +65,7 @@ class TableSpec:
     model: type
     meaning: str
     columns: tuple[Column, ...]
-    scope: str           # projects | project_records | own_or_people | leave | people | parties | finance
+    scope: str           # projects | own_or_people | leave | people | parties | finance
     filters_deleted: bool = True
     roles: tuple = ()    # when set, only these roles get the table at all (money tables)
     facts: object = None  # a function returning sentences derived from the rules in code, never typed here

@@ -85,7 +85,8 @@ def note_tool(sink: dict, ws, name: str, args: dict, payload: dict) -> None:
         for table in sorted(tables):
             if specs.get(table) == 'finance':
                 note(sink, 'finance', 0, table)
-        if not tables & set(PROJECT_TABLES):
+        # Milestones, drawings, RFIs and quantities belong to a project too: losing the project hides the answer.
+        if not (tables & set(PROJECT_TABLES) or any(specs.get(table) == 'project_records' for table in tables)):
             return
         columns = [str(c) for c in payload.get('columns') or []]
         wanted = [i for i, c in enumerate(columns) if c == 'project_id' or (c == 'id' and tables == {'projects'})]
