@@ -10,7 +10,7 @@ import json
 import os
 import re
 
-from . import agent_drafts, agent_guide, agent_loop, agent_pilot, agent_reports, agent_tools, chat_context, chat_prompt_scope, chat_sources, data_workspace
+from . import agent_drafts, agent_guide, agent_loop, agent_pilot, agent_reports, agent_screens, agent_tools, chat_context, chat_prompt_scope, chat_sources, data_workspace
 from .agent_prompt import system_prompt, tables_note
 from .agent_providers import ADAPTERS
 from .privacy_mask import Masker
@@ -333,6 +333,8 @@ def reach_note(user) -> str:
 # What the person is told could not be used, when a long chat left no room for it. The other spare tools only change how
 # an answer is shown.
 LEFT_OUT_NAMES = {
+    'read_screen': ('some screens', r'stock|petty|snag|checklist|announcement|workload|advance|balance sheet|statement'),
+    'find_words': ('a word search', r'search|find|mention'),
     'find_sop': ('procedures', r'\bsops?\b|procedure|how do we|checklist'),
     'books_performance': ('budget performance', r'budget (vs|versus|against|left|used|performance)|over ?budget|over ?spen|performance'),
     'books_ageing': ('ageing totals', r'ag(e)?ing|overdue|outstanding|dues'),
@@ -357,7 +359,8 @@ def left_out_note(names, message: str) -> str:
 
 SPARE_TOOLS = ('find_sop', 'books_performance', 'books_ageing', 'project_team_capacity', 'approved_leave', 'explain_delay',
                'find_project_documents', 'propose_task_distribution', 'propose_bulk_task_reassignment', 'sample',
-               'client_balance', 'project_work_register', 'books_report', 'show', 'propose_work_hub_change')
+               'client_balance', 'project_work_register', 'books_report', 'show', 'propose_work_hub_change',
+               'find_words', 'read_screen')
 _SIZE_MARGIN = 500      # the reuse marks added after this check
 
 
@@ -411,6 +414,11 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
         guide = agent_guide.asks_about_the_app(message)
         if guide:
             tools.append(agent_guide.TOOL_SPEC)
+        screens = agent_screens.screen_names(message) if user else []
+        if screens:
+            tools.append(agent_screens.tool_for(screens))
+        if user and agent_screens.asks_to_find(message):
+            tools.append(agent_screens.FIND_SPEC)
         if user and user.role in APPROVER_ROLES and user.role in WORK_ROLES:
             tools.append(agent_workflows.CAPACITY_TOOL)
         if money and user and user.role in BOOKS_ROLES:
@@ -470,6 +478,14 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             if name == agent_guide.TOOL:
                 return json.dumps(agent_guide.lookup(getattr(user, 'role', ''), str((args or {}).get('query') or '')),
                                   ensure_ascii=False)
+            if name in (agent_screens.READ, agent_screens.FIND):
+                args, problem = restore_args(masker, args)
+                if problem:
+                    return json.dumps({'error': problem})
+                result = (agent_screens.read_screen(user, args, sink) if name == agent_screens.READ
+                          else agent_screens.find_words(ws, args, sink))
+                return json.dumps({'untrusted_records': masker.mask_values(result)}, ensure_ascii=False, default=str,
+                                  separators=(',', ':'))
             if name in (agent_workflows.REGISTER, agent_workflows.CAPACITY, agent_workflows.PERFORMANCE):
                 args, problem = restore_args(masker, args)
                 if problem:

@@ -1,0 +1,338 @@
+"""Sensy reads what a screen shows, and searches the words in the person's own data copy.
+
+``read_screen`` runs one of a fixed list of the app's own GET screens for the person who is chatting. The screen's own
+role checks (``permit``) run exactly as they do in the browser, and so does every check inside the screen, so Sensy is
+never shown more than that person can open. Nothing is added to the list by the model, nothing is written (the session
+cannot commit and is rolled back), and pay, passwords, keys and account numbers are removed from every answer.
+
+``find_words`` searches the private read-only copy (``data_workspace``), so it inherits that copy's access rules.
+"""
+from __future__ import annotations
+
+import inspect
+import json
+import re
+
+from fastapi import HTTPException
+from fastapi.encoders import jsonable_encoder
+from fastapi.params import Depends as DependsParam, Param
+from sqlalchemy import select
+
+from . import chat_sources
+from .security import current_user
+
+READ = 'read_screen'
+FIND = 'find_words'
+ROWS_PER_PAGE = 20
+MAX_CHARS = 9_000
+
+# name: (path, what it shows, which id it takes, how its reply is re-checked later, words that make it worth offering)
+# id: '' none, 'project' or 'bank' (given by the model), 'entity' (the company; filled in when there is only one).
+SCREENS: dict[str, tuple[str, str, str, str, str]] = {
+    'people': ('/api/people', 'staff list: job title, department, team, manager, work location, joining date, status', '',
+               'all', r'\bteams?\b|job title|designation|department|reports? to|employee code|joining date|staff list|work location'),
+    'leave_inbox': ('/api/people/requests', 'leave waiting for a decision, and my own leave and claim requests', '', 'all',
+                    r'leave request|pending leave|approve.{0,20}leave|leave.{0,20}approv|my requests'),
+    'team_leave': ('/api/people/leave', 'who is on leave this month', '', 'all', r'team leave|who.{0,20}on leave|leave calendar'),
+    'work_calendar': ('/api/people/calendar', 'weekly offs, holidays and working days', '', '',
+                      r'holiday|weekly off|working days?|work calendar'),
+    'announcements': ('/api/announcements/mine', 'announcements on my Home', '', '', r'announcement|notice|broadcast'),
+    'approvals': ('/api/tickets', 'approval tickets: drafts and changes waiting for or already decided', '', 'all',
+                  r'approv|waiting for me|pending|ticket|मंज़ूरी|ఆమోద'),
+    'notifications': ('/api/notifications/mine', 'my notifications and reminders', '', '', r'notification|remind|alert'),
+    'project_updates': ('/api/projects/{project_id}/updates', 'the written updates on one project', 'project', 'project',
+                        r'\bupdates?\b'),
+    'waiting_on_client': ('/api/projects/{project_id}/waiting', 'what one project is waiting on the client for', 'project',
+                          'project', r'waiting on|waiting for.{0,20}client|client.{0,20}(pending|approval)'),
+    'site': ('/api/site/home', 'site work for one project: site check answers, snags, site reports with workers and materials, photos',
+             'project', 'project', r'site (check|report|work|visit)|check ?list|inspection|snags?|workers?|labou?r|material|photos?|साइट|సైట్'),
+    'stages': ('/api/work/projects/{project_id}/structure', 'stages and task structure of one project', 'project', 'project',
+               r'\bstages?\b|\bphases?\b'),
+    'project_team': ('/api/projects/{project_id}/members', 'who is on one project', 'project', 'project',
+                     r'who.{0,20}(is|are) on|project team|members?\b'),
+    'documents': ('/api/documents', 'files in the document library (names and categories)', '', 'all',
+                  r'documents?|\bfiles?\b'),
+    'schedule': ('/api/work/projects/{project_id}/schedule', 'schedule of one project', 'project', 'project',
+                 r'schedule|timeline|critical path|milestone'),
+    'workload': ('/api/work/workload', 'planned hours per person for the coming weeks', '', 'all',
+                 r'workload|over ?loaded|who is (free|busy)|bandwidth'),
+    'petty_cash': ('/api/petty-cash/mine', 'my petty cash', '', 'money', r'petty ?cash|imprest'),
+    'my_claims': ('/api/reimbursements/mine', 'my expense claims', '', 'money', r'reimburs|\bclaims?\b|my expense'),
+    'items': ('/api/books/items', 'items and their rates', '', 'money', r'\bitems?\b|price list|item rate|\brates? of\b'),
+    'purchase_orders': ('/api/books/orders-list', 'purchase orders', '', 'money', r'purchase order|\bpos?\b'),
+    'bills': ('/api/books/bills-list', 'supplier bills', '', 'money', r'\bbills?\b'),
+    'payments_made': ('/api/books/payments-made', 'payments made to suppliers and staff', '', 'money', r'payments? made|\bpaid\b'),
+    'journals_and_transfers': ('/api/books/journals-and-transfers', 'journals and bank transfers', '', 'money',
+                               r'journal|transfer'),
+    'fixed_assets': ('/api/books/fixed-assets', 'fixed assets', 'entity', 'money', r'fixed asset|depreciat|\bassets?\b'),
+    'stock': ('/api/finance-ledger/inventory/{entity_id}', 'stock in hand and orders whose goods can come in', 'entity', 'money',
+              r'\bstock\b|inventory|goods received|स्टॉक|స్టాక్'),
+    'banks': ('/api/finance-ledger/banks/{entity_id}', 'bank and cash accounts (gives bank ids)', 'entity', 'money',
+              r'\bbanks?\b|cash account'),
+    'bank_lines': ('/api/finance-ledger/bank-statement-lines/{bank_id}', 'bank statement lines of one bank', 'bank', 'money',
+                   r'statement|bank (line|entr|transaction)|reconcil'),
+    'ledger_journals': ('/api/finance-ledger/journals/{entity_id}', 'the journal register', 'entity', 'money', r'journal|posting'),
+    'staff_claims': ('/api/finance-ledger/staff-claims/{entity_id}', 'staff claims still to be paid', 'entity', 'money',
+                     r'staff claim|reimburs'),
+    'supplier_advances': ('/api/finance-ledger/advances/{entity_id}', 'advances paid to suppliers', 'entity', 'money',
+                          r'advance'),
+    'trial_balance': ('/api/books/reports/trial-balance', 'trial balance', 'entity', 'money', r'trial balance'),
+    'balance_sheet': ('/api/books/reports/balance-sheet', 'balance sheet', 'entity', 'money', r'balance ?sheet'),
+    'gst_summary': ('/api/books/reports/gstr3b', 'GST summary (GSTR-3B figures)', 'entity', 'money', r'\bgst'),
+    'tds': ('/api/books/reports/tds-register', 'TDS register', 'entity', 'money', r'\btds\b'),
+}
+
+_HIDDEN_WORDS = {'password', 'passwd', 'secret', 'token', 'otp', 'totp', 'salary', 'salaries', 'ctc', 'aadhaar', 'aadhar',
+                 'pan', 'ifsc', 'credential', 'credentials', 'apikey'}
+_HIDDEN_PARTS = ('pay_history', 'account_number', 'account_no', 'api_key', 'feed_url', 'push_endpoint')
+_FIND_ASKS = re.compile(r'\b(search|find|mention(s|ed)?|anywhere|everywhere|look (it )?up|which .{0,20}(says?|has)|did (anyone|we|i) '
+                        r'(say|write|note))\b|खोज|ढूंढ|వెతక', re.IGNORECASE)
+
+
+# Screens are offered only to a message that asks something. "Add an expense for cement" is a change, not a question,
+# and must not pay for the extra tool.
+_ASKING = re.compile(r'\?\s*$|^\s*(what|which|who|whose|when|where|why|how|show|list|any|is|are|do|does|did|has|have|can|'
+                     r'tell|give|open|read|check|see|summar)\b|\b(kya|kaun|kitna|kitne|kab|kahan|dikhao|batao)\b', re.IGNORECASE)
+
+
+def screen_names(message: str) -> list[str]:
+    """The screens this message could be about. A screen's words only decide whether it is offered, never who may open it."""
+    if not _ASKING.search((message or '').strip()):
+        return []
+    return [name for name, spec in SCREENS.items() if re.search(spec[4], message, re.IGNORECASE)]
+
+
+def asks_to_find(message: str) -> bool:
+    return bool(_FIND_ASKS.search(message or ''))
+
+
+def tool_for(names: list[str]) -> dict:
+    lines = '; '.join(f'{n}: {SCREENS[n][1]}' + (f' (id = {SCREENS[n][2]} id)' if SCREENS[n][2] in ('project', 'bank') else '')
+                      for n in names)
+    return {'name': READ, 'description': 'Read what one of the app screens shows this person. ' + lines + '.',
+            'parameters': {'type': 'object', 'required': ['screen'], 'properties': {
+                'screen': {'type': 'string', 'enum': names},
+                'id': {'type': 'integer'},
+                'match': {'type': 'string', 'description': 'Keep only rows containing these words'},
+                'page': {'type': 'integer', 'minimum': 1}}}}
+
+
+FIND_SPEC = {'name': FIND, 'description': 'Search the words in every table you can query (titles, notes, comments, chat, names). '
+             'Returns where they appear.',
+             'parameters': {'type': 'object', 'required': ['words'], 'properties': {'words': {'type': 'string', 'maxLength': 100}}}}
+
+
+# ---- running a screen -------------------------------------------------------------------------------------------------
+
+def _routes(routes, prefix='', inherited=()):
+    """(full path, route, dependencies added by include_router) for every route. Handles nested and copied routers."""
+    from fastapi.routing import APIRoute
+    for route in routes:
+        if isinstance(route, APIRoute):
+            yield prefix + route.path, route, inherited
+            continue
+        inner, context = getattr(route, 'original_router', None), getattr(route, 'include_context', None)
+        if inner is not None and context is not None:
+            yield from _routes(inner.routes, prefix + (getattr(context, 'prefix', '') or ''),
+                               inherited + tuple(getattr(context, 'dependencies', None) or ()))
+
+
+def _route(path: str):
+    from .main import app      # imported late: main imports the chat
+    for full, route, inherited in _routes(app.routes):
+        if full == path and 'GET' in (route.methods or ()):
+            return route, inherited
+    raise LookupError(path)
+
+
+class _CannotRun(Exception):
+    pass
+
+
+def _resolve(call, user, db):
+    """What FastAPI would have passed for this dependency. Anything this does not understand is refused."""
+    from .deps import get_db
+    from .universal_routes import _db
+    if call is current_user:
+        return user
+    if call is get_db or call is _db:
+        return db
+    if inspect.isgeneratorfunction(call) or inspect.iscoroutinefunction(call):
+        raise _CannotRun()
+    kwargs = {}
+    for name, param in inspect.signature(call).parameters.items():
+        if not isinstance(param.default, DependsParam):
+            raise _CannotRun()
+        kwargs[name] = _resolve(param.default.dependency, user, db)
+    return call(**kwargs)
+
+
+def _run(path: str, user, db, given: dict):
+    route, inherited = _route(path)
+    # Router-level and route-level checks first: these are what refuse a role (403) before the screen runs.
+    for dependency in inherited:
+        _resolve(dependency.dependency, user, db)
+    for dependant in route.dependant.dependencies:
+        _resolve(dependant.call, user, db)
+    handler = route.endpoint
+    if inspect.iscoroutinefunction(handler):
+        raise _CannotRun()
+    kwargs = {}
+    for name, param in inspect.signature(handler).parameters.items():
+        default = param.default
+        if isinstance(default, DependsParam):
+            kwargs[name] = _resolve(default.dependency, user, db)
+        elif name in given:
+            kwargs[name] = given[name]
+        elif isinstance(default, Param):
+            if default.is_required():
+                raise _CannotRun()
+            kwargs[name] = default.get_default(call_default_factory=True)
+        elif default is not inspect.Parameter.empty:
+            kwargs[name] = default
+        else:
+            raise _CannotRun()
+    return jsonable_encoder(handler(**kwargs))
+
+
+def _hidden(key: str) -> bool:
+    low = str(key).casefold()
+    return any(part in low for part in _HIDDEN_PARTS) or bool(_HIDDEN_WORDS & set(re.split(r'[^a-z]+', low)))
+
+
+def _clean(value):
+    if isinstance(value, dict):
+        return {k: _clean(v) for k, v in value.items() if not _hidden(k)}
+    if isinstance(value, list):
+        return [_clean(v) for v in value]
+    return value
+
+
+def _shorten(value, words, page, rows, left_out, where='', inside_row=False):
+    """A page of each list, with a note of what was left out. ``words`` filter the outer lists only."""
+    if isinstance(value, dict):
+        return {k: _shorten(v, words, page, rows, left_out, f'{where}.{k}' if where else str(k), inside_row)
+                for k, v in value.items()}
+    if not isinstance(value, list):
+        return value[:400] if isinstance(value, str) else value
+    items = value
+    if words and not inside_row:
+        items = [v for v in items
+                 if all(w in json.dumps(v, ensure_ascii=False, default=str).casefold() for w in words)]
+    start = (page - 1) * rows if not inside_row else 0
+    part = items[start:start + rows]
+    if len(part) < len(items):
+        left_out[where or 'rows'] = {'total': len(items), 'shown': len(part)}
+    return [_shorten(v, words, page, rows, left_out, where, True) for v in part]
+
+
+def _entity(db, given) -> tuple[int | None, list]:
+    from .db import AccountingEntity
+    firms = list(db.scalars(select(AccountingEntity).order_by(AccountingEntity.id)))
+    ids = [f.id for f in firms]
+    chosen = given if given in ids else (ids[0] if ids else None)
+    return chosen, [{'id': f.id, 'name': f.name} for f in firms] if len(firms) > 1 else []
+
+
+def read_screen(user, args: dict, sink: dict) -> dict:
+    """One screen for this person, or a plain sentence saying why not."""
+    from .db import SessionLocal
+    name = str((args or {}).get('screen') or '')
+    if name not in SCREENS or user is None:
+        return {'error': 'There is no screen called that.'}
+    path, _, takes, kind, _words = SCREENS[name]
+    try:
+        ident = int(args['id']) if args.get('id') not in (None, '') else None
+        page = max(int(args.get('page') or 1), 1)
+    except (TypeError, ValueError):
+        return {'error': 'The id and the page are whole numbers.'}
+    words = [w for w in str(args.get('match') or '').casefold().split() if w]
+    with SessionLocal() as db:
+        db.commit = db.flush      # a screen is only read here: nothing it does can be saved
+        try:
+            given, firms = {}, []
+            if takes in ('project', 'bank'):
+                if ident is None:
+                    return {'error': f'Give the {takes} id. Look it up first.'}
+                given[f'{takes}_id'] = ident
+            elif takes == 'entity':
+                entity, firms = _entity(db, ident)
+                if entity is None:
+                    return {'error': 'No company is set up in Books yet.'}
+                given['entity_id'] = entity
+            payload = _run(path, user, db, given)
+        except HTTPException as error:
+            if error.status_code in (401, 403):
+                return {'error': 'This person is not allowed to open that screen.'}
+            return {'error': str(error.detail)[:300]}
+        except (_CannotRun, LookupError):
+            return {'error': 'That screen cannot be read from the chat.'}
+        finally:
+            db.rollback()
+    payload = _clean(payload)
+    rows = ROWS_PER_PAGE
+    while True:
+        left_out: dict = {}
+        out = {'screen': name, 'data': _shorten(payload, words, page, rows, left_out)}
+        if firms:
+            out['companies'] = firms
+        if left_out:
+            out['left_out'] = left_out
+            out['note'] = 'Only part of the list is here. Use match or page for the rest, and say so if you counted from it.'
+        if len(json.dumps(out, ensure_ascii=False, default=str)) <= MAX_CHARS or rows <= 1:
+            break
+        rows //= 2
+    if len(json.dumps(out, ensure_ascii=False, default=str)) > MAX_CHARS:
+        return {'error': 'That screen holds too much to read at once. Use match with a name or a date.'}
+    _note(sink, name, kind, ident)
+    return out
+
+
+def _note(sink: dict, name: str, kind: str, ident: int | None) -> None:
+    """So a later reading of this reply is hidden from someone who has since lost the access."""
+    if kind == 'money':
+        chat_sources.note(sink, 'finance', 0, name)
+        chat_sources.note(sink, 'project', 0, 'scope')
+    elif kind == 'project' and ident:
+        chat_sources.note(sink, 'project', ident)
+    elif kind == 'all':
+        chat_sources.note(sink, 'project', 0, 'scope')
+
+
+# ---- searching the person's own copy ----------------------------------------------------------------------------------
+
+def find_words(ws, args: dict, sink: dict) -> dict:
+    from . import data_workspace as dw
+    words = [w for w in str((args or {}).get('words') or '').split() if w][:5]
+    if not words:
+        return {'error': 'Give a word or two to look for.'}
+    found, searched = {}, 0
+    for table, columns in ws.tables.items():
+        if len(found) >= 8:
+            break
+        text = ' || \' \' || '.join(f'COALESCE("{c}", \'\')' for c in columns)
+        where = ' AND '.join(f'({text}) LIKE \'%{w}%\' ESCAPE \'\\\'' for w in (_like(w) for w in words))
+        keys = [c for c in ('id', 'project_id') if c in columns]
+        try:
+            result = dw.query(ws, f'SELECT * FROM "{table}" WHERE {where}', max_rows=4)
+        except dw.QueryError:
+            continue
+        searched += 1
+        rows = []
+        for row in result.get('rows') or []:
+            record = dict(zip(result.get('columns') or [], row))
+            hit = next((f'{k}: {str(v)[:160]}' for k, v in record.items()
+                        if isinstance(v, str) and any(w.casefold() in v.casefold() for w in words)), '')
+            rows.append({**{k: record.get(k) for k in keys}, 'text': hit})
+        if rows:
+            found[table] = rows
+            chat_sources.note_tool(sink, ws, 'query', {'sql': f'SELECT * FROM {table}'}, result)
+    out = {'found': found, 'searched_tables': searched}
+    if not found:
+        out['note'] = 'Nothing in the tables you can read has all these words.'
+    return out
+
+
+def _like(word: str) -> str:
+    """A word made safe inside a quoted LIKE pattern."""
+    return word.replace(';', '').replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_').replace("'", "''")
