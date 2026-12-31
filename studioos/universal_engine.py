@@ -9,7 +9,7 @@ import re
 from decimal import Decimal, InvalidOperation
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from .db import (RecordType, FlexibleRecord, record_is_locked, UniversalRelationshipType, UniversalEdge,
+from .db import (RecordType, FlexibleRecord, record_is_locked, Config, UniversalRelationshipType, UniversalEdge,
                  UniversalRecordRevision, UniversalMetadataVersion, UniversalSavedView, UniversalWorkflow,
                  UniversalWorkflowNotice, UniversalCalculation, UniversalDocumentTemplate, Project, Party, ApprovalTicket,
                  User, Task, Document, add_audit, now)
@@ -17,6 +17,7 @@ from .access import require_project_access, visible_project_ids, can_access_proj
 from . import graph_core as G
 from .record_types import is_money_field
 from .security import FINANCE_READ
+from .roles import RECORD_CHANGE_ANY_ROLES
 from .validators import day_or_none
 
 KEY = re.compile(r'^[a-z][a-z0-9_]{1,59}$')
@@ -199,6 +200,29 @@ def validate_type_options_change(db:Session,d:dict):
     return rt,merged
 
 
+OWN_EDIT_SETTING='records_own_edit_only'   # off unless the Admin turns it on
+
+
+def own_edit_only(db:Session)->bool:
+    row=db.get(Config,OWN_EDIT_SETTING)
+    return bool(row and row.value=='on')
+
+
+def require_may_change(db:Session,person,record_id:int):
+    """With "own records only" on, a record is changed or removed only by whoever first asked for it, or a manager or
+    the Admin. A record with no history (made before histories were kept) is for managers and the Admin."""
+    if not own_edit_only(db) or (person is not None and person.role in RECORD_CHANGE_ANY_ROLES):return
+    creator=db.scalar(select(ApprovalTicket.submitter_id).join(UniversalRecordRevision,UniversalRecordRevision.ticket_id==ApprovalTicket.id)
+        .where(UniversalRecordRevision.record_id==record_id).order_by(UniversalRecordRevision.version).limit(1))
+    if person is None or creator!=person.id:
+        raise ValueError('Only the person who created this record, a manager or the Admin can change it')
+
+
+def _asked_by(db:Session,item):
+    ticket=db.get(ApprovalTicket,item.ticket_id)
+    return db.get(User,ticket.submitter_id) if ticket else None
+
+
 def validate_delete(db:Session,d:dict,actor=None):
     if not isinstance(d,dict) or set(d)!={'type_key','record_id','expected_version'}:
         raise ValueError('Delete requires type, record ID and exact version')
@@ -206,7 +230,9 @@ def validate_delete(db:Session,d:dict,actor=None):
     rec=db.get(FlexibleRecord,d.get('record_id')) if type(d.get('record_id')) is int else None
     if not rt or (rt.design or {}).get('runtime_fields') is None or not rec or rec.deleted_at or rec.record_type!=rt.key:
         raise ValueError('Active universal record required')
-    if actor:require_project_access(db,actor,rec.project_id)
+    if actor:
+        require_project_access(db,actor,rec.project_id)
+        require_may_change(db,actor,rec.id)
     if db.scalar(select(UniversalEdge.id).where(((UniversalEdge.source_id==rec.id)|
                 (UniversalEdge.target_record_id==rec.id)),UniversalEdge.removed_at.is_(None)).limit(1)):
         raise ValueError('Record has linked relations; remove the links first (each removal is a ticket)')
@@ -329,7 +355,9 @@ def validate_record_item(db:Session,d:dict,actor=None,update=False):
         record=db.get(FlexibleRecord,d.get('record_id'))
         if not record or record.deleted_at or record.record_type!=key:raise ValueError('Record not found')
         if record_is_locked(db,record.id):raise ValueError(f'Record #{record.id} is locked. The Admin can unlock it first.')
-        if actor is not None:require_project_access(db,actor,record.project_id)
+        if actor is not None:
+            require_project_access(db,actor,record.project_id)
+            require_may_change(db,actor,record.id)
         if type(d.get('expected_version')) is not int or d['expected_version']<=0:
             raise ValueError('Optimistic expected_version required')
     raw_values=dict(d.get('values') or {}) if isinstance(d.get('values'),dict) else d.get('values',{})
@@ -741,6 +769,7 @@ def apply_item(db:Session,item,actor):
         entity='record_type';record_id=0
     elif typ=='metadata_record_delete':
         obj=validate_delete(db,d)
+        require_may_change(db,_asked_by(db,item),obj.id)
         prior=dict(obj.data or {})
         current=db.scalar(select(UniversalRecordRevision.version).where(UniversalRecordRevision.record_id==obj.id)
               .order_by(UniversalRecordRevision.version.desc()).limit(1))
@@ -766,6 +795,7 @@ def apply_item(db:Session,item,actor):
             db.add(obj);db.flush();version=1;prior=None
         else:
             obj=db.scalar(select(FlexibleRecord).where(FlexibleRecord.id==d['record_id']).with_for_update())
+            require_may_change(db,_asked_by(db,item),obj.id)
             prior=dict(obj.data or {})
             version=db.scalar(select(UniversalRecordRevision.version).where(UniversalRecordRevision.record_id==obj.id)
                 .order_by(UniversalRecordRevision.version.desc()).limit(1)) or 0

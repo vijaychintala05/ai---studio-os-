@@ -116,3 +116,22 @@ def test_a_private_note_is_only_for_its_writer(admin):
     assert admin.get(url).json() == {'body': ''}
     assert 'hinge' not in admin.get('/api/export').text
     assert write(mine, 'put', url, {'body': ''}).status_code == 200 and mine.get(url).json() == {'body': ''}
+
+
+def test_own_records_only_is_off_until_the_admin_turns_it_on(admin):
+    install(admin, 'work')
+    pid = project(admin)
+    ravi = add_user(admin, 'ravi.kumar', 'architect')
+    write(admin, 'put', f'/api/projects/{pid}/members', {'user_ids': [ravi]})
+    values = {'title': 'Fictional beam', 'owner': ravi, 'severity': 'Low', 'issue_status': 'Open'}
+    rid = save(admin, propose(admin, 'metadata_record', {'type_key': 'work_issue', 'project_id': pid, 'values': values}))['id']
+    change = {'kind': 'metadata_record_update', 'evidence': 'fictional test evidence', 'data': {
+        'type_key': 'work_issue', 'record_id': rid, 'expected_version': 1, 'project_id': pid,
+        'values': {**values, 'severity': 'High'}}}
+    other = client_for('ravi.kumar')
+    assert other.get('/api/universal/edit-rule').json() == {'own_only': False, 'can_change': False}
+    assert write(other, 'put', '/api/universal/edit-rule', {'own_only': True}).status_code == 403
+    assert write(admin, 'put', '/api/universal/edit-rule', {'own_only': True}).status_code == 200
+    refused = write(other, 'post', '/api/universal/proposals', change)
+    assert refused.status_code == 422 and 'created this record' in refused.text
+    assert write(admin, 'post', '/api/universal/proposals', change).status_code == 200

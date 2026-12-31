@@ -688,7 +688,9 @@
   "POST /api/universal/records/{type_key}/{record_id}/comments",
   "GET /api/universal/stage-times/{type_key}",
   "GET /api/universal/records/{type_key}/{record_id}/my-note",
-  "PUT /api/universal/records/{type_key}/{record_id}/my-note"
+  "PUT /api/universal/records/{type_key}/{record_id}/my-note",
+  "GET /api/universal/edit-rule",
+  "PUT /api/universal/edit-rule"
  ],
  "reviewed_open_routes": [
   "DELETE GET PATCH PUT /mcp",
@@ -747,7 +749,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 666,
+ "route_count": 668,
  "routes": [
   {
    "dependencies": [],
@@ -8943,6 +8945,30 @@
     "PUT"
    ],
    "path": "/api/universal/records/{type_key}/{record_id}/my-note",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "edit_rule",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/universal/edit-rule",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "set_edit_rule",
+   "methods": [
+    "PUT"
+   ],
+   "path": "/api/universal/edit-rule",
    "status_code": null
   }
  ]
