@@ -14,7 +14,7 @@ from sqlalchemy import select
 
 from .access import person_keys, task_visible, visible_project_ids
 from .db import Party, Project, Task, User
-from .name_match import normalize, phonetic
+from .name_match import TELUGU, normalize, phonetic
 from .party_access import visible_party_ids
 from .roles import PEOPLE_INSIGHT_ROLES
 from .work_rules_core import CLOSED_TASK_STATUSES
@@ -27,17 +27,24 @@ _NOT_NAMES = frozenset(normalize(
     'a an the is are was were be been done complete completed finish finished task tasks work job all any my his her their '
     'our this that these those of for on in at to and or not with has have had please mark update status today tomorrow '
     'yesterday open pending overdue due new add show list what which who how when where why can will ho gaya gayi hua hui '
-    'hai tha thi kar karo diya khatam kaam aaj kal site project client supplier').split())
+    'hai tha thi kar karo diya khatam kaam aaj kal site project client supplier '
+    # Telugu words as they read in Latin letters
+    'pani panulu ayindi ayipoyindi chesadu chesindi purthi eeroju repu ninna enti evaru cheppu').split())
+# Telugu joins "to", "of" and the like to the end of a name: "మగనకి" is Magana.
+_TE_ENDINGS = ('gariki', 'gari', 'garu', 'ki', 'ku', 'ni', 'nu', 'to', 'di')
 
 
 def _said(message: str) -> tuple[set[str], set[str]]:
     """The word groups in the message that could be a name, as written and as they sound."""
     found = normalize(message.replace("'s", ' ').replace('\u2019s', ' ')).split()
+    if TELUGU.search(message):
+        stems = [w[:-len(end)] for w in found for end in _TE_ENDINGS if w.endswith(end) and len(w) - len(end) >= 3]
+        found = found + [''] + [x for stem in stems for x in (stem, '')]      # '' keeps a stem from joining its neighbour
     plain, sound = set(), set()
     for size in (1, 2, 3):
         for start in range(len(found) - size + 1):
             part = found[start:start + size]
-            if any(word in _NOT_NAMES for word in part):
+            if any(not word or word in _NOT_NAMES for word in part):
                 continue
             words = ' '.join(part)
             if len(words) >= 3:

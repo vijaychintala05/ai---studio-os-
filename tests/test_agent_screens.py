@@ -144,6 +144,17 @@ def test_everyday_questions_offer_the_right_screen(question, screen):
     assert screen in screens.screen_names(question)
 
 
+def test_a_new_screen_is_listed_as_read_or_skipped():
+    from fastapi.routing import APIRoute
+    from studioos.main import app
+    from tests.agent_screens_skipped import SKIPPED
+    routes = {path for path, route, _ in screens._routes(app.routes)
+              if isinstance(route, APIRoute) and 'GET' in (route.methods or ()) and path.startswith('/api/')}
+    listed = {spec[0] for spec in screens.SCREENS.values()}
+    assert not listed & set(SKIPPED)
+    assert sorted(routes - listed - set(SKIPPED)) == [], 'add to agent_screens.SCREENS or tests/agent_screens_skipped.py'
+
+
 def test_a_screen_about_one_record_asks_which_one():
     out = screens.read_screen(_admin(), {'screen': 'contact'}, {})
     assert out['error'].startswith('Give the party id')

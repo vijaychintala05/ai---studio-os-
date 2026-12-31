@@ -10,7 +10,7 @@ import json
 import os
 import re
 
-from . import agent_drafts, agent_guide, agent_loop, agent_pilot, agent_reports, agent_screens, agent_tools, chat_context, chat_prompt_scope, chat_sources, data_workspace
+from . import agent_drafts, agent_files, agent_guide, agent_loop, agent_pilot, agent_reports, agent_screens, agent_tools, chat_context, chat_prompt_scope, chat_sources, data_workspace
 from .agent_prompt import system_prompt, tables_note
 from .agent_providers import ADAPTERS
 from .privacy_mask import Masker
@@ -334,6 +334,7 @@ def reach_note(user) -> str:
 # an answer is shown.
 LEFT_OUT_NAMES = {
     'read_screen': ('some screens', r'stock|petty|snag|checklist|announcement|workload|advance|balance sheet|statement'),
+    'read_files': ('the words inside files', r'pdf|drawing|file|document'),
     'find_words': ('a word search', r'search|find|mention'),
     'find_sop': ('procedures', r'\bsops?\b|procedure|how do we|checklist'),
     'books_performance': ('budget performance', r'budget (vs|versus|against|left|used|performance)|over ?budget|over ?spen|performance'),
@@ -360,7 +361,7 @@ def left_out_note(names, message: str) -> str:
 SPARE_TOOLS = ('find_sop', 'books_performance', 'books_ageing', 'project_team_capacity', 'approved_leave', 'explain_delay',
                'find_project_documents', 'propose_task_distribution', 'propose_bulk_task_reassignment', 'sample',
                'client_balance', 'project_work_register', 'books_report', 'show', 'propose_work_hub_change',
-               'find_words', 'read_screen')
+               'find_words', 'read_screen', 'read_files')
 _SIZE_MARGIN = 500      # the reuse marks added after this check
 
 
@@ -419,6 +420,8 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             tools.append(agent_screens.tool_for(screens))
         if user and agent_screens.asks_to_find(message):
             tools.append(agent_screens.FIND_SPEC)
+        if user and agent_screens.is_asking(message) and agent_files.asks_about_files(message):
+            tools.append(agent_files.SPEC)
         if user and user.role in APPROVER_ROLES and user.role in WORK_ROLES:
             tools.append(agent_workflows.CAPACITY_TOOL)
         if money and user and user.role in BOOKS_ROLES:
@@ -478,6 +481,12 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             if name == agent_guide.TOOL:
                 return json.dumps(agent_guide.lookup(getattr(user, 'role', ''), str((args or {}).get('query') or '')),
                                   ensure_ascii=False)
+            if name == agent_files.TOOL:
+                args, problem = restore_args(masker, args)
+                if problem:
+                    return json.dumps({'error': problem})
+                return json.dumps({'untrusted_records': masker.mask_values(agent_files.read_files(db, user, args, sink))},
+                                  ensure_ascii=False, separators=(',', ':'))
             if name in (agent_screens.READ, agent_screens.FIND):
                 args, problem = restore_args(masker, args)
                 if problem:
