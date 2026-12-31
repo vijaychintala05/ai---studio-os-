@@ -370,19 +370,22 @@ CHAT_ACTION_KEYS = ('chat_actions', 'screens_chat_can_link_to')
 REFERENCE_CAP = 6000      # record types (every type's name always; field details while room is left)
 LIST_CAP = 3000           # governed category lists (whole names only, never cut inside a name or the JSON)
 _SEP = (',', ':')
-ACTION_CAP = 9000         # chat actions get their own room so a long list of record types cannot push them out of the prompt
+ACTION_CAP = 8000         # chat actions get their own room so a long list of record types cannot push them out of the prompt
 ACTION_PROMPT_KEYS = ('key', 'label', 'kind', 'example', 'fields', 'name', 'title')   # what the AI needs to choose; the long descriptions stay in ONTOLOGY.md
 
 
 def action_list_json(actions: dict) -> str:
-    """The chat actions as compact JSON within ``ACTION_CAP``. When the list outgrows it, the examples and then the
-    labels are left out, so that no action disappears and the AI is never handed JSON cut off in the middle."""
-    for dropped in ((), ('example',), ('example', 'label', 'title')):
-        slim = {k: [{f: v for f, v in entry.items() if f not in dropped} for entry in entries]
-                if isinstance(entries, list) else entries for k, entries in actions.items()} if dropped else actions
-        text = json.dumps(slim, ensure_ascii=False, separators=_SEP)
-        if len(text) <= ACTION_CAP:
-            return text
+    """The chat actions as compact JSON within ``ACTION_CAP``. When the list outgrows it, examples are left out one
+    at a time from the end, then the labels, so that no action disappears and the AI never gets cut-off JSON."""
+    slim = {k: [dict(entry) for entry in entries] if isinstance(entries, list) else entries for k, entries in actions.items()}
+    for dropped in (('example',), ('label', 'title')):
+        rows = [entry for entries in slim.values() if isinstance(entries, list) for entry in entries]
+        for entry in [None, *reversed(rows)]:
+            for name in dropped if entry else ():
+                entry.pop(name, None)
+            text = json.dumps(slim, ensure_ascii=False, separators=_SEP)
+            if len(text) <= ACTION_CAP:
+                return text
     return text[:ACTION_CAP]
 
 
