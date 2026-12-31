@@ -383,7 +383,7 @@ function partyFields(kind) {
     {name: 'state_code', label: 'State', type: 'state'},
     {name: 'phone', label: 'Phone (10 digits)', attrs: ' maxlength="10" inputmode="numeric" data-party-format pattern="[6-9][0-9]{9}" title="Enter a 10-digit Indian phone number starting with 6, 7, 8 or 9."', placeholder: '9876543210'},
     {name: 'email', label: 'Email', attrs: ' type="email" maxlength="120"', placeholder: supplier ? 'accounts@vendor.example' : 'client@example.com'},
-    {name: 'trade', label: 'Trade / category', attrs: ' maxlength="120"', placeholder: supplier ? 'Tiles, Carpentry, Electrical' : 'e.g. Hospitality'},
+    {name: 'trade', label: 'Trade / category', attrs: ' maxlength="120"' + (supplier ? '' : ' data-no-trades'), placeholder: supplier ? 'Tiles, Carpentry, Electrical' : 'e.g. Hospitality'},
     {name: 'payment_terms_days', label: 'Payment terms (days)', type: 'number', attrs: ' type="number" min="0" max="365"'},
     ...(supplier ? [{name: 'default_tds_section', label: 'Default TDS section', type: 'tds'}] : []),
     {name: 'billing_address', label: 'Billing address', attrs: ' maxlength="300"', placeholder: 'Street, City, State'},

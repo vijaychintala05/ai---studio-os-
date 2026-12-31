@@ -20,6 +20,7 @@ def studio_facts() -> dict:
     from .project_budget import PROJECT_STAGES
     from .tax_engine import DEFAULT_GST_RATE_BPS, GST_RATES_BPS, TDS_SECTIONS
     from .time_rules import studio_today, studio_zone
+    from .trade_list import firm_trades
     lists = {'project_types': list(PROJECT_TYPES), 'priorities': list(PRIORITIES)}
     return {
         'time_zone': getattr(studio_zone(), 'key', 'Asia/Kolkata'),
@@ -33,6 +34,7 @@ def studio_facts() -> dict:
         'closed_task_statuses': list(CLOSED_TASK_STATUSES),
         'task_priorities': list(TASK_PRIORITIES),
         'project_types': list(PROJECT_TYPES),
+        'firm_trades': firm_trades(None),     # the firm's trade list, suggested in every trade box
         # Every create-form field the screens draw, from the one registry: {form: {key: {label, kind, max, required, options}}}.
         'form_fields': {form: {name: {'label': row['label'], 'kind': row['kind'], 'max': row['max'],
                                       'required': row['required'], 'options': lists.get(row['options'])}
