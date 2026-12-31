@@ -99,8 +99,7 @@
   align-items: center;
   gap: 6px;
   font-size: 0.74rem;
-  text-transform: uppercase;
-  letter-spacing: 0.07em;
+  letter-spacing:0;
   font-weight: 700;
   padding: 3px 9px;
   border-radius: 999px;
@@ -120,8 +119,7 @@
 
 .tp-section-title {
   font-size: 0.76rem;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing:0;
   color: var(--muted);
   font-weight: 700;
   margin: 0 0 8px 0;
@@ -734,8 +732,7 @@
 
 .tp-timeline-table th {
   font-size: 0.78rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing:0;
   color: var(--muted);
   background: var(--subtle);
 }
@@ -1252,8 +1249,7 @@ tr[data-record-type="task"]:focus-visible,
 
 .tp-prop-k {
   font-size: 0.72rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing:0;
   color: var(--muted);
   font-weight: 600;
 }
