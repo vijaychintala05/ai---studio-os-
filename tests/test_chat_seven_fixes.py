@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import select
 
 from studioos.chart_card import several_spends
+from studioos.chart_of_accounts import local_today
 from studioos.chat_forms import keep_what_was_said
 from studioos.cost_question import _dates, read, read_payee
 from studioos.db import ApprovalTicketItem, ChatMessage, FinanceExpense, FinanceTextEntry, Party, SessionLocal
@@ -208,7 +209,7 @@ def test_days_in_a_message_with_several_entries():
     assert days('paid 5000 for cement yesterday and 2000 for sand', ('record_cost', {'date': TODAY}), ('record_cost', {})) == [(YESTERDAY, None)] * 2
     assert days('kal cement 5000, sand 2000 on 15 Dec', ('record_cost', {'date': '2026-12-15'}), ('record_cost', {})) == [('2026-12-15', None), (None, None)]
     friday = days('order tiles by friday and call the client', ('create_task', {'due_date': '2027-01-04'}), ('create_task', {}))
-    assert date.fromisoformat(friday[0][0]).weekday() == 4 or date.today().weekday() == 4
+    assert date.fromisoformat(friday[0][0]).weekday() == 4 or local_today().weekday() == 4   # the studio's day, not the server's
     assert friday[1] == (None, None)
 
 
