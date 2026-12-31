@@ -683,7 +683,6 @@
   "PUT /api/projects/{project_id}/pin",
   "GET /api/projects/{project_id}/waiting",
   "GET /api/universal/records/{type_key}/{record_id}/comments",
-  "PUT /api/universal/records/{type_key}/{record_id}/follow",
   "PUT /api/universal/records/{type_key}/{record_id}/lock",
   "GET /api/universal/stage-times/{type_key}",
   "GET /api/universal/records/{type_key}/{record_id}/my-note",
