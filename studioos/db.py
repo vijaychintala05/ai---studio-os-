@@ -163,6 +163,14 @@ class RecordComment(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class RecordFollow(Base):
+    """One person following one record, so they are told when it changes. Their own preference; they can stop."""
+    __tablename__ = 'record_follows'
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    record_id: Mapped[int] = mapped_column(ForeignKey('flexible_records.id'), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class TaskTemplate(Base):
     """Reusable studio task template grouped by project stage."""
     __tablename__ = "task_templates"
