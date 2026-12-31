@@ -2580,6 +2580,9 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
         return (f'Sensy could not answer. {friendly_ai_error(error)} No record changed, and your screens and forms work as usual.',
                 [], None, {})
     extra = {}
+    if agent_loop.CUT_NOTE.strip() in text:
+        from .chat_gaps import record_gap
+        record_gap(db, {'reason': 'cut_short'})
     if sink.get('sources'):
         db.info['reply_sources'] = set(sink['sources'])     # picked up (and cleared) by finish_chat for this reply
     if sink.get('balance_choices'):
