@@ -50,7 +50,7 @@ def test_a_snag_said_in_chat_is_saved_only_on_approval_and_like_the_screen(site,
     assert data == {'project_id': site['pid'], 'title': 'Cracked floor tile', 'severity': 'High', 'room_id': room, 'trade_id': trade,
                     'contractor_id': party, 'owner': site['mgr_id'], 'due_date': '2030-01-05'}
     assert _snags() == before                       # nothing is saved before approval
-    _approve(site['mgr'], ticket_id)
+    _approve(site['admin'], ticket_id)           # today's approval rule: the owner
     with SessionLocal() as db:
         side = db.scalar(select(SiteSnag).order_by(SiteSnag.record_id.desc()))
         assert (side.place, side.trade, side.contractor_id) == ('Kitchen', 'Tiling', party)
