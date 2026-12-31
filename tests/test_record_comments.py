@@ -1,7 +1,8 @@
 """Comments and @mentions on custom records. Fictional data only."""
+import pytest
 from sqlalchemy import select
 
-from studioos.db import NotificationEvent, SessionLocal
+from studioos.db import FlexibleRecord, NotificationEvent, SessionLocal
 
 from .conftest import write
 from .test_v0100_one_graph import add_user, client_for, install
@@ -51,3 +52,26 @@ def test_a_follower_is_told_and_can_stop(admin):
     assert write(mine, 'put', base + '/follow', {'following': False}).status_code == 200
     assert write(admin, 'post', base + '/comments', {'body': 'Again'}).status_code == 200
     assert told() == [ravi]
+
+
+def test_a_locked_record_cannot_be_changed_until_unlocked(admin):
+    install(admin, 'work')
+    pid = project(admin)
+    ravi = add_user(admin, 'ravi.kumar', 'architect')
+    values = {'title': 'Fictional door', 'owner': ravi, 'severity': 'Low', 'issue_status': 'Open'}
+    rid = save(admin, propose(admin, 'metadata_record', {'type_key': 'work_issue', 'project_id': pid, 'values': values}))['id']
+    base = f'/api/universal/records/work_issue/{rid}'
+    write(admin, 'put', f'/api/projects/{pid}/members', {'user_ids': [ravi]})
+    assert write(client_for('ravi.kumar'), 'put', base + '/lock', {'locked': True}).status_code == 403
+    assert write(admin, 'put', base + '/lock', {'locked': True}).status_code == 200
+    change = {'kind': 'metadata_record_update', 'evidence': 'fictional test evidence', 'data': {
+        'type_key': 'work_issue', 'record_id': rid, 'expected_version': 1, 'project_id': pid,
+        'values': {**values, 'severity': 'High'}}}
+    refused = write(admin, 'post', '/api/universal/proposals', change)
+    assert refused.status_code == 422 and 'locked' in refused.text
+    with SessionLocal() as db:
+        db.get(FlexibleRecord, rid).data = {**values, 'severity': 'High'}
+        with pytest.raises(ValueError, match='locked'):
+            db.commit()
+    assert write(admin, 'put', base + '/lock', {'locked': False}).status_code == 200
+    assert write(admin, 'post', '/api/universal/proposals', change).status_code == 200

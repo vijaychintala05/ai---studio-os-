@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import notifications, universal_engine, web_push
-from .db import FlexibleRecord, RecordComment, RecordFollow, RecordType, User, add_audit
+from .db import FlexibleRecord, RecordComment, RecordFollow, RecordLock, RecordType, User, add_audit, record_is_locked
 from .deps import get_db
 from .security import current_user
 
@@ -38,6 +38,11 @@ def tell_followers(db, rec, *, actor_id: int | None, what: str, skip=()):
     if to:
         notifications.send(db, to, kind='record_followed', urgency='normal', title='A record you follow changed',
                            body=f'{what} {rt.title} #{rec.id}.', created_by_id=actor_id)
+
+
+class LockIn(BaseModel):
+    model_config = {'extra': 'forbid'}
+    locked: bool
 
 
 class CommentIn(BaseModel):
@@ -73,7 +78,22 @@ def list_comments(type_key: str, record_id: int, user: User = Depends(current_us
     rows = db.scalars(select(RecordComment).where(RecordComment.record_id == record_id)
                       .order_by(RecordComment.id.desc()).limit(100)).all()
     return {'comments': [_out(r) for r in reversed(rows)], 'can_add': user.role != 'viewer',
-            'following': db.get(RecordFollow, (user.id, record_id)) is not None}
+            'following': db.get(RecordFollow, (user.id, record_id)) is not None,
+            'locked': record_is_locked(db, record_id), 'can_lock': user.role == 'admin'}
+
+
+@router.put('/records/{type_key}/{record_id}/lock')
+def lock(type_key: str, record_id: int, v: LockIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rt, rec = _record(db, user, type_key, record_id)
+    if user.role != 'admin':
+        raise HTTPException(403, 'Only the Admin can lock or unlock a record')
+    db.info['write_source'] = f'api:PUT /api/universal/records/{type_key}/{record_id}/lock'
+    if record_is_locked(db, rec.id) != v.locked:
+        db.add(RecordLock(record_id=rec.id, locked=v.locked, user_id=user.id, by_name=user.display_name or user.username))
+        add_audit(db, 'record_lock' if v.locked else 'record_unlock', 'flexible_record', rec.id,
+                  f'{"Locked" if v.locked else "Unlocked"} {rt.title} #{rec.id}', actor=user.username)
+        db.commit()
+    return {'locked': v.locked}
 
 
 @router.put('/records/{type_key}/{record_id}/follow')

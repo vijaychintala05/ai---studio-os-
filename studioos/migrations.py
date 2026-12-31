@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 124
+LATEST_VERSION = 125
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -758,6 +758,10 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 124, 'Following records', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=124)"))
+        # v125: locking records. record_locks is a new table made by create_all. Additive only.
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 125, 'Locked records', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=125)"))
         # v112: checking in from a phone. Three new tables from create_all, and one nullable column: a person's own working days.
         add_column('people_jobs', 'work_week', 'VARCHAR(300)')
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "

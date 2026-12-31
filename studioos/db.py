@@ -171,6 +171,17 @@ class RecordFollow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class RecordLock(Base):
+    """Locking or unlocking one record. Append-only: the newest row says whether it is locked."""
+    __tablename__ = 'record_locks'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    record_id: Mapped[int] = mapped_column(ForeignKey('flexible_records.id'), index=True)
+    locked: Mapped[bool] = mapped_column(Boolean)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'))
+    by_name: Mapped[str] = mapped_column(String(150), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class TaskTemplate(Base):
     """Reusable studio task template grouped by project stage."""
     __tablename__ = "task_templates"
@@ -2532,7 +2543,7 @@ _TRACKED = frozenset({
     'flexible_records', 'gl_account_profiles', 'gl_accounts', 'gl_journals', 'gl_lines', 'gl_posting_recipes',
     'intake_imports', 'legal_holds', 'name_aliases', 'parties', 'party_tax_profiles', 'payment_reversals',
     'payments', 'period_area_locks', 'portal_activity', 'portal_activity_reads', 'project_baselines', 'project_budget_revisions', 'project_chat_messages', 'project_members', 'project_parties', 'project_portals', 'project_schedule_settings',
-    'project_pins', 'project_stages', 'record_comments', 'project_updates', 'projects', 'record_types', 'registered_banks', 'schema_designs', 'schema_suggestions',
+    'project_pins', 'project_stages', 'record_comments', 'record_locks', 'project_updates', 'projects', 'record_types', 'registered_banks', 'schema_designs', 'schema_suggestions',
     'site_reports', 'project_widget_order', 'snag_photos', 'staff_salaries', 'task_comments', 'task_estimates', 'task_links', 'task_structure', 'task_templates', 'tasks', 'tax_rules',
     'ticket_record_events', 'ticket_record_links', 'time_entries', 'time_entry_log', 'universal_calculations',
     'universal_document_definition_revisions', 'universal_document_issues', 'universal_document_templates',
@@ -2602,6 +2613,8 @@ _API_OPERATIONAL_WRITES = {
     'project_pins': (r'api:PUT /api/projects/[0-9]+/pin',),
     'project_updates': (r'api:POST /api/projects/[0-9]+/updates',),
     # A person's own comment on a record. The AI can write none.
+    # The Admin locks or unlocks a record on screen. The AI cannot.
+    'record_locks': (r'api:PUT /api/universal/records/[a-z0-9_]+/[0-9]+/lock',),
     'record_comments': (r'api:POST /api/universal/records/[a-z0-9_]+/[0-9]+/comments',),
     'snag_photos': (r'api:POST /api/snags/[0-9]+/photos', r'api:POST /api/site/photos'),
     'site_photos': (r'api:POST /api/site/photos',),
@@ -2622,7 +2635,7 @@ _API_OPERATIONAL_WRITES = {
 }
 
 
-_INSERT_ONLY = ('record_comments', 'project_updates', 'snag_photos', 'site_photos', 'photo_markups', 'people_checkins', 'people_checkin_evidence', 'people_checkin_decisions')   # evidence: a photo is added by its route, never changed or removed by it
+_INSERT_ONLY = ('record_locks', 'record_comments', 'project_updates', 'snag_photos', 'site_photos', 'photo_markups', 'people_checkins', 'people_checkin_evidence', 'people_checkin_decisions')   # evidence: a photo is added by its route, never changed or removed by it
 
 
 def _requires_ticket(table, origin, ai_origin, *, inserting):
@@ -2727,6 +2740,21 @@ def _transactional_write_journal(session, flush_context):
                 entity_type=obj.__class__.__name__.lower(),entity_id=getattr(obj,'id',None),operation=op))
     finally:
         session.info['_journal_in_progress']=False
+
+def record_is_locked(db, record_id) -> bool:
+    with db.no_autoflush:
+        return bool(db.scalar(select(RecordLock.locked).where(RecordLock.record_id == record_id)
+                              .order_by(RecordLock.id.desc()).limit(1)))
+
+
+@event.listens_for(Session, 'before_flush')
+def _keep_locked_records(session, flush_context, instances):
+    """A locked record cannot be changed or removed by any path, approved change requests included."""
+    for obj in list(session.dirty) + list(session.deleted):
+        if isinstance(obj, FlexibleRecord) and (obj in session.deleted or session.is_modified(obj, include_collections=False)):
+            if record_is_locked(session, obj.id):
+                raise ValueError(f'Record #{obj.id} is locked. The Admin can unlock it first.')
+
 
 def add_audit(db, action, entity_type, entity_id, description, actor='system'):
     db.add(Audit(actor=actor,action=action, entity_type=entity_type, entity_id=entity_id, description=description))

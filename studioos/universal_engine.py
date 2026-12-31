@@ -9,7 +9,7 @@ import re
 from decimal import Decimal, InvalidOperation
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from .db import (RecordType, FlexibleRecord, UniversalRelationshipType, UniversalEdge,
+from .db import (RecordType, FlexibleRecord, record_is_locked, UniversalRelationshipType, UniversalEdge,
                  UniversalRecordRevision, UniversalMetadataVersion, UniversalSavedView, UniversalWorkflow,
                  UniversalWorkflowNotice, UniversalCalculation, UniversalDocumentTemplate, Project, Party, ApprovalTicket,
                  User, Task, Document, add_audit, now)
@@ -328,6 +328,7 @@ def validate_record_item(db:Session,d:dict,actor=None,update=False):
     if update:
         record=db.get(FlexibleRecord,d.get('record_id'))
         if not record or record.deleted_at or record.record_type!=key:raise ValueError('Record not found')
+        if record_is_locked(db,record.id):raise ValueError(f'Record #{record.id} is locked. The Admin can unlock it first.')
         if actor is not None:require_project_access(db,actor,record.project_id)
         if type(d.get('expected_version')) is not int or d['expected_version']<=0:
             raise ValueError('Optimistic expected_version required')

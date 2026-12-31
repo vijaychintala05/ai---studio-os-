@@ -684,6 +684,7 @@
   "GET /api/projects/{project_id}/waiting",
   "GET /api/universal/records/{type_key}/{record_id}/comments",
   "PUT /api/universal/records/{type_key}/{record_id}/follow",
+  "PUT /api/universal/records/{type_key}/{record_id}/lock",
   "POST /api/universal/records/{type_key}/{record_id}/comments"
  ],
  "reviewed_open_routes": [
@@ -743,7 +744,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 662,
+ "route_count": 663,
  "routes": [
   {
    "dependencies": [],
@@ -8891,6 +8892,18 @@
     "PUT"
    ],
    "path": "/api/universal/records/{type_key}/{record_id}/follow",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "lock",
+   "methods": [
+    "PUT"
+   ],
+   "path": "/api/universal/records/{type_key}/{record_id}/lock",
    "status_code": null
   }
  ]
