@@ -272,7 +272,9 @@ def _validate_checklist(db, d, user):
     last = db.scalar(select(SiteCheckTemplate).where(SiteCheckTemplate.name_key == key).order_by(SiteCheckTemplate.version.desc()))
     if d.get('retired') and last is None:
         raise ValueError('That checklist does not exist')
-    return key, last, dict(name=name, trade=_text(d, 'trade', 'Trade', 80), items=_clean_items(d.get('items')), retired=d.get('retired', False))
+    from .trade_list import check
+    trade = check(db, _text(d, 'trade', 'Trade', 80), last.trade if last else '')
+    return key, last, dict(name=name, trade=trade, items=_clean_items(d.get('items')), retired=d.get('retired', False))
 
 
 def live_templates(db):
@@ -356,6 +358,18 @@ def _rows(d, key, words):
     if not isinstance(rows, list) or len(rows) > MAX_REPORT_LINES or any(not isinstance(r, dict) for r in rows):
         raise ValueError(f'{words}: use at most {MAX_REPORT_LINES} lines')
     return rows
+
+
+def _add_trade_to_project(db, pid, name):
+    """A snag may name a trade of the firm's list that its project has not added. Adding it lets the trade filter show it."""
+    normalized = '|' + ' '.join(name.casefold().split())
+    area = db.scalar(select(ProjectArea).where(ProjectArea.project_id == pid, ProjectArea.kind == 'trade',
+                                               ProjectArea.normalized == normalized))
+    if area is None:
+        area = ProjectArea(project_id=pid, kind='trade', normalized=normalized, name=name, zone='')
+        db.add(area)
+        db.flush()
+    return area
 
 
 def _trade(db, pid, row):
@@ -700,6 +714,8 @@ def _apply_snag(db, d, user, item, actor):
     db.add(SiteSnag(record_id=record.id, project_id=record.project_id, detail=v['detail'], place=v['place'],
                     trade=v['trade_name'], contractor_id=v['contractor'], source=v['source'], source_id=v['source_id'],
                     source_item=v['source_item']))
+    if v['trade'] is None and v['trade_name']:
+        v['trade'] = _add_trade_to_project(db, record.project_id, v['trade_name'])
     if v['room'] or v['trade']:
         from .work_models import ProjectClassification   # the project's room and trade filter reads this
         db.add(ProjectClassification(project_id=record.project_id, source='snag', source_id=record.id, room_ids=[v['room'].id] if v['room'] else [],

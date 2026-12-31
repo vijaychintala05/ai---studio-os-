@@ -611,6 +611,11 @@ def _project_dates_in_order(db, d, kind):
         raise ValueError('The target end date cannot be before the start date.')
 
 
+def _trade_spelling(db, name):
+    from .trade_list import listed
+    return listed(db, name) or name or ''
+
+
 def validate_item(db:Session,item):
     if item.item_type == work_hub_tickets.TYPE:
         work_hub_tickets.validate(db, item)
@@ -854,6 +859,9 @@ def validate_item(db:Session,item):
         if kind.startswith('update_') and not item.before_data:raise ValueError('Existing party ID required')
         from . import validators as _validators
         unchanged = item.before_data or {}      # an old record can still be edited; only a new value is checked
+        if kind.endswith('_vendor'):
+            from .trade_list import check as check_trade
+            check_trade(db, d.get('trade'), unchanged.get('trade'))
         if str(d.get('email') or '').strip() and d['email'] != unchanged.get('email'):
             _validators.email(d['email'])
         gst_t = str(d.get('gst_treatment') or 'unregistered').strip().lower()
@@ -1144,7 +1152,7 @@ def apply_item(db:Session,item,actor):
             bank_account_name=(d.get('bank_account_name') or '').strip()[:120],
             bank_ifsc=(d.get('bank_ifsc') or '').strip().upper(),
             bank_masked_number=(d.get('bank_masked_number') or '').strip()[:40],
-            trade=d.get('trade','') or '',
+            trade=_trade_spelling(db, d.get('trade')) if typ=='create_vendor' else d.get('trade','') or '',
         )
         db.add(obj)
     elif typ in ('update_client','update_vendor'):
@@ -1152,6 +1160,7 @@ def apply_item(db:Session,item,actor):
         if not obj or obj.deleted_at or obj.kind!=typ.split('_')[1]:raise ValueError('Party no longer exists')
         for k,v in d.items():
             if k in ('gstin','pan','bank_ifsc') and isinstance(v,str):v=v.strip().upper()
+            if k=='trade' and typ=='update_vendor':v=_trade_spelling(db,v)
             if k!='id':setattr(obj,k,v)
         if 'gstin' in d and len(obj.gstin or '')==15 and not (obj.pan or '').strip():
             obj.pan=obj.gstin[2:12]
