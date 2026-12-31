@@ -168,8 +168,8 @@ SETTINGS: tuple[Setting, ...] = (
        'reads photos (Claude, OpenAI or Gemini).'),
 
     # ---- Projects and tasks
-    _s('trade_list', 'work', 'Trade list', 'The trades your firm uses, one on each line. Every project picks its trades from this '
-       'list. Leave it empty to type any name.', kind='list', edit=PANEL, default='', words='carpenter electrician contractor work type'),
+    _s('trade_list', 'work', 'Trade list', 'The trades your firm uses, one on each line. Projects, tasks, suppliers and checklists pick their trades '
+       'from this list. Leave it empty to type any name.', kind='list', edit=PANEL, default='', words='carpenter electrician contractor work type'),
 
     # ---- Money and Books
     _s('expense_no_vendor_limit', 'money', 'Largest expense without a supplier', 'An expense above this must name a '

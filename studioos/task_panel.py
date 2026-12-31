@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .trade_list import check as check_trade, listed
 from .access import can_access_project, can_access_task, visible_project_ids
 from .client_portal_models import ClientContact
 from .db import (
@@ -791,6 +792,7 @@ def validate_task_data(db: Session, data: dict, *, is_update: bool = False,
         value = data.get(key, '')
         if not isinstance(value, str) or len(value) > 80 or (value and not effective_project_id):
             raise ValueError(f'Use a {key} of up to 80 characters on a project task.')
+    check_trade(db, (data.get('trade') or '').strip(), (existing_task.trade if existing_task else '') or '')
     return {
         'workflow': workflow,
         'task_type': task_type,
@@ -823,7 +825,10 @@ def apply_task_extras(db: Session, task: Task, data: dict, clean: dict, actor: s
         task.workflow_step = next(s['key'] for s in clean['workflow'].definition['statuses'] if s.get('start'))
     for key in ('room', 'trade'):
         if key in data:
-            setattr(task, key, data[key].strip() or None)
+            value = data[key].strip()
+            if key == 'trade':
+                value = listed(db, value) or value       # the firm list's spelling
+            setattr(task, key, value or None)
     # Sync TaskStructure (stage_id and start_date) so Gantt/workload/structure views stay consistent.
     stage_id = clean.get('stage_id')
     start_date = (clean.get('start_date') or '') if 'start_date' in data else (task.start_date or '')
