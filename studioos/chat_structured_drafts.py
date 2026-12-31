@@ -78,6 +78,8 @@ OPERATIONS = {
         'create_task': (__name__, 'TaskCreateChatIn', 'create_task'),
         'update_task': (__name__, 'TaskUpdateChatIn', 'update_task'),
     },
+    # Its own small form, so its fields are not sent with every task request (the request to the AI has a size limit).
+    'report_snag': {'create': ('snag_draft', 'SnagChatIn', 'sitework_snag')},
     'project_and_work_manage': {
         'add_stage': (None, None, 'work_stage'),
         'add_dependency': (None, None, 'work_link'),
@@ -111,6 +113,7 @@ OPERATIONS = {
 AGENT_ONLY = {'people_leave_draft': frozenset(OPERATIONS['people_leave_draft']),
               'request_own_leave': frozenset({'create'}), 'record_client_receipt': frozenset({'create'}),
               'timer_and_work_propose': frozenset({'project_note', 'task_comment', 'create_task', 'update_task'}),
+              'report_snag': frozenset({'create'}),
               'project_and_work_manage': frozenset({'create_client', 'update_client', 'create_vendor', 'update_vendor',
                                                     'create_project', 'update_project'})}
 # How open_form names a form to the agent when the action table's label does not say what the agent may draft there.
@@ -118,6 +121,7 @@ AGENT_LABELS = {
     'project_and_work_manage': ('New or changed suppliers (vendors), clients and projects; project stages, budgets '
                                 'and workflows'),
     'timer_and_work_propose': 'Project notes, task comments, new tasks (personal ones too), task changes (progress, status, due date)',
+    'report_snag': 'A defect on site to be fixed',
 }
 # Kinds whose chat fields are already the ticket's own field names: empty values are dropped so an update changes
 # only what the person said.
