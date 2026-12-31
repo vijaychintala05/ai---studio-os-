@@ -1,7 +1,13 @@
 """Comments and @mentions on custom records. Fictional data only."""
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
 from sqlalchemy import select
 
-from studioos.db import NotificationEvent, SessionLocal
+from studioos.db import FlexibleRecord, NotificationEvent, SessionLocal
 
 from .conftest import write
 from .test_v0100_one_graph import add_user, client_for, install
@@ -51,3 +57,62 @@ def test_a_follower_is_told_and_can_stop(admin):
     assert write(mine, 'put', base + '/follow', {'following': False}).status_code == 200
     assert write(admin, 'post', base + '/comments', {'body': 'Again'}).status_code == 200
     assert told() == [ravi]
+
+
+def test_a_locked_record_cannot_be_changed_until_unlocked(admin):
+    install(admin, 'work')
+    pid = project(admin)
+    ravi = add_user(admin, 'ravi.kumar', 'architect')
+    values = {'title': 'Fictional door', 'owner': ravi, 'severity': 'Low', 'issue_status': 'Open'}
+    rid = save(admin, propose(admin, 'metadata_record', {'type_key': 'work_issue', 'project_id': pid, 'values': values}))['id']
+    base = f'/api/universal/records/work_issue/{rid}'
+    write(admin, 'put', f'/api/projects/{pid}/members', {'user_ids': [ravi]})
+    assert write(client_for('ravi.kumar'), 'put', base + '/lock', {'locked': True}).status_code == 403
+    assert write(admin, 'put', base + '/lock', {'locked': True}).status_code == 200
+    change = {'kind': 'metadata_record_update', 'evidence': 'fictional test evidence', 'data': {
+        'type_key': 'work_issue', 'record_id': rid, 'expected_version': 1, 'project_id': pid,
+        'values': {**values, 'severity': 'High'}}}
+    refused = write(admin, 'post', '/api/universal/proposals', change)
+    assert refused.status_code == 422 and 'locked' in refused.text
+    with SessionLocal() as db:
+        db.get(FlexibleRecord, rid).data = {**values, 'severity': 'High'}
+        with pytest.raises(ValueError, match='locked'):
+            db.commit()
+    assert write(admin, 'put', base + '/lock', {'locked': False}).status_code == 200
+    assert write(admin, 'post', '/api/universal/proposals', change).status_code == 200
+
+
+def test_merging_fills_only_empty_fields():
+    if not shutil.which('node'):
+        pytest.skip('node not installed')
+    src = (Path(__file__).resolve().parent.parent / 'studioos' / 'static' / 'universal.js').read_text(encoding='utf-8')
+    body = src[src.index('function uMergedValues('):src.index('/* Comments under one record. */')]
+    out = subprocess.run(['node', '-e', body + "console.log(JSON.stringify(uMergedValues({a:'keep',b:'',n:0},{a:'other',b:'filled',c:2,n:9})))"],
+                         capture_output=True, text=True, timeout=30, check=True)
+    assert json.loads(out.stdout) == {'a': 'keep', 'b': 'filled', 'n': 0, 'c': 2}
+
+
+def test_days_at_each_stage():
+    from datetime import datetime, timedelta
+
+    from studioos.record_social import stage_durations
+    day = datetime(2026, 12, 1)
+    history = {1: [(day, 'Open'), (day + timedelta(days=2), 'Done')], 2: [(day, 'Open')]}
+    got = stage_durations(history, 'issue_status', day + timedelta(days=4))
+    assert got == {'Open': {'records': 2, 'average_days': 3.0, 'longest_days': 4.0}, 'Done': {'records': 1, 'average_days': 2.0, 'longest_days': 2.0}}
+
+
+def test_a_private_note_is_only_for_its_writer(admin):
+    install(admin, 'work')
+    pid = project(admin)
+    ravi = add_user(admin, 'ravi.kumar', 'architect')
+    write(admin, 'put', f'/api/projects/{pid}/members', {'user_ids': [ravi]})
+    rid = save(admin, propose(admin, 'metadata_record', {'type_key': 'work_issue', 'project_id': pid, 'values': {
+        'title': 'Fictional window', 'owner': ravi, 'severity': 'Low', 'issue_status': 'Open'}}))['id']
+    url = f'/api/universal/records/work_issue/{rid}/my-note'
+    mine = client_for('ravi.kumar')
+    assert write(mine, 'put', url, {'body': 'Ask about the hinge'}).status_code == 200
+    assert mine.get(url).json() == {'body': 'Ask about the hinge'}
+    assert admin.get(url).json() == {'body': ''}
+    assert 'hinge' not in admin.get('/api/export').text
+    assert write(mine, 'put', url, {'body': ''}).status_code == 200 and mine.get(url).json() == {'body': ''}

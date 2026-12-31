@@ -204,7 +204,7 @@ function universalView(){
  const hint=f.primitive==='money'?'Exact INR value, e.g. 1200.50':f.primitive==='decimal'?'Exact decimal value':'';
  return `<label class="universal-field"><span>${label} ${f.required?'*':''}</span><input class="form-input" type="${typ}" name="u-${key}" ${typ==='number'?'step="1"':''} placeholder="${hint}" ${required}></label>`;
  })}<button class="btn btn-primary" type="submit">Send for approval</button></form></div></section>
- <section class="panel"><div class="panel-head"><div><h3>Records</h3><p class="muted">Saved only after a change request is approved</p></div></div><div class="panel-body"><div class="universal-filter"><label>Field<select class="form-input" id="uFilterField"><option value="">All records</option>${sel.ui_form.fields.filter(f=>['text','date','integer','decimal','enum'].includes(f.primitive)).map(f=>`<option value="${esc(f.key)}">${esc(f.label)}</option>`).join('')}</select></label><label>Operator<select id="uFilterOp" class="form-input"><option value="eq">Equals</option><option value="lte">On/before or ≤</option><option value="gte">On/after or ≥</option><option value="contains">Contains</option></select></label><label>Value<input id="uFilterValue" class="form-input" placeholder="Filter value"></label><button class="btn btn-secondary" data-u="filter">Apply filter</button></div><div class="universal-records">${uRecords.length?uRecords.map(r=>`<article class="newtype-card"><strong>#${r.id}</strong> · ${esc(r.type_key)} <button class="btn btn-secondary btn-sm" data-u="edit-record" data-id="${Number(r.id)}">Edit</button> <button class="btn btn-secondary btn-sm" data-u="delete-record" data-id="${Number(r.id)}">Soft delete</button> ${uRelations.some(q=>q.source_type===sel.key)?`<button class="btn btn-secondary btn-sm" data-u="link-record" data-id="${Number(r.id)}">Link related record</button>`:''} <button class="btn btn-secondary btn-sm" data-u="comments" data-id="${Number(r.id)}">Comments</button> <small>Project ${r.project_id??'not specified'}</small><div class="universal-record-values">${Object.entries(r.values||{}).map(([k,v])=>`<div><strong>${esc(k)}:</strong> ${uText(v)}</div>`).join('')}</div><div id="uTalk-${Number(r.id)}"></div></article>`).join(''):'<p class="muted">No records loaded. Use the filter or refresh button.</p>'}</div><button class="btn btn-secondary" data-u="load-records">Refresh records</button> <button class="btn btn-secondary" data-u="dashboard">Count dashboard</button> ${isAdmin()?'<button class="btn btn-secondary" data-u="new-view">Propose saved view</button> <button class="btn btn-secondary" data-u="new-workflow">Propose notification rule</button>':''}</div></section>`:'';
+ <section class="panel"><div class="panel-head"><div><h3>Records</h3><p class="muted">Saved only after a change request is approved</p></div></div><div class="panel-body"><div class="universal-filter"><label>Field<select class="form-input" id="uFilterField"><option value="">All records</option>${sel.ui_form.fields.filter(f=>['text','date','integer','decimal','enum'].includes(f.primitive)).map(f=>`<option value="${esc(f.key)}">${esc(f.label)}</option>`).join('')}</select></label><label>Operator<select id="uFilterOp" class="form-input"><option value="eq">Equals</option><option value="lte">On/before or ≤</option><option value="gte">On/after or ≥</option><option value="contains">Contains</option></select></label><label>Value<input id="uFilterValue" class="form-input" placeholder="Filter value"></label><button class="btn btn-secondary" data-u="filter">Apply filter</button></div><div class="universal-records">${uRecords.length?uRecords.map(r=>`<article class="newtype-card"><strong>#${r.id}</strong> · ${esc(r.type_key)} <button class="btn btn-secondary btn-sm" data-u="edit-record" data-id="${Number(r.id)}">Edit</button> <button class="btn btn-secondary btn-sm" data-u="delete-record" data-id="${Number(r.id)}">Soft delete</button> ${uRelations.some(q=>q.source_type===sel.key)?`<button class="btn btn-secondary btn-sm" data-u="link-record" data-id="${Number(r.id)}">Link related record</button>`:''} <button class="btn btn-secondary btn-sm" data-u="comments" data-id="${Number(r.id)}">Comments</button> <button class="btn btn-secondary btn-sm" data-u="copy-record" data-id="${Number(r.id)}">Copy</button> <button class="btn btn-secondary btn-sm" data-u="merge-record" data-id="${Number(r.id)}">Merge into…</button> <small>Project ${r.project_id??'not specified'}</small><div class="universal-record-values">${Object.entries(r.values||{}).map(([k,v])=>`<div><strong>${esc(k)}:</strong> ${uText(v)}</div>`).join('')}</div>${uStepButtons(r)}<div id="uTalk-${Number(r.id)}"></div></article>`).join(''):'<p class="muted">No records loaded. Use the filter or refresh button.</p>'}</div><button class="btn btn-secondary" data-u="load-records">Refresh records</button> <button class="btn btn-secondary" data-u="dashboard">Count dashboard</button> ${sel.ui_form.fields.some(f=>f.primitive==='enum')?'<button class="btn btn-secondary" data-u="stage-times">Time at each stage</button>':''} <div id="uStages"></div> ${isAdmin()?'<button class="btn btn-secondary" data-u="new-view">Propose saved view</button> <button class="btn btn-secondary" data-u="new-workflow">Propose notification rule</button>':''}</div></section>`:'';
  return head('Custom record types','Your own kinds of record, with the boxes you choose. The owner approves every new kind.')+
  `<div class="universal-toolbar"><button class="btn btn-secondary" data-u="load-types">Refresh</button> ${isAdmin()?'<button class="btn btn-primary" data-u="new-type">New kind of record</button>':''}</div><div class="universal-tabs">${tabs||`<p>${uCatalog.busy?'Loading your kinds of record…':uCatalog.failed?'The kinds of record could not be loaded. Press Refresh.':'No kinds of record yet. Add the first one.'}</p>`}</div><p class="muted" id="uNotice" role="status">${esc(uNotice)}</p>${typeof uBuilderHtml==='function'?uBuilderHtml():''}${body}
  <section class="panel"><div class="panel-body"><h3>Saved views</h3>${uViews.length?'':`<p class="muted">${uCatalog.busy?'Loading…':'No saved views yet. Open a kind of record, filter it, and save the view.'}</p>`}
@@ -286,11 +286,34 @@ function ledgerView(){
 function staffReimbursementPanel(){
  return `<h3>Pay back staff</h3><p class="muted">Approved expenses that someone paid from their own pocket.</p><div id="uStaffClaims">${uiLoading(3,'Loading claims…')}</div>`;
 }
+/* One tap to move a record to another status. It still goes for approval, like any change. */
+function uStepButtons(r){
+ const f=(uSelected?.ui_form?.fields||[]).find(x=>x.primitive==='enum'&&/status|stage/i.test(x.key));
+ if(!f)return '';
+ return `<div class="g-actions">${(f.options||[]).filter(o=>o!==r.values?.[f.key]).map(o=>`<button type="button" class="btn btn-secondary btn-sm" data-u="step-record" data-id="${Number(r.id)}" data-field="${esc(f.key)}" data-value="${esc(o)}">Move to ${esc(o)}</button>`).join('')}</div>`;
+}
+/* Put one record's values into the record form. */
+function uFillForm(values,projectId){
+ const form=document.getElementById('uRecordForm');form.elements['u-project'].value=projectId||'';
+ for(const f of uSelected.ui_form.fields){
+  const input=form.elements['u-'+f.key];const v=values[f.key];if(!input||v===undefined||v===null)continue;
+  input.value=f.primitive==='money'?v.amount:f.primitive==='quantity'?v.value:String(v);
+  if(f.primitive==='quantity')form.elements['u-unit-'+f.key].value=v.unit;
+ }
+}
+/* The record being kept, with its empty fields filled from the other one. Nothing is overwritten. */
+function uMergedValues(keep,other){
+ const out={...keep};
+ for(const [k,v] of Object.entries(other))if(out[k]===undefined||out[k]===null||out[k]==='')out[k]=v;
+ return out;
+}
+
 /* Comments under one record. */
 async function uShowComments(id){
  const box=document.getElementById('uTalk-'+id);if(!box)return;
  const r=await api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${id}/comments`);
- box.innerHTML=`<button type="button" class="btn btn-secondary btn-sm" data-u="follow" data-id="${id}" data-on="${r.following?'':'1'}">${r.following?'Stop following':'Follow this record'}</button>`+(r.comments.map(c=>`<p><strong>${esc(c.by)}</strong> <small class="muted">${esc(time(c.at))}</small><br>${esc(c.body)}</p>`).join('')||'<p class="muted">No comments yet.</p>')+
+ const mine=await api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${id}/my-note`);
+ box.innerHTML=`<label class="field" for="uNote-${id}"><span>My private note (only you see it in StudioOS)</span><textarea class="form-input" id="uNote-${id}" maxlength="2000">${esc(mine.body)}</textarea></label><button type="button" class="btn btn-secondary btn-sm" data-u="save-note" data-id="${id}">Save my note</button>`+(r.locked?'<p><strong>Locked.</strong> It cannot be changed or removed.</p>':'')+(r.can_lock?`<button type="button" class="btn btn-secondary btn-sm" data-u="lock" data-id="${id}" data-on="${r.locked?'':'1'}">${r.locked?'Unlock':'Lock record'}</button> `:'')+`<button type="button" class="btn btn-secondary btn-sm" data-u="follow" data-id="${id}" data-on="${r.following?'':'1'}">${r.following?'Stop following':'Follow this record'}</button>`+(r.comments.map(c=>`<p><strong>${esc(c.by)}</strong> <small class="muted">${esc(time(c.at))}</small><br>${esc(c.body)}</p>`).join('')||'<p class="muted">No comments yet.</p>')+
   (r.can_add?`<label class="field" for="uSay-${id}"><span>Add a comment. Type @ and a sign-in name to tell someone.</span><textarea class="form-input" id="uSay-${id}" maxlength="2000"></textarea></label><button type="button" class="btn btn-primary btn-sm" data-u="add-comment" data-id="${id}">Save comment</button>`:'');
 }
 document.addEventListener('change',e=>{
@@ -765,11 +788,48 @@ document.addEventListener('click',async e=>{
   if(action==='dashboard'){
    const r=await api('/api/universal/dashboard/'+encodeURIComponent(uSelected.key));uNotice=`${uSelected.title}: ${r.value} approved records (accessible to you)`;render();return;
   }
+  if(action==='step-record'){
+   const r=await api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${Number(b.dataset.id)}`);
+   if(!await askConfirm(`Send record #${r.id} for approval as “${b.dataset.value}”?`))return;
+   uEditing=r;render();uFillForm(r.values,r.project_id);
+   const form=document.getElementById('uRecordForm');form.elements['u-'+b.dataset.field].value=b.dataset.value;form.requestSubmit();return;
+  }
+  if(action==='stage-times'){
+   const fields=uSelected.ui_form.fields.filter(f=>f.primitive==='enum'),field=fields.find(f=>/status|stage/i.test(f.key))||fields[0];
+   const r=await api(`/api/universal/stage-times/${encodeURIComponent(uSelected.key)}?field=${encodeURIComponent(field.key)}`);
+   const rows=Object.entries(r.stages);
+   document.getElementById('uStages').innerHTML=rows.length?`<table class="data-table"><thead><tr><th>${esc(field.label)}</th><th>Records</th><th>Average days</th><th>Longest</th></tr></thead><tbody>${rows.map(([k,v])=>`<tr><td>${esc(k)}</td><td>${Number(v.records)}</td><td>${Number(v.average_days)}</td><td>${Number(v.longest_days)}</td></tr>`).join('')}</tbody></table>`:'<p class="muted">No history yet.</p>';return;
+  }
+  if(action==='copy-record'){
+   const r=await api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${Number(b.dataset.id)}`);
+   uEditing=null;uNotice=`A copy of record #${r.id} is filled in above. Change what differs, then send it for approval. Links and comments are not copied.`;render();
+   uFillForm(r.values,r.project_id);document.getElementById('uRecordForm').scrollIntoView({block:'center'});return;
+  }
+  if(action==='merge-record'){
+   const from=Number(b.dataset.id),into=Number(String(await askText(`Merge record #${from} into which record? Enter its number.`)||'').replace('#',''));
+   if(!into)return;
+   if(into===from)throw new Error('Choose a different record.');
+   const [other,keep]=await Promise.all([from,into].map(id=>api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${id}`)));
+   if((other.project_id||null)!==(keep.project_id||null))throw new Error('Both records must belong to the same project.');
+   uEditing=keep;render();uFillForm(uMergedValues(keep.values,other.values),keep.project_id);
+   uNotice=`Record #${into} with its empty fields filled from #${from}. Check it and send it for approval. After it is approved, delete #${from} yourself. Links and comments stay where they are.`;
+   document.getElementById('uNotice').textContent=uNotice;document.getElementById('uRecordForm').scrollIntoView({block:'center'});return;
+  }
   if(action==='comments'){await uShowComments(Number(b.dataset.id));return;}
   if(action==='follow'){
    const id=Number(b.dataset.id),on=b.dataset.on==='1';
    await api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${id}/follow`,{method:'PUT',body:JSON.stringify({following:on})});
    await uShowComments(id);notify(on?'You will be told when this record changes.':'You stopped following it.');return;
+  }
+  if(action==='lock'){
+   const id=Number(b.dataset.id),on=b.dataset.on==='1';
+   await api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${id}/lock`,{method:'PUT',body:JSON.stringify({locked:on})});
+   await uShowComments(id);notify(on?'Record locked.':'Record unlocked.');return;
+  }
+  if(action==='save-note'){
+   const id=Number(b.dataset.id),body=document.getElementById('uNote-'+id).value;
+   await api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${id}/my-note`,{method:'PUT',body:JSON.stringify({body})});
+   notify('Your note is saved.');return;
   }
   if(action==='add-comment'){
    const id=Number(b.dataset.id),input=document.getElementById('uSay-'+id),body=input.value.trim();
@@ -781,13 +841,7 @@ document.addEventListener('click',async e=>{
   if(action==='edit-record'){
    const r=await api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${Number(b.dataset.id)}`);
    uEditing=r;render();
-   const form=document.getElementById('uRecordForm');form.elements['u-project'].value=r.project_id||'';
-   for(const f of uSelected.ui_form.fields){
-    const input=form.elements['u-'+f.key];const v=r.values[f.key];if(!input||v===undefined)continue;
-    input.value=f.primitive==='money'?v.amount:f.primitive==='quantity'?v.value:
-       f.primitive==='boolean'?String(v):String(v);
-    if(f.primitive==='quantity')form.elements['u-unit-'+f.key].value=v.unit;
-   }
+   uFillForm(r.values,r.project_id);
    uNotice=`Editing record #${r.id}. Changes still need a change request.`;
    document.getElementById('uRecordForm').scrollIntoView({block:'center'});return;
   }

@@ -9,7 +9,7 @@ import re
 from decimal import Decimal, InvalidOperation
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from .db import (RecordType, FlexibleRecord, UniversalRelationshipType, UniversalEdge,
+from .db import (RecordType, FlexibleRecord, record_is_locked, UniversalRelationshipType, UniversalEdge,
                  UniversalRecordRevision, UniversalMetadataVersion, UniversalSavedView, UniversalWorkflow,
                  UniversalWorkflowNotice, UniversalCalculation, UniversalDocumentTemplate, Project, Party, ApprovalTicket,
                  User, Task, Document, add_audit, now)
@@ -328,6 +328,7 @@ def validate_record_item(db:Session,d:dict,actor=None,update=False):
     if update:
         record=db.get(FlexibleRecord,d.get('record_id'))
         if not record or record.deleted_at or record.record_type!=key:raise ValueError('Record not found')
+        if record_is_locked(db,record.id):raise ValueError(f'Record #{record.id} is locked. The Admin can unlock it first.')
         if actor is not None:require_project_access(db,actor,record.project_id)
         if type(d.get('expected_version')) is not int or d['expected_version']<=0:
             raise ValueError('Optimistic expected_version required')
@@ -744,6 +745,8 @@ def apply_item(db:Session,item,actor):
         current=db.scalar(select(UniversalRecordRevision.version).where(UniversalRecordRevision.record_id==obj.id)
               .order_by(UniversalRecordRevision.version.desc()).limit(1))
         obj.deleted_at=now()
+        from .outgoing_updates import note
+        note(db,'record_deleted',obj.record_type,obj.id)
         db.add(UniversalRecordRevision(record_id=obj.id,version=current+1,before_data=prior,
                 after_data={'soft_deleted':True,'values_preserved':prior},
                 definition_version=int((db.get(RecordType,obj.record_type).design or {}).get('version',1)),
@@ -777,6 +780,8 @@ def apply_item(db:Session,item,actor):
                 db.add(edge)
             db.flush()
         workflow_notification(db,obj,version,'record_created' if typ=='metadata_record' else 'record_updated',item.ticket_id,actor)
+        from .outgoing_updates import note
+        note(db,'record_created' if typ=='metadata_record' else 'record_updated',obj.record_type,obj.id)
         if typ!='metadata_record':
             from .record_social import tell_followers
             tell_followers(db,obj,actor_id=None,what='A change was approved on')

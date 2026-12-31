@@ -76,7 +76,7 @@ NEVER = {
     'Private chats and AI working data': """
         chat_sessions chat_messages chat_card_tokens chat_feedback chat_revisions chat_figure_snapshots
         chat_block_snapshots context_summaries ai_turns ai_turn_events ai_drafts ai_draft_versions
-        chat_message_sources ai_call_log ai_corrections asked_questions name_aliases mcp_calls
+        chat_message_sources private_record_notes ai_call_log ai_corrections asked_questions name_aliases mcp_calls
         client_conversation_proofs
     """.split(),
     "The app's own logs and internal bookkeeping": """
@@ -114,7 +114,7 @@ NOT_YET = """
     intake_imports payments people_checkin_evidence
     photo_markups portal_activity project_areas
     project_classifications project_delivery_versions project_parties project_portals record_attachments
-    record_comments record_follows site_check_templates site_settings task_estimates task_templates tax_rules
+    record_comments record_follows record_locks site_check_templates site_settings task_estimates task_templates tax_rules
     universal_calculations universal_edges
     universal_reports universal_saved_views universal_workflows work_templates
     work_workflows

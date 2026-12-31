@@ -79,6 +79,8 @@ services:
       GEMINI_MODEL: ${GEMINI_MODEL:-}
       STUDIOOS_CHAT_CONVERSATION: ${STUDIOOS_CHAT_CONVERSATION:-false}
       STUDIOOS_CHAT_CARDS: ${STUDIOOS_CHAT_CARDS:-false}
+      STUDIOOS_UPDATES_URL: ${STUDIOOS_UPDATES_URL:-}
+      STUDIOOS_UPDATES_SECRET: ${STUDIOOS_UPDATES_SECRET:-}
       STUDIOOS_AGENT_CHAT: ${STUDIOOS_AGENT_CHAT:-false}
       STUDIOOS_AGENT_DRAFTS: ${STUDIOOS_AGENT_DRAFTS:-false}
       # Chat extras, off unless switched on here. Approving from chat stays out on purpose.

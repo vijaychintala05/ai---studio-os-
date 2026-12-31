@@ -683,8 +683,12 @@
   "PUT /api/projects/{project_id}/pin",
   "GET /api/projects/{project_id}/waiting",
   "GET /api/universal/records/{type_key}/{record_id}/comments",
+  "PUT /api/universal/records/{type_key}/{record_id}/lock",
   "PUT /api/universal/records/{type_key}/{record_id}/follow",
-  "POST /api/universal/records/{type_key}/{record_id}/comments"
+  "POST /api/universal/records/{type_key}/{record_id}/comments",
+  "GET /api/universal/stage-times/{type_key}",
+  "GET /api/universal/records/{type_key}/{record_id}/my-note",
+  "PUT /api/universal/records/{type_key}/{record_id}/my-note"
  ],
  "reviewed_open_routes": [
   "DELETE GET PATCH PUT /mcp",
@@ -743,7 +747,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 662,
+ "route_count": 666,
  "routes": [
   {
    "dependencies": [],
@@ -8891,6 +8895,54 @@
     "PUT"
    ],
    "path": "/api/universal/records/{type_key}/{record_id}/follow",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "lock",
+   "methods": [
+    "PUT"
+   ],
+   "path": "/api/universal/records/{type_key}/{record_id}/lock",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "stage_times",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/universal/stage-times/{type_key}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "my_note",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/universal/records/{type_key}/{record_id}/my-note",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "save_my_note",
+   "methods": [
+    "PUT"
+   ],
+   "path": "/api/universal/records/{type_key}/{record_id}/my-note",
    "status_code": null
   }
  ]

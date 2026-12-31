@@ -4,6 +4,8 @@ from __future__ import annotations
 # Files and exports, sign-in and settings, AI working data, form options, one record at a time, or covered by the copy.
 SKIPPED = """
 /api/activity/people
+/api/universal/records/{type_key}/{record_id}/my-note
+/api/universal/stage-times/{type_key}
 /api/universal/records/{type_key}/{record_id}/comments
 /api/agents
 /api/ai/alias-suggestions
