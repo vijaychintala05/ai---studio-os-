@@ -65,15 +65,13 @@ self.addEventListener('fetch', event => {
     return;
   }
   if (ASSETS.includes(url.pathname + url.search)) {
-    // Stale-while-revalidate so deploys propagate without HTML/JS version skew.
+    // This cache belongs to one version and each address carries the fingerprint of its contents, so a kept file is never out of
+    // date: a new version has new addresses and its own cache. Asking the server again for every file on every opening is not needed.
     event.respondWith(
-      caches.open(CACHE).then(cache => cache.match(req).then(hit => {
-        const fresh = fetch(req).then(res => {
-          if (res && res.ok) cache.put(req, res.clone());
-          return res;
-        }).catch(() => hit);
-        return hit || fresh;
-      }))
+      caches.open(CACHE).then(cache => cache.match(req).then(hit => hit || fetch(req).then(res => {
+        if (res && res.ok) cache.put(req, res.clone());
+        return res;
+      })))
     );
   }
 });

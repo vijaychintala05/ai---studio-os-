@@ -61,9 +61,14 @@ def tool_name(key: str) -> str:
     return PREFIX + key
 
 
+# A form that has no entry of its own in the chat action table is for the same roles as this one.
+SAME_ROLES_AS = {'report_snag': 'timer_and_work_propose'}
+
+
 def _action_allowed(key: str, user) -> bool:
     """The same role gate the chat action table uses (chat_actions.ACTIONS), so a tool never offers more."""
     from .chat_actions import ACTIONS
+    key = SAME_ROLES_AS.get(key, key)
     entry = next((a for a in ACTIONS if a['key'] == key), None)
     if entry is None or entry['roles'] is None:
         return entry is not None
@@ -145,6 +150,8 @@ def open_form_tool(user, forms: dict) -> dict:
 # A message that plainly asks for one of these gets its form in the first request. Opening it is otherwise a whole extra
 # round trip to the AI (several seconds, and the full prompt again) before anything can be drafted.
 _PLAIN_REQUESTS = (
+    (re.compile(r'\b(?:add|create|new|report|raise|log)\b[^.?!]{0,25}\b(?:snag|defect)s?\b|^\s*(?:snag|defect)\s*:', re.I),
+     'report_snag'),
     (re.compile(r'\b(?:add|create|make|new|assign|set up)\b[^.?!]{0,40}\b(?:task|to-?do|reminder)s?\b|\bremind me\b', re.I),
      'timer_and_work_propose'),
     (re.compile(r'\b(?:add|create|new)\b[^.?!]{0,25}\b(?:client|customer|supplier|vendor|project)\b(?!\s+(?:note|task|report))', re.I),
@@ -212,6 +219,14 @@ def propose(key: str, args: dict, user, source_id: str, sink: dict | None = None
         payload['user_id'] = user.id
     elif kind in (LEAVE_REQUEST_TYPE, 'people_attendance_fix'):
         payload.setdefault('user_id', user.id)
+    elif kind == 'sitework_snag':
+        from . import snag_draft
+        if db is None:
+            return {'error': 'That action is not available here.'}
+        try:
+            payload = snag_draft.settle(db, user, payload)
+        except ValueError as error:
+            return {'error': str(error)}
     elif kind == 'create_task':
         from .task_panel import settle_personal_task
         payload = settle_personal_task(payload, user)

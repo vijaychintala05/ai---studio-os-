@@ -23,10 +23,11 @@ async function paLoad(pid) {
   const a = state.pa;
   a.loading = true;
   try {
-    const [status, inbox] = await Promise.all([api(`/api/portal/${pid}/status`), api(`/api/portal/${pid}/inbox`)]);
+    const [status, inbox, chat] = await Promise.all([api(`/api/portal/${pid}/status`), api(`/api/portal/${pid}/inbox`),
+      a.tab === 'chat' ? api(`/api/portal/${pid}/chat`) : null]);
     if (a.pid !== pid) return;
     a.status = status; a.inbox = inbox;
-    if (a.tab === 'chat') a.chat = (await api(`/api/portal/${pid}/chat`)).messages;
+    if (chat) a.chat = chat.messages;
     if (a.tab === 'files' || a.tab === 'records') {
       const [shared, held] = await Promise.all([api(`/api/portal/${pid}/deliverables`), api(`/api/portal/${pid}/documents`)]);
       a.deliverables = shared.deliverables; a.documents = held.documents; a.others = held.others || [];

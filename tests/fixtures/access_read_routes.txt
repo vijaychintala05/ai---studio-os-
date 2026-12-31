@@ -221,6 +221,7 @@
 /api/time/settings
 /api/time/timer
 /api/time/workload
+/api/todoist/connection
 /api/universal/calculations
 /api/universal/calculations/{key}/records/{record_id}
 /api/universal/dashboard/{type_key}

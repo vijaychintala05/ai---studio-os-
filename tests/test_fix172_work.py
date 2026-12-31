@@ -86,7 +86,8 @@ def test_a_milestone_is_added_once_and_a_holiday_waits_once(admin):
 
 
 def test_leave_time_and_attendance_have_one_place(admin):
-    for kind, words in (('leave_request', 'People, Leave'), ('attendance_entry', 'People, Attendance'), ('timesheet_entry', 'My time')):
+    for kind, words in (('leave_request', 'People, Leave'), ('attendance_entry', 'People, Attendance'), ('timesheet_entry', 'My time'),
+                        ('employee_profile', 'kept in People')):
         from studioos.send_checks import refuse_repeat
         with SessionLocal() as db:
             try:

@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 
 from .db import Audit, add_audit
 
-REASONS = frozenset({'unsupported', 'unknown_report', 'access_denied', 'page_only', 'model_refused', 'ai_off', 'provider_error'})
+REASONS = frozenset({'unsupported', 'unknown_report', 'access_denied', 'page_only', 'model_refused', 'ai_off', 'provider_error', 'cut_short'})
 REASON_WORDS = {
     'unsupported': 'Not supported yet',
     'unknown_report': 'Report not recognized',
@@ -19,6 +19,7 @@ REASON_WORDS = {
     'model_refused': 'AI could not answer',
     'ai_off': 'AI answers turned off',
     'provider_error': 'AI service error',
+    'cut_short': 'Answer cut off',
 }
 GAP_QUESTION = re.compile(r'^\s*(?:what (?:could|can) (?:the )?chat not answer|chat gaps)(?: this week)?\s*[?.!]?\s*$', re.I)
 
