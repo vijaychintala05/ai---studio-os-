@@ -1,4 +1,9 @@
 """Comments and @mentions on custom records. Fictional data only."""
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
 import pytest
 from sqlalchemy import select
 
@@ -75,3 +80,13 @@ def test_a_locked_record_cannot_be_changed_until_unlocked(admin):
             db.commit()
     assert write(admin, 'put', base + '/lock', {'locked': False}).status_code == 200
     assert write(admin, 'post', '/api/universal/proposals', change).status_code == 200
+
+
+def test_merging_fills_only_empty_fields():
+    if not shutil.which('node'):
+        pytest.skip('node not installed')
+    src = (Path(__file__).resolve().parent.parent / 'studioos' / 'static' / 'universal.js').read_text(encoding='utf-8')
+    body = src[src.index('function uMergedValues('):src.index('/* Comments under one record. */')]
+    out = subprocess.run(['node', '-e', body + "console.log(JSON.stringify(uMergedValues({a:'keep',b:'',n:0},{a:'other',b:'filled',c:2,n:9})))"],
+                         capture_output=True, text=True, timeout=30, check=True)
+    assert json.loads(out.stdout) == {'a': 'keep', 'b': 'filled', 'n': 0, 'c': 2}
