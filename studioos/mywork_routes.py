@@ -125,12 +125,23 @@ def _headlines(db: Session):
     """What each request is about, in one line, read once per screen."""
     from .approval_facts import request_words
     made: dict[int, str] = {}
+    lines: dict[int, list] = {}
+
+    def read_ahead(tickets) -> None:
+        """Read the lines of every request about to be listed in one go, not one request at a time."""
+        wanted = [t.id for t in tickets if t.id not in lines]
+        if not wanted:
+            return
+        lines.update({i: [] for i in wanted})
+        for row in db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id.in_(wanted)).order_by(ApprovalTicketItem.id)):
+            lines[row.ticket_id].append(row)
 
     def words(ticket) -> str:
         if ticket.id not in made:
-            rows = db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id == ticket.id).order_by(ApprovalTicketItem.id)).all()
-            made[ticket.id] = request_words(db, ticket, rows)['headline'][:140]
+            read_ahead([ticket])
+            made[ticket.id] = request_words(db, ticket, lines[ticket.id])['headline'][:140]
         return made[ticket.id]
+    words.read_ahead = read_ahead
     return words
 
 
@@ -362,6 +373,7 @@ def collect_work_items(
             )
             .order_by(ApprovalTicket.id, ApprovalTicketItem.id)
         ).all()
+        about.read_ahead([tk for _, tk in money_ticket_rows])
         for t_item, tk in money_ticket_rows:
             if tk.id in seen_ticket_ids:
                 continue
@@ -422,6 +434,7 @@ def collect_work_items(
             ).all()
             from .tickets import waiting_for
             mine_to_decide = {t.id for t in waiting_for(db, user)}
+            about.read_ahead([tk for tk in approver_tickets if tk.id in mine_to_decide])
             for tk in approver_tickets:
                 if tk.id in seen_ticket_ids or tk.id not in mine_to_decide:
                     continue             # a request this person may not approve, or sent themselves, is not waiting for them
@@ -477,6 +490,7 @@ def collect_work_items(
             if at is not None:
                 own_decided_at[int(tid)] = at
 
+    about.read_ahead([tk for tk in own_tickets if tk.id not in seen_ticket_ids])
     for tk in own_tickets:
         if tk.id in seen_ticket_ids:
             continue

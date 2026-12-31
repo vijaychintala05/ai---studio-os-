@@ -1618,6 +1618,16 @@ class GoogleConnection(Base):
     problem: Mapped[str] = mapped_column(String(200), default='')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
+class TodoistConnection(Base):
+    """One person's connected Todoist (todoist_sync.py). Their token is stored encrypted; `synced` remembers which
+    Todoist task belongs to which StudioOS task."""
+    __tablename__ = 'todoist_connections'
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    token_enc: Mapped[str] = mapped_column(Text, default='')
+    synced: Mapped[dict] = mapped_column(JSON, default=dict)
+    problem: Mapped[str] = mapped_column(String(200), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
 class UserProfile(Base):
     """What a person writes about themselves on "My profile" (profile_invite_routes.py)."""
     __tablename__ = 'user_profiles'

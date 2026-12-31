@@ -53,6 +53,18 @@ async function freshDraw() {
   if (Math.abs(window.scrollY - top) > 4) window.scrollTo(0, top);
 }
 
+// After this person's own save the lists are read again at once, so the next check need not read them all a second time. The stamp comes
+// from the save itself, before that reading, so another person's later change still counts as new. Home and a project page hold more
+// than these lists, so there the next check still draws them again.
+const _freshRefresh = refresh;
+refresh = async function (...args) {
+  const saved = state.savedStamp, session = state.session;
+  state.savedStamp = null;
+  const out = await _freshRefresh.apply(this, args);
+  if (saved && session === state.session && !state.refreshFailed?.length && !['home', 'project'].includes(state.view)) fresh.stamp = saved;
+  return out;
+};
+
 const _freshSwitchView = switchView;
 switchView = function (view) {
   const out = _freshSwitchView.apply(this, arguments);
