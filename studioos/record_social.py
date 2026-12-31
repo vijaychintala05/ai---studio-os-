@@ -1,0 +1,83 @@
+"""What people say about one custom record: short comments, with @name to tell a colleague.
+
+A comment is a person's own words at the screen, like a task comment: saved at once, audited, never edited or removed.
+The AI cannot write one. Only someone who may open the record may read or add one, and a mention reaches only a person
+who may open it too. The alert names the record, never the words of the comment.
+"""
+from __future__ import annotations
+
+import re
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from . import notifications, universal_engine, web_push
+from .db import FlexibleRecord, RecordComment, RecordType, User, add_audit
+from .deps import get_db
+from .security import current_user
+
+router = APIRouter(prefix='/api/universal')
+_MENTION = re.compile(r'(?<![\w.])@([A-Za-z0-9._-]{2,60})')
+
+
+class CommentIn(BaseModel):
+    model_config = {'extra': 'forbid'}
+    body: str = Field(min_length=1, max_length=2000)
+
+
+def _record(db, user, type_key, record_id):
+    rec = db.get(FlexibleRecord, record_id)
+    rt = db.get(RecordType, type_key)
+    if not rec or rec.deleted_at or rt is None or rec.record_type != type_key:
+        raise HTTPException(404, 'Record not found')
+    universal_engine.require_record_access(db, user, rt, rec)
+    return rt, rec
+
+
+def _out(row):
+    return {'id': row.id, 'by': row.author_name, 'body': row.body, 'at': row.created_at.isoformat()}
+
+
+def mentioned_people(db, rt, rec, text: str, author_id: int) -> list[User]:
+    """Active people named with @username who may open this record."""
+    names = {m.rstrip('.-_').lower() for m in _MENTION.findall(text)}
+    if not names:
+        return []
+    people = db.scalars(select(User).where(func.lower(User.username).in_(names), User.active.is_(True))).all()
+    return [p for p in people if p.id != author_id and universal_engine.can_read_record(db, p, rt, rec)]
+
+
+@router.get('/records/{type_key}/{record_id}/comments')
+def list_comments(type_key: str, record_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _record(db, user, type_key, record_id)
+    rows = db.scalars(select(RecordComment).where(RecordComment.record_id == record_id)
+                      .order_by(RecordComment.id.desc()).limit(100)).all()
+    return {'comments': [_out(r) for r in reversed(rows)], 'can_add': user.role != 'viewer'}
+
+
+@router.post('/records/{type_key}/{record_id}/comments')
+def add_comment(type_key: str, record_id: int, v: CommentIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rt, rec = _record(db, user, type_key, record_id)
+    if user.role == 'viewer':
+        raise HTTPException(403, 'A viewer cannot add comments')
+    body = v.body.strip()
+    if not body:
+        raise HTTPException(422, 'Write something first')
+    db.info['write_source'] = f'api:POST /api/universal/records/{type_key}/{record_id}/comments'
+    author = user.display_name or user.username
+    people = mentioned_people(db, rt, rec, body, user.id)
+    row = RecordComment(record_id=rec.id, author_id=user.id, author_name=author, body=body,
+                        mentions=[p.id for p in people])
+    db.add(row)
+    db.flush()
+    add_audit(db, 'record_comment', 'flexible_record', rec.id, f'Comment on {rt.title} #{rec.id}', actor=user.username)
+    if people:
+        notifications.send(db, [p.id for p in people], kind='record_mention', urgency='needs_action',
+                           title='You were mentioned in a comment', body=f'{author} mentioned you on {rt.title} #{rec.id}.',
+                           created_by_id=user.id)
+    db.commit()
+    if people:
+        web_push.deliver_due(db)
+    return {'comment': _out(row), 'told': [p.display_name or p.username for p in people]}

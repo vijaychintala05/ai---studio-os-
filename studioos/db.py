@@ -151,6 +151,18 @@ class TaskComment(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class RecordComment(Base):
+    """A person's comment on one custom record (record_social.py). Never edited or removed."""
+    __tablename__ = 'record_comments'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    record_id: Mapped[int] = mapped_column(ForeignKey('flexible_records.id'), index=True)
+    author_id: Mapped[int] = mapped_column(ForeignKey('users.id'))
+    author_name: Mapped[str] = mapped_column(String(150), default='')
+    body: Mapped[str] = mapped_column(Text)
+    mentions: Mapped[list | None] = mapped_column(JSON_TYPE, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class TaskTemplate(Base):
     """Reusable studio task template grouped by project stage."""
     __tablename__ = "task_templates"
@@ -2512,7 +2524,7 @@ _TRACKED = frozenset({
     'flexible_records', 'gl_account_profiles', 'gl_accounts', 'gl_journals', 'gl_lines', 'gl_posting_recipes',
     'intake_imports', 'legal_holds', 'name_aliases', 'parties', 'party_tax_profiles', 'payment_reversals',
     'payments', 'period_area_locks', 'portal_activity', 'portal_activity_reads', 'project_baselines', 'project_budget_revisions', 'project_chat_messages', 'project_members', 'project_parties', 'project_portals', 'project_schedule_settings',
-    'project_pins', 'project_stages', 'project_updates', 'projects', 'record_types', 'registered_banks', 'schema_designs', 'schema_suggestions',
+    'project_pins', 'project_stages', 'record_comments', 'project_updates', 'projects', 'record_types', 'registered_banks', 'schema_designs', 'schema_suggestions',
     'site_reports', 'project_widget_order', 'snag_photos', 'staff_salaries', 'task_comments', 'task_estimates', 'task_links', 'task_structure', 'task_templates', 'tasks', 'tax_rules',
     'ticket_record_events', 'ticket_record_links', 'time_entries', 'time_entry_log', 'universal_calculations',
     'universal_document_definition_revisions', 'universal_document_issues', 'universal_document_templates',
@@ -2581,6 +2593,8 @@ _API_OPERATIONAL_WRITES = {
     # A person's own pin, and their written update on a project. The AI can write neither.
     'project_pins': (r'api:PUT /api/projects/[0-9]+/pin',),
     'project_updates': (r'api:POST /api/projects/[0-9]+/updates',),
+    # A person's own comment on a record. The AI can write none.
+    'record_comments': (r'api:POST /api/universal/records/[a-z0-9_]+/[0-9]+/comments',),
     'snag_photos': (r'api:POST /api/snags/[0-9]+/photos', r'api:POST /api/site/photos'),
     'site_photos': (r'api:POST /api/site/photos',),
     'photo_markups': (r'api:POST /api/site/(photos|markups)',),
@@ -2600,7 +2614,7 @@ _API_OPERATIONAL_WRITES = {
 }
 
 
-_INSERT_ONLY = ('project_updates', 'snag_photos', 'site_photos', 'photo_markups', 'people_checkins', 'people_checkin_evidence', 'people_checkin_decisions')   # evidence: a photo is added by its route, never changed or removed by it
+_INSERT_ONLY = ('record_comments', 'project_updates', 'snag_photos', 'site_photos', 'photo_markups', 'people_checkins', 'people_checkin_evidence', 'people_checkin_decisions')   # evidence: a photo is added by its route, never changed or removed by it
 
 
 def _requires_ticket(table, origin, ai_origin, *, inserting):

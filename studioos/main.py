@@ -5372,3 +5372,5 @@ from .ai_draft_routes import router as ai_draft_router
 app.include_router(ai_draft_router)
 from .project_updates import router as project_updates_router   # written updates, waiting on client, pins
 app.include_router(project_updates_router)
+from .record_social import router as record_social_router
+app.include_router(record_social_router)
