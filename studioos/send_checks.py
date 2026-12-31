@@ -186,6 +186,7 @@ OWN_PLACE = {
     'leave_request': 'Leave is asked for in People, Leave, where the balance and the team calendar are kept. Send it there.',
     'attendance_entry': 'Attendance is kept in People, Attendance. Mark it there.',
     'timesheet_entry': 'Time is kept in Work, My time. Add it there.',
+    'employee_profile': 'Staff profiles are kept in People. Open the person there to add or change their details.',
 }
 
 
