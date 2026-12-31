@@ -7,7 +7,7 @@
 body{background:var(--page);color:var(--ink);font-family:var(--font);-webkit-font-smoothing:antialiased}
 .headline h1,.panel-title{font-family:var(--font-display);font-weight:400;letter-spacing:0.06em}
 .headline h1{font-weight:300;letter-spacing:-0.01em;font-size:clamp(22px,2.4vw,30px);line-height:1.2}
-.eyebrow,.spec-caption{font-family:var(--font-mono);font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:var(--muted)}
+.eyebrow,.spec-caption{font-size:11px;letter-spacing:0;color:var(--muted)}
 .panel,.stat,.approval-card,.notice,.project-card,.financial-tile,.w-card,.auth-card{
   border-radius:var(--radius-card);border:var(--line-width) solid var(--line);box-shadow:none;
   transition:border-color var(--dur-micro) var(--ease-snappy),background-color var(--dur-micro) var(--ease-snappy)}
@@ -82,7 +82,7 @@ body{background:var(--page);color:var(--ink);font-family:var(--font);-webkit-fon
 
 /* 5. Topbar Global + New Popover & 5-Orb Ask Button */
 .sense-quick-wrap{position:relative;display:inline-flex;align-items:center}
-.sense-quick-btn{min-height:40px;padding:0 var(--space-4);gap:var(--space-2);font-size:13px;letter-spacing:0.06em;text-transform:uppercase}
+.sense-quick-btn{min-height:40px;padding:0 var(--space-4);gap:var(--space-2);font-size:13px;letter-spacing:0;}
 .sense-quick-menu{position:absolute;right:0;top:calc(100% + var(--space-2));z-index:85;width:min(560px,calc(100vw - 24px));
   max-height:calc(100vh - 76px);overflow-y:auto;
   background:var(--card);border:var(--line-width) solid var(--edge);border-radius:var(--radius-card);
@@ -138,13 +138,13 @@ body{background:var(--page);color:var(--ink);font-family:var(--font);-webkit-fon
 .sense-home-actions{display:flex;flex-wrap:wrap;gap:var(--space-2)}
 .sense-kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:var(--space-3);margin-bottom:var(--space-4)}
 .sense-kpi{background:var(--subtle);border:var(--line-width) solid var(--line);border-radius:var(--radius-control);padding:var(--space-3) var(--space-4)}
-.sense-kpi-label{font-family:var(--font-mono);font-size:11px;letter-spacing:0.14em;text-transform:uppercase;color:var(--muted)}
+.sense-kpi-label{font-size:11px;letter-spacing:0;color:var(--muted)}
 .sense-kpi-val{font-size:20px;font-weight:600;color:var(--ink);margin-top:4px;font-variant-numeric:tabular-nums}
 .sense-kpi-sub{font-size:12px;color:var(--muted);margin-top:2px}
 .sense-pos{color:var(--ok)}.sense-neg{color:var(--bad)}
 
 /* 8. Tables & Forms refinement */
-.w-table th,table th{font-family:var(--font-mono);font-size:11px;letter-spacing:0.12em;text-transform:uppercase;color:var(--muted);font-weight:500}
+.w-table th,table th{font-size:11px;letter-spacing:0;color:var(--muted);font-weight:500}
 .w-table tbody tr:hover td{background:var(--subtle)}
 .form-input:focus,input:focus,select:focus,textarea:focus{border-color:var(--sense-amber);outline:none;box-shadow:0 0 0 3px rgba(215,146,60,0.16)}
 
@@ -208,7 +208,7 @@ select.form-input{min-height:44px;padding-top:6px;padding-bottom:6px;line-height
 /* 8d. Right-side Ask Sensy drawer */
 .sense-ai-presence{display:flex;align-items:center;gap:var(--space-3);padding:var(--space-3) var(--space-4);
   background:var(--subtle);border-radius:var(--radius-control);border:var(--line-width) solid var(--line)}
-.sense-ai-state{font-family:var(--font-mono);font-size:11px;letter-spacing:0.14em;text-transform:uppercase;color:var(--muted)}
+.sense-ai-state{font-size:11px;letter-spacing:0;color:var(--muted)}
 .sense-ai-thread{display:grid;gap:var(--space-3);min-height:180px}
 .sense-ai-bubble{padding:var(--space-3) var(--space-4);border-radius:var(--radius-card);font-size:14px;line-height:1.55;border:var(--line-width) solid var(--line)}
 .sense-ai-bubble.me{background:var(--ink);color:var(--page);justify-self:end;max-width:88%;border-color:var(--ink)}
@@ -363,8 +363,7 @@ select.form-input{min-height:44px;padding-top:6px;padding-bottom:6px;line-height
 .wf-section-title {
   font-size: 13px;
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing:0;
   color: var(--muted);
 }
 .wf-preview-strip {
