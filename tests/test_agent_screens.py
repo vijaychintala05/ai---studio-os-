@@ -35,13 +35,13 @@ def _projects(ws):
 def test_every_listed_screen_exists_and_can_be_filled_in(name):
     path, _, takes, kind, words = screens.SCREENS[name]
     route, _inherited = screens._route(path)
-    given = {'project': 'project_id', 'bank': 'bank_id', 'entity': 'entity_id'}.get(takes)
+    given = screens.id_param(takes) if takes else None
     for param_name, param in inspect.signature(route.endpoint).parameters.items():
         if isinstance(param.default, DependsParam) or param_name == given:
             continue
         optional = not param.default.is_required() if isinstance(param.default, Param) else param.default is not param.empty
         assert optional, f'{name}: nothing to give {param_name}'
-    assert kind in ('', 'all', 'project', 'money') and words
+    assert kind in ('', 'all', 'project', 'money', 'party') and words
 
 
 def test_the_owner_can_read_every_screen(admin, world):  # noqa: F811
@@ -49,13 +49,14 @@ def test_the_owner_can_read_every_screen(admin, world):  # noqa: F811
     owner = _admin()
     for name, spec in screens.SCREENS.items():
         args = {'screen': name}
+        record = spec[2] not in ('', 'entity', 'project')      # no such record here: it must still be able to run
         if spec[2] == 'project':
             args['id'] = project_id
-        if spec[2] == 'bank':
+        if record:
             args['id'] = 999999
         out = screens.read_screen(owner, args, {})
-        if spec[2] == 'bank':
-            assert out['error'] != 'That screen cannot be read from the chat.'
+        if record:
+            assert out.get('error') != 'That screen cannot be read from the chat.', name
         else:
             assert 'error' not in out, (name, out)
 
@@ -95,7 +96,7 @@ def test_money_screens_are_marked_so_old_answers_are_rechecked(admin, world):  #
 def test_pay_and_account_numbers_never_leave():
     cleaned = screens._clean({'name': 'Fictional Ravi', 'salary': 1, 'pay_history': [1], 'account_number': '1', 'ifsc': 'x',
                               'bank': [{'password_hash': 'x', 'masked_identifier': '**12', 'company_pan': 'x'}]})
-    assert cleaned == {'name': 'Fictional Ravi', 'bank': [{'masked_identifier': '**12'}]}
+    assert cleaned == {'name': 'Fictional Ravi', 'bank': [{}]}
 
 
 def test_a_long_list_comes_a_page_at_a_time():
@@ -141,3 +142,8 @@ QUESTIONS = [
 @pytest.mark.parametrize('question, screen', QUESTIONS)
 def test_everyday_questions_offer_the_right_screen(question, screen):
     assert screen in screens.screen_names(question)
+
+
+def test_a_screen_about_one_record_asks_which_one():
+    out = screens.read_screen(_admin(), {'screen': 'contact'}, {})
+    assert out['error'].startswith('Give the party id')

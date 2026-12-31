@@ -19,6 +19,7 @@ from fastapi.params import Depends as DependsParam, Param
 from sqlalchemy import select
 
 from . import chat_sources
+from .roles import MONEY_READ_ROLES
 from .security import current_user
 
 READ = 'read_screen'
@@ -27,7 +28,8 @@ ROWS_PER_PAGE = 20
 MAX_CHARS = 9_000
 
 # name: (path, what it shows, which id it takes, how its reply is re-checked later, words that make it worth offering)
-# id: '' none, 'project' or 'bank' (given by the model), 'entity' (the company; filled in when there is only one).
+# id: '' none, 'entity' (the company; filled in when there is only one), anything else (project, bank, party…) from the model.
+# 'party' re-check: a money record for a role that sees amounts there, otherwise a project one.
 SCREENS: dict[str, tuple[str, str, str, str, str]] = {
     'people': ('/api/people', 'staff list: job title, department, team, manager, work location, joining date, status', '',
                'all', r'\bteams?\b|job title|designation|department|reports? to|employee code|joining date|staff list|work location'),
@@ -80,11 +82,69 @@ SCREENS: dict[str, tuple[str, str, str, str, str]] = {
     'balance_sheet': ('/api/books/reports/balance-sheet', 'balance sheet', 'entity', 'money', r'balance ?sheet'),
     'gst_summary': ('/api/books/reports/gstr3b', 'GST summary (GSTR-3B figures)', 'entity', 'money', r'\bgst'),
     'tds': ('/api/books/reports/tds-register', 'TDS register', 'entity', 'money', r'\btds\b'),
+    # Books detail
+    'report_tags': ('/api/books/tags', 'reporting tags and their options', 'entity', 'money', r'reporting tags?'),
+    'journal_templates': ('/api/books/journal-templates', 'saved journal templates', 'entity', 'money', r'journal templates?'),
+    'recurring_entries': ('/api/books/recurring', 'recurring bills, expenses and journals', 'entity', 'money', r'\brecurring\b'),
+    'saved_reports': ('/api/books/reports/saved', 'saved Books reports', '', 'money', r'saved reports?'),
+    'chart_of_accounts': ('/api/finance-ledger/chart/{entity_id}', 'chart of accounts, default accounts and balances', 'entity',
+                          'money', r'chart of accounts|default accounts?|ledger accounts?'),
+    'account_watchlist': ('/api/finance-ledger/watchlist', 'accounts on the watchlist', '', 'money', r'watch ?list'),
+    'reversals': ('/api/finance-ledger/reversals/{entity_id}', 'reversed entries and why', 'entity', 'money', r'revers(ed|al)'),
+    'closed_periods': ('/api/finance-ledger/closed-periods/{entity_id}', 'closed accounting months', 'entity', 'money',
+                       r'closed (month|period)|books closed'),
+    'period_locks': ('/api/period/locks', 'locked months by area', 'entity', 'money', r'(month|period).{0,10}lock|lock.{0,20}(month|period)'),
+    'legal_holds': ('/api/period/holds', 'legal holds on projects', '', 'money', r'legal holds?'),
+    'tax_profile': ('/api/period/tax-profiles', 'GST registration history of one supplier or client', 'party', 'money',
+                    r'registration type|tax profile'),
+    'undeposited': ('/api/books/deposits/pending', 'receipts not yet taken to the bank', 'bank', 'money', r'undeposited|not (yet )?deposited'),
+    'bank_summary': ('/api/books/bank-dashboard/{bank_id}', 'one bank: balances, lines set aside, last reconciled period', 'bank',
+                     'money', r'reconciled|bank balance|set aside'),
+    'bank_rules': ('/api/books/bank-feed/{bank_id}', 'one bank: unsorted statement lines and matching rules', 'bank', 'money',
+                   r'bank (rules?|feed)|uncategori[sz]ed'),
+    'bank_matches': ('/api/finance-ledger/bank-reconciliations/{bank_id}', 'one bank: statement lines matched to entries', 'bank',
+                     'money', r'\bmatched\b|reconciliations?'),
+    'expenses': ('/api/books/expenses', 'recorded expenses, newest first, with ids', '', 'money', r'\bexpenses?\b'),
+    'expense': ('/api/books/expenses/{expense_id}/details', 'one expense: lines, journal, receipts and history', 'expense', 'money',
+                r'expense.{0,30}(detail|line|receipt|histor|who)'),
+    'contact': ('/api/books/parties/{party_id}', 'one supplier or client: bills, advances, credits, refunds, orders', 'party', 'party',
+                r'(supplier|vendor|contractor|client).{0,30}(owe|advance|credit|refund|balance|account|detail)'),
+    'client_statement': ('/api/sales/clients/{client_id}/statement', 'statement of account for one client', 'client', 'money',
+                         r'statement of account|client statement|refund'),
+    'sales_invoices': ('/api/sales/invoices', 'client invoices with their lines and ids', '', 'money', r'\binvoices?\b'),
+    'invoice_payments': ('/api/sales/invoices/{invoice_id}/payment-history', 'what has been applied to one client invoice', 'invoice',
+                         'money', r'invoice.{0,30}(paid|payment|credit|histor)'),
+    'quotes': ('/api/sales/quotes', 'client quotes with their lines and whether accepted', '', 'money', r'quotes?\b|quotations?|estimate'),
+    'project_budgets': ('/api/budgets/project/{project_id}', 'budgets of one project and any overruns', 'project', 'money',
+                        r'budgets?|over ?spen[dt]'),
+    # People, work and records
+    'person_leave': ('/api/people/{person_id}/leave', "one person's leave balance and attendance for a month", 'person', 'all',
+                     r'leave balance|attendance.{0,30}(correct|month|history)|how many leaves?'),
+    'deleted_tasks': ('/api/work/recycle', 'deleted tasks that can still be restored', '', 'all', r'deleted tasks?|recycle'),
+    'snag': ('/api/site/snags/{record_id}', 'one snag with its steps and photos', 'snag', 'all', r'snag.{0,30}(histor|step|photo|who|detail)'),
+    'running_timer': ('/api/time/timer', 'my running timer', '', '', r'\btimer\b'),
+    'quiet_hours': ('/api/notifications/quiet-hours', 'my notification quiet hours', '', '', r'quiet hours'),
+    'email_notices': ('/api/notifications/email', 'my email notification choice', '', '', r'email (notification|alert)'),
+    'my_summaries': ('/api/improve/summaries/mine', 'summaries sent to me', '', '', r'summar(y|ies) (sent|you sent)|my summar'),
+    'improvement_ideas': ('/api/improve/suggestions', 'suggested improvements to the app', '', 'all', r'improvement|suggestion'),
+    'saved_dashboards': ('/api/viewspecs', 'saved dashboards and views', '', 'all', r'dashboards?|saved views?'),
+    'documents_due': ('/api/universal/documents/due', 'generated documents due for one project', 'project', 'project',
+                      r'documents? (is |are )?due'),
+    'issued_documents': ('/api/universal/documents/issued-history', 'generated documents issued for one project', 'project',
+                         'project', r'issued (documents?|report)|documents? issued'),
+    'workflow_notices': ('/api/universal/workflow-notices', 'notices raised by workflows', '', 'all', r'workflow notices?'),
 }
+
+# the screen's own parameter, where it is not "<id kind>_id"
+_ID_PARAMS = {'snag': 'record_id'}
+
+
+def id_param(takes: str) -> str:
+    return _ID_PARAMS.get(takes, f'{takes}_id')
 
 _HIDDEN_WORDS = {'password', 'passwd', 'secret', 'token', 'otp', 'totp', 'salary', 'salaries', 'ctc', 'aadhaar', 'aadhar',
                  'pan', 'ifsc', 'credential', 'credentials', 'apikey'}
-_HIDDEN_PARTS = ('pay_history', 'account_number', 'account_no', 'api_key', 'feed_url', 'push_endpoint')
+_HIDDEN_PARTS = ('pay_history', 'account_number', 'account_no', 'masked_number', 'masked_identifier', 'api_key', 'feed_url', 'push_endpoint')
 _FIND_ASKS = re.compile(r'\b(search|find|mention(s|ed)?|anywhere|everywhere|look (it )?up|which .{0,20}(says?|has)|did (anyone|we|i) '
                         r'(say|write|note))\b|खोज|ढूंढ|వెతక', re.IGNORECASE)
 
@@ -107,7 +167,7 @@ def asks_to_find(message: str) -> bool:
 
 
 def tool_for(names: list[str]) -> dict:
-    lines = '; '.join(f'{n}: {SCREENS[n][1]}' + (f' (id = {SCREENS[n][2]} id)' if SCREENS[n][2] in ('project', 'bank') else '')
+    lines = '; '.join(f'{n}: {SCREENS[n][1]}' + (f' (id = {SCREENS[n][2]} id)' if SCREENS[n][2] not in ('', 'entity') else '')
                       for n in names)
     return {'name': READ, 'description': 'Read what one of the app screens shows this person. ' + lines + '.',
             'parameters': {'type': 'object', 'required': ['screen'], 'properties': {
@@ -251,15 +311,15 @@ def read_screen(user, args: dict, sink: dict) -> dict:
         db.commit = db.flush      # a screen is only read here: nothing it does can be saved
         try:
             given, firms = {}, []
-            if takes in ('project', 'bank'):
-                if ident is None:
-                    return {'error': f'Give the {takes} id. Look it up first.'}
-                given[f'{takes}_id'] = ident
-            elif takes == 'entity':
+            if takes == 'entity':
                 entity, firms = _entity(db, ident)
                 if entity is None:
                     return {'error': 'No company is set up in Books yet.'}
                 given['entity_id'] = entity
+            elif takes:
+                if ident is None:
+                    return {'error': f'Give the {takes} id. Look it up first.'}
+                given[id_param(takes)] = ident
             payload = _run(path, user, db, given)
         except HTTPException as error:
             if error.status_code in (401, 403):
@@ -284,6 +344,8 @@ def read_screen(user, args: dict, sink: dict) -> dict:
         rows //= 2
     if len(json.dumps(out, ensure_ascii=False, default=str)) > MAX_CHARS:
         return {'error': 'That screen holds too much to read at once. Use match with a name or a date.'}
+    if kind == 'party':
+        kind = 'money' if user.role in MONEY_READ_ROLES else 'all'
     _note(sink, name, kind, ident)
     return out
 

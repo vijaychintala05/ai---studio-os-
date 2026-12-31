@@ -36,6 +36,41 @@ SCREEN = {
     'petty_cash': 'finance_petty_cash_accounts',
     'staff_claims': 'finance_staff_reimbursements finance_staff_accounts',
     'supplier_advances': 'finance_supplier_advances finance_supplier_cash_advances',
+    'report_tags': 'finance_reporting_tags',
+    'journal_templates': 'finance_journal_templates',
+    'recurring_entries': 'finance_recurring_entries finance_recurring_entry_stops',
+    'saved_reports': 'finance_saved_reports',
+    'chart_of_accounts': 'finance_default_accounts finance_standard_installs finance_chart_settings gl_account_profiles',
+    'account_watchlist': 'finance_account_watches',
+    'reversals': 'finance_reversals',
+    'closed_periods': 'closed_accounting_periods',
+    'period_locks': 'period_area_locks',
+    'legal_holds': 'legal_holds',
+    'tax_profile': 'party_tax_profiles',
+    'undeposited': 'finance_deposit_parts',
+    'bank_summary': 'finance_bank_period_recs finance_bank_period_rec_undos finance_bank_line_exclusions finance_bank_line_restores',
+    'bank_rules': 'finance_bank_rules finance_bank_rule_stops finance_bank_matches',
+    'bank_matches': 'finance_bank_reconciliations finance_bank_match_parts finance_bank_unmatches finance_bank_unreconciliations',
+    'expenses': 'finance_expense_billings',
+    'expense': 'finance_expense_lines finance_attachments',
+    'contact': 'finance_supplier_refunds finance_advance_allocations finance_vendor_credits',
+    'client_statement': 'sales_client_refunds',
+    'sales_invoices': 'sales_invoice_lines',
+    'invoice_payments': 'sales_advance_allocations sales_credit_note_allocations',
+    'quotes': 'sales_quote_lines sales_quote_acceptances',
+    'project_budgets': 'work_budgets budget_breaches',
+    'person_leave': 'people_leave_adjustments people_attendance_corrections',
+    'deleted_tasks': 'work_deletions',
+    'snag': 'site_snag_events snag_photos',
+    'running_timer': 'time_timers',
+    'quiet_hours': 'notification_preferences',
+    'email_notices': 'notification_email_choices',
+    'my_summaries': 'summary_deliveries',
+    'improvement_ideas': 'improve_suggestions',
+    'saved_dashboards': 'view_specs view_spec_versions',
+    'documents_due': 'universal_document_templates',
+    'issued_documents': 'universal_document_issues',
+    'workflow_notices': 'universal_workflow_notices',
 }
 
 # Never read by Sensy.
@@ -61,33 +96,21 @@ NEVER = {
 
 # Not wired yet. Sensy may still learn parts of these from another table or screen; move a line up when it can read it.
 NOT_YET = """
-    accounting_policies budget_breaches chat_alert_preferences client_contacts closed_accounting_periods costs
-    custom_field_values data_dictionary_entries drawing_lineups drawing_pin_reviews drawing_pins
-    drawing_site_use drawing_use_log field_rules finance_account_budget_clears finance_account_budgets
-    finance_account_watches finance_advance_allocations finance_advance_policies finance_allocation_undos
-    finance_attachments finance_auto_reversals finance_bank_access finance_bank_import_mappings
-    finance_bank_line_exclusions finance_bank_line_restores finance_bank_match_parts finance_bank_matches
-    finance_bank_period_rec_undos finance_bank_period_recs finance_bank_reconciliations finance_bank_rule_stops
-    finance_bank_rules finance_bank_unmatches finance_bank_unreconciliations finance_cash_advance_allocations
-    finance_chart_settings finance_default_accounts finance_deposit_parts finance_deposits
-    finance_direct_bill_allocations finance_direct_bill_lines finance_entry_moves finance_expense_billings
-    finance_expense_lines finance_inventory_policies finance_journal_tags finance_journal_templates
-    finance_po_lines finance_project_companies finance_recurring_entries finance_recurring_entry_stops
-    finance_report_schedules finance_reporting_tags finance_reversals finance_saved_reports
-    finance_standard_installs finance_supplier_cash_payments finance_supplier_refunds finance_tax_settings
-    finance_text_entries finance_vendor_credits financial_adjustments gl_account_profiles gl_posting_recipes
-    improve_suggestions intake_imports intake_items legal_holds new_type_inbox notification_email_choices
-    notification_emails notification_preferences notification_pushes party_tax_profiles payment_reversals
-    payments people_attendance_corrections people_checkin_decisions people_checkin_evidence
-    people_leave_adjustments period_area_locks photo_markups portal_activity portal_activity_reads project_areas
-    project_budget_revisions project_classifications project_delivery_versions project_parties project_pins
-    project_portals project_widget_order record_attachments sales_advance_allocations sales_client_refunds
-    sales_credit_note_allocations sales_invoice_lines sales_quote_acceptances sales_quote_lines schema_designs
-    schema_suggestions site_check_templates site_settings site_snag_events snag_photos summary_deliveries
-    task_estimates task_templates tax_rules ticket_record_events ticket_record_links time_entry_log time_timers
-    universal_calculations universal_document_definition_revisions universal_document_issues
-    universal_document_templates universal_edges universal_metadata_versions universal_pack_installs
-    universal_record_revisions universal_relationship_types universal_reports universal_saved_views
-    universal_type_changes universal_view_definitions universal_workflow_notices universal_workflows
-    view_spec_versions view_specs work_budgets work_deletions work_templates work_workflows
+    accounting_policies chat_alert_preferences client_contacts costs custom_field_values data_dictionary_entries
+    drawing_lineups drawing_pin_reviews drawing_pins drawing_site_use drawing_use_log field_rules
+    finance_account_budget_clears finance_account_budgets finance_advance_policies finance_allocation_undos
+    finance_auto_reversals finance_bank_access finance_bank_import_mappings finance_cash_advance_allocations
+    finance_deposits finance_direct_bill_allocations finance_direct_bill_lines finance_entry_moves
+    finance_inventory_policies finance_journal_tags finance_po_lines finance_project_companies
+    finance_report_schedules finance_supplier_cash_payments finance_tax_settings finance_text_entries
+    financial_adjustments gl_posting_recipes intake_imports intake_items new_type_inbox notification_emails
+    notification_pushes payment_reversals payments people_checkin_decisions people_checkin_evidence
+    photo_markups portal_activity portal_activity_reads project_areas project_budget_revisions
+    project_classifications project_delivery_versions project_parties project_pins project_portals
+    project_widget_order record_attachments schema_designs schema_suggestions site_check_templates site_settings
+    task_estimates task_templates tax_rules ticket_record_events ticket_record_links time_entry_log
+    universal_calculations universal_document_definition_revisions universal_edges universal_metadata_versions
+    universal_pack_installs universal_record_revisions universal_relationship_types universal_reports
+    universal_saved_views universal_type_changes universal_view_definitions universal_workflows work_templates
+    work_workflows
 """.split()
