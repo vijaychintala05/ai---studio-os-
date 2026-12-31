@@ -28,24 +28,23 @@ async function ppLoad(id, opening = false) {
   const current = () => state.pp.load === load && state.pp.id === id &&
     state.view === 'project' && state.session === session;
   try {
-    const data = state.pp.asRole ? await api(`/api/projects/${Number(id)}/page?as_role=${encodeURIComponent(state.pp.asRole)}`)
-      : await api(`/api/projects/${Number(id)}/page`);
+    // The three parts are asked for together, so the page waits for the slowest one and not for all three in turn.
+    const role = state.pp.asRole || state.user?.role;
+    const page = state.pp.asRole ? api(`/api/projects/${Number(id)}/page?as_role=${encodeURIComponent(state.pp.asRole)}`)
+      : api(`/api/projects/${Number(id)}/page`);
+    const optional = (allowed, path) => allowed ? api(path).catch(() => null) : Promise.resolve(null);
+    const accounting = optional(roleIn('MONEY_READ_ROLES', role), `/api/books/projects/${Number(id)}/accounting`);
+    const chat = optional(roleIn('WORK_ROLES', role), `/api/projects/${Number(id)}/chat`);   // not every role has the chat
+    const data = await page;
     if (!current()) return false;
     state.pp.data = data;
     state.pp.accounting = null;
-    const role = state.pp.asRole || state.user?.role;
-    if (roleIn('MONEY_READ_ROLES', role)) {
-      let accounting = null;
-      try { accounting = await api(`/api/books/projects/${Number(id)}/accounting`); } catch (e) { /* optional */ }
-      if (!current()) return false;
-      state.pp.accounting = accounting;
-    }
-    let chat = null;
-    if (roleIn('WORK_ROLES', role)) {
-      try { chat = await api(`/api/projects/${Number(id)}/chat`); } catch (e) { /* not every role has the chat */ }
-      if (!current()) return false;
-    }
-    state.pp.chat = chat;
+    const books = await accounting;
+    if (!current()) return false;
+    state.pp.accounting = books;
+    const talk = await chat;
+    if (!current()) return false;
+    state.pp.chat = talk;
     if (opening) render();
     return true;
   } catch (err) {

@@ -22,7 +22,7 @@ MAX_CHECK_ITEMS = 60
 
 SITEWORK_FIELDS = {
     'sitework_setting': {'project_id', 'enabled'},
-    'sitework_snag': {'project_id', 'title', 'detail', 'severity', 'room_id', 'trade_id', 'place', 'contractor_id', 'owner', 'due_date',
+    'sitework_snag': {'project_id', 'title', 'detail', 'severity', 'room_id', 'trade_id', 'trade', 'place', 'contractor_id', 'owner', 'due_date',
                       'source', 'source_id', 'source_item', 'pin'},
     'sitework_snag_step': {'project_id', 'record_id', 'step', 'note'},
     'sitework_checklist': {'name', 'trade', 'items', 'retired'},
@@ -165,7 +165,15 @@ def _validate_snag(db, d, user):
     _reachable_owner(db, project.id, values['owner'])
     detail = _text(d, 'detail', 'Details', 2000)
     room, place = _place(db, project.id, d)
-    trade = _area(db, project.id, d.get('trade_id'), 'trade')
+    trade_id, trade_name = d.get('trade_id'), ''
+    if trade_id is None and d.get('trade') not in (None, ''):       # a trade of the firm's list that the project has not added
+        trade_id, trade_name = _trade(db, project.id, d)
+        if trade_id is None:
+            from .trade_list import listed
+            if listed(db, trade_name) is None:
+                raise ValueError('Choose a trade of this project or of the firm\'s trade list')
+    trade = _area(db, project.id, trade_id, 'trade')
+    trade_name = trade.name if trade else trade_name
     contractor = None
     if d.get('contractor_id') is not None:
         contractor = db.scalar(select(ProjectParty.party_id).where(
@@ -193,7 +201,7 @@ def _validate_snag(db, d, user):
     if rt is None or rt.status != 'active':
         raise ValueError('Snags are not set up yet. The owner can add the Work pack in Records and workflows')
     rt, values = validate_record_item(db, {'type_key': SNAG, 'project_id': project.id, 'values': values})
-    return dict(rt=rt, values=values, detail=detail, room=room, place=place, trade=trade, contractor=contractor, source=source,
+    return dict(rt=rt, values=values, detail=detail, room=room, place=place, trade=trade, trade_name=trade_name, contractor=contractor, source=source,
                 source_id=sid, source_item=line, pin=_pin(db, project.id, d['pin']) if d.get('pin') is not None else None)
 
 
@@ -358,7 +366,8 @@ def _trade(db, pid, row):
     for area in db.scalars(select(ProjectArea).where(ProjectArea.project_id == pid, ProjectArea.kind == 'trade', ProjectArea.archived.is_(False))):
         if area.name.casefold() == name.casefold():
             return area.id, area.name
-    return None, name
+    from .trade_list import listed
+    return None, listed(db, name) or name
 
 
 def _contractor(db, pid, value):
@@ -689,7 +698,7 @@ def _apply_snag(db, d, user, item, actor):
     db.flush()
     _revision(db, record, None, item, actor)
     db.add(SiteSnag(record_id=record.id, project_id=record.project_id, detail=v['detail'], place=v['place'],
-                    trade=v['trade'].name if v['trade'] else '', contractor_id=v['contractor'], source=v['source'], source_id=v['source_id'],
+                    trade=v['trade_name'], contractor_id=v['contractor'], source=v['source'], source_id=v['source_id'],
                     source_item=v['source_item']))
     if v['room'] or v['trade']:
         from .work_models import ProjectClassification   # the project's room and trade filter reads this

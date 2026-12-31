@@ -510,6 +510,13 @@ def tick(holder: str, local_now: dt.datetime | None = None) -> list[dict]:
     except Exception:
         import logging
         logging.getLogger('studioos.scheduler').exception('StudioOS Google Calendar update failed')
+    try:   # open tasks in connected Todoist accounts
+        from . import todoist_sync
+        with SessionLocal() as db:
+            todoist_sync.sync_due(db)
+    except Exception:
+        import logging
+        logging.getLogger('studioos.scheduler').exception('StudioOS Todoist update failed')
     try:   # payment reminders to clients, only when the Admin switched them on
         from . import client_mail
         from .settings_catalog import value as setting
