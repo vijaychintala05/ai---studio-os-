@@ -17,6 +17,7 @@ from .access import require_project_access, visible_project_ids, can_access_proj
 from . import graph_core as G
 from .record_types import is_money_field
 from .security import FINANCE_READ
+from .roles import RECORD_CHANGE_ANY_ROLES
 from .validators import day_or_none
 
 KEY = re.compile(r'^[a-z][a-z0-9_]{1,59}$')
