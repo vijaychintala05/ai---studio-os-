@@ -46,6 +46,6 @@ def test_the_boq_rate_is_only_for_rate_roles(world):  # noqa: F811
     _add()
     ws = _workspace('site.dw')
     try:
-        assert 'rate_paise' not in str(next(t for t in dw.describe(ws) if t['name'] == 'boq_items'))
+        assert 'rate_paise' not in str(next(t for t in dw.describe(ws) if t['table'] == 'boq_items'))
     finally:
         ws.close()
