@@ -62,7 +62,15 @@ def _day_note(today=None) -> str:
         today = local_today()
     from datetime import timedelta
     days = ', '.join(f'{day:%A} {day.isoformat()}' for day in (today + timedelta(days=n) for n in range(1, 8)))
-    return f'{CHANGES_BELOW}{today:%A} {today.isoformat()}. The coming days: {days}. Use these dates; never work one out.'
+    monday = today - timedelta(days=today.weekday())
+    first = today.replace(day=1)
+    before = first - timedelta(days=1)
+    year = today.year if today.month >= 4 else today.year - 1
+    past = (f'Yesterday {today - timedelta(days=1)}. This week {monday} to {monday + timedelta(days=6)}. '
+            f'Last week {monday - timedelta(days=7)} to {monday - timedelta(days=1)}. This month from {first}. '
+            f'Last month {before.replace(day=1)} to {before}. This financial year {year}-04-01 to {year + 1}-03-31.')
+    return (f'{CHANGES_BELOW}{today:%A} {today.isoformat()}. The coming days: {days}. {past} '
+            'Use these dates; never work one out.')
 
 
 def _named_note(db, user, message, masker) -> str:
@@ -315,6 +323,24 @@ def reach_note(user) -> str:
 
 
 # Left out, in this order, only when a request would pass the size limit. Looking up, asking and drafting stay.
+# What the person is told could not be used, when a long chat left no room for it. The other spare tools only change how
+# an answer is shown.
+LEFT_OUT_NAMES = {
+    'find_sop': 'procedures', 'books_performance': 'budget performance', 'books_ageing': 'ageing totals',
+    'project_team_capacity': 'team capacity', 'approved_leave': 'leave', 'explain_delay': 'delay reasons',
+    'find_project_documents': 'documents', 'client_balance': 'client balances', 'project_work_register': 'the work register',
+    'books_report': 'Books reports',
+}
+
+
+def left_out_note(names) -> str:
+    said = [LEFT_OUT_NAMES[n] for n in SPARE_TOOLS if n in names and n in LEFT_OUT_NAMES]
+    if not said:
+        return ''
+    return ('\n\n(This chat has grown long, so I could not check ' + ', '.join(said)
+            + ' for this answer. Start a new chat if you need them.)')
+
+
 SPARE_TOOLS = ('find_sop', 'books_performance', 'books_ageing', 'project_team_capacity', 'approved_leave', 'explain_delay',
                'find_project_documents', 'propose_task_distribution', 'propose_bulk_task_reassignment', 'sample',
                'client_balance', 'project_work_register', 'books_report', 'show', 'propose_work_hub_change')
@@ -503,18 +529,19 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
         if provider == 'claude':        # Claude's thinking counts towards this limit, so it gets the whole limit the owner set
             from .providers import max_output_tokens
             max_tokens = max(max_tokens, max_output_tokens())
+        dropped: set = set()
         text = agent_loop.run(
             adapter, model=model, system=system, question=question, tools=tools,
             execute=execute, post=post, key=key, max_tokens=max_tokens, max_rounds=max_rounds,
             reserve=reserve, earlier=earlier_turns(masker, history, _history_room(system, tools, question)),
-            question_back=question_back, fits=_fits, spare=SPARE_TOOLS)
+            question_back=question_back, fits=_fits, spare=SPARE_TOOLS, dropped=dropped)
         # The reply also passes agent_pilot's own guard, which adds a note; this one covers what that guard misses.
         noted = agent_pilot.without_false_claim(text, False) != text
         if drafts_enabled() and not noted:
             text = without_false_draft(text, sink)
         if sink.get('corrected_day'):
             text = say_the_right_day(text, *sink['corrected_day'])
-        return masker.unmask(text), sink.get('blocks', [])
+        return masker.unmask(text) + left_out_note(dropped), sink.get('blocks', [])
     finally:
         ws.close()
 

@@ -32,6 +32,8 @@ LAST_ROUND_NOTE = ("\n\nThis is your last request for this message: tools are no
                    "and ask the person for it.")
 LIMIT_REPLY = ('I reached the limit of lookups for one question. Try asking about one project, one person or one '
                'month at a time.')
+# Added under an answer the provider stopped at its length limit, so it is not read as complete.
+CUT_NOTE = '\n\n(This answer was cut off at the length limit. Say "continue" for the rest.)'
 
 
 class AgentError(RuntimeError):
@@ -39,7 +41,7 @@ class AgentError(RuntimeError):
 
 
 def run(adapter, *, model, system, question, tools, execute, post, key, max_tokens=1200, max_rounds=MAX_ROUNDS,
-        reserve=None, earlier=(), question_back=None, fits=None, spare=()):
+        reserve=None, earlier=(), question_back=None, fits=None, spare=(), dropped=None):
     """Return the model's final text. ``execute(name, args) -> str`` must never raise. ``post(url, headers, body)``
     sends one request and returns the decoded JSON reply (injected so tests and the metered caller can wrap it).
 
@@ -51,7 +53,8 @@ def run(adapter, *, model, system, question, tools, execute, post, key, max_toke
     asks the person something it could have looked up; the model is then told to look first, once.
 
     ``fits(body)`` says whether a request is within the size limit. One that is not is sent without the tools named in
-    ``spare`` (least needed first, never one already used), so a large lookup result does not end the turn."""
+    ``spare`` (least needed first, never one already used), so a large lookup result does not end the turn.
+    ``dropped`` (a set) receives the names of the tools left out."""
     url = adapter.url.format(model=model)
     headers = adapter.headers(key)
     messages = adapter.start(question, earlier) if earlier else adapter.start(question)
@@ -76,6 +79,8 @@ def run(adapter, *, model, system, question, tools, execute, post, key, max_toke
                     break
                 if name not in used:
                     left_out.add(name)
+                    if dropped is not None:
+                        dropped.add(name)
             if hasattr(adapter, 'make_room') and not fits(request()):
                 shorter = adapter.make_room(messages)
                 if shorter != messages:     # a changed history no longer matches Claude's earlier thinking notes
@@ -104,7 +109,7 @@ def run(adapter, *, model, system, question, tools, execute, post, key, max_toke
                 round_number += 1
                 messages = [*messages, turn.raw, *adapter.start(note)]
                 continue
-            return turn.text.strip()
+            return turn.text.strip() + (CUT_NOTE if turn.cut else '')
         looked = True
         used.update(call.name for call in turn.calls)
         if last_round:

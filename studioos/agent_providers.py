@@ -22,6 +22,7 @@ class Turn:
     text: str = ''
     calls: list[Call] = field(default_factory=list)
     raw: dict = field(default_factory=dict)   # the provider's own assistant message, replayed unchanged
+    cut: bool = False    # the provider stopped at the length limit
 
 
 class ReplyError(ValueError):
@@ -90,7 +91,8 @@ class Anthropic:
         text = ''.join(b.get('text', '') for b in blocks if b.get('type') == 'text')
         calls = [Call(b['id'], b['name'], _args(b.get('input', {})))
                  for b in blocks if b.get('type') == 'tool_use']
-        return Turn(text=text, calls=calls, raw={'role': 'assistant', 'content': blocks})
+        return Turn(text=text, calls=calls, raw={'role': 'assistant', 'content': blocks},
+                    cut=reply.get('stop_reason') == 'max_tokens')
 
     def append(self, messages, turn, results):
         out = [*messages, turn.raw]
@@ -143,7 +145,8 @@ class OpenAI:
             raise ReplyError('The AI reply had no message.') from None
         calls = [Call(c['id'], c['function']['name'], _args(c['function'].get('arguments', '{}')))
                  for c in (message.get('tool_calls') or [])]
-        return Turn(text=message.get('content') or '', calls=calls, raw=message)
+        return Turn(text=message.get('content') or '', calls=calls, raw=message,
+                    cut=reply['choices'][0].get('finish_reason') == 'length')
 
     def append(self, messages, turn, results):
         out = [*messages, turn.raw]
@@ -181,7 +184,8 @@ class Gemini:
         # Gemini has no call ids: the name identifies the reply to match the result.
         calls = [Call(f'gemini-{i}', p['functionCall']['name'], _args(p['functionCall'].get('args', {})))
                  for i, p in enumerate(parts) if 'functionCall' in p]
-        return Turn(text=text, calls=calls, raw={'role': 'model', 'parts': parts})
+        return Turn(text=text, calls=calls, raw={'role': 'model', 'parts': parts},
+                    cut=reply['candidates'][0].get('finishReason') == 'MAX_TOKENS')
 
     def append(self, messages, turn, results):
         out = [*messages, turn.raw]
