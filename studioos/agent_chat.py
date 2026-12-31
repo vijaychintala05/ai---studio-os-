@@ -10,10 +10,11 @@ import json
 import os
 import re
 
-from . import agent_drafts, agent_loop, agent_people, agent_pilot, agent_reports, agent_tools, chat_context, chat_prompt_scope, chat_sources, data_workspace
+from . import agent_drafts, agent_loop, agent_pilot, agent_reports, agent_tools, chat_context, chat_prompt_scope, chat_sources, data_workspace
 from .agent_prompt import system_prompt, tables_note
 from .agent_providers import ADAPTERS
 from .privacy_mask import Masker
+from . import agent_people
 
 def _guidance_for_turn(db, user, masker):
     """Optional configuration for voice and format, only for the caller's applicable team."""
