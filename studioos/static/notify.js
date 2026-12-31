@@ -237,6 +237,29 @@
     return box;
   }
 
+  // Todoist: paste your own token once, and your open tasks are kept in your Todoist.
+  async function todoistBox() {
+    let status = null;
+    try { status = await api('/api/todoist/connection'); } catch (e) { return null; }
+    if (!status.available) return null;
+    const box = el('div', 'notify-setup'); const note = el('p');
+    const button = (text, action) => { const b = el('button', 'btn btn-secondary btn-sm', text); b.type = 'button';
+      b.addEventListener('click', () => action().catch(e => { note.textContent = e.message; })); return b; };
+    const draw = (now) => {
+      box.replaceChildren(note);
+      if (now.connected && !now.problem) {
+        note.textContent = 'Todoist connected. Your open tasks are sent there every few minutes. Changes made in Todoist do not come back.';
+        box.append(button('Disconnect Todoist', () => api('/api/todoist/connection', {method: 'DELETE'}).then(draw)));
+        return;
+      }
+      note.textContent = now.problem || 'Send your tasks to Todoist. In Todoist open Settings, Integrations, Developer, copy your API token and paste it here.';
+      const field = el('input', 'notify-link'); field.type = 'password'; field.autocomplete = 'off'; field.setAttribute('aria-label', 'Your Todoist API token');
+      box.append(field, button('Connect Todoist', () => api('/api/todoist/connection', {method: 'PUT', body: JSON.stringify({token: field.value})}).then(draw)));
+    };
+    draw(status);
+    return box;
+  }
+
   // Quiet hours: notices that are not urgent wait until they end. The same start and end means none.
   async function quietBox() {
     const box = el('div', 'notify-setup'); const note = el('p', '', 'Quiet hours: notices that are not urgent wait until they end.');
@@ -334,6 +357,7 @@
     fillWhenReady(emailBox(), more);
     fillWhenReady(googleBox(), more);
     fillWhenReady(calendarBox(), more);
+    fillWhenReady(todoistBox(), more);
     fillWhenReady(quietBox(), more);
   }
 

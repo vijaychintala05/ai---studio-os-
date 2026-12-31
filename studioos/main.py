@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, Field, StrictInt, field_validator
 from sqlalchemy import case, select, func, or_, text, delete
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, aliased
 from .activity_words import _plain_audit, _said_of_items, everybody, sender_names
 from .roles import PERSONAL_TASK_ROLES
@@ -106,7 +106,7 @@ async def _check_first(_request, question):
     return JSONResponse(status_code=409, content=question.body())
 
 
-app.add_middleware(GZipMiddleware,minimum_size=1000)   # v0.26: faster screens, big responses are compressed
+app.add_middleware(GZipMiddleware,minimum_size=1000,compresslevel=5)   # v0.26: faster screens, big responses are compressed. Level 5: nearly as small as 9 for a fraction of the work
 
 from .new_type_routes import router as new_type_router
 app.include_router(new_type_router)
@@ -147,6 +147,8 @@ from .calendar_routes import router as calendar_router   # private calendar link
 app.include_router(calendar_router)
 from .google_routes import router as google_router   # sign in with Google, task reminders in Google Calendar
 app.include_router(google_router)
+from .todoist_routes import router as todoist_router   # each person's tasks in their own Todoist
+app.include_router(todoist_router)
 from .profile_invite_routes import router as profile_invite_router   # "My profile" and the owner's email invitations
 app.include_router(profile_invite_router)
 from .password_reset_routes import router as password_reset_router   # "Forgot password" by email
@@ -415,6 +417,11 @@ def _signed_in_user(request):
 # Its own few threads, so people waiting to be checked never take the threads that finish the work already started.
 SIGN_IN_THREADS=anyio.CapacityLimiter(6)
 
+def _stamp_now():
+    with SessionLocal() as db:
+        return _change_stamp(db)
+
+
 # CSRF-protected, session-authenticated APIs; public resources are the HTML shell,
 # login, health, and static CSS/JS only. Never put secrets into JavaScript.
 @app.middleware('http')
@@ -456,8 +463,18 @@ async def secure_api(request:Request, call_next):
             else:
                 logging.getLogger('studioos').exception('Unhandled error on %s %s', request.method, request.url.path)
                 response=JSONResponse(status_code=500,content={'detail':'Internal server error'})
+    if request.method in ('POST','PUT','PATCH','DELETE') and response.status_code<300 and getattr(request.state,'authenticated_user',None) is not None:
+        # The stamp as it stood just after this save. The screen that saved reads its data again straight away, so it knows those
+        # answers already hold this change and does not read everything a second time when it next asks /api/changes.
+        try:response.headers['X-StudioOS-Change']=await anyio.to_thread.run_sync(_stamp_now,limiter=SIGN_IN_THREADS)
+        except SQLAlchemyError:pass   # only a saving of time: the change itself is already saved
     if request.url.path.startswith(('/api/','/portal-api/')):
         response.headers['Cache-Control']='no-store'
+    elif request.url.path.startswith('/static/') and 'v' in request.query_params:
+        # The page asks for its scripts and styles by the fingerprint of their contents, so this address can only ever mean these
+        # bytes and the browser may keep them. Any other fingerprint is a page from another version: its files are not kept.
+        current=response.status_code in (200,304) and request.query_params['v']==_shell_assets()[3]
+        response.headers['Cache-Control']='public, max-age=31536000, immutable' if current else 'no-cache'
     response.headers['X-Content-Type-Options']='nosniff'
     response.headers['X-Frame-Options']='DENY'
     response.headers['Referrer-Policy']='no-referrer'
@@ -883,8 +900,18 @@ def post_project(v:ProjectIn,user:User=Depends(permit('admin','manager')),db:Ses
         return _manual_draft(db, user, 'create_project', data, request_key=v.request_key, client_details=new_client)
     except ValueError as e: raise HTTPException(400,str(e))
 
+def _plain_json(rows):
+    """Send a long list as it is. FastAPI otherwise walks through every value first, which takes as long as making the list."""
+    from fastapi.responses import JSONResponse
+    try:return JSONResponse(rows)
+    except (TypeError,ValueError):return rows   # something that is not plain text or a number: let FastAPI turn it into words
+
+
 @app.get('/api/tasks')
-def get_tasks(user:User=Depends(current_user),db:Session=Depends(get_db)):
+def list_tasks(user:User=Depends(current_user),db:Session=Depends(get_db)):
+    return _plain_json(get_tasks(user,db))
+
+def get_tasks(user,db):
     return task_rows(db,visible_project_ids(db,user),user=user)
 
 def task_rows(db,allowed=None,user=None):
@@ -1729,18 +1756,22 @@ def activity_people(user:User=Depends(permit(*FINANCE_READ)),db:Session=Depends(
     names=everybody(db)
     return sorted(({'actor':x,'name':names.get(x,x)} for x in db.scalars(select(Audit.actor).distinct()) if x),key=lambda p:p['name'].casefold())
 
+def _change_stamp(db):
+    """The stamp of the newest saved thing of every kind. One question to the database, because every open screen asks for it."""
+    import hashlib
+    from .db import Audit, NotificationEvent, TaskComment
+    from .projectchat import ProjectChatMessage
+    newest = db.execute(select(*(select(func.max(column)).scalar_subquery() for column in (
+        Audit.id, ApprovalTicketItem.id, ApprovalTicket.id, TicketRecordEvent.id, TaskComment.id, SiteReport.id,
+        NotificationEvent.id, ProjectChatMessage.id, ApprovalTicketItem.decided_at)))).one()
+    return hashlib.sha256(repr((list(newest[:-1]), str(newest[-1]))).encode()).hexdigest()[:16]
+
+
 @app.get('/api/changes')
 def changes(user: User = Depends(current_user), db: Session = Depends(get_db)):
     """One short stamp that changes whenever something is saved, sent, decided or posted. Open screens ask for it often
     and read their data again only when it has changed, so nobody works from old information. It says nothing else."""
-    import hashlib
-    from .db import Audit, NotificationEvent, TaskComment
-    from .projectchat import ProjectChatMessage
-    newest = [db.scalar(select(func.max(column))) for column in (
-        Audit.id, ApprovalTicketItem.id, ApprovalTicket.id, TicketRecordEvent.id, TaskComment.id, SiteReport.id,
-        NotificationEvent.id, ProjectChatMessage.id)]
-    decided = db.scalar(select(func.max(ApprovalTicketItem.decided_at)))
-    return {'stamp': hashlib.sha256(repr((newest, str(decided))).encode()).hexdigest()[:16]}
+    return {'stamp': _change_stamp(db)}
 
 
 @app.get('/api/summary')
@@ -2563,9 +2594,13 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
                                          history=history, live=live, mentioned=mentioned, files=files, on_screen=on_screen)
     except TurnStopped:
         raise
-    except AgentError:
+    except AgentError as error:
         if not _ordinary_chat_can_answer(msg):
-            return ('I could not complete this request. Try a smaller step or open the relevant screen.', [], None, {})
+            said = str(error).casefold()
+            why = ('The answer was too long to finish. Ask for one project, person or month at a time.' if 'cut off' in said
+                   else 'The AI service sent back no answer. Send the message again.' if 'did not return' in said
+                   else 'The AI reply could not be used. Send the message again, or ask for one thing at a time.')
+            return (f'I could not complete this request. {why} No record changed.', [], None, {})
         return None             # the ordinary chat answers instead, so the person still gets an answer or a form
     except Exception as error:      # the cost cap, a provider error: say so plainly, change nothing
         if _TRIAL_BALANCE.search(msg):
@@ -2576,6 +2611,9 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
         return (f'Sensy could not answer. {friendly_ai_error(error)} No record changed, and your screens and forms work as usual.',
                 [], None, {})
     extra = {}
+    if agent_loop.CUT_NOTE.strip() in text:
+        from .chat_gaps import record_gap
+        record_gap(db, {'reason': 'cut_short'})
     if sink.get('sources'):
         db.info['reply_sources'] = set(sink['sources'])     # picked up (and cleared) by finish_chat for this reply
     if sink.get('balance_choices'):
@@ -4669,7 +4707,7 @@ def tickets_list(limit:int=100,offset:int=0,waiting:bool=False,status:str|None=N
     if ids:
         for item in db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id.in_(ids)).order_by(ApprovalTicketItem.id)):
             by_ticket[item.ticket_id].append(item)
-    return [ticket_view(db,user,t,items=by_ticket[t.id]) for t in tickets]
+    return _plain_json([ticket_view(db,user,t,items=by_ticket[t.id]) for t in tickets])
 
 def _timesheets_to_decide(db, user):
     """Submitted time this person may decide on: the owner decides on everyone's, a manager on everyone's but their own."""

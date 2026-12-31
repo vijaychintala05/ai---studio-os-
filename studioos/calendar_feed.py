@@ -89,8 +89,9 @@ def _due(text: str | None) -> dt.date | None:
         return None
 
 
-def person_tasks(db: Session, user: User, today: dt.date) -> list[dict]:
-    """The person's own open tasks that have a due date, on projects they may see. Same assignment rule as the morning list."""
+def person_tasks(db: Session, user: User, today: dt.date, everything: bool = False) -> list[dict]:
+    """The person's own open tasks that have a due date, on projects they may see. Same assignment rule as the morning list.
+    `everything` (todoist_sync.py) also gives undated and long-overdue tasks, with no limit, and hides money from every role."""
     allowed = visible_project_ids(db, user)
     query = (select(Task, Project.name).outerjoin(Project, Project.id == Task.project_id)
              .where(assigned_to(user), Task.deleted_at.is_(None), Task.status.notin_(CLOSED_TASK_STATUSES),
@@ -101,16 +102,17 @@ def person_tasks(db: Session, user: User, today: dt.date) -> list[dict]:
         if task.project_id is not None and allowed is not None and task.project_id not in allowed:
             continue
         due = _due(task.due_date)
-        if due is None or due < today - dt.timedelta(days=PAST_DAYS):
+        if not everything and (due is None or due < today - dt.timedelta(days=PAST_DAYS)):
             continue
         from . import notice_details
         item = notice_details.describe(task, project, today)
-        if user.role not in AMOUNT_ROLES and core.names_amount(item['title']):
+        hide = everything or user.role not in AMOUNT_ROLES
+        if hide and core.names_amount(item['title']):
             item['title'] = 'StudioOS task (open StudioOS for the name)'
-        if user.role not in AMOUNT_ROLES and core.names_amount(item['project']):
+        if hide and core.names_amount(item['project']):
             item['project'] = 'A project (open StudioOS for the name)'
         out.append({**item, 'due': due})
-        if len(out) >= MAX_EVENTS:
+        if not everything and len(out) >= MAX_EVENTS:
             break
     return out
 
