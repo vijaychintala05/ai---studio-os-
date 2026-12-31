@@ -9,7 +9,7 @@ from studioos.db import FlexibleRecord, SessionLocal, User
 from studioos.sitework_models import SiteSnag
 from tests.conftest import write
 from tests.test_agent_chat_wiring import _tickets
-from tests.test_agent_work_notes import _approve, _newest_item, _text, _tool, drafts, model  # noqa: F401  (fixtures)
+from tests.test_agent_work_notes import _approve, _newest_item, _text, drafts, model  # noqa: F401  (fixtures)
 from tests.test_sitework import site  # noqa: F401  (fixture)
 from tests.test_snags_in_reports import _contractor
 from tests.test_v098_universal_accounting import save
@@ -25,6 +25,10 @@ def _area(site, kind, name):  # noqa: F811
         return db.scalar(select(ProjectArea.id).where(ProjectArea.project_id == site['pid'], ProjectArea.kind == kind, ProjectArea.name == name))
 
 
+def _snag(args):
+    return {'type': 'tool_use', 'id': 't1', 'name': 'propose_report_snag', 'input': args}
+
+
 def _snags():
     with SessionLocal() as db:
         return db.scalar(select(func.count(SiteSnag.record_id)))
@@ -34,7 +38,7 @@ def test_a_snag_said_in_chat_is_saved_only_on_approval_and_like_the_screen(site,
     replies, _ = model
     party = _contractor(site)
     room, trade = _area(site, 'room', 'Kitchen'), _area(site, 'trade', 'Tiling')
-    replies.append({'content': [_tool({'operation': 'report_snag', 'project_id': site['pid'], 'title': 'Cracked floor tile',
+    replies.append({'content': [_snag({'project_id': site['pid'], 'title': 'Cracked floor tile',
                                        'severity': 'high', 'room': 'kitchen', 'trade': 'tiling', 'contractor': 'ABC Fictional',
                                        'owner': 'me', 'due_date': '2030-01-05'})]})
     replies.append(_text('I drafted the snag for you to approve.'))
@@ -55,7 +59,7 @@ def test_a_snag_said_in_chat_is_saved_only_on_approval_and_like_the_screen(site,
 
 def test_a_contractor_who_is_not_on_the_project_is_asked_about(site, model, drafts):  # noqa: F811
     replies, bodies = model
-    replies.append({'content': [_tool({'operation': 'report_snag', 'project_id': site['pid'], 'title': 'Loose handle',
+    replies.append({'content': [_snag({'project_id': site['pid'], 'title': 'Loose handle',
                                        'contractor': 'Fictional Nobody Works'})]})
     replies.append(_text('That contractor is not on this project. Shall I report it without one?'))
     tickets = _tickets()

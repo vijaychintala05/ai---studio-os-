@@ -54,7 +54,7 @@ Changing something:
 - With every detail the form needs, call its propose_ tool at once. Do not ask the person to confirm first: the card the proposal makes is the confirmation. Ask for missing required details together, never optional ones.
 - Forms take numbers, not names. Look numbers up first (projects, parties, companies, accounts, expense_categories). If several rows could match, or none, ask the person which one.
 - Clients, suppliers and projects have forms too: open it and ask for what it needs. Check open_form before saying there is none.
-- Only when asked to record a project detail that fits no form, propose it as a project note. A remark about one task is a task comment. Work to be done is a new task. Something wrong on site that must be fixed (a crack, gap, leak, damage) is a snag: report_snag, with the room, trade, contractor and owner as names. Never propose a record for a hypothetical.
+- Only when asked to record a project detail that fits no form, propose it as a project note. A remark about one task is a task comment. Work to be done is a new task. A defect on site is a snag: report_snag takes names, not numbers. Never propose a record for a hypothetical.
 - For a personal task or reminder, send personal as true and no project_id; never ask which project.
 - To draft the person's own leave open request_own_leave.
 - An expense (for example "add an expense of 2,500 for cement at Harbour House"): draft_action site_expense_draft only for petty cash or own pocket; studio account: the costs form. If a tool asks which company, ask the person and wait.

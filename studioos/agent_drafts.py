@@ -61,9 +61,14 @@ def tool_name(key: str) -> str:
     return PREFIX + key
 
 
+# A form that has no entry of its own in the chat action table is for the same roles as this one.
+SAME_ROLES_AS = {'report_snag': 'timer_and_work_propose'}
+
+
 def _action_allowed(key: str, user) -> bool:
     """The same role gate the chat action table uses (chat_actions.ACTIONS), so a tool never offers more."""
     from .chat_actions import ACTIONS
+    key = SAME_ROLES_AS.get(key, key)
     entry = next((a for a in ACTIONS if a['key'] == key), None)
     if entry is None or entry['roles'] is None:
         return entry is not None
@@ -146,7 +151,7 @@ def open_form_tool(user, forms: dict) -> dict:
 # round trip to the AI (several seconds, and the full prompt again) before anything can be drafted.
 _PLAIN_REQUESTS = (
     (re.compile(r'\b(?:add|create|new|report|raise|log)\b[^.?!]{0,25}\b(?:snag|defect)s?\b|^\s*(?:snag|defect)\s*:', re.I),
-     'timer_and_work_propose'),
+     'report_snag'),
     (re.compile(r'\b(?:add|create|make|new|assign|set up)\b[^.?!]{0,40}\b(?:task|to-?do|reminder)s?\b|\bremind me\b', re.I),
      'timer_and_work_propose'),
     (re.compile(r'\b(?:add|create|new)\b[^.?!]{0,25}\b(?:client|customer|supplier|vendor|project)\b(?!\s+(?:note|task|report))', re.I),
