@@ -221,6 +221,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^(GET /api/projects/progressive-options|(GET|POST) /api/projects/controls|GET /api/projects/\{project_id\}/budget-options|POST /api/projects/\{project_id\}/budget-from-invoice)$', NEVER, 'Progressive project setup, budget derivation drawer, and owner controls.'),
     (r'^((GET|POST) /api/tasks/controls|(GET|POST) /api/tasks/templates|DELETE /api/tasks/templates/\{template_id\}|GET /api/tasks/reminders|POST /api/projects/\{project_id\}/apply-stage-templates|(GET|POST) /api/tasks/\{task_id\}/comments|POST /api/tasks/\{task_id\}/evidence-upload|GET /api/tasks/\{task_id\}/evidence/\{filename\}|POST /api/tasks/\{task_id\}/transition)$', NEVER, 'Task controls, stage templates, drawer discussion, evidence upload, and workflow transitions.'),
     (r'^(GET|POST) /api/projects/\{project_id\}/updates$', NEVER, 'A person writes and reads project updates on the project page.'),
+    (r'^(GET|POST) /api/universal/records/\{type_key\}/\{record_id\}/comments$', NEVER, 'A person reads and writes comments on the record itself.'),
     (r'^PUT /api/projects/\{project_id\}/pin$', NEVER, 'Pinning a project is a personal choice made on screen.'),
     (r'^GET /api/projects/\{project_id\}/waiting$', NEVER, 'Sensy reads this through the project status lookup.'),
     (r'^GET /health/ready$', NEVER, 'Readiness probe checking database liveness.'),
