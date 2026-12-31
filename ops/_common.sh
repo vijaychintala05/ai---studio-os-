@@ -101,6 +101,14 @@ prepare_attachment_backup() {
       dc cp "app:$source_dir/." "$files_dir/$target_name/" || fail "Could not preserve legacy $target_name files; nothing was replaced"
     fi
   done
+  # Task files from before 0.33.0 lived next to the program. The app copies them itself, so the folders
+  # stay its own: made from outside, they would belong to another user and later uploads would fail.
+  dc exec -T app python -c 'import pathlib,shutil,sys
+old,new=map(pathlib.Path,sys.argv[1:])
+if old.is_dir():
+    shutil.copytree(old,new,dirs_exist_ok=True,
+        copy_function=lambda a,b:b if pathlib.Path(b).is_file() and pathlib.Path(a).stat().st_size==pathlib.Path(b).stat().st_size else shutil.copy2(a,b))' \
+    /app/uploads/task_evidence /app/files/task_evidence || fail "Could not preserve legacy task_evidence files; nothing was replaced"
   dc up -d --no-deps backup || fail "Could not prepare the attachment backup service"
 }
 
