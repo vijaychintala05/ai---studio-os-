@@ -336,8 +336,10 @@ LEGACY_TASK_FILE = re.compile(r'[0-9a-f]{10}_[A-Za-z0-9._-]{1,60}\.(?:png|jpg|jp
 
 def legacy_task_file(relative: Path) -> bool:
     parts = relative.parts
+    # One folder level under the task, and the random prefix rules out '..' as a whole name,
+    # so a drawing called "plan..pdf" is kept like any other.
     return (len(parts) == 3 and parts[0] == 'task_evidence' and parts[1].isdigit()
-            and '..' not in parts[2] and LEGACY_TASK_FILE.fullmatch(parts[2]) is not None)
+            and LEGACY_TASK_FILE.fullmatch(parts[2]) is not None)
 
 
 def mirror_digest(path: Path, root: Path) -> str | None:
@@ -348,7 +350,10 @@ def mirror_digest(path: Path, root: Path) -> str | None:
     if not legacy_task_file(path.relative_to(root)):
         return None
     # The old name is not a digest. Its mirror must carry a separate, immutable checksum.
-    sidecar = path.with_name(path.name + '.sha256')
+    return recorded_checksum(path.with_name(path.name + '.sha256'), root)
+
+
+def recorded_checksum(sidecar: Path, root: Path) -> str | None:
     if (sidecar.is_symlink() or not sidecar.is_file()
             or not sidecar.resolve().is_relative_to(root.resolve())):
         return None
@@ -357,7 +362,6 @@ def mirror_digest(path: Path, root: Path) -> str | None:
     except (OSError, UnicodeError):
         return None
     return digest if HEX64.fullmatch(digest) else None
-
 
 
 def attachment_files(root: Path):
@@ -397,9 +401,12 @@ def mirror_files(src: Path | None, dest: Path) -> dict:
             if mirror_digest(final,target)!=digest or sha256_of(final)!=digest:out['problems'].append('Existing attachment mirror is damaged: '+relative.as_posix())
             continue
         sidecar=final.with_name(final.name+'.sha256')
-        if legacy and (sidecar.exists() or sidecar.is_symlink()):
-            out['problems'].append('Legacy attachment checksum exists without its file: '+relative.as_posix());continue
-        partial=final.with_name(final.name+'.partial')
+        # A copy that stopped half way (power cut, full disk) leaves its checksum behind. Carry on when it
+        # matches the original; a checksum for different contents is never replaced.
+        kept=sidecar.exists() or sidecar.is_symlink()
+        if legacy and kept and recorded_checksum(sidecar,target)!=digest:
+            out['problems'].append('Legacy attachment checksum does not match its file: '+relative.as_posix());continue
+        partial=final.with_name(final.name+'.partial');wrote=False
         try:
             if partial.is_symlink():raise OSError('Unsafe temporary attachment path')
             shutil.copyfile(source,partial)
@@ -407,12 +414,14 @@ def mirror_files(src: Path | None, dest: Path) -> dict:
             if sha256_of(partial)!=digest:
                 partial.unlink(missing_ok=True);out['problems'].append('Copy did not verify: '+relative.as_posix());continue
             # Write the checksum exclusively; never bless an existing mirror with a new digest.
-            if legacy:
+            if legacy and not kept:
                 with sidecar.open('x', encoding='ascii') as meta:
+                    wrote=True
                     meta.write(digest+'\n');meta.flush();os.fsync(meta.fileno())
             os.replace(partial,final);out['copied']+=1
         except OSError as err:
             partial.unlink(missing_ok=True)
+            if wrote:sidecar.unlink(missing_ok=True)   # half a checksum would block every later backup
             out['problems'].append(f'Could not copy {relative.as_posix()}: {err}')
     return out
 
@@ -480,8 +489,10 @@ def task_evidence_references(value) -> set[str]:
     if not match:
         return set()
     relative = Path('task_evidence') / match[1] / match[2]
+    # Any other name was typed or shortened by hand: StudioOS never stored a file under it, so there
+    # is nothing to look for, and one odd link must not stop the whole restore test.
     if not HEX64.fullmatch(relative.name) and not legacy_task_file(relative):
-        raise SafekeepingError('Unrecognized task evidence filename in backup reference')
+        return set()
     return {relative.as_posix()}
 
 
@@ -500,11 +511,11 @@ def referenced_files(env: dict, db: str) -> set[str]:
     # Task links and approved or pending review evidence remain separate records.
     if psql(env,"SELECT to_regclass('public.tasks') IS NOT NULL",db)=='t':
         rows=psql(env,"SELECT jsonb_build_array(to_jsonb(t)->'links',to_jsonb(t)->'attachments',to_jsonb(t)->'review_history')::text FROM tasks t",db)
-        for line in rows.splitlines():
+        for line in filter(None,rows.split('\n')):   # not splitlines(): pasted text can hold other line separators
             referenced.update(task_evidence_references(json.loads(line)))
     if psql(env,"SELECT to_regclass('public.approval_ticket_items') IS NOT NULL",db)=='t':
         rows=psql(env,"SELECT jsonb_build_array(to_jsonb(i)->'before_data',to_jsonb(i)->'after_data')::text FROM approval_ticket_items i WHERE item_type IN ('update_task','create_task') AND status NOT IN ('rejected')",db)
-        for line in rows.splitlines():
+        for line in filter(None,rows.split('\n')):   # not splitlines(): pasted text can hold other line separators
             referenced.update(task_evidence_references(json.loads(line)))
     return referenced
 

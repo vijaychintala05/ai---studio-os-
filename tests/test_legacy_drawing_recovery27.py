@@ -85,3 +85,52 @@ def test_legacy_mirror_reports_orphan_checksum(tmp_path):
     (backup/'files'/rel).unlink()
     assert sk.check_file_mirror(backup,set())['files_missing']==1
     assert not sk.restore_files(backup,tmp_path/'restore')['ok']
+
+
+REL='task_evidence/1/0123456789_fictional_plan.pdf'
+
+
+def _old_file(tmp_path,rel=REL):
+    source=tmp_path/'source';old=source/rel;old.parent.mkdir(parents=True,exist_ok=True);old.write_bytes(b'fictional bytes')
+    return source,tmp_path/'backup'
+
+
+def test_a_copy_stopped_by_a_full_disk_is_finished_by_the_next_backup(tmp_path,monkeypatch):
+    source,backup=_old_file(tmp_path)
+    def full(*_):raise OSError(28,'No space left on device')
+    with monkeypatch.context() as m:
+        m.setattr(sk.os,'replace',full)
+        assert sk.mirror_files(source,backup)['problems']
+    again=sk.mirror_files(source,backup)
+    assert again['copied']==1 and not again['problems'],again
+    assert sk.check_file_mirror(backup,{REL})['files_missing']==0
+
+
+def test_a_checksum_left_by_a_power_cut_is_used_only_when_it_matches(tmp_path):
+    source,backup=_old_file(tmp_path)
+    side=backup/'files'/(REL+'.sha256');side.parent.mkdir(parents=True)
+    side.write_text('0'*64+'\n')
+    assert sk.mirror_files(source,backup)['problems'] and side.read_text()=='0'*64+'\n'
+    side.write_text(hashlib.sha256(b'fictional bytes').hexdigest()+'\n')
+    assert sk.mirror_files(source,backup)['copied']==1
+    assert not sk.check_file_mirror(backup,{REL})['files_damaged']
+
+
+def test_a_drawing_with_two_dots_in_its_name_is_backed_up(tmp_path):
+    rel='task_evidence/1/0123456789_fictional_plan..pdf'
+    source,backup=_old_file(tmp_path,rel)
+    assert sk.mirror_files(source,backup)['copied']==1
+    refs=sk.task_evidence_references(['/api/tasks/1/evidence/0123456789_fictional_plan..pdf'])
+    assert refs=={rel} and sk.check_file_mirror(backup,refs)['files_missing']==0
+
+
+def test_odd_links_and_pasted_text_do_not_stop_the_restore_test(monkeypatch):
+    """Pasted text can hold a line separator that is not a new row, and a link can be typed by hand."""
+    import json
+    good='/api/tasks/1/evidence/'+'f'*64
+    def fake_sql(env,query,db):
+        if 'to_regclass' in query:return 't' if ('public.tasks' in query or 'approval_ticket_items' in query) else 'f'
+        row=[{'description':'Line one\u2028line two\x85three','links':[{'url':good},{'url':'/api/tasks/1/evidence/typed-by-hand'}]}]
+        return '\n'.join([json.dumps(row,ensure_ascii=False)]*2)
+    monkeypatch.setattr(sk,'psql',fake_sql)
+    assert sk.referenced_files({},'fictional')=={'task_evidence/1/'+'f'*64}
