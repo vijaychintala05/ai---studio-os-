@@ -100,3 +100,19 @@ def test_days_at_each_stage():
     history = {1: [(day, 'Open'), (day + timedelta(days=2), 'Done')], 2: [(day, 'Open')]}
     got = stage_durations(history, 'issue_status', day + timedelta(days=4))
     assert got == {'Open': {'records': 2, 'average_days': 3.0, 'longest_days': 4.0}, 'Done': {'records': 1, 'average_days': 2.0, 'longest_days': 2.0}}
+
+
+def test_a_private_note_is_only_for_its_writer(admin):
+    install(admin, 'work')
+    pid = project(admin)
+    ravi = add_user(admin, 'ravi.kumar', 'architect')
+    write(admin, 'put', f'/api/projects/{pid}/members', {'user_ids': [ravi]})
+    rid = save(admin, propose(admin, 'metadata_record', {'type_key': 'work_issue', 'project_id': pid, 'values': {
+        'title': 'Fictional window', 'owner': ravi, 'severity': 'Low', 'issue_status': 'Open'}}))['id']
+    url = f'/api/universal/records/work_issue/{rid}/my-note'
+    mine = client_for('ravi.kumar')
+    assert write(mine, 'put', url, {'body': 'Ask about the hinge'}).status_code == 200
+    assert mine.get(url).json() == {'body': 'Ask about the hinge'}
+    assert admin.get(url).json() == {'body': ''}
+    assert 'hinge' not in admin.get('/api/export').text
+    assert write(mine, 'put', url, {'body': ''}).status_code == 200 and mine.get(url).json() == {'body': ''}

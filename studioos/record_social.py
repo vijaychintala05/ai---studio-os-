@@ -13,8 +13,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import notifications, universal_engine, web_push
-from .db import FlexibleRecord, RecordComment, RecordFollow, RecordLock, RecordType, UniversalRecordRevision, User, add_audit, now, record_is_locked
+from . import notifications, secret_box, universal_engine, web_push
+from .db import FlexibleRecord, PrivateRecordNote, RecordComment, RecordFollow, RecordLock, RecordType, UniversalRecordRevision, User, add_audit, now, record_is_locked
 from .deps import get_db
 from .security import current_user
 
@@ -169,3 +169,42 @@ def stage_times(type_key: str, field: str, user: User = Depends(current_user), d
     if history and next(iter(history.values()))[0][0].tzinfo is None:
         today = today.replace(tzinfo=None)   # SQLite hands times back without a zone; they are UTC
     return {'field': field, 'records': len(history), 'stages': stage_durations(history, field, today)}
+
+
+class NoteIn(BaseModel):
+    model_config = {'extra': 'forbid'}
+    body: str = Field(default='', max_length=2000)
+
+
+def _read_note(stored: str) -> str:
+    return secret_box.open_sealed(stored[4:]) if stored.startswith('enc:') else stored.removeprefix('txt:')
+
+
+def _store_note(plain: str) -> str:
+    sealed = secret_box.seal(plain)
+    return 'enc:' + sealed if sealed else 'txt:' + plain
+
+
+@router.get('/records/{type_key}/{record_id}/my-note')
+def my_note(type_key: str, record_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """The caller's own note only. There is deliberately no way to ask for another person's."""
+    _record(db, user, type_key, record_id)
+    row = db.get(PrivateRecordNote, (user.id, record_id))
+    return {'body': _read_note(row.body) if row else ''}
+
+
+@router.put('/records/{type_key}/{record_id}/my-note')
+def save_my_note(type_key: str, record_id: int, v: NoteIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _record(db, user, type_key, record_id)
+    db.info['write_source'] = f'api:PUT /api/universal/records/{type_key}/{record_id}/my-note'
+    row = db.get(PrivateRecordNote, (user.id, record_id))
+    body = v.body.strip()
+    if not body:
+        if row is not None:
+            db.delete(row)
+    elif row is None:
+        db.add(PrivateRecordNote(user_id=user.id, record_id=record_id, body=_store_note(body)))
+    else:
+        row.body, row.updated_at = _store_note(body), now()
+    db.commit()          # no audit entry: the audit log is read by the Admin
+    return {'body': body}

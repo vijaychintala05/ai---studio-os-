@@ -745,6 +745,8 @@ def apply_item(db:Session,item,actor):
         current=db.scalar(select(UniversalRecordRevision.version).where(UniversalRecordRevision.record_id==obj.id)
               .order_by(UniversalRecordRevision.version.desc()).limit(1))
         obj.deleted_at=now()
+        from .outgoing_updates import note
+        note(db,'record_deleted',obj.record_type,obj.id)
         db.add(UniversalRecordRevision(record_id=obj.id,version=current+1,before_data=prior,
                 after_data={'soft_deleted':True,'values_preserved':prior},
                 definition_version=int((db.get(RecordType,obj.record_type).design or {}).get('version',1)),
@@ -778,6 +780,8 @@ def apply_item(db:Session,item,actor):
                 db.add(edge)
             db.flush()
         workflow_notification(db,obj,version,'record_created' if typ=='metadata_record' else 'record_updated',item.ticket_id,actor)
+        from .outgoing_updates import note
+        note(db,'record_created' if typ=='metadata_record' else 'record_updated',obj.record_type,obj.id)
         if typ!='metadata_record':
             from .record_social import tell_followers
             tell_followers(db,obj,actor_id=None,what='A change was approved on')

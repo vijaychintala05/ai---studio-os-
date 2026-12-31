@@ -182,6 +182,15 @@ class RecordLock(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class PrivateRecordNote(Base):
+    """One person's own note on one record. No screen, export or AI shows it to anyone else (record_social.py)."""
+    __tablename__ = 'private_record_notes'
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    record_id: Mapped[int] = mapped_column(ForeignKey('flexible_records.id'), primary_key=True)
+    body: Mapped[str] = mapped_column(Text)          # encrypted with the server's key file when one is set
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class TaskTemplate(Base):
     """Reusable studio task template grouped by project stage."""
     __tablename__ = "task_templates"
