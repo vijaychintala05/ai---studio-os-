@@ -242,3 +242,18 @@ def test_no_real_entry_is_mistaken_for_a_question():
     for name in ('messages_v1.json', 'messages_holdout.json'):
         for m in json.loads((ROOT / 'tests' / 'ai_accuracy' / name).read_text(encoding='utf-8'))['messages']:
             assert not V.asks_about_records(m['text']), m['text']
+
+
+def test_offline_named_sop_steps_hand_off_without_a_report():
+    pack = json.loads((ROOT / 'studioos/business_packs/sops.json').read_text())
+    types, relations = packs()
+    types.update({t['key']: t for t in pack['types']})
+    catalog = G.catalog_from(types, relations)
+    for label in ('Fictional lighting handover SOP', 'SOP-ROOF', 'Fictional SOP', 'Unknown SOP'):
+        answer = V.question_to_report('Show the steps for ' + label, catalog, TODAY)
+        assert answer['status'] == 'records_handoff'
+        assert label.removesuffix(' SOP') in answer['ask'] and 'Projects → Records and workflows → Records → SOP' in answer['ask']
+        assert 'If you cannot see this menu, ask your owner or manager for help.' in answer['ask']
+        assert 'report' not in answer
+    assert V.question_to_report('List our SOPs', catalog, TODAY)['report']['base'] == 'sop'
+    assert V.question_to_report('Show open issues', catalog, TODAY, aliases=ALIASES)['report']['base'] == 'work_issue'

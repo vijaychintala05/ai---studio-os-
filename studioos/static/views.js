@@ -140,6 +140,7 @@ function vAnswerPanel() {
   if (state.v.busy) return '<section class="panel v-pad"><div class="loading" role="status">Searching your records…</div></section>';
   const a = state.v.answer;
   if (!a) return '';
+  if (a.status === 'records_handoff') return `<section class="panel v-pad"><p>${esc(a.ask)}</p></section>`;
   if (a.status !== 'ok') return `<section class="panel v-pad"><p><strong>I need a little more.</strong> ${esc(a.ask)}</p><p class="muted">Try: “Expenses this month by project”, “Late tasks by person”, “Unpaid invoices”, “Open issues by owner”.</p></section>`;
   const opts = a.displays || [{kind: 'table'}];
   const cur = state.v.display || opts[0];
@@ -287,6 +288,7 @@ cxMessage = function (m, i, lastCardIndex) {
 
 async function vChatQuestion(text) {
   const r = await vApi('/api/views/ask', {question: text});
+  if (r.status === 'records_handoff') { state.messages.push({role: 'assistant', reply: r.ask}); return true; }
   if (r.status === 'ok') { state.messages.push({role: 'assistant', answer: r, q: text}); return true; }
   return false;
 }
