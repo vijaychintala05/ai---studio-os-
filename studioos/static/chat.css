@@ -341,8 +341,7 @@
   text-align: left;
   font-size: 12px;
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing:0;
   color: var(--muted);
   margin-bottom: 6px;
 }
