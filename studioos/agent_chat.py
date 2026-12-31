@@ -10,7 +10,7 @@ import json
 import os
 import re
 
-from . import agent_drafts, agent_loop, agent_pilot, agent_reports, agent_tools, chat_context, chat_prompt_scope, chat_sources, data_workspace
+from . import agent_drafts, agent_guide, agent_loop, agent_pilot, agent_reports, agent_tools, chat_context, chat_prompt_scope, chat_sources, data_workspace
 from .agent_prompt import system_prompt, tables_note
 from .agent_providers import ADAPTERS
 from .privacy_mask import Masker
@@ -408,6 +408,9 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
         tools.extend(t for t in agent_pilot.tools_for(user, ws)
                      if money or t['name'] not in (agent_pilot.CLIENT_BALANCE, agent_pilot.BOOKS_AGEING))
         tools.append(agent_workflows.REGISTER_TOOL)
+        guide = agent_guide.asks_about_the_app(message)
+        if guide:
+            tools.append(agent_guide.TOOL_SPEC)
         if user and user.role in APPROVER_ROLES and user.role in WORK_ROLES:
             tools.append(agent_workflows.CAPACITY_TOOL)
         if money and user and user.role in BOOKS_ROLES:
@@ -419,6 +422,8 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
         if first:   # the name from My profile; letters only, so a name cannot carry instructions
             name = ''.join(c for c in first[0] if c.isalpha())[:30]
             system += f'\nUser: {name}.' if name else ''
+        if guide:
+            system += agent_guide.RULES
         forms = {}
         max_rounds = agent_loop.MAX_ROUNDS_WITH_FORMS
         reserve = None
@@ -462,6 +467,9 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             return run_tool(name, args)
 
         def run_tool(name, args):
+            if name == agent_guide.TOOL:
+                return json.dumps(agent_guide.lookup(getattr(user, 'role', ''), str((args or {}).get('query') or '')),
+                                  ensure_ascii=False)
             if name in (agent_workflows.REGISTER, agent_workflows.CAPACITY, agent_workflows.PERFORMANCE):
                 args, problem = restore_args(masker, args)
                 if problem:
