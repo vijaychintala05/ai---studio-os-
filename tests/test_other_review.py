@@ -11,6 +11,7 @@ import pytest
 
 from sqlalchemy import select
 
+from studioos.chart_of_accounts import local_date
 from studioos.db import SessionLocal
 from studioos.other_review import review
 from studioos.work_mgmt_models import DrawingRevision, ProjectMilestone
@@ -19,7 +20,7 @@ from tests.test_work_management import _make_project
 from tests.test_v018_time_app import staff
 
 NOW = datetime.now(timezone.utc)
-MONTH = NOW.strftime('%Y-%m')
+MONTH = local_date(NOW).strftime('%Y-%m')   # the studio's month: it differs from UTC in the first hours of the 1st (IST)
 
 
 def _file(project_id, title, discipline='Other', when=NOW):
