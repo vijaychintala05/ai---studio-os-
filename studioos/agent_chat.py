@@ -416,11 +416,13 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             tools.append(agent_workflows.PERFORMANCE_TOOL)
         changes = drafts_enabled() and not only_reading
         system = system_prompt(drafts=changes) + masker.mask(tables_note(ws))
-        system += (agent_guide.RULES if guide else '') + reach_note(user) + _guidance_for_turn(db, user, masker)
+        system += reach_note(user) + _guidance_for_turn(db, user, masker)
         first = ((user.display_name if user else '') or '').split()
         if first:   # the name from My profile; letters only, so a name cannot carry instructions
             name = ''.join(c for c in first[0] if c.isalpha())[:30]
             system += f'\nUser: {name}.' if name else ''
+        if guide:
+            system += agent_guide.RULES
         forms = {}
         max_rounds = agent_loop.MAX_ROUNDS_WITH_FORMS
         reserve = None

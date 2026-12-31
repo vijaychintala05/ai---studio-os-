@@ -36,5 +36,6 @@ def test_an_unknown_thing_is_not_guessed():
 def test_the_guide_is_sent_only_for_questions_about_the_app():
     for message in ('How do I add a quotation?', 'Where is the recycle bin?', 'attendance kaise lagaye'):
         assert agent_guide.asks_about_the_app(message)
-    for message in ('Which tasks are open?', 'Add a task for the fictional gate', 'Client wants a fictional teak railing.'):
+    for message in ('Which tasks are open?', 'Add a task for the fictional gate', 'Client wants a fictional teak railing.',
+                    'Can you show me the overdue tasks?'):
         assert not agent_guide.asks_about_the_app(message)
