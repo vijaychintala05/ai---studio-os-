@@ -15,7 +15,7 @@ from pathlib import Path
 
 from sqlalchemy import select
 
-from . import chat_sources
+from . import agent_file_photos, chat_sources
 from .access import visible_project_ids
 
 TOOL = 'read_files'
@@ -29,12 +29,12 @@ TEXT_ENDINGS = ('.txt', '.csv', '.md')
 
 SPEC = {'name': TOOL,
         'description': ('Read the words inside stored PDF and text files, including drawing PDFs. With words: search the '
-                        'files. With document_id: read one file, a part at a time. Photos and scans cannot be read.'),
+                        'files. With document_id: read one file, a part at a time, or one photo or scan if the Admin allows it.'),
         'parameters': {'type': 'object', 'properties': {
             'words': {'type': 'string', 'maxLength': 100}, 'document_id': {'type': 'integer'},
             'part': {'type': 'integer', 'minimum': 1}}}}
 
-_ASKS = re.compile(r'\bpdfs?\b|drawings?|\bfiles?\b|documents?|attach|agreement|contract|specification|inside the|'
+_ASKS = re.compile(r'\bpdfs?\b|\bscan(s|ned)?\b|\bphotos?\b|drawings?|\bfiles?\b|documents?|attach|agreement|contract|specification|inside the|'
                    r'ఫైల్|డ్రాయింగ్|పత్ర|డాక్యుమెంట్|అగ్రిమెంట్|ఒప్పంద', re.IGNORECASE)
 
 # Run apart from the app, with a cap on time and memory: a damaged or hostile PDF must not take StudioOS down.
@@ -107,6 +107,24 @@ def _note(sink, document) -> None:
         chat_sources.note(sink, 'project', 0, 'scope')
 
 
+def _read_picture(db, document, sink: dict) -> dict:
+    from .intake_documents import approved_source
+    try:
+        path, _, _ = approved_source(db, document)
+    except ValueError:
+        return {'error': 'That kind of file cannot be read here.'}
+    if sink.get('pictures_read', 0) >= agent_file_photos.PER_QUESTION:
+        return {'error': 'Enough pictures have been read for this question. Ask again for another one.'}
+    sink['pictures_read'] = sink.get('pictures_read', 0) + 1
+    try:
+        text = agent_file_photos.words_in(db, path, document.name)
+    except agent_file_photos.CannotRead as error:
+        return {'error': str(error)}
+    _note(sink, document)
+    return {'id': document.id, 'name': document.name, 'text': text,
+            'note': f'Read from a picture (first {agent_file_photos.MAX_PAGES} pages at most), so it can have mistakes. Say so.'}
+
+
 def read_files(db, user, args: dict, sink: dict) -> dict:
     if user is None:
         return {'error': 'Sign in to read files.'}
@@ -121,6 +139,8 @@ def read_files(db, user, args: dict, sink: dict) -> dict:
         if document is None:
             return {'error': 'That file is not there, or this person cannot open it.'}
         text = _words_of(db, document)
+        if not (text or '').strip() and agent_file_photos.is_picture(document.name) and agent_file_photos.enabled(db):
+            return _read_picture(db, document, sink)
         if text is None:
             return {'error': 'That kind of file cannot be read here.'}
         if not text.strip():

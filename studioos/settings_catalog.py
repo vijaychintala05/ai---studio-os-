@@ -166,6 +166,10 @@ SETTINGS: tuple[Setting, ...] = (
        'and drafted as a supplier bill for approval. The photo itself goes to the AI provider.', kind='bool', edit=PANEL,
        default=True, note='Needs the paid AI master switch on the server and an AI that '
        'reads photos (Claude, OpenAI or Gemini).'),
+    _s('chat_file_photos', 'chat', 'Sensy reads stored photos and scans', 'When someone asks about a stored photo or '
+       'scanned page, the picture itself is sent to the AI provider to be read. Names and numbers in a picture cannot be '
+       'hidden first.', kind='bool', edit=PANEL, default=False, note='Needs the paid AI master switch on the server and '
+       'an AI that reads photos (Claude, OpenAI or Gemini).'),
 
     # ---- Projects and tasks
     _s('trade_list', 'work', 'Trade list', 'The trades your firm uses, one on each line. Projects, tasks, suppliers and checklists pick their trades '
