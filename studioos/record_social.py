@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import notifications, universal_engine, web_push
-from .db import FlexibleRecord, RecordComment, RecordFollow, RecordLock, RecordType, User, add_audit, record_is_locked
+from .db import FlexibleRecord, RecordComment, RecordFollow, RecordLock, RecordType, UniversalRecordRevision, User, add_audit, now, record_is_locked
 from .deps import get_db
 from .security import current_user
 
@@ -134,3 +134,38 @@ def add_comment(type_key: str, record_id: int, v: CommentIn, user: User = Depend
     if people:
         web_push.deliver_due(db)
     return {'comment': _out(row), 'told': [p.display_name or p.username for p in people]}
+
+
+def stage_durations(history, field: str, today) -> dict:
+    """history: {record_id: [(when, value)]} oldest first. Days spent at each value; the current one counts up to today."""
+    totals: dict[str, list[float]] = {}
+    for steps in history.values():
+        spent: dict[str, float] = {}
+        for i, (when, value) in enumerate(steps):
+            end = steps[i + 1][0] if i + 1 < len(steps) else today
+            if value:
+                spent[value] = spent.get(value, 0) + max((end - when).total_seconds(), 0) / 86400
+        for value, days in spent.items():
+            totals.setdefault(value, []).append(days)
+    return {value: {'records': len(d), 'average_days': round(sum(d) / len(d), 1), 'longest_days': round(max(d), 1)}
+            for value, d in totals.items()}
+
+
+@router.get('/stage-times/{type_key}')
+def stage_times(type_key: str, field: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rt = db.get(RecordType, type_key)
+    spec = next((f for f in ((rt.design or {}).get('runtime_fields') or []) if f['name'] == field), None) if rt else None
+    if spec is None or spec['type'] != 'enum' or not universal_engine.can_read_field(user, spec):
+        raise HTTPException(404, 'Choose a field with a list of choices')
+    records = db.scalars(select(FlexibleRecord).where(FlexibleRecord.record_type == type_key, FlexibleRecord.deleted_at.is_(None))
+                         .order_by(FlexibleRecord.id.desc()).limit(2000)).all()
+    seen = [r.id for r in records if universal_engine.can_read_record(db, user, rt, r)]
+    history: dict[int, list] = {}
+    rows = db.scalars(select(UniversalRecordRevision).where(UniversalRecordRevision.record_id.in_(seen or [-1]))
+                      .order_by(UniversalRecordRevision.record_id, UniversalRecordRevision.version))
+    for row in rows:
+        history.setdefault(row.record_id, []).append((row.created_at, (row.after_data or {}).get(field)))
+    today = now()
+    if history and next(iter(history.values()))[0][0].tzinfo is None:
+        today = today.replace(tzinfo=None)   # SQLite hands times back without a zone; they are UTC
+    return {'field': field, 'records': len(history), 'stages': stage_durations(history, field, today)}

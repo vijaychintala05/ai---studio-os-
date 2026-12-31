@@ -685,6 +685,7 @@
   "GET /api/universal/records/{type_key}/{record_id}/comments",
   "PUT /api/universal/records/{type_key}/{record_id}/follow",
   "PUT /api/universal/records/{type_key}/{record_id}/lock",
+  "GET /api/universal/stage-times/{type_key}",
   "POST /api/universal/records/{type_key}/{record_id}/comments"
  ],
  "reviewed_open_routes": [
@@ -744,7 +745,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 663,
+ "route_count": 664,
  "routes": [
   {
    "dependencies": [],
@@ -8904,6 +8905,18 @@
     "PUT"
    ],
    "path": "/api/universal/records/{type_key}/{record_id}/lock",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "stage_times",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/universal/stage-times/{type_key}",
    "status_code": null
   }
  ]

@@ -90,3 +90,13 @@ def test_merging_fills_only_empty_fields():
     out = subprocess.run(['node', '-e', body + "console.log(JSON.stringify(uMergedValues({a:'keep',b:'',n:0},{a:'other',b:'filled',c:2,n:9})))"],
                          capture_output=True, text=True, timeout=30, check=True)
     assert json.loads(out.stdout) == {'a': 'keep', 'b': 'filled', 'n': 0, 'c': 2}
+
+
+def test_days_at_each_stage():
+    from datetime import datetime, timedelta
+
+    from studioos.record_social import stage_durations
+    day = datetime(2026, 12, 1)
+    history = {1: [(day, 'Open'), (day + timedelta(days=2), 'Done')], 2: [(day, 'Open')]}
+    got = stage_durations(history, 'issue_status', day + timedelta(days=4))
+    assert got == {'Open': {'records': 2, 'average_days': 3.0, 'longest_days': 4.0}, 'Done': {'records': 1, 'average_days': 2.0, 'longest_days': 2.0}}
