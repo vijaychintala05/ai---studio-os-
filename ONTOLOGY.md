@@ -224,6 +224,10 @@ details, journal or ticket numbers, keys or secrets. A table not listed here doe
 | `time_entries` | Minutes logged per person and date; rates and cost only for rate roles | Own entries; everyone's for admin and manager |
 | `work_leave` | Approved leave and holidays, from `leave_requests` (the record) and the older `work_leave` rows not cancelled | Own; everyone's for admin and manager |
 | `site_reports` | Site notes per project | Assigned projects |
+| `milestones` | Milestones with target date, status, progress | Assigned projects |
+| `drawings` | Drawing revisions: number, title, discipline, revision, status, notes | Assigned projects |
+| `rfis` | RFIs and submittals with their answers | Assigned projects |
+| `boq_items` | Bill of quantities: planned and completed; rate only for rate roles | Assigned projects |
 | `staff` | Names and roles | Self; everyone for admin and manager |
 | `sales_invoices` | Posted, not reversed client invoices | Admin, manager, accounts |
 | `sales_receipts` | Posted, not reversed receipts | Admin, manager, accounts |

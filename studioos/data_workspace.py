@@ -3,7 +3,7 @@
 The AI never touches the live database. For each conversation a temporary in-memory SQLite copy is
 filled with only the rows and columns the person may see, following the same rules the screens use:
 
-- projects, tasks and site reports: only projects the person is assigned to (``access.visible_project_ids``);
+- projects, tasks, site reports, milestones, drawings, RFIs and the bill of quantities: only projects the person is assigned to (``access.visible_project_ids``);
 - time entries and leave: everyone's for people-insight roles, otherwise only the person's own; leave is approved leave
   only, from the place of record (``leave_requests``) and the older ``work_leave`` rows that were never cancelled;
 - money and rate columns: only for roles that may see rates (``roles.RATE_ROLES``);
@@ -39,7 +39,7 @@ from .sales_quotes import declined
 from .roles import (ALL_ROLES, CHAT_ROLES, CONTACT_ROLES, MONEY_READ_ROLES, PEOPLE_INSIGHT_ROLES, PORTAL_STAFF_ROLES, RATE_ROLES,
                     STAFF_WRITE_ROLES)
 from .time_models import TimeEntry, WorkHoliday, WorkLeave
-from .work_mgmt_models import LeaveRequest
+from .work_mgmt_models import BoqItem, DrawingRevision, LeaveRequest, ProjectMilestone, ProjectRfi
 
 
 MAX_ROWS = 200
@@ -72,7 +72,7 @@ class TableSpec:
     model: type
     meaning: str
     columns: tuple[Column, ...]
-    scope: str           # projects | own_or_people | leave | people | parties | finance, or a key of READERS
+    scope: str           # projects | project_records | own_or_people | leave | people | parties | finance, or a key of READERS
     filters_deleted: bool = True
     roles: tuple = ()    # when set, only these roles get the table at all (money tables)
     facts: object = None  # a function returning sentences derived from the rules in code, never typed here
@@ -115,6 +115,14 @@ def _party_facts():
     from .project_links import CLIENT_KINDS, VENDOR_KINDS
     return [f"A client has one of these kinds: {', '.join(CLIENT_KINDS)}.",
             f"A supplier has one of these kinds: {', '.join(VENDOR_KINDS)}."]
+
+
+def _plain(name):
+    """The stored values of one work list, read from where the screens read them."""
+    def values():
+        from . import work_mgmt_routes
+        return tuple((v, v.replace('_', ' ').capitalize()) for v in getattr(work_mgmt_routes, name))
+    return values
 
 
 def _roles():
@@ -197,6 +205,40 @@ TABLES: tuple[TableSpec, ...] = (
                Column('created_at', 'created_at', 'When it was saved (timestamp)'),
                Column('note', 'note', 'What was reported')),
               'projects'),
+    TableSpec('milestones', ProjectMilestone,
+              'Project milestones (the plan in big steps), with their target dates.',
+              (Column('id', 'id', 'Milestone number'), Column('project_id', 'project_id', 'Project number'),
+               Column('title', 'title', 'Milestone'), Column('phase', 'phase', 'Phase', values=_plain('MILESTONE_PHASES')),
+               Column('start_date', 'start_date', 'Start date (YYYY-MM-DD)'),
+               Column('target_date', 'target_date', 'Target date (YYYY-MM-DD)'),
+               Column('status', 'status', 'Status', values=_plain('MILESTONE_STATUSES')),
+               Column('progress_pct', 'progress_pct', 'Progress entered on the milestone, 0 to 100')),
+              'project_records'),
+    TableSpec('drawings', DrawingRevision,
+              'Drawing revisions of projects. Each row is one revision of a drawing number.',
+              (Column('id', 'id', 'Row number'), Column('project_id', 'project_id', 'Project number'),
+               Column('drawing_no', 'drawing_no', 'Drawing number'), Column('title', 'title', 'Title'),
+               Column('discipline', 'discipline', 'Discipline', values=_plain('DRAWING_DISCIPLINES')),
+               Column('revision', 'revision', 'Revision, for example R0'),
+               Column('status', 'status', 'Status', values=_plain('DRAWING_STATUSES')),
+               Column('notes', 'notes', 'Notes')),
+              'project_records'),
+    TableSpec('rfis', ProjectRfi,
+              'Questions to clients or consultants (RFIs) and submittals on projects.',
+              (Column('id', 'id', 'Row number'), Column('project_id', 'project_id', 'Project number'),
+               Column('rfi_no', 'rfi_no', 'RFI or submittal number'),
+               Column('kind', 'kind', 'RFI or submittal', values=_plain('RFI_KINDS')), Column('title', 'title', 'Title'),
+               Column('status', 'status', 'Status', values=_plain('RFI_STATUSES')),
+               Column('due_date', 'due_date', 'Answer due (YYYY-MM-DD)'), Column('response', 'response', 'The answer given')),
+              'project_records'),
+    TableSpec('boq_items', BoqItem,
+              'Bill of quantities: each item of work on a project with the planned and completed quantity.',
+              (Column('id', 'id', 'Row number'), Column('project_id', 'project_id', 'Project number'),
+               Column('item_code', 'item_code', 'Item code'), Column('description', 'description', 'Item'),
+               Column('unit', 'unit', 'Unit', values=_plain('BOQ_UNITS')), Column('planned_qty', 'planned_qty', 'Planned quantity'),
+               Column('completed_qty', 'completed_qty', 'Completed quantity'),
+               Column('rate_paise', 'rate_paise', 'Rate for one unit, in paise (rates only)', money=True)),
+              'project_records'),
     TableSpec('staff', User,
               'People who use StudioOS: name and role. Only the person themselves for most roles.',
               (Column('id', 'id', 'Person number'), Column('display_name', 'display_name', 'Name'),
@@ -338,6 +380,9 @@ def _rows(db, spec: TableSpec, user, allowed):
         if allowed is None:
             return rows
         return [r for r in rows if (r.id if model is Project else r.project_id) in allowed]
+    if spec.scope == 'project_records':      # like their screens: visible projects only, and none of a deleted project
+        gone = set(db.scalars(select(Project.id).where(Project.deleted_at.is_not(None))))
+        return [r for r in db.scalars(query) if r.project_id not in gone and (allowed is None or r.project_id in allowed)]
     if spec.scope == 'tasks':
         return [t for t in db.scalars(query) if access.task_visible(user, allowed, t)]
     if spec.scope == 'own_or_people':
