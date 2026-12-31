@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from . import ai_usage
-from .db import ChatFeedback, Config, User, add_audit
+from .db import ChatFeedback, ChatMessage, Config, User, add_audit
 from .deps import get_db
 from .security import permit
 
@@ -84,6 +84,27 @@ def _operation_summary(db, since):
     }
 
 
+def _not_helpful(db, admin, recent) -> list[dict]:
+    """The latest answers marked not helpful, with the question, so they can be put right. Client names, amounts, phone
+    numbers and e-mail addresses are replaced before they are shown."""
+    from .agent_chat import _client_names
+    from .privacy_mask import Masker
+    masker = Masker(_client_names(db, admin))
+    out = []
+    for reason, when, message_id in db.execute(
+            select(ChatFeedback.reason, ChatFeedback.created_at, ChatFeedback.message_id)
+            .where(recent, ChatFeedback.rating == 'down')
+            .order_by(ChatFeedback.created_at.desc(), ChatFeedback.message_id.desc()).limit(20)):
+        answer = db.get(ChatMessage, message_id)
+        question = answer and db.scalar(select(ChatMessage).where(
+            ChatMessage.session_id == answer.session_id, ChatMessage.speaker == 'user', ChatMessage.id < answer.id)
+            .order_by(ChatMessage.id.desc()).limit(1))
+        out.append({'reason': masker.mask(reason or ''), 'date': when.date().isoformat(),
+                    'question': masker.mask(question.content)[:500] if question else '',
+                    'answer': masker.mask(answer.content)[:800] if answer else ''})
+    return out
+
+
 @router.get('')
 def quality(_user: User = Depends(ADMIN), db=Depends(get_db)):
     provider = chosen_provider(db)
@@ -93,15 +114,7 @@ def quality(_user: User = Depends(ADMIN), db=Depends(get_db)):
     counts = dict(db.execute(
         select(ChatFeedback.rating, func.count()).where(recent).group_by(ChatFeedback.rating)
     ).all())
-    reasons = [
-        {'reason': reason, 'date': when.date().isoformat()}
-        for reason, when in db.execute(
-            select(ChatFeedback.reason, ChatFeedback.created_at)
-            .where(recent, ChatFeedback.rating == 'down', ChatFeedback.reason != '')
-            .order_by(ChatFeedback.created_at.desc(), ChatFeedback.message_id.desc())
-            .limit(20)
-        )
-    ]
+    reasons = _not_helpful(db, _user, recent)
     from .chat_briefing import admin_status
     from .improve_wiring import _studio_local
     from .db import now

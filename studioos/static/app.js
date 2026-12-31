@@ -293,12 +293,12 @@ function aiExperiencePanel(){
     <p>In-app only. Change the reviewer, time or pause in All settings under Chat.</p>
     ${brief.can_retry?'<button type="button" class="btn btn-secondary btn-sm" data-action="retry-ask-studio-brief">Prepare today’s briefing</button>':''}
     ${brief.runs.length?`<ul>${brief.runs.map(run=>`<li>${esc(run.on)} · ${esc(briefOutcome[run.outcome]||run.outcome)}</li>`).join('')}</ul>`:'<p>No runs recorded.</p>'}`:'';
-  const reasons=data.reasons.map(row=>`<li>${esc(row.reason)} <span class="muted">· ${esc(dayText(row.date))}</span></li>`).join('');
+  const reasons=data.reasons.map(row=>`<li>${esc(row.reason||'No reason given')} <span class="muted">· ${esc(dayText(row.date))}</span><br><span class="muted">Asked: ${esc(row.question)}</span><br><span class="muted">Answered: ${esc(row.answer)}</span></li>`).join('');
   content=`<p>Last ${Number(data.days)} days · ${Number(data.feedback.up||0)} helpful · ${Number(data.feedback.down||0)} not helpful</p>
    ${rows?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Provider and model</th><th>Calls</th><th>Reported spend</th><th>Reserved</th><th>5 seconds or more</th><th>Billing to check</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p>No metered calls in this period.</p>'}
    ${operationSummary}
    ${briefing}${automationPanel}
-   ${reasons?`<h3>Recent feedback reasons</h3><ul>${reasons}</ul>`:''}
+   ${reasons?`<h3>Recent answers marked not helpful</h3><p class="muted">Client names, amounts, phone numbers and e-mail addresses are hidden.</p><ul>${reasons}</ul>`:''}
    <form id="aiRoutingForm" class="g-form mt-12">
    <label class="g-field"><span>Model for simple messages</span><select name="fast_model" class="form-input">${options('fast_model')}</select></label>
    <label class="g-field"><span>Model for complex messages</span><select name="strong_model" class="form-input">${options('strong_model')}</select></label>
