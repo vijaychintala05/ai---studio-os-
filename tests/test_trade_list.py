@@ -5,7 +5,8 @@ from sqlalchemy import select
 from studioos.db import SessionLocal
 from studioos.sitework_models import SiteSnag
 from studioos.work_models import ProjectArea
-from tests.conftest import remove, write
+from tests.conftest import write
+from tests.test_settings_panel import remove
 from tests.test_sitework import save as site_save, site  # noqa: F401  (fixture)
 from tests.test_v098_universal_accounting import save
 
