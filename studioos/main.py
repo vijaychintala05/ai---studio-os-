@@ -2514,6 +2514,17 @@ def _lookup_without_ai(db, user, msg):
     return {**said, 'reply': 'Sensy could not be reached, so this list comes straight from your records.\n' + said['reply']}
 
 
+def _count_chat_gap(db, reason: str) -> None:
+    """Count a failed answer in "chat gaps". Counting must never stop the person getting a reply."""
+    import logging
+    from .chat_gaps import record_gap
+    try:
+        if db is not None:
+            record_gap(db, {'reason': reason})
+    except Exception:
+        logging.getLogger('studioos').warning('Could not count a chat gap', exc_info=True)
+
+
 def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=None, mentioned=(), files='', on_screen=None):
     """Answer with the agent (STUDIOOS_AGENT_CHAT=true). None when no key is set or the agent gave no usable answer, so the caller falls back.
 
@@ -2564,14 +2575,12 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
     except TurnStopped:
         raise
     except AgentError:
-        from .chat_gaps import record_gap
-        record_gap(db, {'reason': 'model_refused'})     # counted in "chat gaps", with no chat text
+        _count_chat_gap(db, 'model_refused')     # counted in "chat gaps", with no chat text
         if not _ordinary_chat_can_answer(msg):
             return ('I could not complete this request. Try a smaller step or open the relevant screen.', [], None, {})
         return None             # the ordinary chat answers instead, so the person still gets an answer or a form
     except Exception as error:      # the cost cap, a provider error: say so plainly, change nothing
-        from .chat_gaps import record_gap
-        record_gap(db, {'reason': 'provider_error'})
+        _count_chat_gap(db, 'provider_error')
         if _TRIAL_BALANCE.search(msg):
             return None             # M30: the Books report answers this one without the AI
         said = _lookup_without_ai(db, user, msg)
