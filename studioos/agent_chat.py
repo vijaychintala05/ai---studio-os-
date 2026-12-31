@@ -10,7 +10,7 @@ import json
 import os
 import re
 
-from . import agent_drafts, agent_loop, agent_pilot, agent_reports, agent_tools, chat_context, chat_prompt_scope, chat_sources, data_workspace
+from . import agent_drafts, agent_loop, agent_people, agent_pilot, agent_reports, agent_tools, chat_context, chat_prompt_scope, chat_sources, data_workspace
 from .agent_prompt import system_prompt, tables_note
 from .agent_providers import ADAPTERS
 from .privacy_mask import Masker
@@ -407,6 +407,7 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             system += role_note(user, bool(forms or action)) if cards_enabled() else CARDS_OFF_NOTE
             reserve = _is_proposal_tool
         system += _day_note() + _named_note(db, user, message, masker) + masker.mask(chat_context.mention_note(mentioned))
+        system += agent_people.note(db, user, message, masker)
         system += masker.mask(chat_context.screen_note(on_screen))
         chat_context.note_sources(sink, focus)
 

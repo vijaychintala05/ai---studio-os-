@@ -149,6 +149,9 @@ _PLAIN_REQUESTS = (
      'timer_and_work_propose'),
     (re.compile(r'\b(?:add|create|new)\b[^.?!]{0,25}\b(?:client|customer|supplier|vendor|project)\b(?!\s+(?:note|task|report))', re.I),
      'project_and_work_manage'),
+    # "Magana task is done", "Magana ka task ho gaya": the task change form
+    (re.compile(r'\btasks?\b[^.?!]{0,25}\b(?:done|completed?|finished|ho\s*gaya|hogaya|khatam)\b', re.I),
+     'timer_and_work_propose'),
 )
 
 
