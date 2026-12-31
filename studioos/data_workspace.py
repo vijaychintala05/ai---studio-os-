@@ -390,7 +390,8 @@ def _comment_rows(db, user, allowed) -> list:
              if access.task_visible(user, allowed, t)}
     return [SimpleNamespace(id=c.id, task_id=c.task_id, project_id=tasks[c.task_id], author_name=c.author_name, body=c.body,
                             created_at=c.created_at)
-            for c in db.scalars(select(TaskComment).order_by(TaskComment.id)) if c.task_id in tasks]
+            for c in db.execute(select(TaskComment.id, TaskComment.task_id, TaskComment.author_name, TaskComment.body,
+                                       TaskComment.created_at).order_by(TaskComment.id)) if c.task_id in tasks]
 
 
 def _checkin_rows(db, user, allowed) -> list:
@@ -410,9 +411,10 @@ def _holiday_rows(db, user, allowed) -> list:
 def _talk_rows(model):
     """Messages and decisions of one project, as their screens show them: none of a deleted project, for any role."""
     def rows(db, user, allowed) -> list:
-        query = (select(model).join(Project, Project.id == model.project_id).where(Project.deleted_at.is_(None))
-                 .order_by(model.id))
-        return [r for r in db.scalars(query) if allowed is None or r.project_id in allowed]
+        # Plain columns, not records: these lists are the longest, and they are read again for every message to Sensy.
+        query = (select(*model.__table__.columns).join(Project, Project.id == model.project_id)
+                 .where(Project.deleted_at.is_(None)).order_by(model.id))
+        return [r for r in db.execute(query) if allowed is None or r.project_id in allowed]
     return rows
 
 

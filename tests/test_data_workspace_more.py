@@ -70,6 +70,7 @@ def test_the_extra_columns_are_named_only_when_asked_about(world):  # noqa: F811
         assert 'quotations' not in plain and 'checklist' not in plain and 'tasks' in plain
         asked = tables_note(ws, 'Which quotations are waiting, and what is the site location?')
         assert 'quotations' in asked and 'location' in asked
+        assert 'client_messages' in tables_note(ws, 'What did the client say about the kitchen?')
     finally:
         ws.close()
 
