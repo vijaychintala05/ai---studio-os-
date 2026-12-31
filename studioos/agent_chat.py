@@ -333,7 +333,7 @@ def reach_note(user) -> str:
 # an answer is shown.
 LEFT_OUT_NAMES = {
     'find_sop': ('procedures', r'\bsops?\b|procedure|how do we|checklist'),
-    'books_performance': ('budget performance', r'budget|performance|over ?spen'),
+    'books_performance': ('budget performance', r'budget (vs|versus|against|left|used|performance)|over ?budget|over ?spen|performance'),
     'books_ageing': ('ageing totals', r'ag(e)?ing|overdue|outstanding|dues'),
     'project_team_capacity': ('team capacity', r'capacity|free|busy|workload|who can'),
     'approved_leave': ('leave', r'\bleaves?\b|holiday|absent|chutti|छुट्टी|సెలవు'),
@@ -554,7 +554,7 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             text = without_false_draft(text, sink)
         if sink.get('corrected_day'):
             text = say_the_right_day(text, *sink['corrected_day'])
-        return masker.unmask(text) + left_out_note(dropped, message), sink.get('blocks', [])
+        return masker.unmask(text) + ('' if text.rstrip().endswith('?') else left_out_note(dropped, message)), sink.get('blocks', [])
     finally:
         ws.close()
 
