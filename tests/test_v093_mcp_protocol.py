@@ -96,3 +96,18 @@ def test_bearer_and_origin_checks():
     assert P.origin_ok(None, []) and P.origin_ok('https://claude.ai', ['https://claude.ai/'])
     assert not P.origin_ok('https://evil.example', ['https://claude.ai'])
     assert not P.origin_ok('https://evil.example', [])
+
+
+def test_a_tool_with_a_card_offers_it_as_a_resource():
+    tools = {'list_open_tasks': P.Tool('list_open_tasks', 'Open tasks', 'x', card=P.mcp_cards.TASKS_URI,
+                                       handler=lambda args: None)}
+
+    def ask(method, params=None):
+        return P.handle({'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params or {}}, tools, 'read', 'v', None)['result']
+
+    assert 'resources' in ask('initialize')['capabilities']
+    assert ask('tools/list')['tools'][0]['_meta'] == {'ui': {'resourceUri': P.mcp_cards.TASKS_URI}}
+    assert [r['uri'] for r in ask('resources/list')['resources']] == [P.mcp_cards.TASKS_URI]
+    page = ask('resources/read', {'uri': P.mcp_cards.TASKS_URI})['contents'][0]
+    assert page['mimeType'] == 'text/html;profile=mcp-app'
+    assert 'innerHTML' not in page['text'] and 'http' not in page['text']

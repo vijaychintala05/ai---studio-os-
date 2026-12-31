@@ -32,7 +32,7 @@ from .chart_of_accounts import local_date as _firm_date   # stored UTC times rea
 from .db import (SessionLocal, User, ConnectorToken, McpCall, Project, Task, SiteReport, Document, ApprovalTicket,
                  ApprovalTicketItem, ChatSession, ChatMessage, RecordType, add_audit, now)
 from .security import current_user, permit, admin_needs_2fa, FINANCE_READ
-from . import mcp_protocol as P
+from . import mcp_cards, mcp_protocol as P
 from . import chat_ux
 from .finance_helpers import cost_totals, money
 from .operating_totals import project_supplier_totals
@@ -696,7 +696,7 @@ TOOLS = {t.name: t for t in [
            {'project': PROJECT_ARG}, handler=t_budget_summary),
     P.Tool('list_open_tasks', 'Open tasks', 'Open tasks across the projects the person can see, optionally for one project, one person, or overdue only.',
            {'project': PROJECT_ARG, 'assignee': {'type': 'string', 'maxLength': 150}, 'overdue_only': {'type': 'boolean'}},
-           handler=t_open_tasks),
+           handler=t_open_tasks, card=mcp_cards.TASKS_URI),
     P.Tool('search_documents', 'Search NAS file names', 'Search the indexed NAS file names and folders (drawings, PDFs). Returns names and paths only.',
            {'query': {'type': 'string', 'maxLength': 200}, 'project': PROJECT_ARG}, ['query'], handler=t_search_documents),
     P.Tool('list_waiting_approvals', 'Drafts waiting for approval', 'Drafts in StudioOS that still need a decision.',
