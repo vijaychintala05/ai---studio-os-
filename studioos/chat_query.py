@@ -169,6 +169,12 @@ class QueryResolver(graph_query.Resolver):
         return [self.system_node(base, row.id) for row in records]
 
 
+# The one detail a chat lookup may read through a link: the linked thing's name. Core records only, so the engine's own
+# access check for that record (party, project, task, file) decides whether it is shown.
+LINK_NAMES = {'system.supplier': 'name', 'system.client': 'name', 'system.user': 'display_name', 'system.project': 'name',
+              'system.task': 'title', 'system.document': 'name'}
+
+
 def _check_fields(catalog, base, args):
     if base in SYSTEM_MODELS:
         available = set(graph.SYSTEM_TYPES[base]['attrs']) - {'relative_path', 'gstin'}
@@ -179,6 +185,10 @@ def _check_fields(catalog, base, args):
                      if (base, name) not in catalog['finance_only_fields'] and field['type'] != 'reference'}
         if 'project' not in catalog['types'][base]['fields']:
             available.add('project')
+        if base not in chat_query_records.FIELDS:
+            available |= {f'{name}.{LINK_NAMES[field["target"]]}' for name, field in catalog['types'][base]['fields'].items()
+                          if field['type'] == 'reference' and field.get('target') in LINK_NAMES
+                          and (base, name) not in catalog['finance_only_fields']}
     default = graph.SYSTEM_TYPES[base]['label'] if base in SYSTEM_MODELS else next(
         (name for name in catalog['types'][base]['fields'] if name in available), 'project')
     defaults = {name: list(fields) for name, (_, fields) in chat_query_records.FIELDS.items()}
@@ -287,6 +297,7 @@ TOOL = Tool(
     'Use group_by with sum and sum_field to compare totals by a readable field. '
     'For tasks use title, project, assignee, due_date, status and progress. Built-in types: '
     'system.task, system.project, system.client, system.supplier, system.document, system.user. '
+    'A linked name is field.name, e.g. supplier.name. '
     'Set language to en, hi, te or hinglish to match the question. Use assignee eq $me for the signed-in person. Other bases include system.site_update, system.task_comment and system.approval. '
     'Finance staff can query system.invoice, system.payment, system.account, system.journal, system.bill and system.bank_line. Active firm-defined types use their catalog keys.',
     {
