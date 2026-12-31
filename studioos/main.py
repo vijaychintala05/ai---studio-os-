@@ -2564,10 +2564,14 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
     except TurnStopped:
         raise
     except AgentError:
+        from .chat_gaps import record_gap
+        record_gap(db, {'reason': 'model_refused'})     # counted in "chat gaps", with no chat text
         if not _ordinary_chat_can_answer(msg):
             return ('I could not complete this request. Try a smaller step or open the relevant screen.', [], None, {})
         return None             # the ordinary chat answers instead, so the person still gets an answer or a form
     except Exception as error:      # the cost cap, a provider error: say so plainly, change nothing
+        from .chat_gaps import record_gap
+        record_gap(db, {'reason': 'provider_error'})
         if _TRIAL_BALANCE.search(msg):
             return None             # M30: the Books report answers this one without the AI
         said = _lookup_without_ai(db, user, msg)

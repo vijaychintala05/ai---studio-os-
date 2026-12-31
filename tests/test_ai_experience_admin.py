@@ -325,3 +325,14 @@ def test_automation_event_replay_and_cancelled_source(admin, monkeypatch):
     with SessionLocal() as db:
         assert auto.cards(db, db.get(User, owner), local.date()) == []
     assert auto.tick(local.replace(minute=31))[0]['outcome'] == 'clear'
+
+
+def test_a_not_helpful_answer_is_shown_with_its_question_and_hidden_values(admin):
+    from studioos.db import ChatMessage, SessionLocal
+    reply = write(admin, 'post', '/api/chat', {'message': 'Hello, my number is 9876543210'})
+    assert reply.status_code == 200, reply.text
+    with SessionLocal() as db:
+        answer = db.query(ChatMessage).filter(ChatMessage.speaker != 'user').order_by(ChatMessage.id.desc()).first().id
+    assert write(admin, 'post', '/api/chat/feedback', {'message_id': answer, 'rating': 'down'}).status_code == 200
+    row = admin.get(URL).json()['reasons'][0]
+    assert row['question'].startswith('Hello') and '9876543210' not in row['question'] and row['answer']
