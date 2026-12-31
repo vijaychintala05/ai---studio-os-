@@ -6797,7 +6797,7 @@
     "current_user",
     "get_db"
    ],
-   "handler": "get_tasks",
+   "handler": "list_tasks",
    "methods": [
     "GET"
    ],

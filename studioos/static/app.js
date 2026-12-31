@@ -48,6 +48,7 @@ async function api(path,opts={}){
   if(!(error instanceof TypeError))throw error;
   throw new TypeError(readOrAuth?'Check your connection and try again.':'The connection failed. The change may already be saved, so refresh before you try again.',{cause:error});
  }finally{if(timer)clearTimeout(timer);}
+ if(r.ok&&!['GET','HEAD'].includes(method))state.savedStamp=r.headers?.get?.('X-StudioOS-Change')||null;   // freshen.js: what this save left as the newest change
  const data=r.ok && opts.responseType==='pdf' ? await r.blob() : await r.json().catch(()=>({}));
  if(session!==state.session)throw new DOMException('', 'AbortError');
  if(r.status===401&&state.user){showLogin('Your session ended. Sign in again.');throw new DOMException('', 'AbortError');}

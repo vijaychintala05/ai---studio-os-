@@ -218,6 +218,18 @@ def _infer_account_type(row: dict, rows: dict) -> str:
 
 
 def _chart_snapshot(db: Session, entity_id: int):
+    """The company's accounts as they stand. A screen that only reads (deps.get_db) works them out once, however many waiting
+    entries it lists; a save always reads them afresh."""
+    if 'kept' not in db.info:
+        return _read_chart(db, entity_id)
+    charts = db.info.setdefault('charts', {})
+    if entity_id not in charts:
+        charts[entity_id] = _read_chart(db, entity_id)
+    rows, accounts = charts[entity_id]
+    return {i: dict(row) for i, row in rows.items()}, dict(accounts)
+
+
+def _read_chart(db: Session, entity_id: int):
     latest_id = (select(func.max(GLAccountProfile.id)).where(GLAccountProfile.account_id == GLAccount.id)
                  .correlate(GLAccount).scalar_subquery())
     query = (select(GLAccount, GLAccountProfile).outerjoin(GLAccountProfile, GLAccountProfile.id == latest_id)
