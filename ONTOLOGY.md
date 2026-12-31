@@ -274,7 +274,7 @@ A supplier is stored as `parties.kind = vendor`. The agent is given the stored k
 
 Beyond the copy, the chat agent can open a fixed list of the app's own screens (`studioos/agent_screens.py`). Each
 screen runs its own role and project checks for that person, saves nothing, and pay, keys and account numbers are removed
-from the answer. `studioos/agent_coverage.py` sorts every table into: in the copy, read through a screen, never read, or
+from the answer. `tests/agent_coverage.py` sorts every table into: in the copy, read through a screen, never read, or
 not wired yet; a test fails when a new table is not sorted.
 
 ---
