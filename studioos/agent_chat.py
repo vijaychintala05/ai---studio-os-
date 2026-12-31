@@ -14,6 +14,7 @@ from . import agent_drafts, agent_loop, agent_pilot, agent_reports, agent_tools,
 from .agent_prompt import system_prompt, tables_note
 from .agent_providers import ADAPTERS
 from .privacy_mask import Masker
+from . import agent_people
 
 def _guidance_for_turn(db, user, masker):
     """Optional configuration for voice and format, only for the caller's applicable team."""
@@ -446,6 +447,7 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             system += role_note(user, bool(forms or action)) if cards_enabled() else CARDS_OFF_NOTE
             reserve = _is_proposal_tool
         system += _day_note(message=message) + _named_note(db, user, message, masker) + masker.mask(chat_context.mention_note(mentioned))
+        system += agent_people.note(db, user, message, masker)
         system += masker.mask(chat_context.screen_note(on_screen))
         chat_context.note_sources(sink, focus)
 
