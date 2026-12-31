@@ -49,8 +49,9 @@ console.log(JSON.stringify({good: [
   run('extend-type', {field_name_0: 'Status', field_type_0: 'text', field_name_1: 'Level!', field_type_1: 'enum', field_list_1: 'Low, High', field_name_2: 'Finance note', field_type_2: 'text', field_name_3: 'Checked by', field_type_3: 'system.user'}),
   run('new-calculation', {title: 'Cost with tax', left: 'cost', op: 'mul', right: '', constant: '1.18', output: 'money'}),
   run('new-view', {title: 'Upper floors', columns: ['room', 'floor'], filter_field: 'floor', filter_op: 'gte', filter_value: '2'}),
-  run('new-workflow', {title: 'Check it', event: 'record_created', message: 'Please check this survey'})],
-  refused: [bad('extend-type', {field_name_0: 'Level', field_type_0: 'enum'}), bad('new-calculation', {title: 'X', left: 'cost', op: 'mul', constant: 'lots'}), bad('new-view', {title: 'X', columns: []})]}));
+  run('new-workflow', {title: 'Check it', event: 'record_created', message: 'Please check this survey'}),
+  run('new-workflow', {title: 'Chase it', event: 'daily', message: 'Please follow up this survey', filter_field: 'room', filter_op: 'not_empty', task_title: 'Follow up {room}', task_days: '2'})],
+  refused: [bad('new-workflow', {title: 'X', event: 'record_created', message: 'Hello there', filter_field: 'room', filter_op: 'not_empty', task_title: 'Follow up'}), bad('new-workflow', {title: 'X', event: 'daily', message: 'Hello there', task_title: 'Follow up'}), bad('extend-type', {field_name_0: 'Level', field_type_0: 'enum'}), bad('new-calculation', {title: 'X', left: 'cost', op: 'mul', constant: 'lots'}), bad('new-view', {title: 'X', columns: []})]}));
 `].join('\n'));''')
     for ask in asked['good']:
         _approve(admin, write(admin, 'post', '/api/universal/proposals', ask))
