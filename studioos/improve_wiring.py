@@ -15,6 +15,7 @@ import os
 import shutil
 import threading
 import uuid
+from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -257,6 +258,28 @@ def my_summaries(db: Session, user, limit: int = 20) -> list[dict]:
 
 # ------------------------------------------------------------------ weekly review draft
 
+# People attendance -> the words in a review. Weekly offs, holidays, days to come and days with nothing marked are not counted.
+ATTENDANCE_WORDS = {'present': 'Present', 'half_day': 'Half day', 'absent': 'Absent', 'leave': 'On leave', 'half_leave': 'Half-day leave',
+                    'off_worked': 'Worked on a day off', 'waiting': 'Check-in waiting for approval'}
+
+
+def _week_from_people(db: Session, person, week_start: dt.date, old_days: list[dict], old_hours: list[dict]):
+    """One person's week from where it is kept now: People, Attendance and My time. The older records in Records and workflows still
+    count for a day People knows nothing about, so weeks from before the change keep their figures."""
+    from .people_leave import attendance
+    from .time_models import TimeEntry
+    week = [(week_start + dt.timedelta(days=n)).isoformat() for n in range(7)]
+    known = {row['date']: ATTENDANCE_WORDS[row['status']] for month in sorted({day[:7] for day in week})
+             for row in attendance(db, person, month)['days'] if row['date'] in week and row['status'] in ATTENDANCE_WORDS}
+    days = [{'data': {'employee': person.id, 'attendance_date': day, 'attendance_status': word}} for day, word in known.items()]
+    days += [r for r in old_days if str(r['data'].get('attendance_date') or '')[:10] not in known]
+    hours = [{'data': {'employee': person.id, 'work_date': e.work_date, 'hours': format(Decimal(e.minutes) / 60, '.2f'),
+                       'activity': e.activity or 'Task work'}}
+             for e in db.scalars(select(TimeEntry).where(TimeEntry.user_id == person.id, TimeEntry.work_date.in_(week),
+                                                         TimeEntry.status.in_(('submitted', 'approved'))).order_by(TimeEntry.id))]
+    return days, hours + old_hours
+
+
 def review_draft(db: Session, user, employee_id: int, week_start: dt.date):
     """Manager or Admin: a weekly_review draft (ticket) with the checked facts of the week."""
     if user.role not in ('admin', 'manager'):
@@ -268,7 +291,8 @@ def review_draft(db: Session, user, employee_id: int, week_start: dt.date):
         raise ValueError('Staff member not found')
     get = lambda t: [{'data': r.data or {}} for r in db.scalars(select(FlexibleRecord).where(
         FlexibleRecord.record_type == t, FlexibleRecord.deleted_at.is_(None)).limit(20000))]
-    facts = IM.review_facts(employee_id, week_start, get('attendance_entry'), get('timesheet_entry'), get('work_issue'),
+    days, hours = _week_from_people(db, emp, week_start, get('attendance_entry'), get('timesheet_entry'))
+    facts = IM.review_facts(employee_id, week_start, days, hours, get('work_issue'),
                             get('sop_run'), u._today())
     values = IM.review_draft_values(employee_id, user.id, week_start, facts)
     ticket = propose(db, 'metadata_record', {'type_key': 'weekly_review', 'project_id': None, 'values': values},
