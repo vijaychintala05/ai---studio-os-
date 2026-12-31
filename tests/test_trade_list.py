@@ -45,3 +45,7 @@ def test_a_snag_can_name_a_listed_trade_the_project_has_not_added(site, firm_lis
         assert db.get(SiteSnag, r.json()['id']).trade == 'Electrical'
     refused = site_save(site['admin'], 'snag', data | {'trade': 'Glazing'})
     assert refused.status_code >= 400
+
+
+def test_every_screen_is_told_the_firm_list(admin, firm_list):
+    assert admin.get('/api/studio-facts').json()['firm_trades'] == ['Tiling', 'Electrical']

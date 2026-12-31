@@ -247,3 +247,15 @@ function checkEntryForm(form) {
   first.focus?.({preventScroll: true});
   return false;
 }
+
+// Every trade box suggests the firm's one trade list (Settings > All settings > Trade list). Typing another name still works.
+function offerFirmTrades(box) {
+  const trades = (typeof state !== 'undefined' && state.facts?.firm_trades) || [];
+  if (!trades.length || !box?.matches?.('input[name="trade"], #tpTrade, input[data-tp-tf="trade"]')) return;
+  if (box.hasAttribute('list') || box.hasAttribute('data-no-trades')) return;
+  let list = document.getElementById('firmTrades');
+  if (!list) { list = document.createElement('datalist'); list.id = 'firmTrades'; document.body.append(list); }
+  list.replaceChildren(...trades.map(name => Object.assign(document.createElement('option'), {value: name})));
+  box.setAttribute('list', 'firmTrades');
+}
+if (typeof document !== 'undefined') document.addEventListener?.('focusin', event => offerFirmTrades(event.target));
