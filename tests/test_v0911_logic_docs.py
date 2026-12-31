@@ -200,3 +200,12 @@ def test_unauthorized_project_document_denied(admin):
             'kind':'quotation','columns':['item'],'total_calculation':None},
             'evidence':'Fictional unauthorized request'}).status_code==403
     finally:viewer.close()
+
+
+def test_a_record_page_shows_its_formula_result(admin):
+    pid=setup_lines(admin)
+    saved=save(admin,propose(admin,'metadata_record',{'type_key':'acoustic_panel_tender',
+        'project_id':pid,'values':{'item':'Ceiling panel','quantity':3,'unit_rate':'399.95'}}))
+    page=admin.get(f'/api/graph/record/{saved["id"]}').json()
+    assert page['formulas']==[{'key':'acoustic_line_value','title':'Line value','amount':'1199.85',
+                               'output':'money','currency':'INR'}]

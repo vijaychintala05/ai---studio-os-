@@ -106,6 +106,7 @@ function gValueCell(v) {
 function gRecordView() {
   const r = state.g.record;
   const vals = r.values.map(v => `<div class="g-kv"><div class="g-k">${esc(v.label)}</div><div class="g-v">${gValueCell(v)}</div></div>`).join('');
+  const formulas = (r.formulas || []).map(f => `<div class="g-kv"><div class="g-k">${esc(f.title)} <small class="muted">formula</small></div><div class="g-v">${f.amount === null ? '<span class="muted">Cannot be worked out yet</span>' : (f.output === 'money' ? esc(f.currency || 'INR') + ' ' : '') + esc(f.amount.includes('.') && f.output !== 'money' ? f.amount.replace(/\.?0+$/, '') : f.amount)}</div></div>`).join('');
   const canWrite = state.user?.role !== 'viewer';
   const out = r.outgoing.map(g => `<div class="g-links"><div class="g-links-head"><strong>${esc(g.label)}</strong> <small class="muted">→ ${esc(g.target_title)}</small>
       ${canWrite && (g.cardinality === 'many' || !g.items.length) ? `<button class="btn btn-secondary btn-sm" data-g="link-add" data-rel="${esc(g.relation)}" data-target="${esc(g.target_type)}">Link</button>` : ''}</div>
@@ -118,7 +119,7 @@ function gRecordView() {
   return `<section class="panel"><div class="panel-head"><div><button class="cx-link" data-g="back">← ${esc(r.type_title)}</button><div class="panel-title">${esc(r.label)}</div>
       <div class="panel-sub">${esc(r.type_title)}${r.project ? ' · ' + esc(r.project) : ' · company-wide'} · version ${Number(r.current_version)}</div></div>
       ${canWrite ? '<button class="btn btn-secondary btn-sm" data-g="edit">Edit</button>' : ''}</div>
-    <div class="panel-body g-values">${vals}</div></section>
+    <div class="panel-body g-values">${vals}${formulas}</div></section>
     ${out || inc ? `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Links</div></div><div class="panel-body">${out}${inc}</div></section>` : ''}
     <section class="panel section-gap"><div class="panel-head"><div class="panel-title">History</div><div class="panel-sub">Every change was an approved change request.</div></div><div class="panel-body"><ul class="cx-notes">${hist}</ul></div></section>`;
 }

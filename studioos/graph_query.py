@@ -432,6 +432,28 @@ def record_values(rt, rec, res: Resolver):
             for f in u.readable_fields(rt, res.user)]
 
 
+def formula_values(db: Session, user, rt, rec, readable: set[str]) -> list[dict]:
+    """The approved formulas of this type, worked out for one record. A formula that uses a field this person may
+    not read, or money they may not see, is left out; one that cannot be worked out says so."""
+    from .universal_logic_docs import FINANCE_READ, _references, calculate, calculation_is_financial
+    fields = {f['name']: f for f in (rt.design or {}).get('runtime_fields') or []}
+    out = []
+    for c in db.scalars(select(UniversalCalculation).where(UniversalCalculation.type_key == rt.key)
+                        .order_by(UniversalCalculation.key).limit(20)):
+        expression = c.definition.get('expression') or {}
+        if any(_references(expression, name) for name in fields if name not in readable):
+            continue
+        if user.role not in FINANCE_READ and calculation_is_financial(c.definition, fields):
+            continue
+        try:
+            result = calculate(db, c.definition, rec.data, user)
+        except (ValueError, ArithmeticError):
+            result = None
+        out.append({'key': c.key, 'title': c.title, 'amount': result and result['amount'],
+                    'output': c.definition.get('output'), 'currency': c.definition.get('currency')})
+    return out
+
+
 def record_page(db: Session, user, record_id: int) -> dict:
     rec = db.get(FlexibleRecord, record_id)
     rt = db.get(RecordType, rec.record_type) if rec else None
@@ -479,7 +501,8 @@ def record_page(db: Session, user, record_id: int) -> dict:
     users = {x.id: (x.display_name or x.username) for x in db.scalars(select(User))}
     return {'id': rec.id, 'type_key': rt.key, 'type_title': rt.title, 'label': node['label'],
             'project_id': rec.project_id, 'project': project['label'] if project else None,
-            'values': record_values(rt, rec, res), 'current_version': max([h.version for h in history], default=0),
+            'values': record_values(rt, rec, res), 'formulas': formula_values(db, user, rt, rec, readable),
+            'current_version': max([h.version for h in history], default=0),
             'history': [{'version': h.version, 'ticket_id': h.ticket_id, 'actor': users.get(h.actor) if isinstance(h.actor, int) else h.actor,
                          'at': h.created_at.isoformat() if getattr(h, 'created_at', None) else None,
                          'changed': sorted(k for k in set((h.before_data or {})) | set((h.after_data or {}))
