@@ -43,7 +43,7 @@ def _row(text: str, *, muted: bool = False, first: bool = False, meta: str = '')
 
 
 def card(*, greeting: str, urgency: str, title: str, items: list, notes: list[str], button_url: str,
-         footer: str, action: str = '', data: str = '') -> str:
+         footer: str, action: str = '', data: str = '', button_text: str = 'Open in StudioOS') -> str:
     """The whole email as HTML. items are the things the notice is about (each on its own row): a name, or a
     (name, detail line) pair. notes are muted rows such as "and 2 more in StudioOS". action says what to do next.
     button_url is a checked address, or '' when StudioOS's address is not set. data is a JSON-LD block that is
@@ -63,7 +63,7 @@ def card(*, greeting: str, urgency: str, title: str, items: list, notes: list[st
                   f'<tr><td style="border-radius:10px;background:{INK};">'
                   f'<a href="{escape(button_url, quote=True)}" style="display:inline-block;padding:12px 22px;'
                   f'font-family:{FONT};font-size:15px;font-weight:600;line-height:20px;color:#F3F2EE;'
-                  f'text-decoration:none;border-radius:10px;">Open in StudioOS</a></td></tr></table>')
+                  f'text-decoration:none;border-radius:10px;">{escape(button_text)}</a></td></tr></table>')
     else:
         action = (f'<p style="margin:20px 0 4px 0;font-family:{FONT};font-size:15px;line-height:22px;color:{MUTED};">'
                   f'Open StudioOS to see it.</p>')

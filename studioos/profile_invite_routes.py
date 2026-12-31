@@ -5,13 +5,14 @@ not repeat another person's name or username, and cannot change while open tasks
 emergency contact stay on the People screen, where changes are approved.
 
 Invitation rules: only the Admin invites, never to the Admin role. The link works once, for 7 days; only its fingerprint
-is stored. No account exists until the invited person opens the link and chooses their own username and password."""
+is stored. No account exists until the invited person opens the link and chooses their own password; they sign in with their email."""
 from __future__ import annotations
 
 import base64
 import binascii
 import datetime as dt
 import hashlib
+import re
 import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -19,7 +20,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from . import email_notices
+from . import email_design, email_notices
 from .db import Invitation, Task, User, UserProfile, add_audit, now
 from .deps import get_db
 from .form_fields import PERSON_FIELDS, details
@@ -56,7 +57,7 @@ class TokenIn(BaseModel):
 
 
 class AcceptIn(TokenIn):
-    username: str = Field(min_length=3, max_length=100, pattern=r'^[A-Za-z0-9._-]+$')
+    username: str = Field(default='', max_length=100, pattern=r'^[A-Za-z0-9._-]*$')   # left out: made from the email
     password: str = Field(min_length=12, max_length=200)
 
 
@@ -163,11 +164,43 @@ def _open(db: Session, token: str) -> Invitation:
     return row
 
 
+def username_for(db: Session, email: str) -> str:
+    """A free username made from the part of the email before the @ sign. People sign in with the email; this is
+    only the short name StudioOS uses inside."""
+    base = re.sub(r'[^A-Za-z0-9._-]', '', email.split('@')[0])[:90]
+    if len(base) < 3:
+        base += 'user'
+    name, number = base, 1
+    while db.scalar(select(User.id).where(func.lower(User.username) == name.lower())) or name_taken(db, name):
+        number += 1
+        name = f'{base}{number}'
+    return name
+
+
+def _send_invite(email: str, name: str, link: str) -> str:
+    """Email the link. Returns 'sent', 'not_set_up' (no mail server or staff address) or 'failed' (the server refused)."""
+    mail = email_notices.sender()
+    if not email_notices.app_url() or not mail.configured():
+        return 'not_set_up'
+    title = 'You are invited to StudioOS'
+    words = f'Open this link to make your account. It works once, for {INVITE_DAYS} days.'
+    html = email_design.card(greeting=f'Hello {name},', urgency='needs_action', title=title,
+                             items=[words, f'You will sign in with {email}.'], notes=[], button_url=link,
+                             button_text='Join StudioOS', footer='If you were not expecting this, you can ignore it.')
+    try:
+        mail.send(email, title, f'Hello {name},\n\n{words}\nYou will sign in with {email}.\n\n{link}\n', html=html)
+    except Exception:   # the owner still gets the link to pass on
+        return 'failed'
+    return 'sent'
+
+
 @router.get('/api/invitations')
 def invitations(user: User = Depends(permit('admin')), db: Session = Depends(get_db)):
-    rows = db.scalars(select(Invitation).where(Invitation.used_at.is_(None), Invitation.expires_at > now())
-                      .order_by(Invitation.id.desc()))
-    return [{'id': r.id, 'email': r.email, 'name': r.name, 'role': r.role} for r in rows]
+    # Expired ones stay listed, marked, so the owner can see who never joined and send again.
+    live = set(db.scalars(select(Invitation.id).where(Invitation.used_at.is_(None), Invitation.expires_at > now())))
+    rows = db.scalars(select(Invitation).where(Invitation.used_at.is_(None)).order_by(Invitation.id.desc()))
+    return [{'id': r.id, 'email': r.email, 'name': r.name, 'role': r.role, 'expired': r.id not in live,
+             'expires_on': r.expires_at.date().isoformat()} for r in rows]
 
 
 @router.post('/api/invitations')
@@ -191,17 +224,8 @@ def invite(v: InviteIn, request: Request, user: User = Depends(permit('admin')),
     db.commit()
     base = email_notices.app_url() or str(request.base_url).rstrip('/')
     link = f'{base}/static/invite.html#{token}'
-    sent = False
-    mail = email_notices.sender()
-    if email_notices.app_url() and mail.configured():
-        try:
-            mail.send(email, 'You are invited to StudioOS',
-                      f'Hello {name},\n\nYou are invited to join StudioOS. Open this link to make your account '
-                      f'(it works once, for {INVITE_DAYS} days):\n{link}\n')
-            sent = True
-        except Exception:   # the owner still gets the link to pass on
-            sent = False
-    return {'sent': sent, 'link': link}
+    outcome = _send_invite(email, name, link)
+    return {'sent': outcome == 'sent', 'outcome': outcome, 'link': link}
 
 
 @router.delete('/api/invitations/{invitation_id}')
@@ -224,22 +248,26 @@ def invite_info(v: TokenIn, db: Session = Depends(get_db)):
 @router.post('/api/auth/invite/accept')
 def accept(v: AcceptIn, response: Response, db: Session = Depends(get_db)):
     row = _open(db, v.token)
-    if db.scalar(select(User.id).where(func.lower(User.username) == v.username.lower())) or name_taken(db, v.username):
+    if v.username and len(v.username) < 3:
+        raise HTTPException(400, 'A username needs 3 characters or more.')
+    if v.username and (db.scalar(select(User.id).where(func.lower(User.username) == v.username.lower()))
+                       or name_taken(db, v.username)):
         raise HTTPException(409, 'That username is taken. Choose another.')
     if name_taken(db, row.name) or db.scalar(select(User.id).where(func.lower(User.email) == row.email)):
         raise HTTPException(409, BAD_INVITE)
+    username = v.username or username_for(db, row.email)
     try:
-        check_new_password(v.password, v.username)
+        check_new_password(v.password, username)
     except ValueError as e:
         raise HTTPException(400, str(e))
     spent = db.execute(update(Invitation).where(Invitation.id == row.id, Invitation.used_at.is_(None)).values(used_at=now()))
     if spent.rowcount != 1:
         raise HTTPException(404, BAD_INVITE)
-    person = User(username=v.username, display_name=row.name, role=row.role, email=row.email,
+    person = User(username=username, display_name=row.name, role=row.role, email=row.email,
                   password_hash=hash_password(v.password))
     db.add(person)
     db.flush()
-    add_audit(db, 'create', 'user', person.id, f'{v.username} accepted an invitation from {row.created_by}', actor=v.username)
+    add_audit(db, 'create', 'user', person.id, f'{username} accepted an invitation from {row.created_by}', actor=username)
     token, csrf = make_session(db, person)
     from .auth_routes import _session_cookies
     _session_cookies(response, token, csrf)

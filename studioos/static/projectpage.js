@@ -100,7 +100,7 @@ function ppSection(key, d) {
     if (typeof tpRenderTaskViews === 'function') {
       return summary + tpRenderTaskViews(list, {context: 'project', projectId: state.pp.id, canAct, canDelete});
     }
-    const rows = d.items.map(t => `<tr><td>${esc(t.title)}</td><td>${esc(t.assignee || '—')}</td><td>${esc(t.due ? dayText(t.due) : '—')}</td><td>${t.overdue ? pill('Overdue', 'critical') : pill(statusWords(t.status), 'gray')}</td></tr>`).join('');
+    const rows = d.items.map(t => `<tr><td>${esc(t.title)}</td><td data-person="${esc(t.assignee || '')}">${esc(t.assignee || '—')}</td><td>${esc(t.due ? dayText(t.due) : '—')}</td><td>${t.overdue ? pill('Overdue', 'critical') : pill(statusWords(t.status), 'gray')}</td></tr>`).join('');
     return summary +
       (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Task</th><th>Who</th><th>Due</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : empty('☑', 'No tasks yet', 'Tasks added to this project appear here.'));
   }

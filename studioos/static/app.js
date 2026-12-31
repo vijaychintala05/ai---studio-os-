@@ -217,7 +217,7 @@ function taskActions(task, canDelete) {
  return inner?`<div class="tp-row-actions">${inner}</div>`:'—';
 }
 function customLines(list){return (list||[]).map(c=>`<div class="panel-sub">${esc(c.label)}: ${esc(c.value)}</div>`).join('');}
-function tasks(){const canDelete=roleIn('APPROVER_ROLES');const canComplete=roleIn('WORK_ROLES');const canAct=canComplete||state.user?.role==='accounts';const body=typeof tpRenderTaskViews==='function'?tpRenderTaskViews(state.tasks,{context:'global',canAct,canDelete}):(state.tasks.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Task</th><th>Project</th><th>Assignee</th><th>Start date</th><th>Due date</th><th>Status</th>${canAct?'<th>Action</th>':''}</tr></thead><tbody>${state.tasks.map(t=>`<tr tabindex="-1" data-record-type="task" data-record-id="${Number(t.id)}"><td><strong>${esc(t.title)}</strong>${customLines(t.custom)}</td><td>${esc(t.project)}</td><td>${esc(t.assignee||'Unassigned')}</td><td>${t.start_date?esc(t.start_date):'—'}</td><td>${t.due_date?esc(t.due_date):'—'}</td><td>${pill(statusWords(t.status),t.status==='done'?'good':'warn')}</td>${canAct?`<td>${taskActions(t,canDelete)}</td>`:''}</tr>`).join('')}</tbody></table></div>`:empty('☑','No tasks yet','Create tasks manually or by talking to AI.'));return head('Tasks','Project work and your own tasks. Open ones come first.','New task','task')+`<section class="panel"><div class="panel-head"><div><div class="panel-title">Task register</div><div class="panel-sub">${roleIn('TASK_CREATE_ROLES')?'What you add or change here is saved at once, unless it needs someone’s approval.':'Tasks you can see, open ones first.'}</div></div>${state.tasks.length?'<button type="button" class="btn btn-secondary btn-sm" data-action="export-tasks-csv">Export CSV</button>':''}</div>${body}</section>`;}
+function tasks(){const canDelete=roleIn('APPROVER_ROLES');const canComplete=roleIn('WORK_ROLES');const canAct=canComplete||state.user?.role==='accounts';const body=typeof tpRenderTaskViews==='function'?tpRenderTaskViews(state.tasks,{context:'global',canAct,canDelete}):(state.tasks.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Task</th><th>Project</th><th>Assignee</th><th>Start date</th><th>Due date</th><th>Status</th>${canAct?'<th>Action</th>':''}</tr></thead><tbody>${state.tasks.map(t=>`<tr tabindex="-1" data-record-type="task" data-record-id="${Number(t.id)}"><td><strong>${esc(t.title)}</strong>${customLines(t.custom)}</td><td>${esc(t.project)}</td><td data-person="${esc(t.assignee||'')}">${esc(t.assignee||'Unassigned')}</td><td>${t.start_date?esc(t.start_date):'—'}</td><td>${t.due_date?esc(t.due_date):'—'}</td><td>${pill(statusWords(t.status),t.status==='done'?'good':'warn')}</td>${canAct?`<td>${taskActions(t,canDelete)}</td>`:''}</tr>`).join('')}</tbody></table></div>`:empty('☑','No tasks yet','Create tasks manually or by talking to AI.'));return head('Tasks','Project work and your own tasks. Open ones come first.','New task','task')+`<section class="panel"><div class="panel-head"><div><div class="panel-title">Task register</div><div class="panel-sub">${roleIn('TASK_CREATE_ROLES')?'What you add or change here is saved at once, unless it needs someone’s approval.':'Tasks you can see, open ones first.'}</div></div>${state.tasks.length?'<button type="button" class="btn btn-secondary btn-sm" data-action="export-tasks-csv">Export CSV</button>':''}</div>${body}</section>`;}
 function budgets() {
  const report = state.budgetLedger?.session === state.session ? state.budgetLedger?.data : null;
  const kinds = {DIRECT_EXPENSE_POSTED:'Expense', SUPPLIER_BILL_ACCEPTED:'Supplier bill', DIRECT_BILL_POSTED:'Direct supplier bill',
@@ -785,11 +785,13 @@ const AUTH_SCREENS={
  loginForm:['Welcome to StudioOS',"Sign in to your studio's private command centre.",'loginUsername'],
  setupForm:['Set up StudioOS','Create the owner account. This is done once. The setup code is in the settings you installed StudioOS with.','setupCode'],
  forgotForm:['Reset your password','You need your phone and one of the recovery codes saved when you turned on two-factor login.','forgotUsername'],
- emailForm:['Add your email','StudioOS sends your work reminders here. You need an email address to continue.','myEmail']};
+ emailForm:['Add your email','StudioOS sends your work reminders here. You need an email address to continue.','myEmail'],
+ resetForm:['Reset your password','We will email you a link to set a new one.','resetEmail'],
+ profileForm:['Set up your profile','Your team sees your name and photo. Your phone number is how the studio reaches you.','profileName']};
 function showAuthForm(id){
  for(const key of Object.keys(AUTH_SCREENS)){const form=$(key);form.hidden=key!==id;if(key!==id&&key!=='loginForm')form.reset();}
  const [title,intro,focus]=AUTH_SCREENS[id];$('authTitle').textContent=title;$('authIntro').textContent=intro;
- $('setupError').textContent='';$('forgotError').textContent='';$('emailError').textContent='';$(focus).focus();
+ for(const id of ['setupError','forgotError','emailError','resetError','profileError'])$(id).textContent='';$(focus).focus();
 }
 async function offerGoogle(){try{$('googleLogin').hidden=!(await api('/api/auth/google/status')).sign_in;}catch(error){/* the button stays hidden */}}
 offerGoogle();
@@ -805,7 +807,15 @@ async function authSubmit(e,errorId,busyText,send){
  catch(err){error.textContent=err.status===403&&typeof err.data?.detail==='string'?err.data.detail:err.message;}
  finally{btn.disabled=false;btn.removeAttribute('aria-busy');btn.innerHTML=prev;}
 }
-$('forgotOpen').addEventListener('click',()=>{const name=$('loginUsername').value;showAuthForm('forgotForm');$('forgotUsername').value=name;});
+$('forgotOpen').addEventListener('click',async()=>{const name=$('loginUsername').value;
+ let byEmail=false;try{byEmail=(await api('/api/auth/reset/status')).email;}catch(e){/* the phone codes still work */}
+ if(byEmail){showAuthForm('resetForm');if(name.includes('@'))$('resetEmail').value=name;}else{showAuthForm('forgotForm');$('forgotUsername').value=name;}});
+$('resetCodes').addEventListener('click',()=>{const name=$('loginUsername').value;showAuthForm('forgotForm');$('forgotUsername').value=name;});
+$('resetBack').addEventListener('click',()=>showAuthForm('loginForm'));
+$('resetForm').addEventListener('submit',e=>authSubmit(e,'resetError','Sending…',async v=>{
+ const r=await api('/api/auth/reset/request',{method:'POST',body:JSON.stringify({email:v.email.trim()})});
+ showAuthForm('loginForm');$('loginPassword').value='';$('loginError').textContent=r.message;
+}));
 $('forgotBack').addEventListener('click',()=>showAuthForm('loginForm'));
 $('setupForm').addEventListener('submit',e=>authSubmit(e,'setupError','Creating…',async v=>{
  const r=await api('/api/auth/setup',{method:'POST',body:JSON.stringify(v)});
@@ -821,10 +831,28 @@ $('emailForm').addEventListener('submit',e=>authSubmit(e,'emailError','Saving…
  const email=v.email.trim();
  if(email.toLowerCase()!==v.email_again.trim().toLowerCase())throw new Error('The two email addresses do not match.');
  await api('/api/auth/email',{method:'POST',body:JSON.stringify({email})});
- $('emailForm').reset();enterApp();
+ $('emailForm').reset();if(state.profileNeeded)await askForProfile();else enterApp();
  api('/api/notifications/email/test',{method:'POST'}).then(()=>notify('Email saved. We sent you a test email.')).catch(()=>notify('Email saved. A test email could not be sent yet.'));
 }));
 $('emailSignOut').addEventListener('click',signOut);
+let profileShown={};   // what the account already holds, so a box this screen does not show is saved unchanged
+async function askForProfile(){
+ document.querySelector('.shell').inert=true;$('loginLayer').classList.remove('hidden');$('profileForm').reset();$('setupPhotoShown').hidden=true;showAuthForm('profileForm');
+ profileShown=await api('/api/me/profile');
+ for(const [id,key] of [['profileName','display_name'],['profilePhone','phone'],['profileBorn','date_of_birth'],['profileAddress','address']])if(!$(id).value)$(id).value=profileShown[key]||'';
+ if(profileShown.photo){$('setupPhotoShown').src=profileShown.photo;$('setupPhotoShown').hidden=false;}
+}
+$('profileForm').addEventListener('submit',e=>authSubmit(e,'profileError','Saving…',async v=>{
+ const picture=$('profilePhoto').files[0];
+ if(picture){   // the photo first: the phone number is what finishes this screen
+  let small;try{small=await smallPhoto(picture);}catch(err){throw new Error('That picture could not be read. Choose a JPG or PNG, or leave it out.');}
+  await api('/api/me/profile/photo',{method:'PUT',body:JSON.stringify({photo_base64:small})});window.forgetPeoplePhotos?.();}
+ const saved=await api('/api/me/profile',{method:'PUT',body:JSON.stringify({display_name:v.display_name,phone:v.phone,date_of_birth:v.date_of_birth,address:v.address,about:profileShown.about||''})});
+ state.profileNeeded=false;if(state.user){state.user.display_name=saved.display_name;updateIdentity();}
+ $('profileForm').reset();enterApp();
+ api('/api/notifications/email').then(s=>notify(s.configured&&s.has_email&&s.mode!=='off'?'Profile saved. Important notices will also come to your email.':'Profile saved.')).catch(()=>notify('Profile saved.'));
+}));
+$('profileSignOut').addEventListener('click',signOut);
 function showLogin(message=''){
  keepTyping();
  for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();
@@ -855,7 +883,8 @@ function updateIdentity(){
  if(footAvatar)footAvatar.textContent=displayName.slice(0,1).toUpperCase();
  applyRoleMenu();
 }
-function signedIn(r){state.user=r.user;state.roles=r.roles||{};state.mustSetup2fa=!!r.two_factor_setup_required;if(state.mustSetup2fa)state.view='account';$('loginError').textContent='';$('toasts').replaceChildren();if(r.email_needed)askForEmail();else enterApp();}
+function signedIn(r){state.user=r.user;state.roles=r.roles||{};state.mustSetup2fa=!!r.two_factor_setup_required;if(state.mustSetup2fa)state.view='account';$('loginError').textContent='';$('toasts').replaceChildren();state.profileNeeded=!!r.profile_needed&&!state.mustSetup2fa;
+ if(r.email_needed)askForEmail();else if(state.profileNeeded)askForProfile().catch(err=>{$('profileError').textContent=err.message;});else enterApp();}
 function enterApp(){$('loginLayer').classList.add('hidden');document.querySelector('.shell').inert=false;}
 function askForEmail(){document.querySelector('.shell').inert=true;$('loginLayer').classList.remove('hidden');showAuthForm('emailForm');}   // nobody goes further without an address that reminders can reach
 async function initialize(){try{let r=await api('/api/auth/me');signedIn(r);await refresh();}catch(err){if(err instanceof TypeError&&siteOffStart())return;showLogin();if(err instanceof TypeError)$('loginError').textContent='StudioOS cannot be reached. Check your connection.';offerSetup();}}   // no answer at all is not a refusal: site work can go on (offline.js)

@@ -18,6 +18,8 @@ def add_email(page):
     page.locator("#myEmail").fill("person@example.com")
     page.locator("#myEmailAgain").fill("person@example.com")
     page.get_by_text("Save and continue").click()
+    page.locator("#profilePhone").fill("9876543210")   # and for a phone number
+    page.get_by_text("Save my profile").click()
 
 
 def check(browser, url, password):

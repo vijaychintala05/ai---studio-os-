@@ -18,6 +18,11 @@ async function signIn(page) {
     await page.fill('#myEmailAgain', 'person@example.com');
     await page.click('#emailForm button[type=submit]');
   }
+  await page.waitForFunction(() => !document.getElementById('profileForm').hidden || document.getElementById('loginLayer').classList.contains('hidden'));
+  if (await page.isVisible('#profileForm')) {   // and then for a phone number
+    await page.fill('#profilePhone', '9876543210');
+    await page.click('#profileForm button[type=submit]');
+  }
   await page.waitForSelector('#chatInput', { timeout: 20000 });
 }
 async function replyCount(page, text) { return page.locator('.cx-msg.ai .cx-text', { hasText: text }).count(); }

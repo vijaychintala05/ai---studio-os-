@@ -26,7 +26,7 @@ from .access import sees_all_projects
 from .data_safety import environment
 from .db import (SessionLocal, Project, add_audit, User, LoginSession, now, ProjectMember, LoginAttempt, Config)
 from .deps import get_db
-from .email_notices import address_ok, email_needed
+from .email_notices import address_ok, email_needed, profile_needed
 from .roles import role_lists
 from .security import (current_user, permit, ROLES, hash_password, password_ok, make_session, rotate_session, user_dict,
                        check_new_password, end_user_sessions, admin_needs_2fa, admin_2fa_required, setup_code, passwordless)
@@ -44,7 +44,7 @@ def _main():
 
 
 class LoginIn(BaseModel):
-    username: str=Field(min_length=3,max_length=100)
+    username: str=Field(min_length=3,max_length=200)   # the username, or the email address on the account
     password: str=Field(max_length=200)
     otp: str=Field(default='',max_length=40)   # 6-digit code or a recovery code
 
@@ -133,16 +133,28 @@ def _session_cookies(response,token,csrf):
     response.set_cookie('studioos_csrf',csrf,httponly=False,secure=secure,samesite='strict',max_age=43200,path='/')
 
 
+def _account(db,typed):
+    """The active account a person means by what they typed: their username, or else the one account with that email.
+    An email that two accounts share names nobody (they sign in with their usernames)."""
+    user=db.scalar(select(User).where(User.username==typed,User.active.is_(True)))
+    if user is None and '@' in typed:
+        found=db.scalars(select(User).where(func.lower(User.email)==typed.strip().lower(),User.active.is_(True)).limit(2)).all()
+        user=found[0] if len(found)==1 else None
+    return user
+
+
 @router.post('/api/auth/login')
 def login(v:LoginIn, request:Request, response:Response):
     if passwordless():raise HTTPException(403,PASSWORDS_OFF)
-    key=v.username.casefold()[:120];ip=client_ip(request)
+    ip=client_ip(request)
     with SessionLocal() as db:
+        user=_account(db,v.username)
+        # One lock-out count per account, whether the username or the email was typed.
+        key=(user.username if user else v.username).casefold()[:120]
         if (_recent_failures(db,'user',key)>=_limit('STUDIOOS_LOGIN_MAX_PER_USER',6,db) or
             _recent_failures(db,'ip',ip)>=_limit('STUDIOOS_LOGIN_MAX_PER_IP',30,db)):
             raise HTTPException(429,f'Too many failed sign-ins. Try again in {LOGIN_WINDOW_MINUTES} minutes.')
         db.execute(delete(LoginAttempt).where(LoginAttempt.created_at<now()-timedelta(days=1)));db.commit()
-        user=db.scalar(select(User).where(User.username==v.username,User.active.is_(True)))
         # Always run a full password hash BEFORE taking a row lock, including for unknown/disabled users,
         # so response time does not reveal usernames and PBKDF2 CPU does not hold a DB row lock.
         if not user:
@@ -172,7 +184,7 @@ def login(v:LoginIn, request:Request, response:Response):
         db.execute(delete(LoginAttempt).where(LoginAttempt.key_type=='user',LoginAttempt.key==key))
         token,csrf=make_session(db,user)
         _session_cookies(response,token,csrf)
-        return {'user':user_dict(user),'two_factor_setup_required':admin_needs_2fa(user), 'email_needed':email_needed(user), 'roles': role_lists()}
+        return {'user':user_dict(user),'two_factor_setup_required':admin_needs_2fa(user), 'email_needed':email_needed(user), 'profile_needed':profile_needed(user), 'roles': role_lists()}
 
 
 # ---- first-time owner setup ---------------------------------------------------
@@ -231,12 +243,12 @@ def owner_setup(v:OwnerSetupIn,request:Request,response:Response):
             return {'enrolment_link':link_url(token),'enrolment_expires_at':expires.isoformat()}
         token,csrf=make_session(db,owner)
         _session_cookies(response,token,csrf)
-        return {'user':user_dict(owner),'two_factor_setup_required':admin_needs_2fa(owner), 'email_needed':email_needed(owner), 'roles': role_lists()}
+        return {'user':user_dict(owner),'two_factor_setup_required':admin_needs_2fa(owner), 'email_needed':email_needed(owner), 'profile_needed':profile_needed(owner), 'roles': role_lists()}
 
 
 # ---- forgot password ----------------------------------------------------------
 class ForgotPasswordIn(BaseModel):
-    username: str = Field(min_length=3,max_length=100)
+    username: str = Field(min_length=3,max_length=200)
     code: str = Field(min_length=6,max_length=10)            # current code from the authenticator app
     recovery_code: str = Field(min_length=6,max_length=40)   # one saved recovery code
     new_password: str = Field(min_length=12,max_length=200)
@@ -251,15 +263,17 @@ def forgot_password(v:ForgotPasswordIn,request:Request):
     """Set a new password without the old one. Needs BOTH the phone code and a saved recovery code.
     Every refusal says the same thing, so it does not reveal which usernames exist."""
     if passwordless():raise HTTPException(403,PASSWORDS_OFF)
-    key=v.username.casefold()[:120];ip=client_ip(request)
+    ip=client_ip(request)
     with SessionLocal() as db:
+        found=_account(db,v.username)
+        key=(found.username if found else v.username).casefold()[:120]
         if (_recent_failures(db,'reset-usr',key)>=_limit('STUDIOOS_LOGIN_MAX_PER_USER',6,db) or
             _recent_failures(db,'reset-ip',ip)>=_limit('STUDIOOS_LOGIN_MAX_PER_IP',30,db)):
             raise HTTPException(429,f'Too many failed attempts. Try again in {LOGIN_WINDOW_MINUTES} minutes.')
         # Checked first, from what was typed only, so a rejected password spends no code.
-        try:check_new_password(v.new_password,v.username)
+        try:check_new_password(v.new_password,found.username if found else v.username)
         except ValueError as e:raise HTTPException(400,str(e))
-        user=db.scalar(select(User).where(User.username==v.username,User.active.is_(True)).with_for_update())
+        user=db.scalar(select(User).where(User.id==found.id,User.active.is_(True)).with_for_update()) if found else None
         step=None;codes=[];hashed=totp.hash_recovery_code(v.recovery_code)
         if user and user.totp_enabled:
             step=totp.verify(_secret_or_503(user),v.code,user.totp_last_step)
@@ -280,7 +294,7 @@ def forgot_password(v:ForgotPasswordIn,request:Request):
 
 @router.get('/api/auth/me')
 def whoami(user:User=Depends(current_user)):
-    return {'user':user_dict(user),'two_factor_setup_required':admin_needs_2fa(user), 'email_needed':email_needed(user), 'roles': role_lists()}
+    return {'user':user_dict(user),'two_factor_setup_required':admin_needs_2fa(user), 'email_needed':email_needed(user), 'profile_needed':profile_needed(user), 'roles': role_lists()}
 
 
 class MyEmailIn(BaseModel):
@@ -294,6 +308,8 @@ def save_my_email(v:MyEmailIn,user:User=Depends(current_user),db:Session=Depends
     me=_locked_me(db,user);address=v.email.strip()
     if not address_ok(address):raise HTTPException(400,'That does not look like an email address. Check it and try again.')
     if not email_needed(me):raise HTTPException(409,'Your account already has an email address. Change it in your details under People.')
+    if db.scalar(select(User.id).where(func.lower(User.email)==address.lower(),User.id!=me.id).limit(1)):
+        raise HTTPException(409,'Another account already uses that email address. Use your own.')
     me.email=address
     add_audit(db,'email_added','user',me.id,f'{me.username} added their email address after signing in',actor=me.username)
     db.commit()

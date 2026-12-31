@@ -121,6 +121,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^(GET|POST) /api/invitations$|^DELETE /api/invitations/\{invitation_id\}$', NEVER,
      'Invitation links give access, so they are made under Team and roles and never written into chat history.'),
     (r'^POST /api/auth/invite/(info|accept)$', NEVER, 'Used on the invitation page, before anyone is signed in.'),
+    (r'^(GET|POST) /api/auth/reset/(status|request|info|accept)$', NEVER, 'Used on the sign-in screen and the reset page, before anyone is signed in.'),
     (r'^GET /api/people-photos$', NEVER, 'Pictures shown beside names on task screens.'),
     (r'^GET /cal/\{token\}\.ics$', NEVER, 'Read by Google Calendar with its own private link, not by people.'),
     (r'^(GET|POST) /api/auth/passkey/(status|login/options|login/verify)$', NEVER, 'Used on the sign-in screen, before anyone is signed in.'),
