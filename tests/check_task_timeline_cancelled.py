@@ -20,6 +20,7 @@ def test_timeline_distinguishes_cancelled_from_done(admin,browser,width,monkeypa
     with browser.new_context(viewport={'width':width,'height':820},has_touch=True,is_mobile=True,service_workers='block') as ctx:
         s=Screen(ctx,admin); p=s.page; s.open_view('tasks')
         p.get_by_role('button',name='Timeline',exact=True).tap()
+        p.get_by_role('button',name='Show completed (2)').tap()   # finished and cancelled tasks wait behind this
         r=[p.locator(f'.tp-timeline-table [data-record-id="{i}"]') for i in ids]
         expect(r[0].get_by_text('Cancelled',exact=False).first).to_be_visible()
         expect(r[0].get_by_role('button',name=titles[0],exact=True)).to_be_visible()

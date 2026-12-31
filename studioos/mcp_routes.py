@@ -20,6 +20,7 @@ import os
 import re
 import secrets
 import uuid
+from datetime import datetime
 from types import SimpleNamespace
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
@@ -389,20 +390,33 @@ def _budget_payload(amounts):
 
 
 def t_list_projects(db, user, args):
+    """As the Projects screen does: the person's pinned projects first, closed ones only on asking."""
+    from .project_budget import is_closed_stage
+    from .project_updates import latest_updates, pinned_ids
     allowed, projects = _visible(db, user)
+    hidden = 0 if args.get('include_closed') else sum(is_closed_stage(p.stage) for p in projects)
+    if hidden:
+        projects = [p for p in projects if not is_closed_stage(p.stage)]
+    pins, updates = pinned_ids(db, user), latest_updates(db, user, [p.id for p in projects])
     rows = []
-    for p in projects:
+    for p in sorted(projects, key=lambda p: p.id not in pins):
         open_tasks = db.scalar(select(func.count()).select_from(Task).where(Task.project_id == p.id, Task.deleted_at.is_(None), Task.status.notin_(CLOSED_TASK_STATUSES))) or 0
         row = {'name': p.name, 'client': p.client or None, 'stage': p.stage, 'location': p.location or None, 'open_tasks': open_tasks}
         if _finance(user):
             from .project_budget import effective_budget_paise
             row.update(_money_payload({'approved_budget': effective_budget_paise(p)}))
+        if p.id in pins:
+            row['pinned'] = True
+        if p.id in updates:
+            row['latest_update'] = updates[p.id]['health_words']
         rows.append(row)
     lines = [f"{len(rows)} project{'s' if len(rows) != 1 else ''}:"] + [
         f"- {r['name']} · {r['stage']}" + (f" · client {r['client']}" if r['client'] else '') + f" · {r['open_tasks']} open tasks"
         + (f" · budget {chat_ux.inr(r['approved_budget_paise']) if r['approved_budget_paise'] is not None else 'not decided'}"
-           if 'approved_budget' in r else '') for r in rows]
-    return P.tool_result({'projects': rows}, '\n'.join(lines))
+           if 'approved_budget' in r else '') + (f" · {r['latest_update'].lower()}" if 'latest_update' in r else '') for r in rows]
+    if hidden:
+        lines.append(f"{hidden} closed project{'s are' if hidden != 1 else ' is'} not listed. Ask for closed projects to see them.")
+    return P.tool_result({'projects': rows, 'closed_not_listed': hidden}, '\n'.join(lines))
 
 
 def t_project_status(db, user, args):
@@ -418,6 +432,13 @@ def t_project_status(db, user, args):
     budget = _budget(db, p) if _finance(user) else None
     if budget is not None:
         data['budget'] = _budget_payload(budget)
+    from .project_updates import latest_updates, waiting_for
+    update = latest_updates(db, user, [p.id]).get(p.id)
+    waiting = waiting_for(db, user, p.id)
+    if update:
+        data['latest_update'] = {key: update[key] for key in ('health_words', 'done', 'next_step', 'by', 'at')}
+    if waiting:
+        data['waiting_on_client'] = waiting
     lines = [f"**{p.name}** · {p.stage}" + (f" · client {p.client}" if p.client else ''),
              f"Tasks: {data['tasks']['open']} open ({data['tasks']['overdue']} overdue), {data['tasks']['done']} done."]
     lines += [f"- {t['title']}: {t['progress_percent']}%" + (f", due {t['due_date']}" if t['due_date'] else '') + (' **overdue**' if t['overdue'] else '')
@@ -427,6 +448,13 @@ def t_project_status(db, user, args):
                      f"open purchase orders {chat_ux.inr(budget['purchase_orders_open'])}; paid {chat_ux.inr(budget['paid_to_vendors'])}; "
                      f"budget left {_rs(budget['remaining_budget'])}" +
                      (' — **over budget**' if data['budget']['over_budget'] else '') + '.')
+    if update:
+        lines.append(f"Latest update ({update['health_words']}, {update['by']}, {update['day']}): {update['done']}"
+                     + (f" Next: {update['next_step']}" if update['next_step'] else ''))
+    asked = [f"- approval: {a['title']}, asked {a['since']}" for a in waiting.get('approvals', [])]
+    asked += [f"- payment: {a['number']}, {chat_ux.inr(a['owed_paise'])}, due {a['due']}" for a in waiting.get('payments', [])]
+    if asked:
+        lines += ['Waiting on the client:', *asked]
     if reports:
         lines.append('Latest site reports:')
         lines += [f"- {r['date']}: {r['note'][:200]}" for r in data['recent_site_reports']]
@@ -660,9 +688,9 @@ def t_app_help(db, user, args):
 TOOLS = {t.name: t for t in [
     P.Tool('app_help', 'StudioOS help', 'Role-filtered help about known StudioOS chat capabilities and supported page locations.',
            {'topic': {'type': 'string', 'maxLength': 100}}, handler=t_app_help),
-    P.Tool('list_projects', 'List projects', 'Projects the person can see, with stage, client, open task count and (for finance roles) budget.',
-           handler=t_list_projects),
-    P.Tool('get_project_status', 'Project status', 'One project: open and overdue tasks with progress, latest site reports and, for finance roles, budget versus known costs.',
+    P.Tool('list_projects', 'List projects', 'Visible projects, pinned first: stage, client, open tasks and (finance roles) budget. Closed ones only with include_closed.',
+           {'include_closed': {'type': 'boolean'}}, handler=t_list_projects),
+    P.Tool('get_project_status', 'Project status', 'One project: tasks, latest update (written on its Overview, not in chat), waiting on client, site reports, budget (finance roles).',
            {'project': PROJECT_ARG}, ['project'], handler=t_project_status),
     P.Tool('get_budget_summary', 'Budget summary', 'Approved budget, spent, committed and remaining per project (finance roles only). Leave project empty for all projects.',
            {'project': PROJECT_ARG}, handler=t_budget_summary),

@@ -3,7 +3,7 @@
    Health, open work and the stage list come from /api/projects/register; budget figures are the same state.budgets the money screens read.
    Also holds the small pieces the project page shares: the stage line and "how late" wording. No inline styles (strict CSP). */
 
-Object.assign(state, {pl: {data: null, of: null, q: '', stage: '', attention: false}});
+Object.assign(state, {pl: {data: null, of: null, q: '', stage: '', attention: false, closed: false}});
 
 function plDays(day, today) {
   const a = Date.parse(String(day || '').slice(0, 10)), b = Date.parse(today || '');
@@ -50,6 +50,16 @@ function plLastReport(day, today) {
   return n === -1 ? 'Site report yesterday' : `Site report ${-n} days ago`;
 }
 
+const PU_TONES = {on_track: 'good', at_risk: 'warn', off_track: 'critical'};
+
+// One line under a project's health: what the last written update said, and how old it is.
+function puListLine(update, today) {
+  if (!update) return '';
+  const days = plDays(update.day, today);
+  const age = days === null || days >= 0 ? 'today' : days === -1 ? 'yesterday' : `${-days} days ago`;
+  return `<div class="pl-counts">${pill(update.health_words, PU_TONES[update.health] || 'gray')}<span>Update ${esc(age)}</span></div>`;
+}
+
 function plNext(info, today) {
   if (!info || info.status === undefined) return '';
   if (!info.next) return `<div class="pl-next"><span class="muted">${info.tasks ? 'All tasks done' : 'No tasks yet'}</span></div>`;
@@ -70,11 +80,11 @@ function plRow(p, info, budget, data) {
   if (report && !closed) counts.push(report);
   const code = p.project_code || budget?.project_code || '';
   const who = [p.client || 'No client', p.location, code].filter(Boolean);
-  return `<li class="project-card pl-row" data-pl-stage="${esc(p.stage || '')}" data-pl-attention="${attention ? 1 : 0}" data-pl-text="${esc([p.name, p.client, p.location, code, p.manager, p.stage].filter(Boolean).join(' ').toLowerCase())}">` +
-    `<div class="pl-id"><button type="button" class="project-name" data-project-open="${Number(p.id)}">${esc(p.name)}</button>` +
+  return `<li class="project-card pl-row" data-pl-stage="${esc(p.stage || '')}" data-pl-attention="${attention ? 1 : 0}" data-pl-closed="${closed ? 1 : 0}" data-pl-text="${esc([p.name, p.client, p.location, code, p.manager, p.stage].filter(Boolean).join(' ').toLowerCase())}">` +
+    `<div class="pl-id"><button type="button" class="project-name" data-project-open="${Number(p.id)}">${esc(p.name)}</button>${info?.pinned ? pill('Pinned', 'gray') : ''}` +
     `<div class="pl-who">${who.map(x => `<span>${esc(x)}</span>`).join('')}</div>${customLines(p.custom)}</div>` +
     plStageLine(p.stage, data?.stages) +
-    `<div class="pl-health">${status ? pill(status[0], status[1]) : ''}<div class="pl-counts">${counts.map(c => `<span>${c}</span>`).join('')}</div></div>` +
+    `<div class="pl-health">${status ? pill(status[0], status[1]) : ''}<div class="pl-counts">${counts.map(c => `<span>${c}</span>`).join('')}</div>${puListLine(info?.update, data?.today)}</div>` +
     (plNext(info, data?.today) || '<div class="pl-next"></div>') +
     (plSpend(budget) || '<div class="pl-spend"></div>') +
     `<div class="pl-act">${peopleButton(p)}</div></li>`;
@@ -96,31 +106,39 @@ function projects() {
   const info = new Map((data?.projects || []).map(r => [r.id, r]));
   const money = new Map((state.budgets || []).map(b => [b.id, b]));
   const rank = p => { const i = info.get(p.id); return i?.closed ? 3 : i && i.tasks ? PL_STATUS[i.status]?.[2] ?? 2 : 2; };
-  const sorted = [...list].sort((a, b) => rank(a) - rank(b) || (info.get(b.id)?.overdue || 0) - (info.get(a.id)?.overdue || 0) || String(a.name).localeCompare(String(b.name)));
+  const sorted = [...list].sort((a, b) => Boolean(info.get(b.id)?.pinned) - Boolean(info.get(a.id)?.pinned) || rank(a) - rank(b) || (info.get(b.id)?.overdue || 0) - (info.get(a.id)?.overdue || 0) || String(a.name).localeCompare(String(b.name)));
   const rows = sorted.map(p => plRow(p, info.get(p.id), money.get(p.id), data)).join('');
   const stages = [...new Set([...(data?.stages || []), ...list.map(p => p.stage)])].filter(s => s && list.some(p => p.stage === s));
   const bar = `<div class="sbar">` +
     `<label class="sb-search">${icon('search', 14)}<input type="search" id="plSearch" placeholder="Find by project, client, place or code" aria-label="Find a project" value="${esc(state.pl.q)}"></label>` +
     `<select class="sb-select" id="plStage" aria-label="Stage"><option value="">All stages</option>${stages.map(s => `<option value="${esc(s)}"${state.pl.stage === s ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>` +
     `<button type="button" class="sb-toggle" data-pl="attention" aria-pressed="${state.pl.attention}">Needs attention <span id="plAttentionCount"></span></button>` +
+    `<button type="button" class="sb-toggle" data-pl="closed" aria-pressed="${state.pl.closed}" hidden>Show closed <span id="plClosedCount"></span></button>` +
     `<span class="sb-note" id="plCount" aria-live="polite"></span></div>`;
   return title + bar + `<ul class="pl-list">${rows}</ul><div class="pl-none" id="plNone" hidden>${empty('▤', 'No project matches', 'Clear the search or the filters to see them all.')}</div>`;
 }
 
-// Filtering hides rows in place, so the search box keeps the cursor while you type.
+// Filtering hides rows in place, so the search box keeps the cursor while you type. Closed projects stay out of the
+// way unless asked for with the button or found by a search.
 function plApply() {
   const rows = [...document.querySelectorAll('.pl-row')];
   if (!rows.length) return;
   const words = state.pl.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const current = rows.filter(r => r.dataset.plClosed !== '1').length;
   let shown = 0;
   rows.forEach(r => {
-    const ok = words.every(w => r.dataset.plText.includes(w)) && (!state.pl.stage || r.dataset.plStage === state.pl.stage) && (!state.pl.attention || r.dataset.plAttention === '1');
+    const ok = (r.dataset.plClosed !== '1' || state.pl.closed || words.length > 0) && words.every(w => r.dataset.plText.includes(w)) &&
+      (!state.pl.stage || r.dataset.plStage === state.pl.stage) && (!state.pl.attention || r.dataset.plAttention === '1');
     r.hidden = !ok;
     if (ok) shown++;
   });
   const count = document.getElementById('plCount'), waiting = document.getElementById('plAttentionCount'), none = document.getElementById('plNone');
-  if (count) count.textContent = shown === rows.length ? `${rows.length} project${rows.length === 1 ? '' : 's'}` : `${shown} of ${rows.length}`;
+  const total = state.pl.closed || words.length ? rows.length : current;
+  if (count) count.textContent = shown === total ? `${total} project${total === 1 ? '' : 's'}` : `${shown} of ${total}`;
   if (waiting) waiting.textContent = String(rows.filter(r => r.dataset.plAttention === '1').length);
+  const closedButton = document.querySelector('[data-pl="closed"]'), closedCount = document.getElementById('plClosedCount');
+  if (closedButton) closedButton.hidden = current === rows.length;
+  if (closedCount) closedCount.textContent = String(rows.length - current);
   if (none) none.hidden = shown > 0;
 }
 
@@ -128,9 +146,10 @@ onAfterRender(plApply);
 document.addEventListener('input', e => { if (e.target.id === 'plSearch') { state.pl.q = e.target.value; plApply(); } });
 document.addEventListener('change', e => { if (e.target.id === 'plStage') { state.pl.stage = e.target.value; plApply(); } });
 document.addEventListener('click', e => {
-  const b = e.target.closest('[data-pl="attention"]');
+  const b = e.target.closest('[data-pl="attention"], [data-pl="closed"]');
   if (!b) return;
-  state.pl.attention = !state.pl.attention;
-  b.setAttribute('aria-pressed', String(state.pl.attention));
+  const key = b.dataset.pl;
+  state.pl[key] = !state.pl[key];
+  b.setAttribute('aria-pressed', String(state.pl[key]));
   plApply();
 });
