@@ -31,3 +31,10 @@ def test_a_role_is_only_told_its_own_screens():
 
 def test_an_unknown_thing_is_not_guessed():
     assert agent_guide.lookup('admin', 'zzz')['screens'] == []
+
+
+def test_the_guide_is_sent_only_for_questions_about_the_app():
+    for message in ('How do I add a quotation?', 'Where is the recycle bin?', 'attendance kaise lagaye'):
+        assert agent_guide.asks_about_the_app(message)
+    for message in ('Which tasks are open?', 'Add a task for the fictional gate', 'Client wants a fictional teak railing.'):
+        assert not agent_guide.asks_about_the_app(message)

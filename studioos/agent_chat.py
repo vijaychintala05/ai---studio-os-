@@ -368,14 +368,16 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
         tools.extend(t for t in agent_pilot.tools_for(user, ws)
                      if money or t['name'] not in (agent_pilot.CLIENT_BALANCE, agent_pilot.BOOKS_AGEING))
         tools.append(agent_workflows.REGISTER_TOOL)
-        tools.append(agent_guide.TOOL_SPEC)
+        guide = agent_guide.asks_about_the_app(message)
+        if guide:
+            tools.append(agent_guide.TOOL_SPEC)
         if user and user.role in APPROVER_ROLES and user.role in WORK_ROLES:
             tools.append(agent_workflows.CAPACITY_TOOL)
         if money and user and user.role in BOOKS_ROLES:
             tools.append(agent_workflows.PERFORMANCE_TOOL)
         changes = drafts_enabled() and not only_reading
         system = system_prompt(drafts=changes) + masker.mask(tables_note(ws))
-        system += agent_guide.RULES + reach_note(user) + _guidance_for_turn(db, user, masker)
+        system += (agent_guide.RULES if guide else '') + reach_note(user) + _guidance_for_turn(db, user, masker)
         first = ((user.display_name if user else '') or '').split()
         if first:   # the name from My profile; letters only, so a name cannot carry instructions
             name = ''.join(c for c in first[0] if c.isalpha())[:30]

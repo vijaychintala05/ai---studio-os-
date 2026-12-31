@@ -22,6 +22,14 @@ RULES = ('\n- How to do or find something in StudioOS: call app_guide. Name only
          'It does not list buttons or steps, so never make any up. A change can also be asked for here in chat, and is '
          'saved only after approval. If nothing fits, say you do not know where it is.')
 MAX_SCREENS = 6
+# The tool and its rule are sent only with a how-to or where-is question, so other requests stay small.
+_ASKS = re.compile(r'\bhow (do|can|to)\b|\bwhere\b|\bcan (the app|studio ?os|i|we|you)\b|\bwhich (screen|page|menu|tab)\b|'
+                   r'\b(is|are) there (a|an|any) (way|screen|option|page)\b|\bkaise\b|\bkaha[an]?\b|\bela\b|\bekkada\b|'
+                   r'कैसे|कहाँ|कहां|ఎలా|ఎక్కడ', re.IGNORECASE)
+
+
+def asks_about_the_app(message: str) -> bool:
+    return bool(_ASKS.search(message or ''))
 _STOP = frozenset('a an and the of to in on for how do i where is are can my me new add create see find open make'.split())
 
 
