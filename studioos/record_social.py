@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import notifications, secret_box, universal_engine, web_push
-from .db import FlexibleRecord, PrivateRecordNote, RecordComment, RecordFollow, RecordLock, RecordType, UniversalRecordRevision, User, add_audit, now, record_is_locked
+from .db import Config, FlexibleRecord, PrivateRecordNote, RecordComment, RecordFollow, RecordLock, RecordType, UniversalRecordRevision, User, add_audit, now, record_is_locked
 from .deps import get_db
 from .security import current_user
 
@@ -208,3 +208,29 @@ def save_my_note(type_key: str, record_id: int, v: NoteIn, user: User = Depends(
         row.body, row.updated_at = _store_note(body), now()
     db.commit()          # no audit entry: the audit log is read by the Admin
     return {'body': body}
+
+
+class EditRuleIn(BaseModel):
+    model_config = {'extra': 'forbid'}
+    own_only: bool
+
+
+@router.get('/edit-rule')
+def edit_rule(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return {'own_only': universal_engine.own_edit_only(db), 'can_change': user.role == 'admin'}
+
+
+@router.put('/edit-rule')
+def set_edit_rule(v: EditRuleIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role != 'admin':
+        raise HTTPException(403, 'Only the Admin can change this')
+    db.info['write_source'] = 'api:PUT /api/universal/edit-rule'
+    row = db.get(Config, universal_engine.OWN_EDIT_SETTING)
+    if row is None:
+        row = Config(key=universal_engine.OWN_EDIT_SETTING)
+        db.add(row)
+    row.value = 'on' if v.own_only else 'off'
+    add_audit(db, 'record_edit_rule', 'setting', 0,
+              'Own records only turned ' + row.value, actor=user.username)
+    db.commit()
+    return {'own_only': v.own_only}

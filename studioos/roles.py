@@ -37,6 +37,7 @@ STAFF_WRITE_ROLES = ('accounts', 'admin', 'architect', 'manager', 'site_engineer
 VIEW_PROPOSER_ROLES = ('admin', 'manager', 'architect', 'site_engineer', 'accounts')
 
 # Approving and managing
+RECORD_CHANGE_ANY_ROLES = ('admin', 'manager')          # change anyone's custom record when "own records only" is on
 APPROVER_ROLES = ('admin', 'manager')                    # approve and save drafts
 MANAGE_ROLES = ('admin', 'manager')                      # time and calendar rules
 BROAD_SCOPE_ROLES = ('admin', 'manager')                 # a system or role view changes what other people see

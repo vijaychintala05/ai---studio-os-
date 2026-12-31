@@ -226,6 +226,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^PUT /api/universal/records/\{type_key\}/\{record_id\}/lock$', NEVER, 'Only the Admin locks a record, on screen.'),
     (r'^GET /api/universal/stage-times/\{type_key\}$', NEVER, 'Read on the Custom record types screen.'),
     (r'^(GET|PUT) /api/universal/records/\{type_key\}/\{record_id\}/my-note$', NEVER, 'A private note is for its writer only.'),
+    (r'^(GET|PUT) /api/universal/edit-rule$', NEVER, 'Only the Admin changes who may edit records, on screen.'),
     (r'^PUT /api/projects/\{project_id\}/pin$', NEVER, 'Pinning a project is a personal choice made on screen.'),
     (r'^GET /api/projects/\{project_id\}/waiting$', NEVER, 'Sensy reads this through the project status lookup.'),
     (r'^GET /health/ready$', NEVER, 'Readiness probe checking database liveness.'),
