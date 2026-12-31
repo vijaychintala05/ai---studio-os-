@@ -213,6 +213,38 @@ function cxUseSession(id) {
   try { sessionStorage.setItem('studioos-chat-id', state.sessionId); } catch (e) {}
 }
 
+/* A conversation left alone this long is over: coming back to Sensy opens a new one. The old one stays in Past
+   conversations. Pure rule (tested with node). */
+const CX_QUIET_MINUTES = 30;
+function cxConversationOver(lastActive, nowMs, busy) {
+  return !busy && Number(lastActive) > 0 && nowMs - Number(lastActive) >= CX_QUIET_MINUTES * 60000;
+}
+function cxTouch() { try { sessionStorage.setItem('studioos-chat-active', String(Date.now())); } catch (_) {} }
+function cxLastActive() { try { return Number(sessionStorage.getItem('studioos-chat-active')) || 0; } catch (_) { return 0; } }
+// Anything unfinished keeps the conversation open: an answer on its way, unsent words or files, a draft to decide.
+function cxUnfinished() {
+  return !!(state.thinking || state.listening || state.editing || String(state.draftText || '').trim() || state.attachments?.length ||
+    state.cxPendingFileReminder || cxTurnLoad() || cxThreadContext().drafts.length || state.messages.at(-1)?.build_request || state.messages.at(-1)?.failed);
+}
+function cxClearConversation() {
+  cxForgetComposer(); cxOpeningSession++;
+  state.sessionId = ''; state.messages = []; state.draftText = ''; state.mentions = []; state.chatRevision = null;
+  cxClearAttachments(); state.historyOpen = false; state.memoryForgotten = false;
+  try { sessionStorage.removeItem('studioos-chat-id'); sessionStorage.removeItem('studioos-chat-active'); } catch (_) {}
+}
+function cxStartNewIfOver(lastActive = cxLastActive()) {
+  if (!state.user || !state.sessionId || !state.messages.length || !cxConversationOver(lastActive, Date.now(), cxUnfinished())) return false;
+  cxClearConversation();
+  return true;
+}
+// Back in the app after a while, or opening Sensy again from another screen.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !cxStartNewIfOver() || !cxIsActive()) return;
+  render();
+  notify('New conversation started. The last one is in Past conversations.');
+});
+document.addEventListener('click', () => { if (state.user && !cxIsActive()) cxStartNewIfOver(); }, true);
+
 /* Pure rule for whether to show the morning brief card in chat (tested with node). */
 function briefShouldShow(seenDate, today, hour, pref, role) {
   if (!today || role === 'viewer') return false;
@@ -2159,6 +2191,7 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
   else state.messages.push(outgoing);
   if (!retryFiles && !(revision?.mode === 'regenerate')) { cxForgetComposer(); state.draftText = ''; state.mentions = []; cxClearAttachments(); }
   state.cxFollow = true; cxLiveTop = null;
+  cxTouch();
   state.thinking = true;
   state.chatController = controller;
   state.feedbackFor = null;
@@ -2205,6 +2238,7 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
     }
     if (session !== state.session) return;
     cxUseSession(r.session_id);
+    cxTouch();
     outgoing.id = r.user_message_id;
     if (r.replaced_messages?.length) {
       state.messages = state.messages.filter(message => !r.replaced_messages.includes(message.id));
@@ -2304,12 +2338,14 @@ async function openSession(id) {
     if (last >= 0) Object.assign(state.messages[last], extra); else state.messages.push({role: 'assistant', reply: '', ...extra});
   }
   state.historyOpen = false;
+  cxTouch();
   render();
 }
 
 async function restoreConversation() {
   if (!state.sessionId || state.messages.length) return;
-  try { await openSession(state.sessionId); } catch (e) { state.sessionId = ''; try { sessionStorage.removeItem('studioos-chat-id'); } catch (x) {} }
+  const lastActive = cxLastActive();
+  try { await openSession(state.sessionId); cxStartNewIfOver(lastActive); } catch (e) { state.sessionId = ''; try { sessionStorage.removeItem('studioos-chat-id'); } catch (x) {} }
 }
 
 let recognition = null;
@@ -2343,7 +2379,7 @@ document.addEventListener('click', async e => {
   const b = e.target.closest('[data-action^="cx-"],[data-action="new-conversation"]');
   if (!b) return;
   const a = b.dataset.action;
-  if (a === 'new-conversation') { e.stopImmediatePropagation(); if (state.thinking) return; cxForgetComposer(); cxOpeningSession++; state.sessionId = ''; state.messages = []; state.draftText = ''; state.mentions = []; state.chatRevision = null; cxClearAttachments(); state.historyOpen = false; state.memoryForgotten = false; try { sessionStorage.removeItem('studioos-chat-id'); } catch (x) {} if (!cxIsActive()) state.view = 'assistant'; render(); if (!cxSmallScreen()) $('chatInput')?.focus(); return; }
+  if (a === 'new-conversation') { e.stopImmediatePropagation(); if (state.thinking) return; cxClearConversation(); if (!cxIsActive()) state.view = 'assistant'; render(); if (!cxSmallScreen()) $('chatInput')?.focus(); return; }
   e.stopImmediatePropagation();
   if (state.thinking && ['cx-history','cx-open-session'].includes(a)) { notify('Wait for the reply to finish, or stop it first.'); return; }
   try {
