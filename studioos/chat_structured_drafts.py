@@ -121,7 +121,7 @@ AGENT_LABELS = {
     'project_and_work_manage': ('New or changed suppliers (vendors), clients and projects; project stages, budgets '
                                 'and workflows'),
     'timer_and_work_propose': 'Project notes, task comments, new tasks (personal ones too), task changes (progress, status, due date)',
-    'report_snag': 'Something wrong on site that has to be fixed',
+    'report_snag': 'A defect on site to be fixed',
 }
 # Kinds whose chat fields are already the ticket's own field names: empty values are dropped so an update changes
 # only what the person said.
