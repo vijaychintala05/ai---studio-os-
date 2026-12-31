@@ -27,11 +27,18 @@ from sqlalchemy import select
 
 from . import access, snag_facts
 from .chart_rules import postable_clause
-from .db import (AccountingEntity, FinanceDirectBill, FinanceDirectBillPayment, FinanceExpenseCategory, FinanceReversal,
-                 GLAccount, Party, Project, SalesInvoice, SalesReceipt, SiteReport, Task, User)
+from .attendance_models import CheckIn, CheckInDecision
+from .chart_of_accounts import local_today
+from .client_portal_models import ClientChatMessage, ClientDecision
+from .db import (AccountingEntity, FinanceDirectBill, FinanceDirectBillPayment, FinanceExpense, FinanceExpenseCategory,
+                 FinancePurchaseOrder, FinanceReversal, GLAccount, Party, Project, SalesAdvance, SalesCreditNote, SalesInvoice,
+                 SalesInvoiceWriteOff, SalesQuote, SalesQuoteAcceptance, SalesReceipt, SiteReport, Task, TaskComment, User)
 from .party_access import visible_party_ids
-from .roles import ALL_ROLES, MONEY_READ_ROLES, PEOPLE_INSIGHT_ROLES, RATE_ROLES
-from .time_models import TimeEntry, WorkLeave
+from .projectchat import ProjectChatMessage
+from .sales_quotes import declined
+from .roles import (ALL_ROLES, CHAT_ROLES, CONTACT_ROLES, MONEY_READ_ROLES, PEOPLE_INSIGHT_ROLES, PORTAL_STAFF_ROLES, RATE_ROLES,
+                    STAFF_WRITE_ROLES)
+from .time_models import TimeEntry, WorkHoliday, WorkLeave
 from .work_mgmt_models import LeaveRequest
 
 
@@ -56,6 +63,7 @@ class Column:
     meaning: str         # plain English for the AI and for describe_data
     money: bool = False  # hidden unless the role may see rates or amounts
     values: object = None  # governed values: a function returning ((value, label), ...) read from the taxonomy source
+    contact: bool = False  # a phone or e-mail: only roles that see contact details (roles.CONTACT_ROLES)
 
 
 @dataclass(frozen=True)
@@ -64,7 +72,7 @@ class TableSpec:
     model: type
     meaning: str
     columns: tuple[Column, ...]
-    scope: str           # projects | own_or_people | leave | people | parties | finance
+    scope: str           # projects | own_or_people | leave | people | parties | finance, or a key of READERS
     filters_deleted: bool = True
     roles: tuple = ()    # when set, only these roles get the table at all (money tables)
     facts: object = None  # a function returning sentences derived from the rules in code, never typed here
@@ -119,11 +127,33 @@ def _task_facts():
             'Every other status means it is still open.']
 
 
+class QuoteRow:
+    id = entity_id = client_id = project_id = quote_number = version = quote_date = valid_until = total_paise = status = None
+
+
+class CommentRow:
+    id = task_id = project_id = author_name = body = created_at = None
+
+
+class CheckinRow:
+    id = user_id = work_date = tapped_at = late = in_office = day_off = state = None
+
+
+def _money_table(name, model, meaning, scope, *columns):
+    return TableSpec(name, model, meaning, (Column('id', 'id', 'Row number'), *columns), scope, roles=MONEY_READ_ROLES)
+
+
 TABLES: tuple[TableSpec, ...] = (
     TableSpec('projects', Project,
               'Projects. One row per project the person is assigned to (all projects for finance and manager roles).',
               (Column('id', 'id', 'Project number'), Column('name', 'name', 'Project name'),
-               Column('stage', 'stage', 'Current stage'), Column('start_date', 'start_date', 'Start date (YYYY-MM-DD)')),
+               Column('stage', 'stage', 'Current stage'), Column('start_date', 'start_date', 'Start date (YYYY-MM-DD)'),
+               Column('end_date', 'end_date', 'Planned end date (YYYY-MM-DD)'), Column('client', 'client', 'Client name'),
+               Column('client_phone', 'client_phone', 'Client phone'), Column('location', 'location', 'Where the site is'),
+               Column('manager', 'manager', 'Project manager'), Column('project_code', 'project_code', 'Project code'),
+               Column('project_type', 'project_type', 'Type of project'), Column('service_type', 'service_type', 'Service given'),
+               Column('description', 'description', 'About the project'),
+               Column('contract_value_paise', 'contract_value_paise', 'Contract value in paise', money=True)),
               'projects'),
     TableSpec('tasks', Task,
               'Tasks on projects. completed_at is set when a task was finished.',
@@ -135,7 +165,11 @@ TABLES: tuple[TableSpec, ...] = (
                Column('due_date', 'due_date', 'Due date (YYYY-MM-DD)'),
                Column('start_date', 'start_date', 'Start date (YYYY-MM-DD)'),
                Column('completed_at', 'completed_at', 'When it was finished (timestamp), blank if not finished'),
-               Column('created_at', 'created_at', 'When it was created (timestamp)')),
+               Column('created_at', 'created_at', 'When it was created (timestamp)'),
+               Column('description', 'description', 'What the task is about'), Column('room', 'room', 'Room'),
+               Column('trade', 'trade', 'Trade'), Column('reviewer', 'reviewer', 'Who checks it'),
+               Column('collaborators', 'collaborators', 'Others working on it (list)'),
+               Column('checklist', 'checklist', 'Checklist items (list)')),
               'tasks', facts=_task_facts),
     TableSpec('time_entries', TimeEntry,
               'Time people logged: minutes on a task or a general activity, on a date, with a status.',
@@ -222,8 +256,69 @@ TABLES: tuple[TableSpec, ...] = (
     TableSpec('parties', Party,
               'Clients and suppliers the person may see: name and kind. No tax identifiers.',
               (Column('id', 'id', 'Party number'), Column('kind', 'kind', 'What the contact is to the firm', values=_party_kinds),
-               Column('name', 'name', 'Name')),
+               Column('name', 'name', 'Name'), Column('phone', 'phone', 'Phone', contact=True),
+               Column('email', 'email', 'E-mail', contact=True)),
               'parties', facts=_party_facts),
+    _money_table('quotations', QuoteRow, 'Quotations made for clients. status is waiting, accepted, declined or lapsed.', 'quotes',
+                 Column('entity_id', 'entity_id', 'Company number'), Column('client_id', 'client_id', 'Client number'),
+                 Column('project_id', 'project_id', 'Project number'), Column('quote_number', 'quote_number', 'Quotation number'),
+                 Column('version', 'version', 'Version; the highest is the latest'),
+                 Column('quote_date', 'quote_date', 'Date (YYYY-MM-DD)'), Column('valid_until', 'valid_until', 'Valid until (YYYY-MM-DD)'),
+                 Column('total_paise', 'total_paise', 'Total in paise'), Column('status', 'status', 'Status')),
+    _money_table('purchase_orders', FinancePurchaseOrder, 'Purchase orders to suppliers.', 'projects',
+                 Column('entity_id', 'entity_id', 'Company number'), Column('supplier_id', 'supplier_id', 'Supplier number (see parties)'),
+                 Column('project_id', 'project_id', 'Project number'), Column('po_number', 'po_number', 'Order number'),
+                 Column('amount_paise', 'amount_paise', 'Order total in paise'), Column('status', 'status', 'Status')),
+    _money_table('credit_notes', SalesCreditNote, 'Credit notes that reduce what a client owes. Posted, not reversed.', 'finance',
+                 Column('client_id', 'client_id', 'Client number'), Column('invoice_id', 'invoice_id', 'Invoice row number'),
+                 Column('project_id', 'project_id', 'Project number'), Column('note_number', 'note_number', 'Credit note number'),
+                 Column('note_date', 'note_date', 'Date (YYYY-MM-DD)'), Column('total_paise', 'total_paise', 'Total in paise'),
+                 Column('reason', 'reason', 'Why it was given')),
+    _money_table('client_advances', SalesAdvance, 'Money taken from clients in advance. Posted, not reversed.', 'finance',
+                 Column('client_id', 'client_id', 'Client number'), Column('project_id', 'project_id', 'Project number'),
+                 Column('amount_paise', 'amount_paise', 'Amount in paise'),
+                 Column('receipt_date', 'receipt_date', 'Date received (YYYY-MM-DD)')),
+    _money_table('write_offs', SalesInvoiceWriteOff, 'Amounts given up on client invoices. Posted, not reversed.', 'finance',
+                 Column('client_id', 'client_id', 'Client number'), Column('invoice_id', 'invoice_id', 'Invoice row number'),
+                 Column('project_id', 'project_id', 'Project number'), Column('amount_paise', 'amount_paise', 'Amount in paise'),
+                 Column('write_off_date', 'write_off_date', 'Date (YYYY-MM-DD)'), Column('reason', 'reason', 'Why')),
+    _money_table('expenses', FinanceExpense, 'Expenses recorded in Books. Posted, not reversed.', 'finance',
+                 Column('date', 'date', 'Date (YYYY-MM-DD)'), Column('vendor_id', 'vendor_id', 'Supplier number, blank if none'),
+                 Column('category_id', 'category_id', 'Category number (see expense_categories)'),
+                 Column('project_id', 'project_id', 'Project number'), Column('amount_paise', 'amount_paise', 'Amount in paise'),
+                 Column('note', 'note', 'Note')),
+    TableSpec('task_comments', CommentRow, 'Comments written on tasks.',
+              (Column('id', 'id', 'Comment number'), Column('task_id', 'task_id', 'Task number'),
+               Column('project_id', 'project_id', 'Project number'), Column('author', 'author_name', 'Who wrote it'),
+               Column('comment', 'body', 'What was written'), Column('created_at', 'created_at', 'When (timestamp)')),
+              'comments'),
+    TableSpec('project_chat', ProjectChatMessage, 'Messages the team wrote in a project chat.',
+              (Column('id', 'id', 'Message number'), Column('project_id', 'project_id', 'Project number'),
+               Column('author', 'author', 'Who wrote it'), Column('message', 'body', 'What was written'),
+               Column('created_at', 'created_at', 'When (timestamp)')),
+              'projects', roles=CHAT_ROLES),
+    TableSpec('client_messages', ClientChatMessage, 'Messages between the studio and a client, per project.',
+              (Column('id', 'id', 'Message number'), Column('project_id', 'project_id', 'Project number'),
+               Column('from_side', 'sender_kind', 'Who sent it: client or studio'), Column('author', 'author', 'Name'),
+               Column('message', 'body', 'What was written'), Column('created_at', 'created_at', 'When (timestamp)')),
+              'projects', roles=PORTAL_STAFF_ROLES),
+    TableSpec('client_decisions', ClientDecision, 'What clients decided on items sent to them.',
+              (Column('id', 'id', 'Row number'), Column('project_id', 'project_id', 'Project number'),
+               Column('client_person', 'contact_name', 'Who decided'), Column('decision', 'decision', 'Decision'),
+               Column('comment', 'comment', 'Their comment'), Column('created_at', 'created_at', 'When (timestamp)')),
+              'projects', roles=PORTAL_STAFF_ROLES),
+    TableSpec('attendance', CheckinRow,
+              'Check-ins from the People tab, the only attendance record. state is waiting, approved or refused. '
+              'A day with no row is not proof of absence: it may be leave or a day off.',
+              (Column('id', 'id', 'Check-in number'), Column('user_id', 'user_id', 'Person number (see staff)'),
+               Column('work_date', 'work_date', 'Day (YYYY-MM-DD)'), Column('checked_in_at', 'tapped_at', 'Time of check-in'),
+               Column('late', 'late', '1 if late'), Column('in_office', 'in_office', '1 if at the office, 0 if elsewhere'),
+               Column('state', 'state', 'Approval')),
+              'checkins', roles=STAFF_WRITE_ROLES),
+    TableSpec('holidays', WorkHoliday, 'Studio holidays.',
+              (Column('id', 'id', 'Row number'), Column('date', 'holiday_date', 'Day (YYYY-MM-DD)'),
+               Column('name', 'name', 'Holiday'), Column('state', 'state', 'State it applies to, blank for all')),
+              'holidays', filters_deleted=False),
 )
 BY_NAME = {spec.name: spec for spec in TABLES}
 
@@ -232,6 +327,8 @@ def _rows(db, spec: TableSpec, user, allowed):
     """Source rows for one table, already limited to what this person may see."""
     if spec.scope == 'leave':
         return _leave_rows(db, user)
+    if spec.scope in READERS:
+        return READERS[spec.scope](db, user, allowed)
     model = spec.model
     query = select(model)
     if spec.filters_deleted and hasattr(model, 'deleted_at'):
@@ -272,6 +369,47 @@ def _rows(db, spec: TableSpec, user, allowed):
     raise ValueError(f'Unknown scope for {spec.name}')
 
 
+def _quote_rows(db, user, allowed) -> list:
+    accepted = set(db.scalars(select(SalesQuoteAcceptance.quote_id)))
+    lost = declined(db)
+    today = local_today().isoformat()
+    out = []
+    for q in db.scalars(select(SalesQuote).order_by(SalesQuote.id)):
+        if allowed is not None and q.project_id not in allowed:
+            continue
+        status = ('accepted' if q.id in accepted else 'declined' if q.id in lost
+                  else 'lapsed' if str(q.valid_until or '9999') < today else 'waiting')
+        out.append(SimpleNamespace(**{name: getattr(q, name) for name in (
+            'id', 'entity_id', 'client_id', 'project_id', 'quote_number', 'version', 'quote_date', 'valid_until',
+            'total_paise')}, status=status))
+    return out
+
+
+def _comment_rows(db, user, allowed) -> list:
+    tasks = {t.id: t.project_id for t in db.scalars(select(Task).where(Task.deleted_at.is_(None)))
+             if access.task_visible(user, allowed, t)}
+    return [SimpleNamespace(id=c.id, task_id=c.task_id, project_id=tasks[c.task_id], author_name=c.author_name, body=c.body,
+                            created_at=c.created_at)
+            for c in db.scalars(select(TaskComment).order_by(TaskComment.id)) if c.task_id in tasks]
+
+
+def _checkin_rows(db, user, allowed) -> list:
+    query = select(CheckIn, CheckInDecision.approved).outerjoin(CheckInDecision, CheckInDecision.checkin_id == CheckIn.id)
+    if user.role not in PEOPLE_INSIGHT_ROLES:
+        query = query.where(CheckIn.user_id == user.id)
+    return [SimpleNamespace(id=r.id, user_id=r.user_id, work_date=r.work_date, tapped_at=r.tapped_at, late=r.late,
+                            in_office=r.in_office, day_off=r.day_off,
+                            state='waiting' if approved is None else 'approved' if approved else 'refused')
+            for r, approved in db.execute(query.order_by(CheckIn.id))]
+
+
+def _holiday_rows(db, user, allowed) -> list:
+    return list(db.scalars(select(WorkHoliday).where(WorkHoliday.retired_at.is_(None))))
+
+
+READERS = {'quotes': _quote_rows, 'comments': _comment_rows, 'checkins': _checkin_rows, 'holidays': _holiday_rows}
+
+
 def _leave_rows(db, user) -> list:
     """Approved leave from both places, as the leave calendar shows it (time_routes.calendar): ``leave_requests`` is the
     record (owner decision D2); an older ``work_leave`` row counts until it is cancelled. Reasons are never copied.
@@ -308,12 +446,12 @@ def _value(row, column: Column):
     value = getattr(row, column.attr, None)
     if hasattr(value, 'isoformat'):
         return value.isoformat()
-    return value
+    return _scalar(value)
 
 
 def _columns_for(spec: TableSpec, user) -> tuple[Column, ...]:
-    may_see_money = user.role in RATE_ROLES
-    return tuple(c for c in spec.columns if may_see_money or not c.money)
+    may_see_money, may_contact = user.role in RATE_ROLES, user.role in CONTACT_ROLES
+    return tuple(c for c in spec.columns if (may_see_money or not c.money) and (may_contact or not c.contact))
 
 
 @dataclass
@@ -401,6 +539,8 @@ def _record_tables(db, user, allowed, ws: Workspace, *, approved_sops_only: bool
 
     for rt in db.scalars(select(RecordType).where(RecordType.status == 'active').order_by(RecordType.key)):
         if not _SAFE_NAME.match(rt.key or '') or not _can_see_type(user, rt, allowed):
+            continue
+        if rt.key == 'attendance_entry':      # People check-ins (the attendance table) are the only attendance record
             continue
         # Procedure steps/change requests lack an approved-parent check on this copy.
         # Keep editorial and step access on their governed screens until that exists.
