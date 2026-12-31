@@ -684,8 +684,9 @@
   "GET /api/projects/{project_id}/waiting",
   "GET /api/universal/records/{type_key}/{record_id}/comments",
   "PUT /api/universal/records/{type_key}/{record_id}/lock",
-  "GET /api/universal/stage-times/{type_key}",
-  "POST /api/universal/records/{type_key}/{record_id}/comments"
+  "PUT /api/universal/records/{type_key}/{record_id}/follow",
+  "POST /api/universal/records/{type_key}/{record_id}/comments",
+  "GET /api/universal/stage-times/{type_key}"
  ],
  "reviewed_open_routes": [
   "DELETE GET PATCH PUT /mcp",
