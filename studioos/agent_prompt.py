@@ -76,11 +76,15 @@ CORE_TABLES = ('projects', 'tasks')
 EXTRA_COLUMNS = {'end_date', 'client', 'client_phone', 'location', 'manager', 'project_code', 'project_type', 'service_type',
                  'description', 'contract_value_paise', 'room', 'trade', 'reviewer', 'collaborators', 'checklist'}
 EXTRA_TABLES = {'quotations', 'purchase_orders', 'credit_notes', 'client_advances', 'write_offs', 'expenses', 'task_comments',
-                'project_chat', 'client_messages', 'client_decisions', 'attendance', 'holidays'}
+                'project_chat', 'client_messages', 'client_decisions', 'attendance', 'holidays',
+                'invoice_lines', 'quote_lines', 'order_lines', 'bill_lines', 'expense_lines', 'supplier_credits', 'order_bills',
+                'order_bill_bank_payments', 'order_bill_cash_payments', 'client_refunds', 'supplier_refunds'}
 _ASKS_EXTRA = re.compile(
     r"\b(phone|e-?mail|number of|location|address|site|manager|quot\w*|purchase|orders?|expenses?|spent|credit|advance|write.?off|"
     r"comments?|chat|messages?|says?|said|told|asked|wrote|decid\w*|attendance|present|check(ed)?.?in|holidays?|room|trade|review\w*|checklist|"
     r"collaborat\w*|contract|value|code|type|service|description|end date|finish date|handover|"
+    r"lines?|line items?|items? (on|in)|what (was|is) (billed|ordered|quoted)|refunds?|invoiced|billed|ordered|quoted|"
+    r"ఐటమ్\w*|ఆర్డర్\w*|ఇన్వాయిస్\w*|బిల్\w*|రీఫండ్\w*|"
     r"who(?:'s| is| are| was) (?:the |our )?clients?|clients? (?:of|for|on)|"
     r"client'?s? (phone|number|name|details|decision|message))\b", re.IGNORECASE)
 

@@ -29,7 +29,7 @@ STEPS = {
     'books_report': 'Reading the Books…', 'books_ageing': 'Checking what is due…', 'client_balance': 'Checking the balance…',
     'explain_delay': 'Checking what is holding it up…', 'find_sop': 'Reading the procedures…',
     'approved_leave': 'Checking leave…', 'project_work_register': 'Reading the project register…',
-    'read_screen': 'Opening the screen…', 'find_words': 'Searching your records…',
+    'read_screen': 'Opening the screen…', 'find_words': 'Searching your records…', 'read_files': 'Reading your files…',
     'open_form': 'Preparing a draft…', 'draft_action': 'Preparing a draft…',
 }
 

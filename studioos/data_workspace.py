@@ -32,8 +32,11 @@ from .chart_of_accounts import local_today
 from .client_portal_models import ClientChatMessage, ClientDecision
 from .db import (AccountingEntity, FinanceDirectBill, FinanceDirectBillPayment, FinanceExpense, FinanceExpenseCategory,
                  FinancePurchaseOrder, FinanceReversal, GLAccount, Party, Project, SalesAdvance, SalesCreditNote, SalesInvoice,
-                 SalesInvoiceWriteOff, SalesQuote, SalesQuoteAcceptance, SalesReceipt, SiteReport, Task, TaskComment, User)
+                 SalesInvoiceWriteOff, SalesQuote, SalesQuoteAcceptance, SalesReceipt, SiteReport, Task, TaskComment, User,
+                 FinanceDirectBillLine, FinanceExpenseLine, FinanceSupplierBill, FinanceSupplierCashPayment, FinanceSupplierPayment,
+                 FinanceSupplierRefund, FinanceVendorCredit, SalesClientRefund, SalesInvoiceLine, SalesQuoteLine)
 from .party_access import visible_party_ids
+from .po_models import PoLine
 from .projectchat import ProjectChatMessage
 from .sales_quotes import declined
 from .roles import (ALL_ROLES, CHAT_ROLES, CONTACT_ROLES, MONEY_READ_ROLES, PEOPLE_INSIGHT_ROLES, PORTAL_STAFF_ROLES, RATE_ROLES,
@@ -361,6 +364,76 @@ TABLES: tuple[TableSpec, ...] = (
               (Column('id', 'id', 'Row number'), Column('date', 'holiday_date', 'Day (YYYY-MM-DD)'),
                Column('name', 'name', 'Holiday'), Column('state', 'state', 'State it applies to, blank for all')),
               'holidays', filters_deleted=False),
+    _money_table('invoice_lines', SalesInvoiceLine, 'Lines of client invoices: what was billed.', 'lines_invoice',
+                 Column('invoice_id', 'invoice_id', 'Invoice number in StudioOS (see sales_invoices)'),
+                 Column('description', 'description', 'What was billed'),
+                 Column('quantity_milli', 'quantity_milli', 'Quantity in thousandths, blank means use quantity'),
+                 Column('quantity', 'quantity', 'Quantity'),
+                 Column('rate_paise', 'rate_paise', 'Rate in paise'),
+                 Column('taxable_paise', 'taxable_paise', 'Value before tax in paise'),
+                 Column('tax_rate_bps', 'tax_rate_bps', 'Tax rate, 1800 is 18%')),
+    _money_table('quote_lines', SalesQuoteLine, 'Lines of quotations.', 'lines_quote',
+                 Column('quote_id', 'quote_id', 'Quotation row number (see quotations)'),
+                 Column('description', 'description', 'Item'),
+                 Column('quantity_milli', 'quantity_milli', 'Quantity in thousandths, blank means use quantity'),
+                 Column('quantity', 'quantity', 'Quantity'),
+                 Column('rate_paise', 'rate_paise', 'Rate in paise'),
+                 Column('line_total_paise', 'line_total_paise', 'Line total in paise'),
+                 Column('tax_rate_bps', 'tax_rate_bps', 'Tax rate, 1800 is 18%')),
+    _money_table('order_lines', PoLine, 'Lines of purchase orders.', 'lines_order',
+                 Column('po_id', 'po_id', 'Purchase order number (see purchase_orders)'),
+                 Column('item', 'item', 'Item'),
+                 Column('qty', 'qty', 'Quantity'),
+                 Column('unit_rate_paise', 'unit_rate_paise', 'Rate in paise')),
+    _money_table('bill_lines', FinanceDirectBillLine, 'Lines of supplier bills.', 'lines_bill',
+                 Column('bill_id', 'bill_id', 'Bill number (see supplier_bills)'),
+                 Column('project_id', 'project_id', 'Project number'),
+                 Column('description', 'description', 'Item'),
+                 Column('quantity', 'quantity', 'Quantity'),
+                 Column('unit_rate_paise', 'unit_rate_paise', 'Rate in paise'),
+                 Column('amount_paise', 'amount_paise', 'Amount in paise')),
+    _money_table('expense_lines', FinanceExpenseLine, 'Lines of expenses that were split.', 'lines_expense',
+                 Column('expense_id', 'expense_id', 'Expense number (see expenses)'),
+                 Column('description', 'description', 'Item'),
+                 Column('net_paise', 'net_paise', 'Value before tax in paise'),
+                 Column('tax_paise', 'tax_paise', 'Tax in paise')),
+    _money_table('supplier_credits', FinanceVendorCredit, 'Credits from suppliers that reduce what the firm owes. Posted, not reversed.', 'finance',
+                 Column('supplier_id', 'supplier_id', 'Supplier number (see parties)'),
+                 Column('bill_id', 'bill_id', 'Bill number, blank if none'),
+                 Column('project_id', 'project_id', 'Project number'),
+                 Column('note_number', 'note_number', 'Credit number'),
+                 Column('note_date', 'note_date', 'Date (YYYY-MM-DD)'),
+                 Column('taxable_paise', 'taxable_paise', 'Value before tax in paise'),
+                 Column('tax_paise', 'tax_paise', 'Tax in paise')),
+    _money_table('order_bills', FinanceSupplierBill, 'Supplier bills raised against a purchase order. Posted, not reversed. Separate from supplier_bills.', 'finance',
+                 Column('po_id', 'po_id', 'Purchase order number'),
+                 Column('supplier_id', 'supplier_id', 'Supplier number'),
+                 Column('invoice_number', 'invoice_number', 'Bill number as the supplier issued it'),
+                 Column('bill_date', 'bill_date', 'Date (YYYY-MM-DD)'),
+                 Column('due_date', 'due_date', 'Due date (YYYY-MM-DD)'),
+                 Column('amount_paise', 'amount_paise', 'Amount in paise')),
+    _money_table('order_bill_bank_payments', FinanceSupplierPayment, 'Bank payments against order_bills.', 'finance',
+                 Column('bill_id', 'bill_id', 'Row number in order_bills'),
+                 Column('payment_date', 'payment_date', 'Date paid'),
+                 Column('payment_reference', 'payment_reference', 'Reference'),
+                 Column('amount_paise', 'amount_paise', 'Amount in paise')),
+    _money_table('order_bill_cash_payments', FinanceSupplierCashPayment, 'Cash payments against order_bills.', 'finance',
+                 Column('bill_id', 'bill_id', 'Row number in order_bills'),
+                 Column('payment_date', 'payment_date', 'Date paid'),
+                 Column('payment_reference', 'payment_reference', 'Reference'),
+                 Column('amount_paise', 'amount_paise', 'Amount in paise')),
+    _money_table('client_refunds', SalesClientRefund, 'Money returned to clients.', 'finance',
+                 Column('client_id', 'client_id', 'Client number'),
+                 Column('project_id', 'project_id', 'Project number'),
+                 Column('refund_date', 'refund_date', 'Date (YYYY-MM-DD)'),
+                 Column('reference', 'reference', 'Reference'),
+                 Column('amount_paise', 'amount_paise', 'Amount in paise')),
+    _money_table('supplier_refunds', FinanceSupplierRefund, 'Money suppliers returned to the firm.', 'finance',
+                 Column('supplier_id', 'supplier_id', 'Supplier number'),
+                 Column('project_id', 'project_id', 'Project number'),
+                 Column('refund_date', 'refund_date', 'Date (YYYY-MM-DD)'),
+                 Column('reference', 'reference', 'Reference'),
+                 Column('amount_paise', 'amount_paise', 'Amount in paise')),
 )
 BY_NAME = {spec.name: spec for spec in TABLES}
 
@@ -453,6 +526,22 @@ def _holiday_rows(db, user, allowed) -> list:
     return list(db.scalars(select(WorkHoliday).where(WorkHoliday.retired_at.is_(None))))
 
 
+def _lines_of(parent: str, key: str):
+    """The lines of records the person can see in the ``parent`` table, and no others: the same rows, by the same rule."""
+    def rows(db, user, allowed) -> list:
+        spec = BY_NAME[parent]
+        if spec.roles and user.role not in spec.roles:
+            return []
+        seen = {r.id for r in _rows(db, spec, user, allowed)}
+        model = LINE_MODELS[parent]
+        return [r for r in db.scalars(select(model).order_by(model.id)) if getattr(r, key) in seen]
+    return rows
+
+
+LINE_MODELS = {'sales_invoices': SalesInvoiceLine, 'quotations': SalesQuoteLine, 'purchase_orders': PoLine,
+               'supplier_bills': FinanceDirectBillLine, 'expenses': FinanceExpenseLine}
+
+
 def _talk_rows(model):
     """Messages and decisions of one project, as their screens show them: none of a deleted project, for any role."""
     def rows(db, user, allowed) -> list:
@@ -465,7 +554,10 @@ def _talk_rows(model):
 
 READERS = {'quotes': _quote_rows, 'comments': _comment_rows, 'checkins': _checkin_rows, 'holidays': _holiday_rows,
            'project_chat': _talk_rows(ProjectChatMessage), 'client_messages': _talk_rows(ClientChatMessage),
-           'client_decisions': _talk_rows(ClientDecision)}
+           'client_decisions': _talk_rows(ClientDecision),
+           'lines_invoice': _lines_of('sales_invoices', 'invoice_id'), 'lines_quote': _lines_of('quotations', 'quote_id'),
+           'lines_order': _lines_of('purchase_orders', 'po_id'), 'lines_bill': _lines_of('supplier_bills', 'bill_id'),
+           'lines_expense': _lines_of('expenses', 'expense_id')}
 
 
 def _leave_rows(db, user) -> list:
