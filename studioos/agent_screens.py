@@ -194,11 +194,10 @@ class _CannotRun(Exception):
 
 def _resolve(call, user, db):
     """What FastAPI would have passed for this dependency. Anything this does not understand is refused."""
-    from .deps import get_db
-    from .universal_routes import _db
     if call is current_user:
         return user
-    if call is get_db or call is _db:
+    # Several route files open their own session under one of these two names. The screen gets the read-only one.
+    if getattr(call, '__name__', '') in ('get_db', '_db') and getattr(call, '__module__', '').startswith('studioos.'):
         return db
     if inspect.isgeneratorfunction(call) or inspect.iscoroutinefunction(call):
         raise _CannotRun()

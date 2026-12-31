@@ -21,6 +21,7 @@ SKIPPED = """
 /api/attendance/checkins/{checkin_id}/photo
 /api/attendance/today
 /api/auth/2fa
+/api/auth/google/callback
 /api/auth/google/connection
 /api/auth/google/start
 /api/auth/google/status
