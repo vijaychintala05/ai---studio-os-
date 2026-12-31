@@ -82,7 +82,7 @@ async function plPickLogo(input) {
   const file = input.files && input.files[0];
   if (!file) return;
   if (!['image/png', 'image/jpeg'].includes(file.type)) {
-    notify('Please choose a PNG or JPG image for the logo.', true);
+    notify('Choose a PNG or JPG image for the logo.', true);
     input.value = '';
     return;
   }

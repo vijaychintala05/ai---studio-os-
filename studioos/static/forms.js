@@ -219,7 +219,7 @@ document.addEventListener('input', e => {
   e.target.removeAttribute('aria-invalid');
   e.target.closest('.field')?.classList.remove('field-invalid');
   const left = [...new Set([...form.querySelectorAll('[aria-invalid]')].map(control => entryControlLabel(form, control)).filter(Boolean))];
-  if (left.length) bar.textContent = 'Not saved yet. Please fill in: ' + left.join(', ') + '.';
+  if (left.length) bar.textContent = 'Not saved yet. Fill in: ' + left.join(', ') + '.';
   else bar.remove();
 });
 
@@ -238,7 +238,7 @@ function checkEntryForm(form) {
   bar.id = 'entryMissing';
   bar.className = 'notice fail';
   bar.setAttribute('role', 'alert');
-  bar.textContent = names.length ? 'Not saved yet. Please fill in: ' + names.join(', ') + '.' : 'Not saved yet. Please check the highlighted fields.';
+  bar.textContent = names.length ? 'Not saved yet. Fill in: ' + names.join(', ') + '.' : 'Not saved yet. Check the highlighted fields.';
   const fields = form.querySelector('#modalFields');      // inside the scrolling part, so it never sits over the form's own words
   if (fields) fields.append(bar); else form.querySelector('.modal-actions')?.before(bar);
   const first = bad.find(control => control.type !== 'hidden') || bad[0];

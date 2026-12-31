@@ -15,7 +15,7 @@
     if (method !== 'GET') { headers['X-CSRF-Token'] = csrfToken(); headers['Content-Type'] = 'application/json'; }
     const res = await fetch(path, {method, credentials: 'same-origin', headers, body: options && options.body});
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Something went wrong. Please try again.');
+    if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'That didn\'t work. Try again.');
     return data;
   }
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
@@ -132,7 +132,7 @@
       note.textContent = text;
       render();
       return true;
-    } catch (e) { note.textContent = e.message || 'Could not turn on alerts. Please try again.'; }
+    } catch (e) { note.textContent = e.message || 'Could not turn on alerts. Try again.'; }
   }
 
   async function turnOff(note) {
