@@ -325,8 +325,10 @@ function swSnagForm(start = {}) {
     $('sw-project')?.focus();
     return;
   }
+  const own = new Set(p.trades.map(t => t.name.toLowerCase()));      // then the firm's trades this project has not added
+  const trades = [...p.trades, ...(p.firm_trades || []).filter(n => !own.has(n.toLowerCase())).map(n => ({id: 'name:' + n, name: n}))];
   const who = p.people.some(x => x.id === d.me) ? d.me : p.people[0]?.id, levels = ['Low', 'Medium', 'High', 'Critical'].map(x => ({id: x, name: x}));
-  const tray = [p.trades.length && ['trade', 'Trade', 'hardware'], p.contractors.length && ['contractor', 'Contractor', 'vendor'], ['detail', 'More details', 'draft']].filter(Boolean);
+  const tray = [trades.length && ['trade', 'Trade', 'hardware'], p.contractors.length && ['contractor', 'Contractor', 'vendor'], ['detail', 'More details', 'draft']].filter(Boolean);
   swSheet('Report a snag', `<div class="fc">${start.where ? `<p class="sw-note">Placed on ${esc(start.where)}.</p>` : ''}${lead}
     <div class="fc-chips">${project}
       ${p.rooms.length ? pick('Room', 'room_id', blank('Choose a room…', p.rooms), {icon: 'tile', required: !start.pin}) : ''}
@@ -334,7 +336,7 @@ function swSnagForm(start = {}) {
       ${pick('How serious', 'severity', levels, {value: 'Medium', dots: true, tone: tpPriorityToneClass('Medium')})}
       ${pick('Who will get it fixed', 'owner', p.people, {icon: 'me', value: who})}
       ${fieldChip({id: 'sw-due_date', label: 'Fix by', icon: 'overdue', kind: 'date', prefix: true, due: true, clear: true, control: `<input class="form-input" id="sw-due_date" name="due_date" type="date" min="${esc(d.today)}" value="${esc(due)}">`})}
-      ${p.trades.length ? pick('Trade', 'trade_id', blank('Not chosen', p.trades), {icon: 'hardware', prefix: true, detail: 'trade'}) : ''}
+      ${trades.length ? pick('Trade', 'trade_id', blank('Not chosen', trades), {icon: 'hardware', prefix: true, detail: 'trade'}) : ''}
       ${p.contractors.length ? pick('Contractor', 'contractor_id', blank('Not chosen', p.contractors), {icon: 'vendor', prefix: true, detail: 'contractor'}) : ''}</div>
     ${swPhotoPick('Take a photo', '', 'before')}
     ${fcFold('detail', 'More details', '<textarea class="form-input" id="sw-detail" name="detail" rows="2" maxlength="2000" aria-label="More details"></textarea>')}
@@ -346,6 +348,7 @@ function swSnagForm(start = {}) {
       const data = {project_id: sw.pid, title: v.title.trim(), severity: v.severity, owner: Number(v.owner)};
       for (const k of ['place', 'detail', 'due_date']) if (v[k]?.trim()) data[k] = v[k].trim();
       for (const k of ['room_id', 'trade_id', 'contractor_id']) if (v[k]) data[k] = Number(v[k]);
+      if (v.trade_id?.startsWith('name:')) { delete data.trade_id; data.trade = v.trade_id.slice(5); }
       for (const k of ['source', 'source_id', 'source_item', 'pin']) if (start[k] !== undefined) data[k] = start[k];
       const key = swSheetKey, r = await swSave('snag', data, key);
       const waiting = await swSendPhotos({kind: 'snag', id: r.id, key, title: data.title});
@@ -551,7 +554,7 @@ function swReportForm(report = null) {
   swReportStart = {report};
   const p = swProject(), today = localTodayIso(), v = (report ? swReportAsForm(report) : swDraft()) || {work: [], workers: [], plan: [], planned: []};
   const date = v.date ?? today, last = p.reports.find(r => r.workers?.length && r.id !== report?.id);
-  const trades = [...new Set([...p.trades.map(t => t.name), ...SW_TRADES])];
+  const trades = [...new Set([...p.trades.map(t => t.name), ...(p.firm_trades?.length ? p.firm_trades : SW_TRADES)])];
   const box = swSheet(report ? 'Correct this report' : 'Daily report', `${report ? '<p class="sw-note">The corrected report takes the place of the old one. The old one is kept in the history.</p>' : ''}
     ${swInput('Date', 'date', `type="date" max="${today}" required`, date)}<div id="swTwice"></div>
     <section class="sw-part" id="swPlanned"></section>

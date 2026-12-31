@@ -11,6 +11,7 @@ from .db import Party, ProjectParty, User
 from .sitework_rules import _project, allowed_role, snags_ready
 from .validators import day_or_none
 from .work_models import ProjectArea
+from .trade_list import listed
 
 KIND = 'sitework_snag'
 SEVERITIES = ('Low', 'Medium', 'High', 'Critical')
@@ -73,6 +74,8 @@ def settle(db, user, payload: dict) -> dict:
         trade = _one(d['trade'], [a for a in areas if a.kind == 'trade'], lambda a: (a.name,), 'trade')
         if trade:
             out['trade_id'] = trade.id
+        elif listed(db, d['trade']):                                           # on the firm's list, not yet on the project
+            out['trade'] = listed(db, d['trade'])
         else:                                                                  # never lost, and never stops the report
             detail = f"{detail}\nTrade: {d['trade']}".strip()
     if 'contractor' in d:
