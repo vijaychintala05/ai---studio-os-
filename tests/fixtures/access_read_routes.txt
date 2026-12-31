@@ -238,6 +238,7 @@
 /api/universal/links/from/{record_id}
 /api/universal/records/{type_key}
 /api/universal/records/{type_key}/{record_id}
+/api/universal/records/{type_key}/{record_id}/comments
 /api/universal/relationship-types
 /api/universal/saved-views
 /api/universal/saved-views/{key}/export.csv
