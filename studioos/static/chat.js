@@ -2728,26 +2728,39 @@ render = function () {
   afterChatRender();                                           // fills in the messages, so only now is there somewhere to scroll to
   if (kept) { $('chatMessages')?.scrollTo({top: place, behavior: 'instant'}); cxUpdateJump(); }
 };
+// The reminders, updates and morning brief are drawn on Ask Sensy and on "Waiting for a place" only. They are the slowest lists to put
+// together, so they are read when one of those screens is open and not after every save on another screen.
+const CX_EXTRA_VIEWS = ['assistant', 'newtypes'];
+const cxExtras = {stale: true, seq: 0};
+async function cxLoadExtras() {
+  const session = state.session, seq = ++cxExtras.seq;
+  const [waiting, recordTypes, alerts, brief] = await Promise.allSettled([
+    api('/api/waiting'), api('/api/record-types'), api('/api/chat/alerts'),
+    state.user.role === 'viewer' ? Promise.resolve(null) : api('/api/my-work/brief'),
+  ]);
+  if (state.session !== session || seq !== cxExtras.seq) return;
+  if (waiting.status === 'fulfilled') state.waiting = waiting.value;
+  if (recordTypes.status === 'fulfilled') state.recordTypes = recordTypes.value;
+  if (alerts.status === 'fulfilled') state.chatAlerts = alerts.value;
+  if (brief.status === 'fulfilled' && brief.value) state.myworkBrief = brief.value;
+  cxExtras.stale = [waiting, recordTypes, alerts, brief].some(r => r.status === 'rejected');
+  if (state.view !== 'assistant' || !state.messages.length) render();
+}
 const _refresh = refresh;
 refresh = async function () {
+  cxExtras.stale = true;
   await _refresh();
-  if (state.user && !state.mustSetup2fa) {
-    const session = state.session;
-    const [waiting, recordTypes, alerts, brief] = await Promise.allSettled([
-      api('/api/waiting'), api('/api/record-types'), api('/api/chat/alerts'),
-      state.user.role === 'viewer' ? Promise.resolve(null) : api('/api/my-work/brief'),
-    ]);
-    if (state.session !== session) return;
-    if (waiting.status === 'fulfilled') state.waiting = waiting.value;
-    if (recordTypes.status === 'fulfilled') state.recordTypes = recordTypes.value;
-    if (alerts.status === 'fulfilled') state.chatAlerts = alerts.value;
-    if (brief.status === 'fulfilled' && brief.value) state.myworkBrief = brief.value;
-    if (state.view !== 'assistant' || !state.messages.length) render();
-  }
+  if (state.user && !state.mustSetup2fa && CX_EXTRA_VIEWS.includes(state.view)) await cxLoadExtras();
   await restoreConversation();
   cxRestoreComposer();
   if (state.view === 'assistant') render();
   cxResumeTurn();
+};
+const _cxExtrasSwitch = switchView;
+switchView = function (view) {
+  const out = _cxExtrasSwitch.apply(this, arguments);
+  if (cxExtras.stale && state.user && !state.mustSetup2fa && CX_EXTRA_VIEWS.includes(state.view)) cxLoadExtras();
+  return out;
 };
 
 document.addEventListener('click', e => {

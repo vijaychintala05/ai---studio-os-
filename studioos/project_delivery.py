@@ -91,6 +91,12 @@ def validate_area(db, data):
                         raise ValueError('Resolve or reassign open work before archiving.')
     elif data.get('archived'):
         raise ValueError('Choose an existing entry to archive.')
+    if kind == 'trade' and (row is None or row.normalized != normalized):      # a new or renamed trade comes from the firm's list
+        from .trade_list import firm_trades, listed
+        if firm_trades(db):
+            if listed(db, name) is None:
+                raise ValueError('Choose a trade from the firm\'s trade list. The owner adds trades in Settings > All settings.')
+            name = listed(db, name)
     if db.scalar(select(ProjectArea.id).where(ProjectArea.project_id == pid, ProjectArea.kind == kind,
             ProjectArea.normalized == normalized, ProjectArea.id != (row.id if row else -1))):
         raise ValueError('This entry already exists. Check the floor and archived entries.')
