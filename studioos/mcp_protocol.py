@@ -13,6 +13,11 @@ from __future__ import annotations
 import json
 import re
 
+if __package__:
+    from . import mcp_cards
+else:                       # loaded on its own by the database-free tests (tests/stdlib_loader.py)
+    import mcp_cards
+
 SUPPORTED_VERSIONS = ('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05')
 LATEST = SUPPORTED_VERSIONS[0]
 MAX_TEXT = 20000            # characters of tool output returned to the AI
@@ -33,13 +38,15 @@ class ToolError(Exception):
 
 
 class Tool:
-    def __init__(self, name, title, description, properties=None, required=(), handler=None, read_only=True, scope='read'):
+    def __init__(self, name, title, description, properties=None, required=(), handler=None, read_only=True, scope='read', card=None):
         self.name, self.title, self.description = name, title, description
         self.properties, self.required = properties or {}, tuple(required)
         self.handler, self.read_only, self.scope = handler, read_only, scope
+        self.card = card   # ui:// address of the card an assistant may draw from the answer
 
     def definition(self) -> dict:
-        return {'name': self.name, 'title': self.title, 'description': self.description,
+        card = {'_meta': {'ui': {'resourceUri': self.card}}} if self.card else {}
+        return {**card, 'name': self.name, 'title': self.title, 'description': self.description,
                 'inputSchema': {'type': 'object', 'properties': self.properties, 'required': list(self.required),
                                 'additionalProperties': False},
                 'annotations': {'title': self.title, 'readOnlyHint': self.read_only, 'destructiveHint': False,
@@ -157,8 +164,11 @@ def handle(message, tools: dict[str, Tool], scope: str, server_version: str, cal
     if method == 'initialize':
         asked = params.get('protocolVersion')
         version = asked if asked in SUPPORTED_VERSIONS else LATEST
+        capabilities = {'tools': {'listChanged': False}}
+        if _cards(tools, scope):
+            capabilities['resources'] = {'listChanged': False}
         return _result(ident, {'protocolVersion': version,
-                               'capabilities': {'tools': {'listChanged': False}},
+                               'capabilities': capabilities,
                                'serverInfo': {'name': 'studioos', 'title': 'StudioOS', 'version': server_version},
                                'instructions': INSTRUCTIONS})
     if method == 'ping':
@@ -179,9 +189,24 @@ def handle(message, tools: dict[str, Tool], scope: str, server_version: str, cal
             return _result(ident, call_tool(tool, args))
         except ToolError as err:
             return _result(ident, tool_result(None, str(err), is_error=True))
-    if method in ('resources/list', 'prompts/list'):
-        return _result(ident, {method.split('/')[0]: []})
+    if method == 'resources/list':
+        return _result(ident, {'resources': [{'uri': uri, 'name': name, 'title': title, 'mimeType': mcp_cards.MIME}
+                                             for uri, (name, title, _) in _cards(tools, scope).items()]})
+    if method == 'resources/read':
+        card = _cards(tools, scope).get(params.get('uri') if isinstance(params.get('uri'), str) else None)
+        if card is None:
+            return _error(ident, INVALID_PARAMS, 'Unknown resource')
+        return _result(ident, {'contents': [{'uri': params['uri'], 'mimeType': mcp_cards.MIME, 'text': card[2],
+                                             '_meta': {'ui': {'prefersBorder': True}}}]})
+    if method == 'prompts/list':
+        return _result(ident, {'prompts': []})
     return _error(ident, METHOD_NOT_FOUND, f'Method not supported: {method}')
+
+
+def _cards(tools, scope: str) -> dict:
+    """The cards behind the tools this key may use."""
+    used = {t.card for t in tools.values() if t.card and allowed(t, scope)}
+    return {uri: card for uri, card in mcp_cards.CARDS.items() if uri in used}
 
 
 def allowed(tool: Tool, scope: str) -> bool:
