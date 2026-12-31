@@ -89,8 +89,8 @@ Universal records (`flexible_records`, defined in `record_types` and linked via 
 
 ### `people` pack — People and attendance (`people.json`)
 - **Types:**
-  - `employee_profile` — Staff profile linked to `system.user`, `department` enum, `employment_type` enum, `employment_status` enum.
-  - `attendance_entry` — Daily attendance per `system.user`.
+  - `employee_profile` — Staff profile linked to `system.user`, `department` enum, `employment_type` enum, `employment_status` enum. No longer filled in: staff profiles are kept in People (`people_profiles`, `people_jobs`).
+  - `attendance_entry` — Daily attendance per `system.user`. No longer filled in: attendance is kept in People. The weekly review reads People and My time.
   - `leave_request` — Leave request per `system.user` (owner approves).
   - `weekly_review` — Weekly performance review separating checked figures from reviewer judgement.
 
