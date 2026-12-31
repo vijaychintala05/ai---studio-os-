@@ -103,7 +103,7 @@ class Task(Base):
     project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id"), nullable=True, index=True)
     title: Mapped[str] = mapped_column(String(400))
     assignee: Mapped[str] = mapped_column(String(150), default="")
-    # v121: the account the assignee text names, when exactly one does. Kept by _link_task_assignee below; the text stays
+    # v122: the account the assignee text names, when exactly one does. Kept by _link_task_assignee below; the text stays
     # the record of who the task is for, and access still follows it (access.person_keys).
     assignee_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     due_date: Mapped[str] = mapped_column(String(30), default="")

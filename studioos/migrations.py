@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 121
+LATEST_VERSION = 122
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -731,17 +731,6 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 119, 'Password reset links by email', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=119)"))
-        # v121: a task points at the account of the person it is assigned to. One nullable column, filled only where the
-        # assignee text names exactly one account. The text itself is not changed.
-        add_column('tasks', 'assignee_id', 'INTEGER REFERENCES users(id)')
-        conn.execute(text('CREATE INDEX IF NOT EXISTS ix_tasks_assignee_id ON tasks(assignee_id)'))
-        same = ('(lower(trim(u.username)) = lower(trim(tasks.assignee)) '
-                'OR lower(trim(u.display_name)) = lower(trim(tasks.assignee)))')
-        conn.execute(text(f'UPDATE tasks SET assignee_id = (SELECT MIN(u.id) FROM users u WHERE {same}) '
-                          f"WHERE assignee_id IS NULL AND trim(assignee) <> '' AND (SELECT COUNT(*) FROM users u WHERE {same}) = 1"))
-        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
-                          "SELECT 121, 'Tasks point at the account of their assignee', CURRENT_TIMESTAMP "
-                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=121)"))
         # v120: written project updates and pinned projects. Two new tables made by create_all. Additive only.
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 120, 'Project updates and pinned projects', CURRENT_TIMESTAMP "
@@ -750,6 +739,17 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 121, 'Connected Todoist accounts', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=121)"))
+        # v122: a task points at the account of the person it is assigned to. One nullable column, filled only where the
+        # assignee text names exactly one account. The text itself is not changed.
+        add_column('tasks', 'assignee_id', 'INTEGER REFERENCES users(id)')
+        conn.execute(text('CREATE INDEX IF NOT EXISTS ix_tasks_assignee_id ON tasks(assignee_id)'))
+        same = ('(lower(trim(u.username)) = lower(trim(tasks.assignee)) '
+                'OR lower(trim(u.display_name)) = lower(trim(tasks.assignee)))')
+        conn.execute(text(f'UPDATE tasks SET assignee_id = (SELECT MIN(u.id) FROM users u WHERE {same}) '
+                          f"WHERE assignee_id IS NULL AND trim(assignee) <> '' AND (SELECT COUNT(*) FROM users u WHERE {same}) = 1"))
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 122, 'Tasks point at the account of their assignee', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=122)"))
         # v112: checking in from a phone. Three new tables from create_all, and one nullable column: a person's own working days.
         add_column('people_jobs', 'work_week', 'VARCHAR(300)')
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
