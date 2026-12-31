@@ -113,6 +113,21 @@ def _concept(raw):
 def _words(s):
     return set(re.findall(r'[a-z0-9]+',s.casefold()))-{'a','the','record','each','every','for','and','at','of','data','type','want','to','track','field'}
 
+def _built_type(db, concept):
+    """A record type the firm already uses that goes by this name, so the same kind is not designed twice.
+
+    Strict on purpose: the whole name, or at least two of its words. One shared word is not the same kind.
+    """
+    from .record_logic import title_match_score
+    from .record_types import active_types
+    for rt in active_types(db).values():
+        design = rt.design or {}
+        for name in [rt.title, *((design.get('aliases') or []) if design.get('runtime_fields') is not None else [])]:
+            if name and (_slug(name) == _slug(concept) or title_match_score(name, concept) >= 2):
+                return rt
+    return None
+
+
 def fit_review(db, raw):
     text=raw.casefold()
     cat=catalog(db) # every table and field is inspected before considering new type
@@ -132,6 +147,10 @@ def fit_review(db, raw):
         if score>0.12:candidates.append({'table':name,'score':round(score,2),
              'matched_meanings':direct,'matched_fields':near_fields})
     candidates.sort(key=lambda x:x['score'],reverse=True)
+    built = _built_type(db, concept)
+    if built:
+        candidates.insert(0, {'table': f'record type: {built.title}', 'score': 0.8, 'record_type': built.key,
+                              'matched_meanings': [], 'matched_fields': []})
     known_extra = [term for term in ('weather','temperature','humidity','safety_score',
                    'shift_name','custom_attribute') if term.replace('_',' ') in text or term in text]   # v0.15.3: "shift_name" as typed
     if candidates and candidates[0]['score']>=0.74 and known_extra:
