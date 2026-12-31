@@ -30,7 +30,8 @@ log = logging.getLogger(__name__)
 
 HIDDEN_NOTICE = 'Part of this answer used records you can no longer see, so it is hidden.'
 MAX_PROJECT_SOURCES = 50       # one reply never records more than this many projects (a wide listing becomes "scope")
-PROJECT_TABLES = ('projects', 'tasks', 'site_reports')
+PROJECT_TABLES = ('projects', 'tasks', 'site_reports', 'quotations', 'purchase_orders', 'credit_notes', 'client_advances',
+                  'write_offs', 'expenses', 'task_comments', 'project_chat', 'client_messages', 'client_decisions')
 
 
 # ---- collecting (while the agent works) ---------------------------------------------------------------------------
@@ -83,7 +84,7 @@ def note_tool(sink: dict, ws, name: str, args: dict, payload: dict) -> None:
                 note(sink, 'sop', record_id, f'rev:{revision}')
         specs = _specs()
         for table in sorted(tables):
-            if specs.get(table) == 'finance':
+            if specs.get(table) in ('finance', 'quotes') or table == 'purchase_orders':
                 note(sink, 'finance', 0, table)
         if not tables & set(PROJECT_TABLES):
             return

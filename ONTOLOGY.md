@@ -236,7 +236,13 @@ details, journal or ticket numbers, keys or secrets. A table not listed here doe
 | `companies` | The firm's accounting companies | Admin, manager, accounts |
 | `accounts` | Active postable accounts of each company's chart | Admin, manager, accounts |
 | `expense_categories` | Approved, active expense categories per company (the forms' own list) | Admin, manager, accounts |
-| `parties` | Client and supplier names | Parties the person may see |
+| `parties` | Client and supplier names; phone and e-mail for contact roles | Parties the person may see |
+| `quotations`, `purchase_orders`, `credit_notes`, `client_advances`, `write_offs`, `expenses` | Sales and purchase records; money ones posted and not reversed | Admin, manager, accounts |
+| `task_comments` | Comments on tasks | Comments of tasks the person may see |
+| `project_chat` | Team messages per project | Project chat roles, their projects |
+| `client_messages`, `client_decisions` | Client conversation and decisions | Roles that may speak to a client, their projects |
+| `attendance` | People check-ins with their approval | Own; everyone's for admin and manager |
+| `holidays` | Studio holidays | Everyone |
 | `record_<key>` | One table per active custom record type (section 2), created by the firm | Same rules as the screens: rows of visible projects, company-wide only where the type allows, money fields only for finance roles |
 
 **Money figures use the app's own reports.** Raw tables can mislead for accounting (reversals, locked periods,
