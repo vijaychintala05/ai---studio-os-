@@ -71,6 +71,8 @@ def test_the_extra_columns_are_named_only_when_asked_about(world):  # noqa: F811
         asked = tables_note(ws, 'Which quotations are waiting, and what is the site location?')
         assert 'quotations' in asked and 'location' in asked
         assert 'client_messages' in tables_note(ws, 'What did the client say about the kitchen?')
+        # A request that only mentions a client stays as small as any other.
+        assert tables_note(ws, 'Lake House client wants a teak railing.') == plain
     finally:
         ws.close()
 

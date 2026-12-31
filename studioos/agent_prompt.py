@@ -79,8 +79,9 @@ EXTRA_TABLES = {'quotations', 'purchase_orders', 'credit_notes', 'client_advance
                 'project_chat', 'client_messages', 'client_decisions', 'attendance', 'holidays'}
 _ASKS_EXTRA = re.compile(
     r"\b(phone|e-?mail|number of|location|address|site|manager|quot\w*|purchase|orders?|expenses?|spent|credit|advance|write.?off|"
-    r"comments?|chat|messages?|says?|said|told|asked|wrote|clients?|decid\w*|attendance|present|check(ed)?.?in|holidays?|room|trade|review\w*|checklist|"
+    r"comments?|chat|messages?|says?|said|told|asked|wrote|decid\w*|attendance|present|check(ed)?.?in|holidays?|room|trade|review\w*|checklist|"
     r"collaborat\w*|contract|value|code|type|service|description|end date|finish date|handover|"
+    r"who(?:'s| is| are| was) (?:the |our )?clients?|clients? (?:of|for|on)|"
     r"client'?s? (phone|number|name|details|decision|message))\b", re.IGNORECASE)
 
 
