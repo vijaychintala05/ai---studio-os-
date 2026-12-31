@@ -13,6 +13,7 @@ from sqlalchemy import LargeBinary, create_engine, String, Integer, BigInteger, 
 from sqlalchemy import text
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy import func
+from sqlalchemy import inspect as sql_inspect, select as sql_select
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker, Session
 
 
@@ -102,6 +103,9 @@ class Task(Base):
     project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id"), nullable=True, index=True)
     title: Mapped[str] = mapped_column(String(400))
     assignee: Mapped[str] = mapped_column(String(150), default="")
+    # v122: the account the assignee text names, when exactly one does. Kept by _link_task_assignee below; the text stays
+    # the record of who the task is for, and access still follows it (access.person_keys).
+    assignee_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     due_date: Mapped[str] = mapped_column(String(30), default="")
     status: Mapped[str] = mapped_column(String(32), default="open")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
@@ -349,6 +353,29 @@ class User(Base):
     designation: Mapped[str | None] = mapped_column(String(100))
     department: Mapped[str | None] = mapped_column(String(100))
     joining_date: Mapped[str | None] = mapped_column(String(30))
+
+
+
+def _link_task_assignee(connection, task):
+    """Point the task at the one account its assignee text names; none, or two, leaves the link empty."""
+    name = (task.assignee or '').strip().lower()
+    found = []
+    if name:
+        for ident, username, display_name in connection.execute(sql_select(User.id, User.username, User.display_name)):
+            if name in (username.strip().lower(), (display_name or '').strip().lower()):
+                found.append(ident)
+    task.assignee_id = found[0] if len(found) == 1 else None
+
+
+@event.listens_for(Task, 'before_insert')
+def _link_new_task(mapper, connection, task):
+    _link_task_assignee(connection, task)
+
+
+@event.listens_for(Task, 'before_update')
+def _relink_changed_task(mapper, connection, task):
+    if sql_inspect(task).attrs.assignee.history.has_changes():
+        _link_task_assignee(connection, task)
 
 
 class FieldRule(Base):
