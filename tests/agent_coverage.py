@@ -76,7 +76,7 @@ NEVER = {
     'Private chats and AI working data': """
         chat_sessions chat_messages chat_card_tokens chat_feedback chat_revisions chat_figure_snapshots
         chat_block_snapshots context_summaries ai_turns ai_turn_events ai_drafts ai_draft_versions
-        chat_message_sources ai_call_log ai_corrections asked_questions name_aliases mcp_calls
+        chat_message_sources private_record_notes ai_call_log ai_corrections asked_questions name_aliases mcp_calls
         client_conversation_proofs
     """.split(),
     "The app's own logs and internal bookkeeping": """

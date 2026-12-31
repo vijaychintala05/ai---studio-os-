@@ -686,6 +686,8 @@
   "PUT /api/universal/records/{type_key}/{record_id}/follow",
   "PUT /api/universal/records/{type_key}/{record_id}/lock",
   "GET /api/universal/stage-times/{type_key}",
+  "GET /api/universal/records/{type_key}/{record_id}/my-note",
+  "PUT /api/universal/records/{type_key}/{record_id}/my-note",
   "POST /api/universal/records/{type_key}/{record_id}/comments"
  ],
  "reviewed_open_routes": [
@@ -745,7 +747,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 664,
+ "route_count": 666,
  "routes": [
   {
    "dependencies": [],
@@ -8917,6 +8919,30 @@
     "GET"
    ],
    "path": "/api/universal/stage-times/{type_key}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "my_note",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/universal/records/{type_key}/{record_id}/my-note",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "save_my_note",
+   "methods": [
+    "PUT"
+   ],
+   "path": "/api/universal/records/{type_key}/{record_id}/my-note",
    "status_code": null
   }
  ]

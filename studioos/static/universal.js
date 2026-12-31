@@ -312,7 +312,8 @@ function uMergedValues(keep,other){
 async function uShowComments(id){
  const box=document.getElementById('uTalk-'+id);if(!box)return;
  const r=await api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${id}/comments`);
- box.innerHTML=(r.locked?'<p><strong>Locked.</strong> It cannot be changed or removed.</p>':'')+(r.can_lock?`<button type="button" class="btn btn-secondary btn-sm" data-u="lock" data-id="${id}" data-on="${r.locked?'':'1'}">${r.locked?'Unlock':'Lock record'}</button> `:'')+`<button type="button" class="btn btn-secondary btn-sm" data-u="follow" data-id="${id}" data-on="${r.following?'':'1'}">${r.following?'Stop following':'Follow this record'}</button>`+(r.comments.map(c=>`<p><strong>${esc(c.by)}</strong> <small class="muted">${esc(time(c.at))}</small><br>${esc(c.body)}</p>`).join('')||'<p class="muted">No comments yet.</p>')+
+ const mine=await api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${id}/my-note`);
+ box.innerHTML=`<label class="field" for="uNote-${id}"><span>My private note (only you see it in StudioOS)</span><textarea class="form-input" id="uNote-${id}" maxlength="2000">${esc(mine.body)}</textarea></label><button type="button" class="btn btn-secondary btn-sm" data-u="save-note" data-id="${id}">Save my note</button>`+(r.locked?'<p><strong>Locked.</strong> It cannot be changed or removed.</p>':'')+(r.can_lock?`<button type="button" class="btn btn-secondary btn-sm" data-u="lock" data-id="${id}" data-on="${r.locked?'':'1'}">${r.locked?'Unlock':'Lock record'}</button> `:'')+`<button type="button" class="btn btn-secondary btn-sm" data-u="follow" data-id="${id}" data-on="${r.following?'':'1'}">${r.following?'Stop following':'Follow this record'}</button>`+(r.comments.map(c=>`<p><strong>${esc(c.by)}</strong> <small class="muted">${esc(time(c.at))}</small><br>${esc(c.body)}</p>`).join('')||'<p class="muted">No comments yet.</p>')+
   (r.can_add?`<label class="field" for="uSay-${id}"><span>Add a comment. Type @ and a sign-in name to tell someone.</span><textarea class="form-input" id="uSay-${id}" maxlength="2000"></textarea></label><button type="button" class="btn btn-primary btn-sm" data-u="add-comment" data-id="${id}">Save comment</button>`:'');
 }
 document.addEventListener('change',e=>{
@@ -824,6 +825,11 @@ document.addEventListener('click',async e=>{
    const id=Number(b.dataset.id),on=b.dataset.on==='1';
    await api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${id}/lock`,{method:'PUT',body:JSON.stringify({locked:on})});
    await uShowComments(id);notify(on?'Record locked.':'Record unlocked.');return;
+  }
+  if(action==='save-note'){
+   const id=Number(b.dataset.id),body=document.getElementById('uNote-'+id).value;
+   await api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${id}/my-note`,{method:'PUT',body:JSON.stringify({body})});
+   notify('Your note is saved.');return;
   }
   if(action==='add-comment'){
    const id=Number(b.dataset.id),input=document.getElementById('uSay-'+id),body=input.value.trim();
