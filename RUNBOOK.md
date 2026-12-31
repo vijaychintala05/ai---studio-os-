@@ -517,3 +517,14 @@ All of these are approval tickets; a person reviews before anything posts. Nothi
 - **Yearly budgets:** Books, More tools, Yearly budgets. One account (optionally for one project) for a whole April-to-March year, or copy a year to the next with a rise. Each is one ticket. Budget vs actual in More reports covers up to 24 months.
 - **Journal tools:** Books, More tools, Journal tools. Copy a posted journal, save and reuse a template, import up to 50 journals from a CSV (one ticket), print a journal. "Reverse on a date" only plans it: on that day the daily job drafts the reversing journal as a ticket, and a person approves it. If the date falls in a closed period the draft is skipped and the reversal must be done by hand. The Year-end adjustments report lists journals entered after their financial year ended.
 - **Rollback:** the migrations only add columns, tables and indexes. To roll back, restore the pre-migration backup the app takes before a schema change.
+
+## Connect Todoist
+
+Each person can have their open tasks kept in their own Todoist.
+
+1. The two-factor key file must be set (it encrypts the token) and the scheduler must be on. Nothing else is needed on the server.
+2. The person opens the bell, then **Email, calendar and quiet hours**.
+3. In Todoist they open **Settings, Integrations, Developer**, copy the API token and paste it into **Connect Todoist**.
+
+Within a few minutes their open tasks appear in the Todoist Inbox. New, changed, finished and deleted tasks follow.
+It is one-way: StudioOS stays the record. Disconnect stops the updates and leaves the tasks already in Todoist.

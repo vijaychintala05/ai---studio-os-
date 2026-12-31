@@ -147,6 +147,8 @@ from .calendar_routes import router as calendar_router   # private calendar link
 app.include_router(calendar_router)
 from .google_routes import router as google_router   # sign in with Google, task reminders in Google Calendar
 app.include_router(google_router)
+from .todoist_routes import router as todoist_router   # each person's tasks in their own Todoist
+app.include_router(todoist_router)
 from .profile_invite_routes import router as profile_invite_router   # "My profile" and the owner's email invitations
 app.include_router(profile_invite_router)
 from .password_reset_routes import router as password_reset_router   # "Forgot password" by email
