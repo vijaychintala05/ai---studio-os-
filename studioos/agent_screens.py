@@ -212,10 +212,11 @@ class _CannotRun(Exception):
 def _resolve(call, user, db):
     """What FastAPI would have passed for this dependency. Anything this does not understand is refused."""
     from .deps import get_db
+    from .improve_routes import _db as improve_db
     from .universal_routes import _db
     if call is current_user:
         return user
-    if call is get_db or call is _db:
+    if call in (get_db, _db, improve_db):
         return db
     if inspect.isgeneratorfunction(call) or inspect.iscoroutinefunction(call):
         raise _CannotRun()
