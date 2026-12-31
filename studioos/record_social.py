@@ -14,12 +14,30 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import notifications, universal_engine, web_push
-from .db import FlexibleRecord, RecordComment, RecordType, User, add_audit
+from .db import FlexibleRecord, RecordComment, RecordFollow, RecordType, User, add_audit
 from .deps import get_db
 from .security import current_user
 
 router = APIRouter(prefix='/api/universal')
 _MENTION = re.compile(r'(?<![\w.])@([A-Za-z0-9._-]{2,60})')
+
+
+class FollowIn(BaseModel):
+    model_config = {'extra': 'forbid'}
+    following: bool
+
+
+def tell_followers(db, rec, *, actor_id: int | None, what: str, skip=()):
+    """One alert for each follower who may still open the record. The caller commits."""
+    rt = db.get(RecordType, rec.record_type)
+    ids = db.scalars(select(RecordFollow.user_id).where(RecordFollow.record_id == rec.id)).all()
+    if rt is None or not ids:
+        return
+    people = db.scalars(select(User).where(User.id.in_(ids), User.active.is_(True))).all()
+    to = [p.id for p in people if p.id != actor_id and p.id not in skip and universal_engine.can_read_record(db, p, rt, rec)]
+    if to:
+        notifications.send(db, to, kind='record_followed', urgency='normal', title='A record you follow changed',
+                           body=f'{what} {rt.title} #{rec.id}.', created_by_id=actor_id)
 
 
 class CommentIn(BaseModel):
@@ -54,7 +72,21 @@ def list_comments(type_key: str, record_id: int, user: User = Depends(current_us
     _record(db, user, type_key, record_id)
     rows = db.scalars(select(RecordComment).where(RecordComment.record_id == record_id)
                       .order_by(RecordComment.id.desc()).limit(100)).all()
-    return {'comments': [_out(r) for r in reversed(rows)], 'can_add': user.role != 'viewer'}
+    return {'comments': [_out(r) for r in reversed(rows)], 'can_add': user.role != 'viewer',
+            'following': db.get(RecordFollow, (user.id, record_id)) is not None}
+
+
+@router.put('/records/{type_key}/{record_id}/follow')
+def follow(type_key: str, record_id: int, v: FollowIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _record(db, user, type_key, record_id)
+    db.info['write_source'] = f'api:PUT /api/universal/records/{type_key}/{record_id}/follow'
+    row = db.get(RecordFollow, (user.id, record_id))
+    if v.following and row is None:
+        db.add(RecordFollow(user_id=user.id, record_id=record_id))
+    elif not v.following and row is not None:
+        db.delete(row)
+    db.commit()
+    return {'following': v.following}
 
 
 @router.post('/records/{type_key}/{record_id}/comments')
@@ -77,6 +109,7 @@ def add_comment(type_key: str, record_id: int, v: CommentIn, user: User = Depend
         notifications.send(db, [p.id for p in people], kind='record_mention', urgency='needs_action',
                            title='You were mentioned in a comment', body=f'{author} mentioned you on {rt.title} #{rec.id}.',
                            created_by_id=user.id)
+    tell_followers(db, rec, actor_id=user.id, what=f'{author} commented on', skip={x.id for x in people})
     db.commit()
     if people:
         web_push.deliver_due(db)

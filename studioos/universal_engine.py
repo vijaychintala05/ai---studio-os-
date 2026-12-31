@@ -777,6 +777,9 @@ def apply_item(db:Session,item,actor):
                 db.add(edge)
             db.flush()
         workflow_notification(db,obj,version,'record_created' if typ=='metadata_record' else 'record_updated',item.ticket_id,actor)
+        if typ!='metadata_record':
+            from .record_social import tell_followers
+            tell_followers(db,obj,actor_id=None,what='A change was approved on')
         entity='flexible_record';record_id=obj.id
     elif typ=='metadata_edge':
         rt,source,target,kind=validate_edge_item(db,d)

@@ -114,7 +114,7 @@ NOT_YET = """
     intake_imports payments people_checkin_evidence
     photo_markups portal_activity project_areas
     project_classifications project_delivery_versions project_parties project_portals record_attachments
-    record_comments site_check_templates site_settings task_estimates task_templates tax_rules
+    record_comments record_follows site_check_templates site_settings task_estimates task_templates tax_rules
     universal_calculations universal_edges
     universal_reports universal_saved_views universal_workflows work_templates
     work_workflows

@@ -28,3 +28,26 @@ def test_comment_tells_only_people_who_can_open_the_record(admin):
     assert outsider.get(url).status_code == 404
     assert write(outsider, 'post', url, {'body': 'hello'}).status_code == 404
     assert write(admin, 'post', url, {'body': '   '}).status_code == 422
+
+
+def test_a_follower_is_told_and_can_stop(admin):
+    install(admin, 'work')
+    pid = project(admin)
+    ravi = add_user(admin, 'ravi.kumar', 'architect')
+    write(admin, 'put', f'/api/projects/{pid}/members', {'user_ids': [ravi]})
+    rid = save(admin, propose(admin, 'metadata_record', {'type_key': 'work_issue', 'project_id': pid, 'values': {
+        'title': 'Fictional stair', 'owner': ravi, 'severity': 'Low', 'issue_status': 'Open'}}))['id']
+    base = f'/api/universal/records/work_issue/{rid}'
+    mine = client_for('ravi.kumar')
+    assert write(mine, 'put', base + '/follow', {'following': True}).status_code == 200
+    assert mine.get(base + '/comments').json()['following'] is True
+
+    def told():
+        with SessionLocal() as db:
+            return [e.recipient_id for e in db.scalars(select(NotificationEvent).where(NotificationEvent.kind == 'record_followed'))]
+
+    assert write(admin, 'post', base + '/comments', {'body': 'Checked on site'}).status_code == 200
+    assert told() == [ravi]
+    assert write(mine, 'put', base + '/follow', {'following': False}).status_code == 200
+    assert write(admin, 'post', base + '/comments', {'body': 'Again'}).status_code == 200
+    assert told() == [ravi]
