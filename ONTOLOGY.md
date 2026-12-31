@@ -272,6 +272,11 @@ an older word that saved tasks may still hold, so it is read but no longer offer
 A supplier is stored as `parties.kind = vendor`. The agent is given the stored kinds with their labels
 (`project_links.CLIENT_KINDS`, `VENDOR_KINDS`), so it looks for the value that exists.
 
+Beyond the copy, the chat agent can open a fixed list of the app's own screens (`studioos/agent_screens.py`). Each
+screen runs its own role and project checks for that person, saves nothing, and pay, keys and account numbers are removed
+from the answer. `studioos/agent_coverage.py` sorts every table into: in the copy, read through a screen, never read, or
+not wired yet; a test fails when a new table is not sorted.
+
 ---
 
 ## 3d. The chart of accounts (plan: `CHART_OF_ACCOUNTS_PLAN.md`)
