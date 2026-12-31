@@ -240,6 +240,7 @@
 /api/universal/records/{type_key}/{record_id}
 /api/universal/records/{type_key}/{record_id}/comments
 /api/universal/stage-times/{type_key}
+/api/universal/records/{type_key}/{record_id}/my-note
 /api/universal/relationship-types
 /api/universal/saved-views
 /api/universal/saved-views/{key}/export.csv

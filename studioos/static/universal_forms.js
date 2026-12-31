@@ -54,8 +54,13 @@ function ubBody(b) {
       ubSelect('Is', 'filter_op', [['eq', 'exactly'], ['contains', 'containing (words only)'], ['gte', 'on or after, or at least'], ['lte', 'on or before, or at most']]) + ubText('This value', 'filter_value', '', 'placeholder="Dates like 2026-12-31"');
   }
   if (b.kind === 'new-workflow') {
-    return ubText('Name', 'title', '', 'required minlength="2" maxlength="50" placeholder="Check new records"') + ubSelect('When', 'event', [['record_created', 'A new record is approved'], ['record_updated', 'A record is changed']]) +
-      ubText('Message', 'message', '', 'required minlength="5" maxlength="400" placeholder="Review this record"');
+    return ubText('Name', 'title', '', 'required minlength="2" maxlength="50" placeholder="Check new records"') + ubSelect('When', 'event', [['record_created', 'A new record is approved'], ['record_updated', 'A record is changed'], ['daily', 'Checked once a day']]) +
+      ubText('Message', 'message', '', 'required minlength="5" maxlength="400" placeholder="Review this record"') +
+      ubSelect('Only when this field', 'filter_field', ubFields().map(f => [f.key, f.label]), {blank: 'Any record'}) +
+      ubSelect('Is', 'filter_op', [['eq', 'exactly'], ['ne', 'anything but'], ['before_today', 'a date already past'], ['empty', 'left empty'], ['not_empty', 'filled in']]) + ubText('This value', 'filter_value') +
+      ubText('Also prepare this task for approval (optional)', 'task_title', '', 'maxlength="200" placeholder="Follow up"') +
+      ubText('Task due in how many days', 'task_days', '3', 'inputmode="numeric"') +
+      '<p class="muted">A task needs “Checked once a day”, a field to test, and a record that belongs to a project. It waits in Change requests until approved.</p>';
   }
   if (b.kind === 'link-record') {
     return ubSelect('Kind of link', 'relation', b.relations.map(x => [x.key, ubRelationName(x)]), {id: 'uLinkRelation', required: true}) +
@@ -130,8 +135,26 @@ function uBuilderRequest(b, get, all) {
       data: {key: plainKey(title, 'view'), type_key: uSelected.key, title, columns, filters: field ? [{field: field.key, op: say('filter_op'), value: field.primitive === 'integer' ? Number(value) : value}] : []}};
   }
   if (b.kind === 'new-workflow') {
+    const field = ubFields().find(f => f.key === say('filter_field')), op = say('filter_op') || 'eq', task = say('task_title');
+    let condition = null;
+    if (field) {
+      condition = {field: field.key, op};
+      if (!['before_today', 'empty', 'not_empty'].includes(op)) {
+        const value = say('filter_value');
+        if (!value) throw new Error('Enter the value to look for.');
+        condition.value = field.primitive === 'boolean' ? /^(yes|true)$/i.test(value) : value;
+      }
+    }
+    let action = 'notify';
+    if (task) {
+      const days = say('task_days') || '3';
+      if (say('event') !== 'daily') throw new Error('A task can be prepared only by a rule checked once a day.');
+      if (!condition) throw new Error('Choose a field to test, so the rule does not make a task for every record.');
+      if (!/^\d{1,2}$/.test(days) || Number(days) > 60) throw new Error('Enter the days as a number from 0 to 60.');
+      action = {propose: 'open_task', title: task, due_in_days: Number(days)};
+    }
     return {kind: 'metadata_workflow', evidence: 'Reminder set up on the Custom record types screen',
-      data: {key: plainKey(title, 'reminder'), type_key: uSelected.key, event: say('event'), condition: null, message: say('message'), action: 'notify'}};
+      data: {key: plainKey(title, 'reminder'), type_key: uSelected.key, event: say('event'), condition, message: say('message'), action}};
   }
   if (b.kind === 'link-record') {
     if (!say('target')) throw new Error('Choose what to link it to.');

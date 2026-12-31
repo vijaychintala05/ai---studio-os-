@@ -539,3 +539,10 @@ Each person can have their open tasks kept in their own Todoist.
 
 Within a few minutes their open tasks appear in the Todoist Inbox. New, changed, finished and deleted tasks follow.
 It is one-way: StudioOS stays the record. Disconnect stops the updates and leaves the tasks already in Todoist.
+
+## Sending record updates to another program (off by default)
+
+Set `STUDIOOS_UPDATES_URL` (an https address) in the server's environment and restart. Each time a custom record is
+created, changed or deleted, StudioOS sends that address one small message: what happened, the record type, the record
+number and the time. No field values, names or amounts. Set `STUDIOOS_UPDATES_SECRET` to have each message signed in the
+`X-StudioOS-Signature` header. A message that cannot be delivered is logged and not sent again. Unset the address to stop.
