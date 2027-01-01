@@ -770,7 +770,7 @@ def validate_item(db:Session,item):
         if item.item_type=='metadata_record_delete':return u.validate_delete(db,d)
         if item.item_type=='metadata_relation':return u.validate_relation_type(db,d)
         if item.item_type in ('metadata_record','metadata_record_update'):
-            return u.validate_record_item(db,d,update=item.item_type=='metadata_record_update')
+            return u.validate_record_item(db,d,update=item.item_type=='metadata_record_update',asker=u._asked_by(db,item))
         if item.item_type=='metadata_edge':return u.validate_edge_item(db,d)
         if item.item_type=='metadata_edge_remove':return u.validate_edge_remove(db,d)
         if item.item_type in ('metadata_report','metadata_pack_install','metadata_type_adopt'):

@@ -292,12 +292,17 @@ function uStepButtons(r){
  if(!f)return '';
  return `<div class="g-actions">${(f.options||[]).filter(o=>o!==r.values?.[f.key]).map(o=>`<button type="button" class="btn btn-secondary btn-sm" data-u="step-record" data-id="${Number(r.id)}" data-field="${esc(f.key)}" data-value="${esc(o)}">Move to ${esc(o)}</button>`).join('')}</div>`;
 }
+/* A stored time as the time box needs it: this device's clock, without a zone. */
+function uLocalTime(stored){
+ const d=new Date(stored);if(Number.isNaN(d.getTime()))return '';
+ return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,19);
+}
 /* Put one record's values into the record form. */
 function uFillForm(values,projectId){
  const form=document.getElementById('uRecordForm');form.elements['u-project'].value=projectId||'';
  for(const f of uSelected.ui_form.fields){
   const input=form.elements['u-'+f.key];const v=values[f.key];if(!input||v===undefined||v===null)continue;
-  input.value=f.primitive==='money'?v.amount:f.primitive==='quantity'?v.value:String(v);
+  input.value=f.primitive==='money'?v.amount:f.primitive==='quantity'?v.value:f.primitive==='datetime'?uLocalTime(v):String(v);
   if(f.primitive==='quantity')form.elements['u-unit-'+f.key].value=v.unit;
  }
 }
@@ -1046,6 +1051,7 @@ document.addEventListener('submit',async e=>{
    if(!raw){if(f.required)throw new Error(`${f.label} is required`);continue;}
    if(f.primitive==='integer'){if(!/^-?\d+$/.test(raw))throw new Error('Whole number required');values[f.key]=Number(raw);if(!Number.isSafeInteger(values[f.key]))throw new Error('Integer is out of range');}
    else if(f.primitive==='boolean')values[f.key]=raw==='true';
+   else if(f.primitive==='reference'){if(!/^\d+$/.test(raw))throw new Error(`${f.label}: type its number`);values[f.key]=Number(raw);}   // a linked person, supplier or record
    else if(f.primitive==='money')values[f.key]={amount:raw,currency:'INR'};
    else if(f.primitive==='quantity')values[f.key]={value:raw,unit:form.get('u-unit-'+f.key)};
    else if(f.primitive==='datetime')values[f.key]=new Date(raw).toISOString();

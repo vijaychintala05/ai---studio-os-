@@ -1,5 +1,6 @@
 """Comments and @mentions on custom records. Fictional data only."""
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -135,3 +136,40 @@ def test_own_records_only_is_off_until_the_admin_turns_it_on(admin):
     refused = write(other, 'post', '/api/universal/proposals', change)
     assert refused.status_code == 422 and 'created this record' in refused.text
     assert write(admin, 'post', '/api/universal/proposals', change).status_code == 200
+
+
+def test_a_change_by_someone_who_cannot_see_an_amount_keeps_it(admin):
+    save(admin, propose(admin, 'metadata_type', {'key': 'fictional_order', 'title': 'Fictional order', 'fields': [
+        {'name': 'order_status', 'type': 'enum', 'options': ['Open', 'Done'], 'required': True},
+        {'name': 'price', 'type': 'money', 'required': False}]}))
+    pid = project(admin)
+    ravi = add_user(admin, 'ravi.kumar', 'architect')
+    write(admin, 'put', f'/api/projects/{pid}/members', {'user_ids': [ravi]})
+    price = {'amount': '1500.00', 'currency': 'INR'}
+    rid = save(admin, propose(admin, 'metadata_record', {'type_key': 'fictional_order', 'project_id': pid,
+                                                         'values': {'order_status': 'Open', 'price': price}}))['id']
+    mine = client_for('ravi.kumar')
+    url = f'/api/universal/records/fictional_order/{rid}'
+    assert mine.get(url).json()['values'] == {'order_status': 'Open'}
+    asked = write(mine, 'post', '/api/universal/proposals', {'kind': 'metadata_record_update', 'evidence': 'fictional test evidence',
+                  'data': {'type_key': 'fictional_order', 'record_id': rid, 'expected_version': 1, 'project_id': pid,
+                           'values': {'order_status': 'Done'}}})
+    assert asked.status_code == 200 and '1500' not in asked.text
+    save(admin, asked.json())
+    assert admin.get(url).json()['values'] == {'order_status': 'Done', 'price': price}
+    # Someone who can see the amount can still clear it.
+    save(admin, propose(admin, 'metadata_record_update', {'type_key': 'fictional_order', 'record_id': rid, 'expected_version': 2,
+                                                          'project_id': pid, 'values': {'order_status': 'Done'}}))
+    assert admin.get(url).json()['values'] == {'order_status': 'Done'}
+
+
+def test_the_record_form_sends_linked_items_as_numbers_and_keeps_times():
+    if not shutil.which('node'):
+        pytest.skip('node not installed')
+    src = (Path(__file__).resolve().parent.parent / 'studioos' / 'static' / 'universal.js').read_text(encoding='utf-8')
+    body = src[src.index('function uLocalTime('):src.index("/* Put one record's values")]
+    out = subprocess.run(['node', '-e', body + "const t='2026-12-31T04:30:00+00:00';"
+                          "console.log(new Date(uLocalTime(t)).toISOString()===new Date(t).toISOString(),uLocalTime('x')==='')"],
+                         capture_output=True, text=True, timeout=30, check=True, env={'TZ': 'Asia/Kolkata', 'PATH': os.environ['PATH']})
+    assert out.stdout.split() == ['true', 'true']
+    assert "f.primitive==='reference'" in src and "values[f.key]=Number(raw);}   // a linked" in src
