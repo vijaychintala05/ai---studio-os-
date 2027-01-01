@@ -86,8 +86,11 @@ def note_tool(sink: dict, ws, name: str, args: dict, payload: dict) -> None:
         for table in sorted(tables):
             if str(specs.get(table)).startswith(('finance', 'quotes', 'lines_')) or table == 'purchase_orders':
                 note(sink, 'finance', 0, table)
-        # Milestones, drawings, RFIs and quantities belong to a project too: losing the project hides the answer.
-        if not (tables & set(PROJECT_TABLES) or any(specs.get(table) == 'project_records' for table in tables)):
+        # Project records include the firm's own dynamically defined tables. Approved SOP text
+        # has its own revision and access recheck above; all other custom records use project scope.
+        custom_record_tables = {table for table in tables if table.startswith('record_') and table != 'record_sop'}
+        if not (tables & set(PROJECT_TABLES) or any(specs.get(table) == 'project_records' for table in tables)
+                or custom_record_tables):
             return
         columns = [str(c) for c in payload.get('columns') or []]
         wanted = [i for i, c in enumerate(columns) if c == 'project_id' or (c == 'id' and tables == {'projects'})]
