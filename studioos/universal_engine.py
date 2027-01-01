@@ -219,8 +219,8 @@ def require_may_change(db:Session,person,record_id:int):
 
 
 def _asked_by(db:Session,item):
-    ticket=db.get(ApprovalTicket,item.ticket_id)
-    return db.get(User,ticket.submitter_id) if ticket else None
+    ticket=db.get(ApprovalTicket,item.ticket_id) if item.ticket_id else None
+    return db.get(User,ticket.submitter_id) if ticket and ticket.submitter_id else None
 
 
 def validate_delete(db:Session,d:dict,actor=None):
@@ -334,7 +334,15 @@ def normalize_values(fields:list[dict], values:dict, existing_values:dict|None=N
     return out
 
 
-def validate_record_item(db:Session,d:dict,actor=None,update=False):
+def _keep_unseen(fields,values,record,asker):
+    """An amount the person asking may not see is missing from what they send. It stays as it is, never erased."""
+    if asker is None or record is None or not isinstance(values,dict):return values
+    kept={f['name']:record.data[f['name']] for f in fields if not can_read_field(asker,f)
+          and values.get(f['name']) is None and (record.data or {}).get(f['name']) is not None}
+    return {**values,**kept}
+
+
+def validate_record_item(db:Session,d:dict,actor=None,update=False,asker=None):
     if not isinstance(d,dict):raise ValueError('Record data required')
     key=d.get('type_key')
     rt=db.get(RecordType,key) if isinstance(key,str) else None
@@ -367,6 +375,7 @@ def validate_record_item(db:Session,d:dict,actor=None,update=False):
         inferred=deliverable_kind_for_document(db.get(Document,raw_values['file']))
         if inferred:
             raw_values['kind']=inferred
+    raw_values=_keep_unseen(fields,raw_values,record,asker or actor)
     vals=normalize_values(fields,raw_values,existing_values=record.data if record is not None else None)
     pid=d.get('project_id')
     if pid is not None:
@@ -789,7 +798,7 @@ def apply_item(db:Session,item,actor):
                    ticket_id=item.ticket_id)
         db.add(obj);db.flush();entity='universal_relationship_type';record_id=0
     elif typ in ('metadata_record','metadata_record_update'):
-        rt,vals=validate_record_item(db,d,update=(typ=='metadata_record_update'))
+        rt,vals=validate_record_item(db,d,update=(typ=='metadata_record_update'),asker=_asked_by(db,item))
         if typ=='metadata_record':
             obj=FlexibleRecord(record_type=rt.key,project_id=d.get('project_id'),data=vals)
             db.add(obj);db.flush();version=1;prior=None
