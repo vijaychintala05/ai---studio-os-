@@ -184,7 +184,7 @@ const state = {};
 const esc = v => String(v ?? '');
 const $ = () => null;
 const notify = () => {};
-""" + _js('projectpanel.js') + """
+""" + _js('format.js') + _js('projectpanel.js') + """
 const out = {};
 const base = {name: 'Fictional Garden Flat', stage: '', project_type: '', service_type: '', location: '', description: '',
   manager: '', start_date: '', end_date: '', contract_status: 'not_decided', contract_value: '', company_id: '',

@@ -273,7 +273,8 @@ function rpAgeingHtml(d, tab) {
   const tiles = `<div class="v-tiles">${tile(total, isAr ? 'Clients owe you' : 'Open supplier bills')}${tile(a.not_due, 'Not due yet')}${tile(late, 'Overdue', late > 0)}${tile(a.over_90, '90+ days late', Number(a.over_90 || 0) > 0)}</div>`;
   const heads = RP_AGE_COLS.map(([, l]) => `<th class="num">${esc(l)}</th>`).join('');
   const who = isAr ? 'Client' : 'Supplier';
-  return tiles + (isAr ? '' : bkCreditBalanceHtml(total, d.available_supplier_credit_paise)) + `<p class="muted">Aged from each ${isAr ? 'invoice' : 'bill'}'s due date (including separate retention dates), as of ${esc(rpDay(d.as_of || ''))}.</p>` +
+  return tiles + (isAr ? '' : bkCreditBalanceHtml(total, d.available_supplier_credit_paise)) +
+    (d.paid_ahead_paise ? `<p class="muted">${esc(bkRs(d.paid_ahead_paise))} was ${isAr ? 'received from clients' : 'paid to suppliers'} beyond their bills, in typed entries. The Balance Sheet takes it off this total.</p>` : '') + `<p class="muted">Aged from each ${isAr ? 'invoice' : 'bill'}'s due date (including separate retention dates), as of ${esc(rpDay(d.as_of || ''))}.</p>` +
     (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>${who}</th>${heads}<th class="num">Total</th></tr></thead><tbody>${rows}</tbody>${foot}</table></div>`
       : `<p class="muted">No open ${isAr ? 'client invoices' : 'supplier bills'}.</p>`);
 }
@@ -377,6 +378,7 @@ function rpBodyHtml() {
         `<tr><td>${esc(x[number])}</td><td>${esc(rpDay(x[date]))}</td><td>${esc(x.client_name)}</td><td>${esc(x.gstin || '—')}</td><td class="num">${esc(bkRs(x.taxable_paise))}</td><td class="num">${esc(bkRs(x.total_paise))}</td></tr>`).join('')}</tbody></table></div>`
       : '<p class="muted">None in these dates.</p>');
     return `<div class="money-summary-bar"><span>Taxable <strong>${esc(bkRs(t.taxable_paise || 0))}</strong> · GST <strong>${esc(bkRs(t.total_tax_paise || 0))}</strong> <span class="muted">(CGST ${esc(bkRs(t.cgst_paise || 0))}, SGST ${esc(bkRs(t.sgst_paise || 0))}, IGST ${esc(bkRs(t.igst_paise || 0))})</span></span></div>` +
+      (d.typed_sales ? `<p class="muted">${esc(String(d.typed_sales))} ${Number(d.typed_sales) === 1 ? 'sale was' : 'sales were'} typed as a sentence and ${Number(d.typed_sales) === 1 ? 'has' : 'have'} no invoice number, place of supply or HSN code of ${Number(d.typed_sales) === 1 ? 'its' : 'their'} own. Check ${Number(d.typed_sales) === 1 ? 'it' : 'them'} with your CA before you file.</p>` : '') +
       table('To registered clients (B2B)', d.b2b, 'invoice_number', 'invoice_date') +
       table('To unregistered clients, other state, over ₹1 lakh (B2C Large)', d.b2cl, 'invoice_number', 'invoice_date') +
       table('To unregistered clients, all others (B2C Small)', d.b2cs, 'invoice_number', 'invoice_date') +

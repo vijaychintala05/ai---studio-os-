@@ -504,6 +504,14 @@ function bmTicket(r, text) {
   notify(`Ticket #${r.ticket_id} opened. ${text}`);
   if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(r.ticket_id, 'Books change ready for approval');
 }
+/* One typed line of "Add several expenses": date, amount, note. An amount may carry its own commas (1,250 or 1,25,000.50):
+   those have no space after them and end in three digits, so they are never read as the start of the note. */
+function bmExpenseLine(line) {
+  const m = /^\s*(\d{4}-\d{2}-\d{2})\s*,\s*(₹?\s*(?:\d{1,3}(?:,\d{2,3})*,\d{3}|\d+)(?:\.\d{1,2})?)\s*(?:,\s*(.*))?$/.exec(line);
+  const paise = m ? bmPaise(m[2].replace(/\s/g, '')) : null;
+  return paise ? {date: m[1], amount_paise: paise, note: (m[3] || '').trim()} : null;
+}
+
 function bmPaise(raw) {
   const s = String(raw || '').trim().replace(/,/g, '').replace(/^₹/, '');
   const m = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(s);
@@ -807,10 +815,9 @@ document.addEventListener('submit', async e => {
       const base = expCommon(); delete base.date;
       const expenses = [];
       for (const line of f.rows.value.split('\n').map(x => x.trim()).filter(Boolean)) {
-        const [day, amt, ...note] = line.split(',');
-        const paise = bmPaise(amt);
-        if (!/^\d{4}-\d{2}-\d{2}$/.test((day || '').trim()) || paise === null) { notify(`Check this line: ${line}`, true); return; }
-        expenses.push({...base, date: day.trim(), amount_paise: paise, note: note.join(',').trim()});
+        const read = bmExpenseLine(line);
+        if (!read) { notify(`Check this line: ${line}`, true); return; }
+        expenses.push({...base, ...read});
       }
       bmTicket(await api('/api/books/expenses/bulk', {method: 'POST', body: JSON.stringify({expenses, batch_key: key('bulk')})}), 'Approve it to record the expenses.'); return;
     }

@@ -182,7 +182,8 @@ render = function () {
     const saved = asked && flowViews(asked).includes(asked.v) ? {...(same ? last : {}), ...asked, view: asked.v, ts: Date.now()} : last;
     const start = flowChooseStart(saved, Date.now(), flowViews(saved), homeViewFor(state.user.role));
     if (saved && start === saved.view && saved.pid) flowGoTo({...saved, v: start});
-    if (start !== state.view) state.view = start;
+    const moved = start !== state.view;
+    state.view = start;
     if (start === 'tickets' && Number.isSafeInteger(saved?.ticket)) {
       const id = saved.ticket, session = state.session;
       state.flow.restoringTicket = id;
@@ -196,6 +197,7 @@ render = function () {
     }
     try { history.replaceState(flowEntry(state.view), '', flowAddress(flowEntry(state.view))); } catch (e) { /* ignore */ }
     if (asked) setTimeout(() => flowRefused(asked), 0);
+    if (moved) { render(); flowSave(); return; }     // drawn from the top: a screen that a later file draws would show Home here
   }
   _flowRender();
   flowSave();

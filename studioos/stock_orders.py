@@ -43,7 +43,7 @@ def chosen_lines(db: Session, kind: str, rows) -> dict[int, int | None]:
 def named_lines(db: Session, lines, receipts, issues) -> tuple[dict, dict]:
     """({receipt id: line}, {issue id: line}). An order with one line needs no choice. An entry made before items could be chosen
     says nothing, so its receipt is the item whose ordered rate it came in at, when only one has that rate, and its issue is the
-    item that came, when only one did; else it stays unnamed."""
+    item that came, when only one did; or the only item in stock at that time; else it stays unnamed."""
     came, went = chosen_lines(db, RECEIPT, receipts), chosen_lines(db, ISSUE, issues)
     only = lines[0].id if len(lines) == 1 else None
     held = set()       # what the entries that name nothing brought in: an issue that names nothing can only have come from those
@@ -54,8 +54,21 @@ def named_lines(db: Session, lines, receipts, issues) -> tuple[dict, dict]:
             held.add(came[r.id])
     for i in issues:
         if went[i.id] is None:
-            went[i.id] = only or (next(iter(held)) if len(held) == 1 else None)
+            went[i.id] = only or (next(iter(held)) if len(held) == 1 else None) or _only_in_stock_then(i, receipts, issues, came, went)
     return came, went
+
+
+def _only_in_stock_then(issue, receipts, issues, came, went):
+    """An issue may leave its item out when only one is in stock (_which), so that item is what it took."""
+    left = {}
+    for r in receipts:
+        if r.journal_id < issue.journal_id:
+            left[came[r.id]] = left.get(came[r.id], 0) + r.quantity
+    for i in issues:
+        if i.journal_id < issue.journal_id and went[i.id] is not None:
+            left[went[i.id]] = left.get(went[i.id], 0) - i.quantity
+    held = [line for line, quantity in left.items() if quantity > 0]
+    return held[0] if len(held) == 1 else None
 
 
 def _movements(db: Session, po_id: int, lines):

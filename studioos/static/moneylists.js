@@ -63,7 +63,7 @@ const ML_LISTS = {
     search: x => [x.vendor, x.note, x.project, x.category, x.expense_account, x.reference_number, x.company, x.paid_through, x.customer, x.submitted_by, `#${x.id}`],
     views: [['', 'All', x => !x.reversed], ['unbilled', 'To bill the client', x => !x.reversed && x.billing === 'unbilled'],
       ['invoiced', 'Billed', x => !x.reversed && x.billing === 'invoiced'], ['claims', 'Staff claims', x => !x.reversed && x.staff_claim],
-      ['noreceipt', 'No receipt', x => !x.reversed && !x.has_receipt], ['reversed', 'Reversed', x => x.reversed]],
+      ['noreceipt', 'No receipt', x => !x.reversed && !x.has_receipt && !x.typed], ['reversed', 'Reversed', x => x.reversed]],
     filters: [mlChoice('project', 'Project'), mlChoice('vendor', 'Paid to'), mlChoice('expense_account', 'Expense account'),
       mlChoice('paid_through', 'Paid through'), mlChoice('submitted_by', 'Added by'), mlChoice('company', 'Company')],
     columns: [mlDate('date', 'Date'),
@@ -269,7 +269,7 @@ function mlVoucher(d) {
   const sign = (label, name) => `<div class="ml-sign"><span>${esc(name)}</span><small>${esc(label)}</small></div>`;
   return `<div class="money-row-actions">${gkButton('mlPrint', 'Print or save as PDF')}</div><article class="ml-voucher" aria-label="Expense voucher">` +
     `<header>${v.logo ? `<img src="data:image/png;base64,${esc(v.logo)}" alt="">` : ''}<div><strong>${esc(v.company || x.company)}</strong>${line(v.address)}${line(v.contact)}${line(v.gstin ? 'GSTIN ' + v.gstin : '')}</div></header>` +
-    `<div class="ml-voucher-title"><h3>Expense voucher</h3><div>No. EXP-${Number(x.id)}<div class="muted">${esc(mlDay(x.date))}</div></div></div>` +
+    `<div class="ml-voucher-title"><h3>Expense voucher</h3><div>No. EXP-${x.typed ? `E${Number(x.text_entry_id)}` : Number(x.id)}<div class="muted">${esc(mlDay(x.date))}</div></div></div>` +
     (x.reversed ? '<p class="ml-voucher-void">Reversed. This expense is no longer counted.</p>' : '') +
     `<dl class="ml-facts">${mlFact('Paid to', esc(x.vendor || 'Not recorded') + line(v.supplier_gstin ? 'GSTIN ' + v.supplier_gstin : ''))}${mlFact('For', esc([x.expense_account, x.note].filter(Boolean).join(': ')))}` +
     `${mlFact('Paid through', esc(x.paid_through))}${mlFact('Project', esc(x.project || 'Office / common costs'))}${mlFact('Client', esc(x.customer))}${mlFact('Invoice#', esc(x.reference_number))}</dl>${several}` +
@@ -293,7 +293,9 @@ function mlExpensePane(id) {
   if (state.bk?.expenseEditId === x.id && x.can_reverse && mlCanWrite()) return `<div class="ml-pane" data-bk-exp-list>${bkExpenseEditHtml(x)}</div>`;
   const act = (name, label) => `<button type="button" class="btn btn-secondary btn-sm" data-bk-expense-action="${name}" data-id="${Number(x.id)}" data-paise="${Number(x.amount_paise)}" data-ref="${esc(ref)}">${label}</button>`;
   const canAttach = typeof navCanOpen === 'function' && navCanOpen('moneyfiles');
-  const actions = !mlCanWrite() ? '' : `<div class="money-row-actions">` + (x.can_reverse ? act('edit', 'Change') : '') +
+  const number = x.typed ? `E${Number(x.text_entry_id)}` : Number(x.id);
+  const actions = !mlCanWrite() ? '' : x.typed ? (x.can_undo ? `<div class="money-row-actions">${gkButton('mlUndoTyped', 'Undo this expense', `data-id="${Number(x.text_entry_id)}" data-ref="${esc(ref)}"`)}</div>` : '') +
+    (x.reversed ? '' : `<p class="muted">${esc(x.blocked_reason)}</p>`) : `<div class="money-row-actions">` + (x.can_reverse ? act('edit', 'Change') : '') +
     `<button type="button" class="btn btn-secondary btn-sm" data-action="bm-copy-expense" data-id="${Number(x.id)}">Copy to a new date</button>` +
     (canAttach && !x.reversed ? gkButton('mlAttach', 'Add a receipt', `data-id="${Number(x.id)}" data-entity="${Number(x.entity_id)}"`) : '') + (x.can_reverse ? act('reverse', 'Reverse') : '') + '</div>' +
     (x.can_reverse || x.reversed ? '' : `<p class="muted">It can't be changed or reversed yet. ${esc(x.blocked_reason)}</p>`);
@@ -309,7 +311,7 @@ function mlExpensePane(id) {
     `${mlFact('Invoice#', esc(x.reference_number))}${mlFact('GST inside the amount', x.tax_paise ? esc(mlRs(x.tax_paise)) : '')}${mlFact('Client', esc(x.customer))}${mlFact('Company', esc(x.company))}${mlFact('Added by', esc(x.submitted_by))}` +
     `${mlFact('Notes', x.vendor ? esc(x.note) : '')}</dl><h3 class="w-sub">Attached bill or proof</h3>${proof}${lines}<h3 class="w-sub">History</h3><ul class="ml-history">${history || '<li class="muted">No history kept.</li>'}</ul>`;
   return `<section class="panel ml-pane" aria-label="Expense details"><div class="panel-head"><div><h2 class="panel-title" tabindex="-1" data-ml-pane-title>${esc(x.vendor || x.note || 'Expense')}</h2>` +
-    `<div class="panel-sub">Expense #${Number(x.id)} · ${esc(mlDay(x.date))}</div></div>${back}</div><div class="panel-body"><p class="ml-amount">${esc(mlRs(x.amount_paise))}</p><p>${mlExpenseState(x) === '—' ? '' : mlExpenseState(x)}</p>${actions}${switcher}` +
+    `<div class="panel-sub">${x.typed ? 'Typed entry' : 'Expense'} #${number} · ${esc(mlDay(x.date))}</div></div>${back}</div><div class="panel-body"><p class="ml-amount">${esc(mlRs(x.amount_paise))}</p><p>${mlExpenseState(x) === '—' ? '' : mlExpenseState(x)}</p>${actions}${switcher}` +
     `${mode === 'receipt' ? mlVoucher(d) : mode === 'journal' ? mlJournalView(d) : details()}</div></section>`;
 }
 
@@ -364,6 +366,15 @@ const mlLeaveEdit = () => !document.querySelector('#bkExpenseEditForm[data-edite
 
 const ML_CLICKS = {
   mlOpen: el => { if (mlLeaveEdit()) { mlOpenExpense(el.dataset.id); mlFocusPane(); } },
+  mlUndoTyped: async el => {
+    const reason = await askReason(`Why undo ${el.dataset.ref}? The books keep both entries.`, 'Send for approval');
+    if (!reason) return;
+    const sent = await api('/api/finance-ledger/proposals', {method: 'POST', body: JSON.stringify({kind: 'finance_reverse_text_entry',
+      data: {entry_id: Number(el.dataset.id), reason}, evidence: 'Undo a typed expense from the Expenses page'})});
+    gkForget('ml:');
+    notify(`Sent for approval (request #${sent.ticket_id}).`);
+    await senseOfferImmediateReview(sent.ticket_id, 'Undo ready');
+  },
   mlClose: () => { const id = mlState('expenses').open; mlOpenExpense(null); setTimeout(() => document.querySelector(`[data-ml-row="${id}"] .ml-open`)?.focus(), 0); },
   mlView: el => { mlState(mlKindNow()).view = el.dataset.id; },
   mlSort: el => { const st = mlState(mlKindNow()), key = el.dataset.id; st.sort = [key, st.sort[0] === key ? -st.sort[1] : ML_LISTS[mlKindNow()].columns.find(c => c.key === key).num || key.includes('date') ? -1 : 1];

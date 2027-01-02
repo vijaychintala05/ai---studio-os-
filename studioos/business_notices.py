@@ -6,7 +6,7 @@ Run by the scheduler (every pass for the quick ones, once the morning hour has c
 - is sent once (the `kind` carries the record and day, and a repeat pass finds it and skips it).
 Nothing here changes a record. Tasks due today or overdue are in task_notices.py.
 
-Work:   a task is given to you; you are @mentioned in a task discussion; a task has been overdue for a day (the person's
+Work:   a task is given to you; a snag is given to you, fixed or sent back; you are @mentioned in a task discussion; a task has been overdue for a day (the person's
         manager) or three days (the Admin), counted in working days.
 Days off: a holiday is marked or cancelled (everyone who works there), and a reminder at 6 pm the evening before.
 Money:  invoices past due or due in 3 days; supplier bills due in 3 days or past due; a client payment was received;
@@ -98,6 +98,48 @@ def mentions(db: Session, today: dt.date) -> int:
             if can_access_task(db, user, task):
                 sent += _once(db, user, f'mention:{comment.id}:{user.id}', 'needs_action', 'You were mentioned in a task',
                               f'{comment.author_name or "Someone"} on "{task.title}"', link=f'/#/task/{task.id}')
+    return sent
+
+
+def snag_steps(db: Session, today: dt.date) -> int:
+    """A snag given to you; one that is fixed, to whoever may check it; one sent back, to whoever fixed it and whoever has it."""
+    from .access import can_access_project
+    from .db import FlexibleRecord, UniversalRecordRevision
+    from .roles import WORK_ROLES
+    from .sitework_models import SiteSnag, SiteSnagEvent
+    since, sent = now() - RECENT, 0
+    steps = db.scalars(select(SiteSnagEvent).where(SiteSnagEvent.created_at >= since).order_by(SiteSnagEvent.id)).all()
+    touched = set(db.scalars(select(UniversalRecordRevision.record_id).where(
+        UniversalRecordRevision.created_at >= since, UniversalRecordRevision.record_id.in_(select(SiteSnag.record_id)))))
+    snags = {r.id: r for r in db.scalars(select(FlexibleRecord).where(
+        FlexibleRecord.id.in_(touched | {s.record_id for s in steps} or {-1}), FlexibleRecord.deleted_at.is_(None)))}
+    if not snags:
+        return 0
+    people = {u.id: u for u in _people(db, WORK_ROLES)}
+
+    def tell(ids, kind, urgency, title, snag, note=''):
+        link, count = f'/#/sitework/{snag.project_id}', 0
+        for uid in sorted({i for i in ids if i in people}):
+            if can_access_project(db, people[uid], snag.project_id):
+                count += _once(db, people[uid], f'{kind}:{uid}', urgency, title, str((snag.data or {}).get('title') or 'Snag') + (f': {note}' if note else ''), link)
+        return count
+
+    latest = {s.record_id: s for s in steps}        # only what the snag is now: one fixed and sent back again is not waiting for a check
+    for snag in snags.values():
+        data = snag.data or {}
+        status, owner = str(data.get('issue_status') or 'Open'), data.get('owner')
+        if status in ('Open', 'In progress') and owner != data.get('raised_by'):
+            sent += tell([owner], f'snag_new:{snag.id}', 'needs_action', 'A snag was given to you', snag)
+        step = latest.get(snag.id)
+        if step is None:
+            continue
+        if step.step == 'fixed' and status == 'Resolved':
+            sent += tell([u.id for u in people.values() if u.role in APPROVER_ROLES and u.id != step.user_id], f'snag_fixed:{step.id}', 'needs_action',
+                         'A snag is fixed and waits for your check', snag)
+        elif step.step in ('sent_back', 'reopened') and status in ('Open', 'In progress'):
+            fixed = db.scalar(select(SiteSnagEvent.user_id).where(SiteSnagEvent.record_id == snag.id, SiteSnagEvent.step == 'fixed')
+                              .order_by(SiteSnagEvent.id.desc()).limit(1))
+            sent += tell({owner, fixed} - {step.user_id}, f'snag_back:{step.id}', 'needs_action', 'A snag was sent back to you', snag, step.note)
     return sent
 
 
@@ -436,7 +478,7 @@ def weekly_snag_lists(db: Session, today: dt.date) -> int:
 
 
 EVENING_HOUR = 18              # the reminder before a holiday
-QUICK = (task_assigned, mentions, client_said, approvals, payments_received, books_reversals, job_failures, holidays_changed)
+QUICK = (task_assigned, snag_steps, mentions, client_said, approvals, payments_received, books_reversals, job_failures, holidays_changed)
 EVENING = (holiday_tomorrow,)
 DAILY = (overdue_escalation, invoices_overdue, invoices_due_soon, bills_due, bank_lines_unmatched, budgets_passed, month_not_closed, weekly_snag_lists)
 

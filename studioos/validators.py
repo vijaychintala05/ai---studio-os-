@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import unicodedata
 
 _DAY = re.compile(r'\d{4}-\d{2}-\d{2}')
 _PHONE_CHARS = re.compile(r'[^\d\s\-()+]')   # anything but digits, spaces, dashes, brackets and +
@@ -53,10 +54,11 @@ def iso_day(value, label: str = 'Date', *, required: bool = True) -> dt.date | N
 def phone_digits(value) -> str | None:
     """The 10-digit Indian mobile number inside the text, or None when it is not one.
 
-    Spaces, dashes and brackets are ignored; a leading +91 (or 91 before ten digits) is dropped."""
+    Spaces, dashes and brackets are ignored; a leading +91 (or 91 or 0 before ten digits) is dropped."""
     if not isinstance(value, str):
         return None
-    text = value.strip()
+    # Numbers pasted from a contact card or a website carry marks nobody can see, and long dashes.
+    text = re.sub(r'[\u2010-\u2015\u2212]', '-', ''.join(c for c in value if unicodedata.category(c) != 'Cf')).strip()
     if not text or _PHONE_CHARS.search(text):
         return None
     compact = re.sub(r'[\s\-()]', '', text)
@@ -64,6 +66,8 @@ def phone_digits(value) -> str | None:
         compact = compact[3:]
     elif compact.startswith('91') and len(compact) == 12:
         compact = compact[2:]
+    elif compact.startswith('0') and len(compact) == 11:
+        compact = compact[1:]
     return compact if re.fullmatch(r'[6-9]\d{9}', compact) else None
 
 

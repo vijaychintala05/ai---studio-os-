@@ -38,6 +38,17 @@ def ways() -> dict[str, bool]:
     return {'email': both or 'smtp' in names, 'phone': both}
 
 
+def ready() -> dict[str, bool]:
+    """Which kinds of address a code would really reach: named above AND given the settings it needs. For what the screens say."""
+    names, out = backends(), ways()
+    mail = bool(os.getenv('STUDIOOS_PORTAL_SMTP_HOST', '').strip() and os.getenv('STUDIOOS_PORTAL_SMTP_FROM', '').strip())
+    hook = _webhook_url_ok(os.getenv('STUDIOOS_PORTAL_WEBHOOK_URL', '').strip())
+    if 'memory' in names:
+        return out
+    return {'email': ('smtp' in names and mail) or ('smtp' not in names and 'webhook' in names and hook),
+            'phone': 'webhook' in names and hook}
+
+
 def _text(code: str, project: str = '', studio: str = '') -> str:
     opens = f' It opens the client page for {project}' + (f' from {studio}.' if studio else '.') if project else ''
     return f'Your sign-in code is {code}.{opens} It works for {MINUTES} minutes. If you did not ask for it, ignore this message.'

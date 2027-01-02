@@ -174,7 +174,8 @@ def variation(db, data):
     delta, cost = data.get('delta_paise'), data.get('cost_paise')
     if type(delta) is not int or type(cost) is not int or cost < 0 or max(abs(delta), cost) > 10**14:
         raise ValueError('Enter a signed difference and a non-negative cost in whole paise.')
-    if base is not None and base + delta < 0:
+    had = scope_added(db, pid).get(tid, 0)             # an earlier price of this change is already in the contract value
+    if base is not None and base + delta - had < 0:
         raise ValueError('The proposed contract value cannot be negative.')
     ref=data.get('reference')
     if ref is not None and (not isinstance(ref,str) or ref not in releases(db,pid)):
@@ -184,7 +185,7 @@ def variation(db, data):
         raise ValueError('Release a new document version for this estimate.')
     return version_data(db, pid, 'variation', tid, data.get('revision'), dict(
         title=task.title, task_id=tid, reference=ref, base_paise=base, delta_paise=delta, cost_paise=cost,
-        proposed_paise=base + delta if base is not None else None, scope=task.type_fields or {}))
+        proposed_paise=base + delta - had if base is not None else None, scope=task.type_fields or {}))
 
 
 def manifest(db, data):
@@ -227,6 +228,23 @@ def scope_in_contract(db, pid):
     return out
 
 
+def scope_added(db, pid) -> dict[int, int]:
+    """What each scope change has really added to this project's contract value so far, read from the saved requests: the value
+    after less the value before. A new price for the same change then adds only the difference."""
+    from .db import ApprovalTicket, ApprovalTicketItem
+    out = {}
+    for summary, before, after in db.execute(select(
+            ApprovalTicket.summary, ApprovalTicketItem.before_data, ApprovalTicketItem.after_data).join(
+            ApprovalTicketItem, ApprovalTicketItem.ticket_id == ApprovalTicket.id).where(
+            ApprovalTicketItem.item_type == 'update_project', ApprovalTicketItem.status == 'approved', ApprovalTicket.status == 'committed',
+            ApprovalTicket.summary.like('Scope change #%'))):
+        found = re.match(r'Scope change #(\d+) price \d+', summary or '')
+        was, now = (before or {}).get('contract_value_paise'), (after or {}).get('contract_value_paise')
+        if found and (after or {}).get('id') == pid and type(now) is int:
+            out[int(found[1])] = out.get(int(found[1]), 0) + now - (was or 0)
+    return out
+
+
 def enrich_delivery(db, pid, role, result):
     from .work_models import ProjectDeliveryVersion as V
     from .roles import CLIENT_LINK_ROLES
@@ -235,6 +253,7 @@ def enrich_delivery(db, pid, role, result):
         data['money']['variations'] = [dict(version=v.version, **v.snapshot) for v in db.scalars(
             select(V).where(V.project_id == pid, V.kind == 'variation').order_by(V.id.desc()))]
         data['money']['scope_in_contract'] = scope_in_contract(db, pid)
+        data['money']['scope_added'] = scope_added(db, pid)
     if role in CLIENT_LINK_ROLES and 'tasks' in data:
         from .project_rules import describe
         describe(db,pid,data['tasks'])

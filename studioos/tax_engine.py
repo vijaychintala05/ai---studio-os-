@@ -422,6 +422,35 @@ def gstr1_summary(db: Session, entity_id: int, *, date_from: str | None = None, 
         tot_sgst += inv.sgst_paise
         tot_igst += inv.igst_paise
 
+    # A sale typed as a sentence has no invoice record, but it is a sale and its GST is already in GSTR-3B.
+    from .typed_entries import typed_number, typed_sales
+    typed = typed_sales(db, entity_id, date_from=date_from, date_to=date_to)
+    for sale in typed:
+        entry = sale['entry']
+        client = parties.get(entry.party_id)
+        gstin = (client.gstin or '').strip() if client else ''
+        supply = 'inter' if sale['igst_paise'] else 'intra'
+        values = {key: sale[key] for key in ('taxable_paise', 'cgst_paise', 'sgst_paise', 'igst_paise')}
+        (b2b if gstin else b2c).append({
+            'invoice_id': None, 'text_entry_id': entry.id, 'typed': True, 'invoice_number': typed_number(entry),
+            'invoice_date': entry.entry_date, 'client_name': client.name if client else '', 'gstin': gstin,
+            'place_of_supply': '', 'supply_type': supply, **values, 'total_paise': sale['total_paise'],
+            'section': gstr1_section(gstin, supply, sale['total_paise']),
+        })
+        tax = values['cgst_paise'] + values['sgst_paise'] + values['igst_paise']
+        rate = round(tax * 200 / values['taxable_paise']) * 50 if values['taxable_paise'] else 0   # nearest half percent
+        rec = hsn.setdefault(('', rate), {
+            'sac_hsn': '', 'tax_rate_bps': rate, 'quantity_milli': 0, 'taxable_paise': 0,
+            'cgst_paise': 0, 'sgst_paise': 0, 'igst_paise': 0})
+        for key, amount in values.items():
+            rec[key] += amount
+        tot_taxable += values['taxable_paise']
+        tot_cgst += values['cgst_paise']
+        tot_sgst += values['sgst_paise']
+        tot_igst += values['igst_paise']
+    for rows in (b2b, b2c):
+        rows.sort(key=lambda r: r['invoice_date'])
+
     heads = gst_purpose_heads(db, entity_id)
     for cn in db.scalars(select(SalesCreditNote).where(SalesCreditNote.entity_id == entity_id, SalesCreditNote.journal_id.is_not(None)).order_by(SalesCreditNote.note_date, SalesCreditNote.id)).all():
         if cn.journal_id in rev_ids or not _in_range(cn.note_date, date_from, date_to):
@@ -469,7 +498,7 @@ def gstr1_summary(db: Session, entity_id: int, *, date_from: str | None = None, 
         'hsn_summary': [{**r, 'total_tax_paise': r['cgst_paise'] + r['sgst_paise'] + r['igst_paise']}
                         for _, r in sorted(hsn.items(), key=lambda kv: (kv[0][0] == '', kv[0]))],
         'lines_without_hsn': sum(1 for (code, _) in hsn if not code),
-        'credit_notes_without_hsn': notes_without_hsn,
+        'credit_notes_without_hsn': notes_without_hsn, 'typed_sales': len(typed),
         'totals': {
             'taxable_paise': tot_taxable, 'cgst_paise': tot_cgst,
             'sgst_paise': tot_sgst, 'igst_paise': tot_igst,

@@ -249,7 +249,26 @@ def _project_person(db, data, skip):
 
 
 def _ask_task(db, data, skip):
-    return _ask_person(db, data.get('assignee'), _task_before(db, data), 'They will not see this task or be told about it.')
+    before = _task_before(db, data)
+    return _ask_person(db, data.get('assignee'), before, 'They will not see this task or be told about it.') or _ask_outside(db, data, before)
+
+
+def _ask_outside(db, data, before) -> list[str]:
+    """Somebody with an account who cannot open this project would never see the task given to them."""
+    from .access import can_access_project, person_keys
+    from .db import Task, User
+    name, project = str(data.get('assignee') or '').strip(), data.get('project')
+    if type(project) is not int and type(data.get('id')) is int:
+        task = db.get(Task, data['id'])
+        project = task.project_id if task is not None else None
+    if not name or type(project) is not int or _same(name, before):
+        return []
+    people = [u for u in db.scalars(select(User).where(User.active.is_(True))) if name.lower() in person_keys(u)]
+    if not people or any(can_access_project(db, u, project) for u in people):
+        return []
+    row = _project(db, project)
+    return [f'{name} is not in the team of {row.name if row is not None else "this project"}, so they will not see this task or be told about it. '
+            'Add them to the project team first.']
 
 
 _REPEATS = {
@@ -550,6 +569,10 @@ def closing_questions(db, project, stage) -> list[str]:
         Task.project_id == project.id, Task.deleted_at.is_(None), Task.status.not_in(tuple(CLOSED_TASK_STATUSES)))) or 0
     if open_tasks:
         out.append(f'{open_tasks} task{" is" if open_tasks == 1 else "s are"} not finished.')
+    from .project_page import _open_snags
+    snags = len(_open_snags(db, [project.id]))
+    if snags:
+        out.append(f'{snags} snag{" is" if snags == 1 else "s are"} still open.')
     known = portfolio_totals(db, project.id)[0].get(project.id, amounts(0, 0))['known_costs_paise']
     position = budget_position(project, known)
     if position['over_budget']:
@@ -584,7 +607,22 @@ def _ask_repeating(db, data, skip):
     return []
 
 
+def _ask_rule(db, data, skip):
+    if data.get('event') != 'daily':
+        return []
+    from .universal_engine import daily_rule_matches
+    n = daily_rule_matches(db, data)
+    records = 'record matches' if n == 1 else 'records match'
+    if n and isinstance(data.get('action'), dict):
+        from .improve_wiring import RULE_REQUEST_ITEMS
+        asks = -(-n // RULE_REQUEST_ITEMS)
+        return [f'{n} {records} this rule today, so it will propose {n} {"change" if n == 1 else "changes"} the first time it runs, '
+                f'in {asks} {"request" if asks == 1 else "requests"} in the Inbox.']
+    return [f'{n} {records} this rule today, so it will show {n} notices the first time it runs.'] if n >= 10 else []
+
+
 _QUESTIONS = {
+    'metadata_workflow': _ask_rule,
     'sales_receipt': _ask_receipt, 'sales_credit_note': _ask_credit, 'sales_invoice': _ask_invoice, 'sales_quote': _ask_rates,
     'finance_direct_bill': _both(_ask_bill, _ask_rates, _ask_old_date('bill_date')),
     'finance_expense': _both(_ask_expense, _ask_bill_number, _ask_old_date('date')), 'finance_po': _ask_order,

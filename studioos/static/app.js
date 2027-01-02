@@ -336,6 +336,7 @@ function friendlyValue(k,value,itemType){   // names and rupees in review, not r
  if(k==='id'&&ok&&itemType==='update_project'){const p=(state.projects||[]).find(x=>Number(x.id)===num);if(p)return p.name;}
  return null;}
 function evidenceGrid(i){
+ if(i.item_type==='finance_text_entry'&&i.facts?.length)return changeFacts(i);   // typed money: names and rupees, never saved codes and paise
  const data=i.after||{}, source=i.field_evidence||{};
  const keys=[...new Set([...Object.keys(data),...Object.keys(source)])].filter(k=>k!=='idempotency_key'&&k!=='request_key');   // internal request keys are not for people
  const typed=/^Typed form|\n\{"/.test(state.ticketDetail?.summary||'')||!Object.values(source).some(x=>x?.source_words);   // a form: the person typed every value, so there is nothing to trace
@@ -678,6 +679,7 @@ function ticketDetail(t){
  ${active&&t.can_approve!==true&&pending.length>0?`<p class="muted">${esc(t.reason||'An authorized reviewer needs to review this change.')}</p>`:''}
  ${canSave?`<button class="btn btn-primary" data-action="commit-ticket" data-id="${t.id}">Save approved changes</button>`:''}
  ${active&&state.user?.id===t.submitter_id&&t.items.some(i=>['pending','returned'].includes(i.status))&&!t.items.some(i=>i.status==='approved')?`<button class="btn btn-secondary" data-action="withdraw-ticket" data-id="${t.id}">Take this request back</button>`:''}
+ ${active&&pending.length>1&&pending.every(i=>i.can_reject===true)?`<button class="btn btn-danger" data-action="reject-all-ticket" data-id="${t.id}">Reject all ${pending.length}</button>`:''}
  ${reviewStatus==='committed'&&isAdmin()?(t.can_undo?`<button class="btn btn-danger" data-action="reverse-ticket" data-id="${t.id}">Undo save</button>`:t.undo_note?`<p class="muted ticket-undo-note">${esc(t.undo_note)}</p>`:''):''}
  <details><summary>History of this request</summary><div class="ticket-transcript">${(t.conversation||[]).map(m=>`<p>${m.speaker==='user'?'':m.speaker==='system'?'':'<strong>Ask Sensy:</strong> '}${text(m.speaker==='user'&&!m.text.startsWith('Typed form reviewed as a draft')?m.text:changeRequestSummary(m.text))}</p>`).join('')}</div></details>
  </div></section>`;
@@ -1539,9 +1541,15 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
  }
  if(a==='new-conversation'){state.sessionId='';state.messages=[];sessionStorage.removeItem('studioos-chat-id');render();return;}
  if(a==='ticket-page'){state.ticketPageOffset=Math.max(0,Number(b.dataset.offset)||0);state.ticketDetail=null;await refresh();return;}
- if(['open-ticket','close-ticket','approve-ticket-item','reject-ticket-item','return-item','resubmit-item','withdraw-ticket','edit-ticket-item','edit-ticket-field','reverse-ticket','commit-ticket','approve-bank-batch','approve-save-change'].includes(a)){
+ if(['open-ticket','close-ticket','approve-ticket-item','reject-ticket-item','return-item','resubmit-item','withdraw-ticket','reject-all-ticket','edit-ticket-item','edit-ticket-field','reverse-ticket','commit-ticket','approve-bank-batch','approve-save-change'].includes(a)){
   try{
    if(a==='close-ticket'){const y=state.ticketListY;state.ticketDetail=null;render();if(typeof y==='number')window.scrollTo(0,y);return;}
+   if(a==='reject-all-ticket'){
+    const note=await askText('Reason for rejecting all of them (optional)','','Reject all');
+    if(note===null)return;
+    await withBusyButton(b,'Rejecting…',async()=>{state.ticketDetail=await api('/api/tickets/'+Number(b.dataset.id)+'/reject-all',{method:'POST',body:JSON.stringify({note})});await refresh();notify('All of them are rejected.');});
+    return;
+   }
   if(a==='withdraw-ticket'){await requestTakeBack(b.dataset.id);return;}
    if(a==='open-ticket'){
      const gen=state.session, fromHome=!['tickets','approvals'].includes(state.view);   // the request opens in Inbox, wherever its button stands
@@ -1624,7 +1632,7 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
     let item=state.ticketDetail?.items?.find(x=>String(x.id)===String(itemId));
     if(!item)return;
     const session=state.session, ticketId=state.ticketDetail?.id;
-    const plan=await sharedReviewPlan(item);
+    const plan=item.entry_fields?typedEntryPlan(item):await sharedReviewPlan(item);
     if(session!==state.session||ticketId!==state.ticketDetail?.id)return;
     openItemEditor(item,plan||nestedPlan(item.after));return;
    } else {

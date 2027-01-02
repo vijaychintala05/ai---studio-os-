@@ -651,6 +651,17 @@ def workflow_notification(db:Session,record,version:int,event_name:str,ticket_id
                   f'Approved static rule {workflow.key} generated notice for record version {version}; ticket #{ticket_id}',actor=actor)
 
 
+def daily_rule_matches(db:Session,d:dict,today=None)->int:
+    """How many records a daily rule would match if it ran now."""
+    rt=db.get(RecordType,d.get('type_key')) if isinstance(d.get('type_key'),str) else None
+    if rt is None or (rt.design or {}).get('runtime_fields') is None:return 0
+    fields,found={f['name']:f for f in rt.design['runtime_fields']},0
+    for data in db.scalars(select(FlexibleRecord.data).where(FlexibleRecord.record_type==rt.key,FlexibleRecord.deleted_at.is_(None))):
+        try:found+=bool(G.condition_matches(d.get('condition'),data or {},fields,today or _today()))
+        except (G.GraphError,KeyError):continue
+    return found
+
+
 def run_daily_rules(db:Session,today=None,limit:int=5000)->int:
     """v0.10.0: check every approved 'daily' rule against current records; one notice per record
     version (an item that stays overdue is not announced again until it changes)."""
@@ -664,6 +675,7 @@ def run_daily_rules(db:Session,today=None,limit:int=5000)->int:
         fields={f['name']:f for f in rt.design['runtime_fields']}
         records=db.scalars(select(FlexibleRecord).where(FlexibleRecord.record_type==rt.key,
                     FlexibleRecord.deleted_at.is_(None)).order_by(FlexibleRecord.id).limit(limit)).all()
+        request,held=None,0          # what this rule proposes today goes in one request, a new one after every 50
         for rec in records:
             try:
                 if not G.condition_matches(definition.get('condition'),rec.data or {},fields,today):continue
@@ -681,8 +693,9 @@ def run_daily_rules(db:Session,today=None,limit:int=5000)->int:
                       f'Daily rule {workflow.key} matched on {today.isoformat()} (record version {rev.version})',actor='system')
             if isinstance(definition.get('action'),dict):
                 # v0.15.0: the rule's proposal becomes a ticket (never a direct change).
-                from .improve_wiring import rule_proposal
-                rule_proposal(db,workflow,rec,rev.version,today)
+                from .improve_wiring import RULE_REQUEST_ITEMS,rule_proposal
+                ticket=rule_proposal(db,workflow,rec,rev.version,today,into=request if held%RULE_REQUEST_ITEMS else None)
+                if ticket is not None:request,held=ticket,held+1
             made+=1
     return made
 

@@ -144,10 +144,33 @@ function mwActions(item, primary = false) {
     add(`data-mw-task="${id}"`, 'Open task');
   } else if (src.entity_type === 'ticket' && id) {
     add(`data-mw-ticket="${id}"`, item.can_decide ? 'Review' : 'Open request');
+  } else if (src.entity_type === 'drawing' && id && item.project_id) {
+    if (src.sent_in) out.push('<span class="mw-waiting">Revised drawing sent, waiting for approval</span>');
+    else add(`data-mw-drawing="${id}" data-project="${Number(item.project_id)}" data-revision="${esc(src.revision || '')}" data-label="${esc(src.label || 'this drawing')}"`, 'Add the revised drawing');
+    add(`data-mw-source-screen="projects" data-mw-source-project="${Number(item.project_id)}" data-mw-source-tab="${esc(src.tab || '')}"`, 'Open project');
   } else if (src.screen) {
     add(`data-mw-source-screen="${esc(src.screen)}" data-mw-source-project="${item.project_id ? Number(item.project_id) : ''}" data-mw-source-tab="${esc(src.tab || '')}"`, 'Open record');
   }
   return out.join('');
+}
+
+// R0 is followed by R1, 2 by 3. A name without a number at its end is left for the person to type.
+const mwNextRevision = now => /\d+$/.test(now) ? now.replace(/\d+$/, n => String(Number(n) + 1).padStart(n.length, '0')) : '';
+
+// The revised drawing goes in where it was asked for: the file and its new revision, kept once a manager approves it.
+async function mwReviseDrawing(d) {
+  const form = await askFields(`Revised file for ${d.label}`,
+    `<div class="field"><label for="mwRevFile">Drawing file (PDF or picture, up to 8 MB)</label><input class="form-input" id="mwRevFile" name="file" type="file" accept="application/pdf,image/jpeg,image/png" required></div>
+     <div class="field"><label for="mwRevName">New revision</label><input class="form-input" id="mwRevName" name="revision" maxlength="30" required value="${esc(mwNextRevision(d.revision || ''))}"></div>`,
+    'Send for review', v => !v.file?.size ? 'Choose the drawing file.' : v.file.size > 8 * 1024 * 1024 ? 'Choose a file smaller than 8 MB.' : String(v.revision || '').trim() ? '' : 'Give the new revision, like R1.');
+  if (!form) return;
+  try {
+    const asked = await sendProjectFile(form.file, Number(d.project), {drawing_id: Number(d.mwDrawing), revision: String(form.revision).trim()}, `Revised file for ${d.label}`);
+    closeSenseDrawer();
+    notify('The revised drawing is sent for review.');
+    if (typeof senseOfferImmediateReview === 'function') await senseOfferImmediateReview(asked.ticket_id, `Revised file for ${d.label}`);
+    await mwRefetch(true);
+  } catch (err) { notify(err.message || 'That file could not be sent.', true); }
 }
 
 // The top of the page: the one thing to do now, or the thing you are already timing.
@@ -595,6 +618,11 @@ document.addEventListener('click', async e => {
   const navBtn = e.target.closest('[data-mw-nav]');
   if (navBtn) {
     switchView(navBtn.dataset.mwNav);
+    return;
+  }
+  const drawingBtn = e.target.closest('[data-mw-drawing]');
+  if (drawingBtn) {
+    await mwReviseDrawing(drawingBtn.dataset);
     return;
   }
   const srcBtn = e.target.closest('[data-mw-source-screen]');

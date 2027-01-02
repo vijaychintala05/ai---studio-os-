@@ -641,6 +641,7 @@ def ar_ageing(db: Session, entity_id: int, *, as_of: str | None = None) -> dict:
     from .ageing import due_day, empty_ageing
     from .chart_of_accounts import local_today
     from .retention import ageing_parts, terms
+    from .typed_entries import add_typed_owed
     if not db.get(AccountingEntity, entity_id):
         raise ValueError('Company not found.')
     if as_of:
@@ -650,23 +651,25 @@ def ar_ageing(db: Session, entity_id: int, *, as_of: str | None = None) -> dict:
             raise ValueError('As-of date must be YYYY-MM-DD.') from None
     ref_day = date.fromisoformat(as_of) if as_of else local_today()
     parties = {p.id: p for p in db.scalars(select(Party)).all()}
-    buckets = empty_ageing()
     by_client: dict[int, dict] = {}
+
+    def new_record(client_id):
+        cl = parties.get(client_id)
+        return {'client_id': client_id, 'client_name': cl.name if cl else f'Client #{client_id}',
+                **empty_ageing(), 'total_paise': 0}
+
     open_rows = open_invoice_balances(db, entity_id, as_of=as_of)
     retention = terms(db, 'sales_invoice', [inv for inv, _ in open_rows])
     for inv, owed in open_rows:
-        cl = parties.get(inv.client_id)
-        rec = by_client.setdefault(inv.client_id, {
-            'client_id': inv.client_id, 'client_name': cl.name if cl else f'Client #{inv.client_id}',
-            **empty_ageing(), 'total_paise': 0,
-        })
+        rec = by_client.setdefault(inv.client_id, new_record(inv.client_id))
         for key, amount in ageing_parts(owed, retention.get(inv.id), ref_day, due_day(inv.due_date, inv.invoice_date)).items():
-            buckets[key] += amount
             rec[key] += amount
         rec['total_paise'] += owed
+    ahead = add_typed_owed(db, entity_id, 'client', by_client, ref_day, new_record, as_of=as_of)
+    buckets = {key: sum(rec[key] for rec in by_client.values()) for key in empty_ageing()}
     return {
         'entity_id': entity_id, 'as_of': ref_day.isoformat(),
         'ageing': buckets,
-        'total_receivable_paise': sum(buckets.values()),
+        'total_receivable_paise': sum(buckets.values()), 'paid_ahead_paise': ahead,
         'by_client': sorted(by_client.values(), key=lambda x: -x['total_paise']),
     }

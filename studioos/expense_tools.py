@@ -94,6 +94,8 @@ def parse_csv(text: str) -> list[dict]:
         raise ValueError('The CSV needs the columns date and amount (and optionally note).')
     out = []
     for n, r in enumerate(reader, start=2):
+        if r.pop(None, None):
+            raise ValueError(f'Line {n} has more columns than the headings. Put an amount or a note that has a comma inside quotes, like "1,250".')
         r = {(k or '').strip().lower(): (v or '').strip() for k, v in r.items()}
         if not any(r.values()):
             continue

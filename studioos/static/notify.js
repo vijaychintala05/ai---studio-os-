@@ -295,10 +295,11 @@
   let renderVersion = 0;
   /* A notice opens the very thing it is about: the request or the task, not only the app's first screen. */
   async function openNoticeLink(link) {
-    const found = /^\/?#\/(tickets|task|approvals|portal)(?:\/(\d+))?$/.exec(link || '');
+    const found = /^\/?#\/(tickets|task|approvals|portal|sitework)(?:\/(\d+))?$/.exec(link || '');
     if (!found) return false;
     if (found[1] === 'task') { openTaskDetailDrawer(Number(found[2])); return true; }
     if (found[1] === 'portal') { paFocus(Number(found[2])); return true; }      // the client portal of that project
+    if (found[1] === 'sitework') { swOpenSnags(Number(found[2]) || null); return true; }   // the snags of that project
     try {
       const ticket = found[2] ? await api('/api/tickets/' + Number(found[2])) : null;
       switchView(found[1]);
@@ -309,7 +310,7 @@
     return true;
   }
   // The same link opened from a phone alert or an email arrives in the address, once the person is signed in.
-  const noticeLink = /^#\/(tickets|task|portal)\/\d+$/;
+  const noticeLink = /^#\/(tickets|task|portal|sitework)\/\d+$/;
   const arrived = noticeLink.test(location.hash) ? location.hash : '';
   // ... or in a StudioOS that is already open.
   if (typeof window.addEventListener === 'function') window.addEventListener('hashchange', () => { if (state.user && !state.mustSetup2fa && !history.state && noticeLink.test(location.hash)) openNoticeLink(location.hash); });

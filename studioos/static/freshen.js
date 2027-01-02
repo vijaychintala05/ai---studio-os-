@@ -46,6 +46,7 @@ async function freshDraw() {
   const open = [...document.querySelectorAll('#mainContent details')].map(d => d.open);
   await refresh();
   if (state.view === 'project' && state.pp?.id && typeof ppLoad === 'function') { if (await ppLoad(state.pp.id)) render(); }
+  if (state.view === 'sitework' && typeof swLoad === 'function' && sw.data && !sw.loading) await swLoad();
   if (state.view === 'home' && typeof anHome === 'function') anHome();
   if (state.view !== view) return;
   const now = [...document.querySelectorAll('#mainContent details')];

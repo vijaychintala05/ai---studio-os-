@@ -292,10 +292,12 @@ def test_the_client_kinds_are_written_once():
 
 
 # D1, D2 ------------------------------------------------------------------------------------------------------
-def test_a_project_at_handover_and_closure_is_no_longer_active(admin):
+def test_a_project_counts_as_active_through_handover_until_it_is_completed(admin):
     pid = _new_project(admin, 'Fictional Closing Project', budget='')
     before = admin.get('/api/summary').json()
     ok(admin, propose(admin, 'update_project', {'id': pid, 'stage': 'Handover and closure'})['ticket_id'])
+    assert admin.get('/api/summary').json()['projects'] == before['projects']      # snags and last bills are still work
+    ok(admin, propose(admin, 'update_project', {'id': pid, 'stage': 'Completed'})['ticket_id'])
     after = admin.get('/api/summary').json()
     assert after['total_projects'] == before['total_projects']
     assert after['projects'] == before['projects'] - 1

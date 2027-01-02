@@ -471,6 +471,8 @@ def patch_drawing(db, user, d, v):
         if v.status not in DRAWING_STATUSES:
             raise HTTPException(422, f'Status must be one of: {", ".join(DRAWING_STATUSES)}')
         d.status = v.status
+        if v.status != 'revision_requested' and v.send_for_revision is None:   # the revision is over: nobody is asked for it any more
+            d.send_for_revision, d.revision_assignee_id = False, None
     if v.document_id is not None or v.file_link is not None:
         d.document_id, d.file_link = (None, None) if (v.document_id is None and not (v.file_link or '').strip()) \
             else _check_revision_file(db, user, d.project_id, v.document_id, v.file_link)

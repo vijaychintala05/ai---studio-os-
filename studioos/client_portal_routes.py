@@ -148,7 +148,7 @@ def login_ways(request: Request):
     Never the project name or anything about who may sign in."""
     with SessionLocal() as db:
         portal = _portal_for_host(db, request)
-        codes = {'email': False, 'phone': False} if portal_passwordless() else portal_sender.ways()
+        codes = {'email': False, 'phone': False} if portal_passwordless() else portal_sender.ready()
         return {'studio': studio_name(db, portal.project_id), **codes}
 
 
@@ -345,7 +345,7 @@ def staff_portal_status(project_id: int, user=Depends(permit(*CLIENT_LINK_ROLES)
         Passkey.subject_type == 'client_contact', Passkey.revoked_at.is_(None)).group_by(Passkey.subject_id)).all())
     return {'portal': {'slug': portal.slug, 'enabled': portal.enabled,
                        'address': f'{portal.slug}.{domain}' if domain else ''} if portal else None,
-            'domain_set': bool(domain),
+            'domain_set': bool(domain), 'codes_by': portal_sender.ready(), 'passkey_only': portal_passwordless(),
             'can_manage': user.role == 'admin',          # only the owner changes the portal itself; a manager can send links
             'contacts': [{'id': c.id, 'name': c.name, 'phone': c.phone, 'email': c.email, 'active': c.active,
                           'passkeys': have.get(c.id, 0), 'party_id': c.party_id} for c in contacts]}

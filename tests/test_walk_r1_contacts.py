@@ -164,7 +164,7 @@ def test_the_edit_form_has_the_same_fields_labels_and_limits_as_the_create_form(
     assert rendered['clientEdit'][1]['label'] == 'GST treatment *'   # a saved treatment stays required
     assert vendor['trade']['label'] == 'Trade / category'
     assert vendor['default_tds_section']['tag'] == 'select'
-    assert vendor['phone']['maxlength'] == '10'
+    assert vendor['phone']['maxlength'] == '30'      # a pasted +91 98480 33001 is read, never cut
     client = {r['name'] for r in rendered['clientEdit']}
     assert not client & {'default_tds_section', 'bank_ifsc', 'bank_masked_number'}
 
@@ -225,7 +225,7 @@ def test_the_inbox_draft_editor_uses_the_contact_labels_choices_and_limits():
     assert '>GST treatment *</label><select name="gst_treatment" class="form-input" id="ie-gst_treatment" required>' in html
     assert '<option value="registered_regular" selected>Registered — Regular</option>' in html
     assert '>Default TDS section</label><select name="default_tds_section"' in html and '<option value="194C" selected>' in html
-    assert 'name="phone" class="form-input" id="ie-phone" maxlength="10" inputmode="numeric"' in html
+    assert 'name="phone" class="form-input" id="ie-phone" maxlength="30" inputmode="tel"' in html
     assert '>Supplier name *</label>' in html and '>GSTIN (mandatory if registered)</label>' in html
     assert '(cannot be changed here)' in html                                    # the id stays fixed
     assert out['edited']['payment_terms_days'] == 30 and out['edited']['id'] == 9  # empty terms mean the usual terms

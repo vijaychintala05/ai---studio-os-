@@ -30,7 +30,7 @@ from .security import ensure_admin, current_user, permit, ROLES, FINANCE_READ, F
 from . import totp
 from .two_person import is_own_entry, is_owner_self_approval, OWN_TICKET_MESSAGE, SUBMITTER_APPROVED_MESSAGE   # the one two-person check
 from .work_rules_core import CLOSED_TASK_STATUSES   # the one list of finished task states
-from .roles import BOOKS_ROLES
+from .roles import BOOKS_ROLES, MONEY_WRITE_ROLES
 from . import chat_ux
 from . import form_fields
 from . import project_budget
@@ -4039,6 +4039,10 @@ def ticket_view(db, user, ticket, *, items=None, include_conversation=False):
         )
         if item.status == 'approved' and block:
             save_blocks.append(block)
+        if include_conversation and not finalized and item.item_type == 'finance_text_entry' and item.status in ('pending', 'returned') \
+                and user.role in MONEY_WRITE_ROLES:
+            from .chart_card import entry_fields
+            payload['entry_fields'] = entry_fields(db, item)
         if item.status != 'pending' or finalized:
             continue
         if not block and item.item_type in RETIRED_TRACKER_KINDS:
@@ -5016,6 +5020,22 @@ def reject_ticket_item(item_id:int,v:TicketDecisionIn,user:User=Depends(current_
     ticket.status='in_review'
     add_audit(db,'reject_ticket_item','ticket_item',item.id,f'Ticket #{ticket.id}: rejected proposed item',actor=user.username)
     log_decision(db,ticket,user,f'rejected the {item_title(db,item)}'+(f': {v.note.strip()}' if v.note.strip() else ''))
+    db.commit();return ticket_view(db,user,ticket)
+
+@app.post('/api/tickets/{ticket_id}/reject-all')
+def reject_ticket(ticket_id:int,v:TicketDecisionIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    """Refuse everything still waiting in one request. The same checks as refusing each item; if one may not be refused, none is."""
+    ids=db.scalars(select(ApprovalTicketItem.id).where(ApprovalTicketItem.ticket_id==ticket_id,
+                   ApprovalTicketItem.status.in_(('pending','returned'))).order_by(ApprovalTicketItem.id)).all()
+    if not ids:raise HTTPException(409,'Nothing in this request is waiting for a decision')
+    decided_at=now()
+    for item_id in ids:
+        ticket,item=_item_for_review(db,item_id,user)
+        if item.status not in ('pending','returned'):raise HTTPException(409,REVIEW_AGAIN_MESSAGE)
+        item.status='rejected';item.decided_by=user.id;item.decided_at=decided_at;item.review_note=v.note
+        add_audit(db,'reject_ticket_item','ticket_item',item.id,f'Ticket #{ticket.id}: rejected proposed item',actor=user.username)
+    ticket.status='in_review'
+    log_decision(db,ticket,user,f'rejected all {len(ids)} changes'+(f': {v.note.strip()}' if v.note.strip() else ''))
     db.commit();return ticket_view(db,user,ticket)
 
 @app.post('/api/tickets/{ticket_id}/withdraw')

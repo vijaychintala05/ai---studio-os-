@@ -299,7 +299,9 @@ def explain_delay(db, user, args: dict, sink: dict) -> dict:
     links = active_links(db, {t['id'] for t in plain})
     status_of = {t['id']: t['status'] for t in plain}
     titles = {t['id']: t['title'] for t in plain}
-    health = core.project_health(plain, links, today, cal=calendar(db), finish_by=row.end_date)
+    from .project_updates import written_healths
+    health = core.with_update(core.project_health(plain, links, today, cal=calendar(db), finish_by=row.end_date),
+                              written_healths(db, [project_id]).get(project_id))
     open_tasks = [t for t in tasks if t.status not in core.CLOSED]
     overdue, waiting = [], []
     for task in open_tasks:

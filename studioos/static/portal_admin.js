@@ -223,6 +223,7 @@ function paSetup() {
       ${contacts ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Status</th><th>Passkeys</th><th></th></tr></thead><tbody>${contacts}</tbody></table></div>` : '<p class="muted">Nobody can sign in yet. Ask the owner to add the client.</p>'}`;
   }
   return `<p class="muted">${paAddress(portal)}${s.domain_set ? '' : ' Clients can’t open their page yet: StudioOS has no web address for client pages. Whoever installed StudioOS adds it once in the server settings (STUDIOOS_PORTAL_DOMAIN, in the installation guide under Client portal). You can add people here meanwhile.'}</p>
+    ${s.codes_by && !s.codes_by.email && !s.codes_by.phone && !s.passkey_only ? '<div class="notice warn"><span><strong>Clients can’t get a sign-in code yet.</strong> No email or message service is set up for it on the server (STUDIOOS_PORTAL_SENDER, in the installation guide under Client portal). Until then, use Sign-in link beside the person’s name and send it to them yourself.</span></div>' : ''}
     <form data-pa-form="portal"><label class="w-sub" for="paSlug">Address name (letters, numbers, hyphens)</label>
       <input id="paSlug" name="slug" class="form-input" maxlength="40" required value="${esc(portal?.slug || '')}">
       <label class="pa-check"><input type="checkbox" name="enabled"${!portal || portal.enabled ? ' checked' : ''}> Portal is on</label>
