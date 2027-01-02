@@ -2,6 +2,7 @@
 518, 536). Fictional data only."""
 import pytest
 
+from studioos import notifications
 from studioos.db import FinancePurchaseOrder, SessionLocal, User
 
 from .conftest import approved_form, write
@@ -119,6 +120,9 @@ def test_a_weekly_update_can_be_corrected_and_removed(admin):
 def test_an_rfi_holds_its_question_and_tells_who_must_answer(admin):
     pid = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Villa', 'budget': '100000'}).json()['id']
     c, uid = staff(admin, 'fict.answer', 'architect')
+    with SessionLocal() as db:       # no quiet hours, so this passes at night too
+        notifications.set_quiet_hours(db, db.get(User, uid), 3, 3)
+        db.commit()
     body = {'project_id': pid, 'rfi_no': 'RFI-001', 'title': 'Fictional riser', 'question': 'Where does the fictional riser go?', 'answer_by_id': uid}
     assert write(admin, 'post', '/api/work-mgmt/rfis', body).status_code == 422          # not on this project yet
     write(admin, 'put', f'/api/projects/{pid}/members', {'user_ids': [uid]})
