@@ -50,7 +50,8 @@ def compose_message(kind: str, *, party: str, company: str, number: str, total: 
 
 def share_block(party: Party | None, subject: str, body: str) -> dict:
     """Links the person can click: WhatsApp (needs a 10-digit number) and email (needs an address)."""
-    phone = ''.join(ch for ch in (party.phone if party else '') if ch.isdigit())
+    from .validators import phone_digits
+    phone = phone_digits(party.phone) or '' if party else ''
     email = (party.email if party else '') or ''
     return {
         'subject': subject, 'message': body, 'party_name': party.name if party else '',

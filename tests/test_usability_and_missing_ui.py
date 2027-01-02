@@ -144,8 +144,8 @@ def test_remaining_four_phase3_screens_are_wired():
     # PER-02: Period-close readiness checklist on Period close screen
     assert "function pcReadiness(" in period_js
     assert "Period-close readiness" in period_js
-    assert "Pending approval requests" in period_js
-    assert "Payments not matched to the bank" in period_js
+    assert "Money requests waiting for approval" in period_js
+    assert "Bank matched to the books" in period_js
 
 
 def test_bud01_bk15_and_prj06_backend_endpoints_accept_ui_payloads(admin):

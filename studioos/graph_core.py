@@ -466,7 +466,7 @@ def compile_path(catalog: dict, base: str, path):
 
 # ------------------------------------------------------------------ reports
 
-REPORT_KEYS = {'key', 'title', 'base', 'filters', 'group_by', 'measures', 'columns', 'sort', 'limit', 'description'}
+REPORT_KEYS = {'key', 'title', 'base', 'filters', 'group_by', 'measures', 'columns', 'sort', 'order', 'limit', 'description'}
 # v0.12.0: saved view settings next to a report (checked by views_core): one number, how it is
 # shown, and which roles see it in their list (rows are still limited by access).
 VIEW_KEYS = {'figure', 'display', 'visible_to'}
@@ -528,6 +528,10 @@ def check_report(catalog: dict, d: dict, *, require_columns: bool = True):
         compiled['columns'].append(compile_path(catalog, base, col))
     if d.get('sort', 'group') not in ('group', 'measure_desc', 'measure_asc', 'first_column'):
         raise GraphError('sort is group, measure_desc, measure_asc or first_column')
+    order = d.get('order', [])
+    if not isinstance(order, list) or len(order) > 3 or any(not isinstance(o, dict) or set(o) != {'column', 'dir'} or type(o['column']) is not int
+                                                            or not 0 <= o['column'] < len(columns) or o['dir'] not in ('asc', 'desc') for o in order):
+        raise GraphError('order names up to 3 of the shown columns, each asc or desc')
     limit = d.get('limit', 200)
     if type(limit) is not int or not 1 <= limit <= MAX_REPORT_ROWS:
         raise GraphError(f'limit is 1–{MAX_REPORT_ROWS}')
@@ -585,6 +589,20 @@ def _fmt_number(n: Decimal, money: bool):
     return format(q if q == q.to_integral() else n.quantize(Decimal('0.01')), 'f')
 
 
+def order_rows(rows: list, order) -> None:
+    """Put list rows in the order asked for, in place. Dates are ISO text, so they sort as text; numbers as numbers; empty cells come last."""
+    for o in reversed(order or []):
+        down = o['dir'] == 'desc'
+        empty = [r for r in rows if r['cells'][o['column']] in ('', '(none)')]
+        full = [r for r in rows if r['cells'][o['column']] not in ('', '(none)')]
+        numbers = [as_number(r['cells'][o['column']]) for r in full]
+        if full and all(n is not None for n in numbers):
+            full = [r for _, _, r in sorted(((n, i, r) for i, (n, r) in enumerate(zip(numbers, full))), key=lambda x: x[0], reverse=down)]
+        else:
+            full.sort(key=lambda r: r['cells'][o['column']].casefold(), reverse=down)
+        rows[:] = full + empty
+
+
 def run_report(resolver, catalog: dict, d: dict, today: dt.date) -> dict:
     """Execute a checked report with a resolver offering ``base_rows(base)`` and
     ``follow(node, step)``. Bounded: base rows are capped by the resolver."""
@@ -640,7 +658,9 @@ def run_report(resolver, catalog: dict, d: dict, today: dt.date) -> dict:
             out_rows.sort(key=lambda r: (r['cells'][0]['n'] is None, sign * (r['cells'][0]['n'] or 0),
                                          [x.casefold() for x in r['group']]))
         else:
-            out_rows.sort(key=lambda r: [x.casefold() for x in r['group']])
+            # an option keeps its own order (Low, Medium, High), anything else goes by name
+            ranks = [{str(o).casefold(): i for i, o in enumerate(c.get('options') or [])} for c in compiled['group_by']]
+            out_rows.sort(key=lambda r: [(ranks[i].get(x.casefold(), len(ranks[i])), x.casefold()) for i, x in enumerate(r['group'])])
         limit = d.get('limit', 200)
         result.update({'mode': 'grouped', 'group_labels': [c['label'] for c in compiled['group_by']],
                        'measure_labels': [m[2] for m in compiled['measures']],
@@ -659,6 +679,7 @@ def run_report(resolver, catalog: dict, d: dict, today: dt.date) -> dict:
         table.append({'record_id': node['id'], 'label': node.get('label'), 'cells': cells})
     if d.get('sort') == 'first_column':
         table.sort(key=lambda r: r['cells'][0].casefold() if r['cells'] else '')
+    order_rows(table, d.get('order'))
     result.update({'mode': 'list', 'column_labels': [c['label'] for c in compiled['columns']],
                    'rows': table[:d.get('limit', 200)]})
     return result
@@ -829,6 +850,10 @@ def find_date(text: str, today: dt.date):
         target = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].index(m.group(1))
         days = (target - today.weekday()) % 7 or 7
         return (today + dt.timedelta(days=days)).isoformat(), m.group(0)
+    m = re.search(r'^\s*(?:(?:due|by|on|before|this)\s+)?(mon|tue|wednes|wed|thurs|thu|fri|satur|sat|sun)(?:day)?\s*[.,]?\s*$', low)      # "due Friday": the next one
+    if m:
+        target = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].index(m.group(1)[:3])
+        return (today + dt.timedelta(days=(target - today.weekday()) % 7 or 7)).isoformat(), m.group(0).strip()
     return None, None
 
 
@@ -983,7 +1008,11 @@ def read_values(fields: list, text: str, today: dt.date, people=(), projects=(),
             if w:
                 rest = re.sub(re.escape(str(w)), ' ', rest, flags=re.I)
         rest = re.sub(r'^\s*(?:add|new|log|record|create|note)\b', ' ', rest, flags=re.I)
-        rest = re.sub(r'\s+', ' ', rest).strip(' .,:;-')
+        # the little words that led to what was taken out ("at [project]", "for [person]") go too
+        rest = re.sub(r'^\s*(?:at|on|for|in)\s*(?=[:,])', ' ', rest, flags=re.I)
+        rest = re.sub(r'(?:[,;]|\b(?:at|for|by|on|to|due|assigned to|assign to))\s*(?=[,;]|$)', ' ', rest, flags=re.I)
+        rest = re.sub(r'(?:[,;]|\b(?:at|for|by|on|to|due|assigned to|assign to))\s*(?=[,;]|$)', ' ', rest, flags=re.I)
+        rest = re.sub(r'\s+(?=[,;])', '', re.sub(r'\s+', ' ', rest)).strip(' .,:;-')
         if len(rest) >= 3:
             values[texts[0]['name']] = rest[:8000]
             evidence[texts[0]['name']] = '(rest of the message)'

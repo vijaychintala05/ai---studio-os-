@@ -123,7 +123,7 @@ ITEM_TITLES = {
     'work_unlink': 'Unlink two tasks', 'work_stage': 'Add a project stage', 'work_task_delete': 'Remove a task',
     'work_task_restore': 'Restore a removed task', 'work_task_structure': 'Move a task to another stage',
     'work_template_publish': 'Publish a work template', 'work_transition': 'Move a task to another status',
-    'sitework_setting': 'Switch site work on or off', 'sitework_snag': 'Report a snag', 'sitework_snag_step': 'Move a snag on',
+    'sitework_setting': 'Switch site work on or off', 'sitework_snag': 'Report a snag', 'sitework_snag_step': 'Move a snag on', 'sitework_snag_edit': 'Change a snag',
     'sitework_checklist': 'Site checklist', 'sitework_check': 'Fill in a site checklist', 'sitework_report': 'Daily site report',
     'sitework_drawing_use': 'Mark a drawing for site use', 'sitework_pin': 'Place a snag on a drawing',
     'sitework_pin_review': 'Check pins on a new revision', 'sitework_lineup': 'Line up two revisions',

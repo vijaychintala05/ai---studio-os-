@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .db import (AccountingEntity, FinanceDirectBill, FinanceDirectBillLine, GLAccount, Party, Project, SalesInvoice,
-                 SalesInvoiceLine)
+                 SalesInvoiceLine, SalesQuote)
 from .expense_list import pick
 
 
@@ -41,7 +41,8 @@ def invoice_details(db: Session, invoice: SalesInvoice) -> dict:
     accounts = pick(db, GLAccount, (x.income_account_id for x in lines))
     party, company = db.get(Party, invoice.client_id), db.get(AccountingEntity, invoice.entity_id)
     project = db.get(Project, invoice.project_id) if invoice.project_id else None
-    return {'party_id': invoice.client_id, 'party_name': party.name if party else '', 'party_label': 'Client',
+    quote = db.get(SalesQuote, invoice.quote_id) if invoice.quote_id else None
+    return {'party_id': invoice.client_id, 'quote': f'{quote.quote_number}, version {quote.version}' if quote else '', 'party_name': party.name if party else '', 'party_label': 'Client',
             'gstin': (party.gstin or '') if party else '', 'company': company.name if company else '',
             'date': invoice.invoice_date, 'due_date': invoice.due_date, 'note': invoice.note or '',
             'projects': [project.name] if project else [], **_tax(invoice), 'subtotal_paise': invoice.subtotal_paise, 'rounding_paise': int(invoice.rounding_paise or 0),

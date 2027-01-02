@@ -332,9 +332,10 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
                                  'contacts': [{'id': link.id, 'party_id': party.id, 'name': party.name, 'role': link.role}
                                               for link, party in active_contacts(db, [p.id])]}
         from .roles import CONTACT_ROLES
+        out['data']['people']['books_hidden'] = True       # so the screen never says there are none when it may not show them
         if role in CONTACT_ROLES:
             # The project's client and the suppliers Books has on it, so People matches Books (BOOKS_PROJECTS_GAPS A6, E2).
-            out['data']['people'].update(books_people(db, p, {party.id for _, party in active_contacts(db, [p.id])}))
+            out['data']['people'].update(books_hidden=False, **books_people(db, p, {party.id for _, party in active_contacts(db, [p.id])}))
         if not as_role and role in ('admin', 'manager'):
             out['data']['people']['contact_options'] = contact_options(db)
     from .project_delivery import enrich_delivery

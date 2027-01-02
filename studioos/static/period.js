@@ -45,19 +45,16 @@ function pcReadiness(company) {
   if (!ui.pcMonth) ui.pcMonth = pcDefaultMonth();
   const ym = ui.pcMonth;
   const locks = gkGet(`pc:locks:${ui.pcEntity}`, () => api(`/api/period/locks?entity_id=${Number(ui.pcEntity)}`));
-  const home = gkGet('pc:books-home', () => api('/api/books/home'));
-  const loadedPending = (state.tickets || []).filter(t => !['committed', 'reversed', 'rejected'].includes(t.status)).length;
-  const pendingTickets = Math.max(Number(state.workQueue?.waiting_tickets || 0), loadedPending);
-  const comp = (home && home.companies || []).find(c => Number(c.entity_id) === Number(ui.pcEntity));
-  const unmatched = comp ? Number(comp.unmatched_payments?.count ?? comp.unmatched_payments_count ?? 0) : null;
+  // The month-end checklist answers for the requests and the bank, so the two screens never say different things.
+  const checks = gkGet(`me:${Number(ui.pcEntity)}:${ym}`, () => api(`/api/books/month-end?entity_id=${Number(ui.pcEntity)}&year_month=${encodeURIComponent(ym)}`));
+  const found = key => (checks && checks.items || []).find(i => i.key === key);
+  const checkRow = (key, label, good, todo) => { const i = found(key); return [label, !i ? 'Loading…' : i.status === 'ok' ? pill('Ready', 'good') : pill('To do', 'warn'), !i ? '' : i.status === 'ok' ? good : `${esc(i.detail)} ${todo}`]; };
   const openLocks = Array.isArray(locks) ? locks.filter(l => l.open && l.year_month === ym).map(l => l.area) : [];
   const missingAreas = PC_AREAS.filter(([k]) => !openLocks.includes(k)).map(([, label]) => label);
   const monthPick = `<label class="g-field"><span>Readiness month</span><input class="form-input" type="month" name="pc_month" value="${esc(ym)}" data-gk-change="pcmonth"></label>`;
   const rows = [
-    ['Pending approval requests', pendingTickets === 0 ? pill('Ready', 'good') : pill(`${pendingTickets} waiting`, 'warn'),
-      pendingTickets === 0 ? 'All requests are decided.' : 'Review waiting requests in Inbox before closing the month.'],
-    ['Payments not matched to the bank', unmatched === null ? 'Loading…' : (unmatched === 0 ? pill('Ready', 'good') : pill(`${unmatched} unmatched`, 'warn')),
-      unmatched === 0 ? 'All bank payments are matched.' : 'Match them in Money → Bank feed before you close Bank.'],
+    checkRow('open_requests', 'Money requests waiting for approval', 'All money requests are decided.', 'Decide them in Inbox before closing the month.'),
+    checkRow('bank_lines', 'Bank matched to the books', 'Everything is matched.', 'Use Money → Bank feed before you close Bank.'),
     [`Month locks (${dayText(ym + '-01').replace(/^1 /, '')})`, missingAreas.length === 0 ? pill('All areas locked', 'good') : pill(`${missingAreas.length} open`, 'warn'),
       missingAreas.length === 0 ? 'Sales, Purchases and Bank are locked.' : `Still open: ${missingAreas.join(', ')}.`],
   ];

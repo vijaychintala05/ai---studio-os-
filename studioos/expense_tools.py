@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from .chart_of_accounts import local_date
 from .db import FinanceExpense
 from .expense_entry import EXPENSE_FIELDS
-from .validators import day_or_none
+from .validators import typed_day
 
 MAX_BULK = 50
 MAX_SPLIT = 20
@@ -100,12 +100,12 @@ def parse_csv(text: str) -> list[dict]:
         if not any(r.values()):
             continue
         try:
-            d = day_or_none(r.get('date', ''))
+            d = typed_day(r.get('date', ''))
             if d is None:
                 raise ValueError
             amt = Decimal(r.get('amount', '').replace(',', '').replace('₹', ''))
         except (ValueError, InvalidOperation):
-            raise ValueError(f'Line {n}: the date must be YYYY-MM-DD and the amount a number.')
+            raise ValueError(f'Line {n}: write the date like 02/01/2027 (day first) or 2027-01-02, and the amount as a number.')
         if amt <= 0 or amt * 100 != (amt * 100).to_integral_value():
             raise ValueError(f'Line {n}: the amount must be above zero with at most two decimals.')
         out.append({'date': d.isoformat(), 'amount_paise': int(amt * 100), 'note': r.get('note', '')[:400]})

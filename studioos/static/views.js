@@ -28,6 +28,7 @@ function vCompact(n, currency = false) {
 function vWords(value) {
   const words = String(value ?? '');
   if (words === '(none)') return '—';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(words)) return dayText(words);
   return ROLE_WORDS_IN_CELLS.includes(words) ? roleDisplayLabel(words) : words;
 }
 const ROLE_WORDS_IN_CELLS = ['admin', 'manager', 'architect', 'site_engineer', 'accounts', 'viewer'];

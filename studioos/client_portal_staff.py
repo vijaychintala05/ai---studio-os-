@@ -14,7 +14,7 @@ from sqlalchemy import select, func
 
 from .access import can_access_project, visible_project_ids
 from .client_conversation import PROPOSERS
-from .client_portal_content import DELIVERABLE_TYPE, client_visible, current_version, decision_state, _document_for
+from .client_portal_content import DELIVERABLE_TYPE, client_versions, client_visible, current_version, decision_state, _document_for
 from .client_portal_models import ClientContact, PortalActivity, PortalActivityRead, ProjectPortal
 from .client_portal_routes import portal_domain
 from .db import Document, FlexibleRecord, Project, RecordType
@@ -74,11 +74,16 @@ def staff_inbox(project_id: int, limit: int = 30, user=Depends(permit(*PROPOSERS
 
 
 @router.post('/api/portal/{project_id}/inbox/seen')
-def staff_inbox_seen(project_id: int, user=Depends(permit(*PROPOSERS)), db=Depends(get_db)):
+def staff_inbox_seen(project_id: int, only: Literal['', 'messages'] = '', user=Depends(permit(*PROPOSERS)), db=Depends(get_db)):
+    """Everything up to now is read. ``only=messages`` (a reply was sent) stops before a client's answer on a file: that is still news."""
     from sqlalchemy.exc import IntegrityError
     from .db import now
     _project(db, user, project_id)
     top = db.scalar(select(func.max(PortalActivity.id)).where(PortalActivity.project_id == project_id)) or 0
+    if only:
+        answer = db.scalar(select(func.min(PortalActivity.id)).where(PortalActivity.project_id == project_id, PortalActivity.kind != 'client_message',
+                                                                    PortalActivity.id > seen_map(db, user).get(project_id, 0)))
+        top = min(top, answer - 1) if answer else top
     row = db.get(PortalActivityRead, (user.id, project_id))
     if row is None:
         db.add(PortalActivityRead(user_id=user.id, project_id=project_id, last_seen_id=top))
@@ -164,7 +169,7 @@ def staff_deliverables(project_id: int, user=Depends(permit(*PROPOSERS)), db=Dep
         out.append({'id': r.id, 'title': d.get('title', ''), 'kind': d.get('kind', ''), 'release': d.get('release', ''),
                     'shared_with_client': d.get('shared_with_client') is True, 'needs_client_approval': d.get('needs_client_approval') is True,
                     'note_for_client': d.get('note_for_client', ''), 'file': {'id': doc.id, 'name': doc.name} if doc else None,
-                    'version': current_version(db, r), 'client_sees': bool(client_visible(r) and doc), 'approval': decision_state(db, r)})
+                    'version': client_versions(db, r.id).get(current_version(db, r), 1), 'client_sees': bool(client_visible(r) and doc), 'approval': decision_state(db, r)})
     return {'deliverables': out}
 
 

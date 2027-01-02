@@ -118,7 +118,7 @@ function zohoExpenseView(m, v, r) {
     chip('reference', 'Invoice#', 'scope', text('reference', 'Invoice#', v.reference, 'maxlength="80"'), {kind: 'text'}),
     itemised ? '' : chip('tax_bps', 'Tax', 'payment', select('tax_bps', rateRows, v.tax_bps || '0', false, ''), {prefix: true}),
     anyTax ? chip('place_of_supply', 'Place of supply', 'projects', select('place_of_supply', states.map(([code, name]) => [code, `${name} (${code})`]), v.place_of_supply || gst.company_state, false, ''), {prefix: true}) : '',
-    chip('customer_id', 'Customer Name', 'me', select('customer_id', (r.customers || []).map(x => [x.id, x.name]), v.customer_id, false, 'Select or add a customer'), {prefix: true}),
+    chip('customer_id', 'Client', 'me', select('customer_id', (r.customers || []).map(x => [x.id, x.name]), v.customer_id, false, 'Select or add a client'), {prefix: true}),
     billable ? chip('markup', 'Markup %', 'payment', `<input class="form-input" id="zx-markup" name="markup" type="number" min="0" max="100" step="0.01" inputmode="decimal" placeholder="Markup %" value="${esc(v.markup || '')}">`, {kind: 'text'}) : '',
     itemised ? '' : chip('km', 'Kilometres', 'scope', text('km', 'Or kilometres', v.km, 'inputmode="decimal" autocomplete="off" aria-label="Kilometres travelled"'), {kind: 'text'}),
     itemised ? '' : chip('km_rate', '₹ per km', 'scope', text('km_rate', '× ₹ per km', v.km_rate, 'inputmode="decimal" autocomplete="off" aria-label="Rate per kilometre in rupees"'), {kind: 'text'}),
@@ -128,7 +128,7 @@ function zohoExpenseView(m, v, r) {
     : (gst.intra_ready ? 'Your own state: CGST and SGST are claimed.' : 'Ask Accounts to set up the Input CGST and Input SGST accounts first.');
   const options = `<div class="zx-options">` +
     (itemised ? '' : '<button type="button" class="zx-link" data-zx="itemize">Itemize</button>') +
-    `<label class="zx-inline"><input type="checkbox" name="billable" value="1"${billable ? ' checked' : ''}${v.customer_id ? '' : ' disabled'}> <span>Billable to the customer</span></label></div>`;
+    `<label class="zx-inline"><input type="checkbox" name="billable" value="1"${billable ? ' checked' : ''}${v.customer_id ? '' : ' disabled'}> <span>Bill this to the client</span></label></div>`;
   const taxRows = anyTax ? `<div class="zx-radios" role="radiogroup" aria-label="Amount is"><label class="zx-inline"><input type="radio" name="tax_mode" value="exclusive"${v.tax_mode === 'inclusive' ? '' : ' checked'}> <span>Tax Exclusive</span></label>` +
     `<label class="zx-inline"><input type="radio" name="tax_mode" value="inclusive"${v.tax_mode === 'inclusive' ? ' checked' : ''}> <span>Tax Inclusive</span></label></div>` +
     note('Exclusive: GST is added on top of what you type. Inclusive: what you type already contains GST.') + note(`<span data-zx-pos-hint>${posHint}</span>`) : '';

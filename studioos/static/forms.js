@@ -248,6 +248,15 @@ function checkEntryForm(form) {
   return false;
 }
 
+// A box with a limit drops the end of what is pasted into it without a word. Say so, so nothing is lost unseen.
+document.addEventListener?.('paste', event => {
+  const box = event.target, room = Number(box?.maxLength);
+  if (!(room > 0) || !box.matches?.('input, textarea')) return;
+  const text = event.clipboardData?.getData?.('text') || '', kept = box.value.length - ((box.selectionEnd || 0) - (box.selectionStart || 0));
+  const over = kept + text.replace(/\r\n/g, '\n').length - room;
+  if (text && over > 0) notify(`This box holds ${room} letters, so the last ${over} ${over === 1 ? 'was' : 'were'} left out. Shorten the text or split it.`, true);
+});
+
 // Every trade box suggests the firm's one trade list (Settings > All settings > Trade list). Typing another name still works.
 function offerFirmTrades(box) {
   const trades = (typeof state !== 'undefined' && state.facts?.firm_trades) || [];

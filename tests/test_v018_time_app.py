@@ -112,10 +112,10 @@ def test_leave_holiday_day_off_and_limits_refuse_entries(admin, team):
     assert r.status_code == 400 and 'on leave' in r.text
     save(admin, admin, 'holiday_add', {'date': other, 'name': 'Fictional festival'})
     r = propose(team['site'], 'time_log', {'activity': 'Site visit', 'work_date': other, 'minutes': 60})
-    assert r.status_code == 400 and 'holiday' in r.text
+    assert r.status_code == 200, r.text                # work on a holiday is kept, and earns comp-off once approved
     sunday = studio_today() - dt.timedelta(days=(studio_today().weekday() + 1) % 7 or 7)
     r = propose(team['site'], 'time_log', {'activity': 'Site visit', 'work_date': sunday.isoformat(), 'minutes': 60})
-    assert r.status_code == 400 and 'day off' in r.text
+    assert r.status_code == 200, r.text                # the weekly day off takes hours too; the manager decides on them
     future = (studio_today() + dt.timedelta(days=2)).isoformat()
     assert propose(team['site'], 'time_log', {'activity': 'Site visit', 'work_date': future, 'minutes': 60}).status_code == 400
     save(admin, team['site'], 'time_log', {'activity': 'Site visit', 'work_date': ok, 'minutes': 500})

@@ -155,9 +155,9 @@ ALLOWED_FIELDS={
  'finance_advance':{'entity_id','supplier_id','project_id','bank_id','paid_through_id','amount_paise','payment_reference','idempotency_key',*PAYMENT_DATE_FIELDS},
  'finance_allocate_advance':{'advance_id','cash_advance_id','bill_id','amount_paise','idempotency_key'},
  'finance_enable_inventory':{'entity_id','inventory_code','grni_code'},
- 'finance_goods_receipt':{'po_id','po_line_id','quantity','unit_cost_paise','receipt_reference','idempotency_key'},
+ 'finance_goods_receipt':{'po_id','po_line_id','receipt_date','quantity','unit_cost_paise','receipt_reference','idempotency_key'},
  'finance_inventory_bill':{'po_id','invoice_number','amount_paise',*BILL_DATE_FIELDS},
- 'finance_material_issue':{'po_id','po_line_id','quantity','issue_reference','idempotency_key'},
+ 'finance_material_issue':{'po_id','po_line_id','issue_date','quantity','issue_reference','idempotency_key'},
  'finance_bank_statement_line':{'bank_id','booking_date','statement_reference','description','signed_amount_paise','evidence_document_id','evidence_intake_id','closing_balance_paise'},
  'finance_reconcile_bank':{'statement_line_id','journal_id'}}
 ALLOWED_FIELDS.update(CHART_FIELDS)   # chart item fields: owned by chart_of_accounts.py
@@ -864,12 +864,16 @@ def validate_item(db:Session,item):
             check_trade(db, d.get('trade'), unchanged.get('trade'))
         if str(d.get('email') or '').strip() and d['email'] != unchanged.get('email'):
             _validators.email(d['email'])
-        gst_t = str(d.get('gst_treatment') or 'unregistered').strip().lower()
+        gst_t = str(d.get('gst_treatment') or ('registered_regular' if str(d.get('gstin') or '').strip() else 'unregistered')).strip().lower()
         if gst_t not in ('registered_regular','registered_composition','unregistered','overseas','consumer'):
             raise ValueError('Choose a valid GST treatment (registered_regular, registered_composition, unregistered, overseas, consumer)')
         gstin = str(d.get('gstin') or '').strip().upper()
         if gst_t in ('registered_regular','registered_composition') and not gstin:
             raise ValueError('GSTIN is mandatory for GST-registered suppliers and clients')
+        was = (str(unchanged.get('gst_treatment') or 'unregistered').lower(), str(unchanged.get('gstin') or '').strip().upper())
+        if gstin and gst_t in ('unregistered', 'consumer') and (not unchanged or (gst_t, gstin) != was):
+            # Somebody with a GSTIN is registered. Marked Unregistered, GST on their bill was still claimed.
+            raise ValueError('This contact has a GSTIN, so they are registered for GST. Choose Registered, or clear the GSTIN.')
         if gstin and not _re.fullmatch(GSTIN_PATTERN, gstin):
             raise ValueError('Enter a valid 15-character Indian GSTIN (for example 29ABCDE1234F1ZW)')
         if gstin and gstin != str(unchanged.get('gstin') or '').strip().upper():
@@ -1561,7 +1565,8 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
     live = [i for i in items if i.status != 'rejected'] or items
     out={'id':ticket.id,'session_id':ticket.session_id,'submitter_id':ticket.submitter_id,
          'requested_by':approval_facts.person_name(db, ticket.submitter_id),
-         'headline':(approval_facts.year_budget(db, live, said[live[0].id]) or approval_facts.headline(db, live[0], said[live[0].id]) + (f' and {len(live) - 1} more' if len(live) > 1 else '')) if live else 'New information to sort',
+         'made_by_studioos':any('Proposed by StudioOS itself' in str(f) for i in items for f in (i.flags or [])),
+         'headline':(approval_facts.year_budget(db, live, said[live[0].id]) or approval_facts.headline(db, live[0], said[live[0].id]) + approval_facts.more_words(live)) if live else 'New information to sort',
          'summary':ticket.summary,'status':ticket.status,'created_at':ticket.created_at.isoformat(),
          'reversed_at':ticket.reversed_at.isoformat() if ticket.reversed_at else None,
          'items':[{'id':i.id,'title':{'time_submit': 'Submit time entry', 'leave_cancel': 'Cancel leave'}.get(i.item_type, item_title(i.item_type,i.after_data,'Proposed change')),'item_type':i.item_type,'status':i.status,'before':i.before_data,

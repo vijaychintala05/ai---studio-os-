@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from .auth_routes import client_ip
 from .client_portal_models import ClientContact, ClientSession, ProjectPortal
 from .client_portal_routes import (WINDOW_MINUTES, _attempts, _can_link, _cookie_flags, _limit, _note, _portal_for_host,
-                                  portal_domain)
+                                  portal_domain, studio_name)
 from .db import Project, SessionLocal, add_audit, now
 from .deps import get_db
 from .passkey_enrol_routes import BAD_LINK, EnrolmentLink, _hash, issue_link
@@ -190,7 +190,9 @@ def _open_link(db, token, request, ip):
 def enrol_info(v: TokenIn, request: Request):
     with SessionLocal() as db:
         link, contact, _portal = _open_link(db, v.token, request, client_ip(request))
-        return {'display_name': contact.name, 'purpose': link.purpose}
+        # Said only to the holder of the link: whose page this is, so they know who is asking.
+        return {'display_name': contact.name, 'purpose': link.purpose, 'studio': studio_name(db, contact.project_id),
+                'project': getattr(db.get(Project, contact.project_id), 'name', '')}
 
 
 @router.post('/portal-api/passkey/enrol/options')

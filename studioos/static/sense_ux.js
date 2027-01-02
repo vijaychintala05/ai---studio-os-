@@ -226,7 +226,7 @@ async function senseOpenAction(actionId) {
     return;
   }
   if (actionId === 'bill') {
-    openSenseDrawer('New supplier bill', 'GST, TDS, Asset/COGS accounts, and partial PO billing.', '<div class="loading">Loading bill form…</div>', '', 'bill');
+    openSenseDrawer('New supplier bill', 'What the supplier charged, with GST and TDS. It can be for a whole purchase order, a part of one, or none.', '<div class="loading">Loading bill form…</div>', '', 'bill');
     try {
       if (!state.bk.billOpts) state.bk.billOpts = await api('/api/books/bill-options');
       if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'bill') {
@@ -258,7 +258,7 @@ async function senseOpenAction(actionId) {
     const titles = {
       transfer: ['Move money', 'Transfer between two bank or cash accounts.'],
       journal: ['Manual journal', 'Owner or accountant adjustment. Debits and credits must match.'],
-      account: ['New account / bank', 'Add a bank, credit card, expense, COGS, or sub-account.'],
+      account: ['New account / bank', 'Add a bank, a credit card, or any other account your books need.'],
     };
     openSenseDrawer(titles[actionId][0], titles[actionId][1], '<div class="loading">Loading accounts…</div>', '', actionId);
     try {
@@ -830,6 +830,16 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'k' || e.key === 'K') { e.preventDefault(); diMove(-1); }
 });
 
+async function inboxFind(words) {
+  if ((state.ticketWords || '') === words) return;
+  Object.assign(state, {ticketWords: words, ticketPageOffset: 0, ticketDetail: null});
+  await refresh();
+  const box = document.querySelector('#inboxFind input');
+  if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
+}
+document.addEventListener('submit', e => { if (e.target.id === 'inboxFind') { e.preventDefault(); inboxFind(e.target.elements.q.value.trim()); } });
+document.addEventListener('search', e => { if (e.target.closest?.('#inboxFind') && !e.target.value) inboxFind(''); });      // the box's own cross
+
 // ------------------------------------------------------------------ Split-Pane Approvals Inbox
 if (typeof tickets === 'function') {
   tickets = function () {
@@ -852,7 +862,7 @@ if (typeof tickets === 'function') {
     const filters = `<div class="sense-filter-bar" role="tablist" aria-label="Filter change requests">` +
       [['all', 'All'], ['pending', `Waiting (${state.workQueue?.waiting_tickets || 0})`], ['approved', 'Saved'], ['rejected', 'Rejected or undone']].map(([k, l]) =>
         `<button type="button" class="sense-filter-pill${filter === k ? ' active' : ''}" data-sense-tfilter="${k}">${esc(l)}</button>`
-      ).join('') + `</div>`;
+      ).join('') + `</div><form class="sbar sbar-in" id="inboxFind" role="search"><label class="sb-search">${icon('search', 14)}<input type="search" name="q" maxlength="80" placeholder="Find by project, client, person, number or words" aria-label="Find a request" value="${esc(state.ticketWords || '')}"></label><button type="submit" class="btn btn-secondary btn-sm">Find</button></form>`;
     const queue = filtered.length
       ? filtered.map(t => {
           const status = t.review_status || t.status;

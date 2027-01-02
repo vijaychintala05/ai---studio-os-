@@ -94,21 +94,27 @@ function gkHubBar() {
 }
 
 /* One section at a time, chosen with pills. list: [id, label, () => html]; only the shown section loads its data. */
+/* Which part of a screen was open, kept for this tab and person, so a refresh comes back to it. */
+const gkSectionKey = key => `gk-section:${Number(state.user?.id) || 0}:${key}`;
+function gkKeptSection(key) { try { return sessionStorage.getItem(gkSectionKey(key)); } catch (_) { return null; } }
 function gkSections(key, list) {
   const open = list.filter(Boolean);
   if (state.gk.ui.sectionAll) return open.map(s => s[2]()).join('');
-  const current = open.find(s => s[0] === state.gk.ui[key]) || open[0];
+  const current = open.find(s => s[0] === (state.gk.ui[key] ?? gkKeptSection(key))) || open[0];
   if (!current) return '';
   return `<div class="sense-filter-bar" role="tablist">` + open.map(([id, label]) =>
     `<button type="button" class="sense-filter-pill${id === current[0] ? ' active' : ''}" role="tab" aria-selected="${id === current[0]}" data-gk-click="section" data-key="${esc(key)}" data-id="${esc(id)}">${esc(label)}</button>`).join('') +
     `</div>` + current[2]();
 }
 
-GK_SCREENS._any = {click: {section: el => { state.gk.ui[el.dataset.key] = el.dataset.id; }}, submit: {}};
+GK_SCREENS._any = {click: {section: el => {
+  state.gk.ui[el.dataset.key] = el.dataset.id;
+  try { sessionStorage.setItem(gkSectionKey(el.dataset.key), el.dataset.id); } catch (_) { /* private window */ }
+}}, submit: {}};
 
 /* After drafting, offer the same review sheet the rest of the app uses (the Admin may approve there). */
 function gkDrafted(ticket, what) {
-  if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(ticket, what);   // its sheet says what happens next
+  if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(ticket, what === 'Drafted' ? 'Check this change' : what);   // its sheet says what happens next
   else notify(`${what} as change request #${ticket}. Nothing changes until it is approved.`);
   refresh();   // so the new request shows in Change requests and Approvals straight away
 }
@@ -202,7 +208,7 @@ function gkDecisionCards(key, items, emptyText) {
     ? `<button type="button" class="btn btn-secondary btn-sm" data-gk-click="dcPrev" data-key="${esc(key)}" aria-label="Previous">Previous</button>` +
       `<button type="button" class="btn btn-secondary btn-sm" data-gk-click="dcNext" data-key="${esc(key)}" aria-label="Next">Next</button>` : '';
   return `<div class="gk-dcard" data-dcard="${esc(key)}" data-dcard-id="${esc(String(it.id))}" tabindex="-1">` +
-    `<div class="gk-dcard-head"><strong>${open.length} need your decision</strong><span class="muted">${at + 1} of ${open.length}</span></div>` +
+    `<div class="gk-dcard-head"><strong>${open.length} ${open.length === 1 ? 'needs' : 'need'} your decision</strong><span class="muted">${at + 1} of ${open.length}</span></div>` +
     `<div class="gk-dcard-body"><div class="gk-dcard-title">${it.title}</div><dl class="gk-dcard-facts">${facts}</dl>` +
     (it.note ? `<p class="muted">${esc(it.note)}</p>` : '') + `</div>` +
     `<div class="gk-dcard-foot">${it.actions || ''}${nav}</div>` +

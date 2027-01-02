@@ -191,20 +191,43 @@ function uCatalogLoad(force=false){
   if(state.view==='universal')render();
  });
 }
+/* The choices for a field that points at a person, a project, a file or another record. */
+let uChoices={};
+async function uLoadChoices(type){
+ const wanted=[...new Set((type?.ui_form?.fields||[]).filter(f=>f.primitive==='reference'&&f.target).map(f=>f.target))];
+ await Promise.all(wanted.map(async t=>{uChoices[t]=await api('/api/graph/targets/'+encodeURIComponent(t)).catch(()=>[]);}));
+}
+/* Records are read in pages; the page says where it stands in the whole. */
+const U_PAGE=30;
+let uPage={total:0,offset:0,query:''};
+function uPageHtml(){
+ if(!uRecords.length)return '';
+ const last=Math.min(uPage.offset+uRecords.length,uPage.total);
+ return `<div class="row-actions"><span class="muted">${Number(uPage.offset)+1} to ${Number(last)} of ${Number(uPage.total)} records</span>`+
+  (uPage.total>U_PAGE?` <button type="button" class="btn btn-secondary btn-sm" data-u="page" data-to="${Number(uPage.offset)-U_PAGE}"${uPage.offset?'':' disabled'}>Previous</button> <button type="button" class="btn btn-secondary btn-sm" data-u="page" data-to="${Number(uPage.offset)+U_PAGE}"${last<uPage.total?'':' disabled'}>Next</button>`:'')+'</div>';
+}
+function uRecordCard(r,sel){
+ const id=Number(r.id),button=(u,words)=>`<button type="button" class="btn btn-secondary btn-sm" data-u="${u}" data-id="${id}">${words}</button>`;
+ const values=(r.shown||[]).map(v=>`<div><strong>${esc(v.label)}:</strong> ${esc(v.type==='date'?dayText(v.text)||v.text:v.text)}</div>`).join('');
+ return `<article class="newtype-card"><strong>${esc(r.label||'Record')}</strong> <span class="muted">#${id} · ${r.project?esc(r.project):'company-wide'}</span>${r.locked?' '+pill('Locked','warn'):''}<div class="universal-record-values">${values}</div>`+
+  `<div class="row-actions">${r.can_change?button('edit-record','Edit')+' '+button('delete-record','Remove')+' '+button('merge-record','Merge with another')+' ':''}${r.can_change&&uRelations.some(q=>q.source_type===sel.key)?button('link-record','Link to something')+' ':''}${state.user?.role==='viewer'?'':button('copy-record','Copy')+' '}${button('comments','Comments, follow, private note'+(r.can_lock?' and lock':''))}</div>`+
+  (r.why_not?`<p class="muted">${esc(r.why_not)}</p>`:uStepButtons(r))+`<div id="uTalk-${id}" data-type="${esc(r.type_key)}"></div></article>`;
+}
 function universalView(){
  uCatalogLoad();
  const tabs=uTypes.map(x=>`<button class="btn btn-secondary btn-sm" data-u="type" data-key="${esc(x.key)}">${esc(x.title)}</button>`).join(' ');
  const sel=uSelected;
- let body=sel?`<section class="panel"><div class="panel-head"><div><h2>${esc(sel.title)}</h2><p class="muted">Version ${Number(sel.definition_version)}</p>${isAdmin()?'<button class="btn btn-secondary btn-sm" data-u="extend-type">Ask to add optional fields</button>':''}</div></div><div class="panel-body"><form id="uRecordForm" class="universal-form"><label>Related project<select class="form-input" name="u-project"><option value="">Not project-related (authorized staff only)</option>${(state.projects||[]).map(p=>`<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>${uGroupFields(sel.ui_form.fields,f=>{
+ let body=sel?`<section class="panel"><div class="panel-head"><div><h2>${esc(sel.title)}</h2><p class="muted">${uEditing?`<strong>Editing “${esc(uEditing.label||'record')}” (#${Number(uEditing.id)}).</strong> It changes after approval.`:'Fill in the boxes to ask for a new record.'}</p>${isAdmin()?'<button class="btn btn-secondary btn-sm" data-u="extend-type">Ask to add optional fields</button>':''}</div></div><div class="panel-body"><form id="uRecordForm" class="universal-form"><label>Related project<select class="form-input" name="u-project"><option value="">No project</option>${(state.projects||[]).map(p=>`<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>${uGroupFields(sel.ui_form.fields,f=>{
  const key=esc(f.key);const label=esc(f.label);const required=f.required?' required':'';
  if(f.primitive==='boolean')return `<label class="universal-field"><span>${label}</span><select class="form-input" name="u-${key}"><option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option></select></label>`;
  if(f.primitive==='enum')return `<label class="universal-field"><span>${label}</span><select class="form-input" name="u-${key}"${required}><option value="">Select…</option>${f.options.map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('')}</select></label>`;
+ if(f.primitive==='reference'&&f.target)return `<label class="universal-field"><span>${label} ${f.required?'*':''}</span><select class="form-input" name="u-${key}" data-find${required}><option value="">Choose…</option>${(uChoices[f.target]||[]).map(o=>`<option value="${Number(o.id)}">${esc(o.label)}${o.detail?' · '+esc(o.detail):''}</option>`).join('')}</select></label>`;
  if(f.primitive==='quantity')return `<label class="universal-field"><span>${label} (exact quantity)</span><input class="form-input" inputmode="decimal" name="u-${key}" placeholder="e.g. 12.5000"${required}/><select class="form-input" name="u-unit-${key}">${f.units.map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('')}</select></label>`;
  const typ=f.primitive==='date'?'date':f.primitive==='datetime'?'datetime-local':f.primitive==='integer'?'number': 'text';
  const hint=f.primitive==='money'?'Exact INR value, e.g. 1200.50':f.primitive==='decimal'?'Exact decimal value':'';
  return `<label class="universal-field"><span>${label} ${f.required?'*':''}</span><input class="form-input" type="${typ}" name="u-${key}" ${typ==='number'?'step="1"':''} placeholder="${hint}" ${required}></label>`;
- })}<button class="btn btn-primary" type="submit">Send for approval</button></form></div></section>
- <section class="panel"><div class="panel-head"><div><h3>Records</h3><p class="muted">Saved only after a change request is approved</p></div></div><div class="panel-body"><div class="universal-filter"><label>Field<select class="form-input" id="uFilterField"><option value="">All records</option>${sel.ui_form.fields.filter(f=>['text','date','integer','decimal','enum'].includes(f.primitive)).map(f=>`<option value="${esc(f.key)}">${esc(f.label)}</option>`).join('')}</select></label><label>Operator<select id="uFilterOp" class="form-input"><option value="eq">Equals</option><option value="lte">On/before or ≤</option><option value="gte">On/after or ≥</option><option value="contains">Contains</option></select></label><label>Value<input id="uFilterValue" class="form-input" placeholder="Filter value"></label><button class="btn btn-secondary" data-u="filter">Apply filter</button></div><div class="universal-records">${uRecords.length?uRecords.map(r=>`<article class="newtype-card"><strong>#${r.id}</strong> · ${esc(r.type_key)} <button class="btn btn-secondary btn-sm" data-u="edit-record" data-id="${Number(r.id)}">Edit</button> <button class="btn btn-secondary btn-sm" data-u="delete-record" data-id="${Number(r.id)}">Soft delete</button> ${uRelations.some(q=>q.source_type===sel.key)?`<button class="btn btn-secondary btn-sm" data-u="link-record" data-id="${Number(r.id)}">Link related record</button>`:''} <button class="btn btn-secondary btn-sm" data-u="comments" data-id="${Number(r.id)}">Comments</button> <button class="btn btn-secondary btn-sm" data-u="copy-record" data-id="${Number(r.id)}">Copy</button> <button class="btn btn-secondary btn-sm" data-u="merge-record" data-id="${Number(r.id)}">Merge into…</button> <small>Project ${r.project_id??'not specified'}</small><div class="universal-record-values">${Object.entries(r.values||{}).map(([k,v])=>`<div><strong>${esc(k)}:</strong> ${uText(v)}</div>`).join('')}</div>${uStepButtons(r)}<div id="uTalk-${Number(r.id)}"></div></article>`).join(''):'<p class="muted">No records loaded. Use the filter or refresh button.</p>'}</div><button class="btn btn-secondary" data-u="load-records">Refresh records</button> <button class="btn btn-secondary" data-u="dashboard">Count dashboard</button> ${sel.ui_form.fields.some(f=>f.primitive==='enum')?'<button class="btn btn-secondary" data-u="stage-times">Time at each stage</button>':''} <div id="uStages"></div> ${isAdmin()?'<button class="btn btn-secondary" data-u="new-view">Propose saved view</button> <button class="btn btn-secondary" data-u="new-workflow">Propose notification rule</button>':''}</div></section>`:'';
+ })}<button class="btn btn-primary" type="submit">${uEditing?'Send the changes for approval':'Send for approval'}</button>${uEditing?' <button class="btn btn-secondary" type="button" data-u="stop-editing">Cancel</button>':''}</form></div></section>
+ <section class="panel"><div class="panel-head"><div><h3>Records</h3><p class="muted">Saved only after a change request is approved</p></div></div><div class="panel-body"><div class="universal-filter"><label>Field<select class="form-input" id="uFilterField"><option value="">All records</option>${sel.ui_form.fields.filter(f=>['text','date','integer','decimal','enum'].includes(f.primitive)).map(f=>`<option value="${esc(f.key)}">${esc(f.label)}</option>`).join('')}</select></label><label>Match<select id="uFilterOp" class="form-input"><option value="eq">Is exactly</option><option value="lte">On or before, or at most</option><option value="gte">On or after, or at least</option><option value="contains">Has the words</option></select></label><label>Value<input id="uFilterValue" class="form-input" placeholder="Filter value"></label><button class="btn btn-secondary" data-u="filter">Apply filter</button></div><div class="universal-records">${uRecords.length?uRecords.map(r=>uRecordCard(r,sel)).join(''):'<p class="muted">No records match.</p>'}</div>${uPageHtml()}<button class="btn btn-secondary" data-u="load-records">Refresh records</button> ${sel.ui_form.fields.some(f=>f.primitive==='enum')?'<button class="btn btn-secondary" data-u="stage-times">Time at each stage</button>':''} <div id="uStages"></div> ${isAdmin()?'<button class="btn btn-secondary" data-u="new-view">New saved view</button> <button class="btn btn-secondary" data-u="new-workflow">New reminder</button>':''}</div></section>`:'';
  return head('Custom record types','Your own kinds of record, with the boxes you choose. The owner approves every new kind.')+
  `<div class="universal-toolbar"><button class="btn btn-secondary" data-u="load-types">Refresh</button> ${isAdmin()?'<button class="btn btn-secondary" data-u="edit-rule">Who can change records</button>':''} ${isAdmin()?'<button class="btn btn-primary" data-u="new-type">New kind of record</button>':''}</div><div class="universal-tabs">${tabs||`<p>${uCatalog.busy?'Loading your kinds of record…':uCatalog.failed?'The kinds of record could not be loaded. Press Refresh.':'No kinds of record yet. Add the first one.'}</p>`}</div><p class="muted" id="uNotice" role="status">${esc(uNotice)}</p>${typeof uBuilderHtml==='function'?uBuilderHtml():''}${body}
  <section class="panel"><div class="panel-body"><h3>Saved views</h3>${uViews.length?'':`<p class="muted">${uCatalog.busy?'Loading…':'No saved views yet. Open a kind of record, filter it, and save the view.'}</p>`}
@@ -218,7 +241,7 @@ function universalView(){
  ${uDocPreview?`<article class="newtype-card universal-doc-preview"><p class="muted"><strong>UNAPPROVED DRAFT</strong> · ${esc(uDocPreview.title)} · Project #${Number(uDocPreview.project_id)}</p><div class="universal-doc-table"><table><thead><tr>${uDocPreview.columns.map(c=>`<th>${esc(c.replaceAll('_',' '))}</th>`).join('')}</tr></thead><tbody>${uDocPreview.rows.map(r=>`<tr>${r.cells.map(v=>`<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>${uDocPreview.total!==null?`<p class="universal-doc-total">Calculated total: ${esc(uDocPreview.total)}</p>`:''}<p class="muted">Review all ${uDocPreview.source_records?.length||0} source records, relationships, figures and terms. This preview is not a posted financial document.</p>${uDocPreview.aggregates?.map(a=>`<div><strong>${esc(a.label)}</strong>: ${esc(a.value)}</div>`).join('')||''}${uDocPreview.sections?.map(a=>`<div class="universal-doc-section"><strong>${esc(a.title)}</strong><p>${esc(a.text)}</p></div>`).join('')||''}${isAdmin()?`<button class="btn btn-primary btn-sm" data-u="issue-document" data-key="${esc(uDocPreview.template_key)}">Propose issuing this reviewed snapshot</button>`:''}</article>`:''}
  ${uDocHistory.length?`<article class="newtype-card"><strong>Document issue / withdrawal history (append-only)</strong>${uDocHistory.map(h=>`<div class="universal-doc-history"><strong>Revision ${Number(h.revision)}</strong> · ${esc(h.state)} · Ticket #${Number(h.ticket_id)} · ${esc(h.template_key)} <a href="/api/universal/documents/issued/${Number(h.id)}.pdf" target="_blank" rel="noopener">Historical PDF</a> ${isAdmin()&&h===uDocHistory[0]&&h.state==='issued'?`<button class="btn btn-secondary btn-sm" data-u="withdraw-document" data-key="${esc(h.template_key)}" data-revision="${Number(h.revision)}">Propose withdrawal</button>`:''}<small>SHA256 ${esc(h.snapshot_hash)}</small></div>`).join('')}</article>`:''}
  <h3>Notices from your rules</h3>${uNotifications.length?'':'<p class="muted">No notices.</p>'}
- ${uNotifications.map(n=>`<article class="newtype-card"><strong>${esc(n.message)}</strong></article>`).join('')}</div></section>`;
+ ${uNotifications.map(n=>`<article class="newtype-card"><strong>${esc(n.message)}</strong><br><span class="muted">${esc(n.type_title||'')}: ${esc(n.record||'')}${n.project?' · '+esc(n.project):''} · ${esc(time(n.created_at))}</span></article>`).join('')}</div></section>`;
 }
 let uFinanceReady=Promise.resolve();
 /* The trial balance of the company on show. It opens the page, and comes back whenever a report or form on the right is closed. */
@@ -302,24 +325,29 @@ function uFillForm(values,projectId){
  const form=document.getElementById('uRecordForm');form.elements['u-project'].value=projectId||'';
  for(const f of uSelected.ui_form.fields){
   const input=form.elements['u-'+f.key];const v=values[f.key];if(!input||v===undefined||v===null)continue;
+  if(f.primitive==='reference'&&f.target&&![...input.options].some(o=>o.value===String(v)))input.add(new Option('The one chosen now',String(v)));
   input.value=f.primitive==='money'?v.amount:f.primitive==='quantity'?v.value:f.primitive==='datetime'?uLocalTime(v):String(v);
   if(f.primitive==='quantity')form.elements['u-unit-'+f.key].value=v.unit;
  }
 }
 /* The record being kept, with its empty fields filled from the other one. Nothing is overwritten. */
+const uDays=n=>Number(n)<0.1?'under a day':`${Number(n)} day${Number(n)===1?'':'s'}`;
 function uMergedValues(keep,other){
  const out={...keep};
  for(const [k,v] of Object.entries(other))if(out[k]===undefined||out[k]===null||out[k]==='')out[k]=v;
  return out;
 }
 
-/* Comments under one record. */
+/* What belongs to one record beside its boxes: comments, follow, lock and a private note. The record's own page and the list
+   here both show it; the box it stands in says which kind of record it is. */
+const uTalkKey=id=>document.getElementById('uTalk-'+id)?.dataset.type||uSelected?.key||'';
 async function uShowComments(id){
  const box=document.getElementById('uTalk-'+id);if(!box)return;
- const r=await api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${id}/comments`);
- const mine=await api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${id}/my-note`);
+ const key=encodeURIComponent(uTalkKey(id)),typed=document.getElementById('uSay-'+id)?.value||'';
+ const [r,mine]=await Promise.all([api(`/api/universal/records/${key}/${id}/comments`),api(`/api/universal/records/${key}/${id}/my-note`)]);
+ const people=(r.people||[]).map(p=>`<option value="${esc(p.username)}">${esc(p.name)}</option>`).join('');
  box.innerHTML=`<label class="field" for="uNote-${id}"><span>My private note (only you see it in StudioOS)</span><textarea class="form-input" id="uNote-${id}" maxlength="2000">${esc(mine.body)}</textarea></label><button type="button" class="btn btn-secondary btn-sm" data-u="save-note" data-id="${id}">Save my note</button>`+(r.locked?'<p><strong>Locked.</strong> It cannot be changed or removed.</p>':'')+(r.can_lock?`<button type="button" class="btn btn-secondary btn-sm" data-u="lock" data-id="${id}" data-on="${r.locked?'':'1'}">${r.locked?'Unlock':'Lock record'}</button> `:'')+`<button type="button" class="btn btn-secondary btn-sm" data-u="follow" data-id="${id}" data-on="${r.following?'':'1'}">${r.following?'Stop following':'Follow this record'}</button>`+(r.comments.map(c=>`<p><strong>${esc(c.by)}</strong> <small class="muted">${esc(time(c.at))}</small><br>${esc(c.body)}</p>`).join('')||'<p class="muted">No comments yet.</p>')+
-  (r.can_add?`<label class="field" for="uSay-${id}"><span>Add a comment. Type @ and a sign-in name to tell someone.</span><textarea class="form-input" id="uSay-${id}" maxlength="2000"></textarea></label><button type="button" class="btn btn-primary btn-sm" data-u="add-comment" data-id="${id}">Save comment</button>`:'');
+  (r.can_add?`<label class="field" for="uSay-${id}"><span>Add a comment</span><textarea class="form-input" id="uSay-${id}" maxlength="2000">${esc(typed)}</textarea></label>${people?`<label class="field" for="uTell-${id}"><span>Tell someone about it</span><select class="form-input" id="uTell-${id}" data-u-tell="${id}"><option value="">Choose a person…</option>${people}</select></label>`:''}<button type="button" class="btn btn-primary btn-sm" data-u="add-comment" data-id="${id}">Save comment</button>`:'');
 }
 document.addEventListener('change',e=>{
  if(e.target.id!=='uBooksCompany')return;
@@ -413,7 +441,7 @@ document.addEventListener('submit',async e=>{
    With lines the amount is their total; without any the form works as before. The server applies the same BOQ rules. */
 /* The lines of an order: an item from the project's BOQ, from the firm's item list, or typed. A BOQ item is linked, so its
    balance moves with the order. The amount is the lines added up; with no line, a total can be typed. */
-function purchaseOrderLines(form, firmItems) {
+function purchaseOrderLines(form, firmItems, kept) {
  const list = form.querySelector('[data-po-lines]'), note = form.querySelector('[data-po-boq-note]'), choices = form.querySelector('#poItemChoices');
  const amount = form.elements.amount;
  const key = text => String(text || '').trim().toLowerCase();
@@ -438,7 +466,7 @@ function purchaseOrderLines(form, firmItems) {
   if (rows().some(filled)) { amount.readOnly = true; amount.value = total ? (total / 100).toFixed(2) : ''; }
   else if (amount.readOnly) { amount.readOnly = false; amount.value = ''; }
  }
- function add(focus) {
+ function add(focus, kept) {
   const row = document.createElement('div');
   row.className = 'form-grid po-line';
   row.innerHTML = '<label class="field po-line-item"><span data-po-name>Item</span><input class="form-input" data-po-item list="poItemChoices" maxlength="120" autocomplete="off" placeholder="Type it, or pick from the list"></label>' +
@@ -446,6 +474,7 @@ function purchaseOrderLines(form, firmItems) {
     '<label class="field"><span>Rate each (₹)</span><input class="form-input" data-po-rate inputmode="decimal"></label>' +
     '<div class="row-actions"><button class="btn btn-secondary btn-sm" type="button" data-po-remove>Remove</button></div><p class="muted span-all" data-po-balance role="status"></p>';
   list.appendChild(row);
+  if (kept) for (const key of ['item', 'qty', 'rate']) row.querySelector(`[data-po-${key}]`).value = kept[key];
   row.querySelector('[data-po-item]').addEventListener('change', () => {
    const rate = row.querySelector('[data-po-rate]'), item = linked(row);
    if (item?.rate_paise && !rate.value) rate.value = (item.rate_paise / 100).toFixed(2);
@@ -461,8 +490,10 @@ function purchaseOrderLines(form, firmItems) {
     (firmItems || []).map(item => `<option value="${esc(item.name)}">Item list</option>`).join('');
  }
  form.querySelector('[data-po-add]').addEventListener('click', () => add(true));
- offer(); add(false);
+ offer();
+ (kept?.length ? kept : [null]).forEach(row => add(false, row));
  return {
+  typed: () => rows().map(read),
   async load(projectId) {
    const mine = request = {};
    boq = []; offer(); update(); note.textContent = '';
@@ -488,6 +519,9 @@ function purchaseOrderLines(form, firmItems) {
   },
  };
 }
+/* An order somebody left half-way, to add its supplier for example. It comes back when the form is opened again, until it is sent. */
+let poKept = null;      // {who, fields, lines}
+const poKeptNow = () => poKept?.who === state.session ? poKept : null;
 async function openPurchaseOrder(chosen = {}) {
  openSenseDrawer('New purchase order', 'What you are buying, from whom, and where it should go.', '<div class="loading">Loading the order form…</div>', '', 'order');
  try {
@@ -515,12 +549,23 @@ function purchaseOrderForm(output, options, chosen = {}) {
    '<div class="row-actions span-all"><button class="btn btn-secondary btn-sm" type="button" data-po-add>+ Add an item</button></div>'+
    '<label class="field"><span>Order total (₹)</span><input class="form-input" name="amount" inputmode="decimal" required></label>'+
    '<label class="field span-all"><span>Note to the supplier (optional)</span><textarea class="form-input" name="note" rows="2" maxlength="500"></textarea></label></div></fieldset>'+
-   '<div class="row-actions form-actions"><button class="btn btn-primary" type="submit">Send for approval</button></div></form>';
+   '<div class="notice warn span-all" data-po-refused role="status" hidden></div><div class="row-actions form-actions"><button class="btn btn-primary" type="submit">Send for approval</button></div></form>';
  const form = output.querySelector('#uPurchaseOrderForm');
  const project = () => choices.find(row => row.id === Number(form.elements.project_id.value));
- const items = purchaseOrderLines(form, options.items);
+ const kept = poKeptNow();
+ if (kept) for (const [name, value] of Object.entries(kept.fields)) if (form.elements[name] && !(name in chosen && chosen[name])) form.elements[name].value = value;
+ const items = purchaseOrderLines(form, options.items, kept?.lines);
+ const keep = () => { poKept = {who: state.session, lines: items.typed(), fields: Object.fromEntries(['project_id', 'supplier_id', 'po_number', 'order_date', 'delivery_date', 'delivery_place', 'note'].map(name => [name, form.elements[name].value]))}; };
+ form.addEventListener('input', keep);
+ form.addEventListener('change', keep);
  const forProject = () => {
-  form.elements.company.value = options.companies.find(row => row.id === project()?.company_id)?.name || '';
+  const company = options.companies.find(row => row.id === project()?.company_id);
+  form.elements.company.value = company?.name || '';
+  // A company that enters purchases in the chat refuses orders. Say so before the form is filled in, not after.
+  const why = company?.bills_refused || '', box = form.querySelector('[data-po-refused]');
+  box.hidden = !why;
+  box.textContent = why;
+  form.querySelector('button[type="submit"]').disabled = Boolean(why);
   return items.load(project()?.id);
  };
  form.elements.project_id.addEventListener('change', forProject);
@@ -544,6 +589,7 @@ function purchaseOrderForm(output, options, chosen = {}) {
           po_number:said('po_number'), amount_paise:amount, ...(lines.length ? {lines} : {}), ...extra},
    })});
    delete form.dataset.edited;   // sent: closing the panel must not ask about it
+   poKept = null;
    if (SENSE_DRAWER.kind === 'order') closeSenseDrawer();
    await refresh();
    await senseOfferImmediateReview(sent.ticket_id, 'Purchase order ' + said('po_number') + ' sent for approval');
@@ -724,11 +770,18 @@ document.addEventListener('submit',async e=>{
  }catch(err){notify(err.message,true);}
  finally{if(button)button.disabled=false;}
 });
-async function uLoadRecords(query=''){
+async function uLoadRecords(query='',offset=0){
  if(!uSelected)return;
- const r=await api('/api/universal/records/'+encodeURIComponent(uSelected.key)+(query?'?'+query:''));
- uRecords=r.records;uNotice=`${r.total} matching records`;render();
+ const ask=new URLSearchParams(query);ask.set('limit',U_PAGE);ask.set('offset',Math.max(0,offset));
+ const r=await api('/api/universal/records/'+encodeURIComponent(uSelected.key)+'?'+ask);
+ uRecords=r.records;uPage={total:r.total,offset:r.offset||0,query};uNotice=`${r.total} matching record${r.total===1?'':'s'}`;render();
 }
+// Choosing a person puts their @name into the comment, so nobody has to know sign-in names.
+document.addEventListener('change',e=>{
+ const id=e.target.dataset?.uTell;if(!id||!e.target.value)return;
+ const say=document.getElementById('uSay-'+id);
+ say.value=(say.value.trim()+' @'+e.target.value).trim()+' ';e.target.value='';say.focus();
+});
 document.addEventListener('click',async e=>{
  const b=e.target.closest('[data-u]');if(!b)return;
  const action=b.dataset.u;
@@ -780,18 +833,17 @@ document.addEventListener('click',async e=>{
    uNotice=`Unapproved draft with ${uDocPreview.rows.length} approved business records; review before issuing`;
    render();return;
   }
-  if(action==='run-view'){const x=await api('/api/universal/saved-views/'+encodeURIComponent(b.dataset.key)+'/records');uNotice=`Saved view ${x.title}: ${x.total} visible records`;uRecords=x.records;render();return;}
+  if(action==='run-view'){const x=await api('/api/universal/saved-views/'+encodeURIComponent(b.dataset.key)+'/records');uNotice=`Saved view ${x.title}: ${x.total} visible records`;uRecords=x.records;uPage={total:x.total,offset:0,query:''};render();return;}
   if(action==='load-types'){uCatalogLoad(true);render();return;}
-  if(action==='type'){uBuilder=null;uSelected=await api('/api/universal/types/'+encodeURIComponent(b.dataset.key));uRecords=[];await uLoadRecords();return;}
+  if(action==='type'){uBuilder=null;uSelected=await api('/api/universal/types/'+encodeURIComponent(b.dataset.key));uEditing=null;uRecords=[];await uLoadChoices(uSelected);await uLoadRecords();return;}
+  if(action==='page'){await uLoadRecords(uPage.query,Number(b.dataset.to));return;}
+  if(action==='stop-editing'){uEditing=null;uNotice='';render();return;}
   if(action==='load-records'){await uLoadRecords();return;}
   if(action==='filter'){
    const name=document.getElementById('uFilterField').value;
    const val=document.getElementById('uFilterValue').value;
    const op=document.getElementById('uFilterOp').value;
    await uLoadRecords(name?new URLSearchParams({filter_field:name,filter_op:op,filter_value:val}).toString():'');return;
-  }
-  if(action==='dashboard'){
-   const r=await api('/api/universal/dashboard/'+encodeURIComponent(uSelected.key));uNotice=`${uSelected.title}: ${r.value} approved records (accessible to you)`;render();return;
   }
   if(action==='step-record'){
    const r=await api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${Number(b.dataset.id)}`);
@@ -810,7 +862,7 @@ document.addEventListener('click',async e=>{
    const fields=uSelected.ui_form.fields.filter(f=>f.primitive==='enum'),field=fields.find(f=>/status|stage/i.test(f.key))||fields[0];
    const r=await api(`/api/universal/stage-times/${encodeURIComponent(uSelected.key)}?field=${encodeURIComponent(field.key)}`);
    const rows=Object.entries(r.stages);
-   document.getElementById('uStages').innerHTML=rows.length?`<table class="data-table"><thead><tr><th>${esc(field.label)}</th><th>Records</th><th>Average days</th><th>Longest</th></tr></thead><tbody>${rows.map(([k,v])=>`<tr><td>${esc(k)}</td><td>${Number(v.records)}</td><td>${Number(v.average_days)}</td><td>${Number(v.longest_days)}</td></tr>`).join('')}</tbody></table>`:'<p class="muted">No history yet.</p>';return;
+   document.getElementById('uStages').innerHTML=rows.length?`<table class="data-table"><thead><tr><th>${esc(field.label)}</th><th>Records that were here</th><th>Average days here</th><th>Longest</th></tr></thead><tbody>${rows.map(([k,v])=>`<tr><td>${esc(k)}</td><td>${Number(v.records)}</td><td>${uDays(v.average_days)}</td><td>${uDays(v.longest_days)}</td></tr>`).join('')}</tbody></table><p class="muted">A record is counted at every stage it has been through, so the numbers add up to more than the ${Number(r.records)} records. The days at the stage it is at now run up to today.</p>`:'<p class="muted">No history yet.</p>';return;
   }
   if(action==='copy-record'){
    const r=await api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${Number(b.dataset.id)}`);
@@ -818,52 +870,60 @@ document.addEventListener('click',async e=>{
    uFillForm(r.values,r.project_id);document.getElementById('uRecordForm').scrollIntoView({block:'center'});return;
   }
   if(action==='merge-record'){
-   const from=Number(b.dataset.id),into=Number(String(await askText(`Merge record #${from} into which record? Enter its number.`)||'').replace('#',''));
-   if(!into)return;
-   if(into===from)throw new Error('Choose a different record.');
+   const from=Number(b.dataset.id),box=document.getElementById('uTalk-'+from),key=uTalkKey(from);
+   if(!b.dataset.into){
+    const project=(await api(`/api/graph/record/${from}`)).project_id||null;
+    const others=(await api('/api/graph/records/'+encodeURIComponent(key)+'?limit=200'+(project?'&project_id='+project:''))).records.filter(r=>r.id!==from&&(r.project_id||null)===project);
+    box.innerHTML=others.length?`<label class="field" for="uInto-${from}"><span>Merge it into which one? Only records of the same project are listed.</span><select class="form-input" id="uInto-${from}" data-find><option value="">Choose…</option>${others.map(r=>`<option value="${Number(r.id)}">${esc(r.label)} · #${Number(r.id)}</option>`).join('')}</select></label><button type="button" class="btn btn-primary btn-sm" data-u="merge-record" data-id="${from}" data-into="1">Fill in the merged record</button>`
+     :'<p class="muted">There is no other record of this kind in the same project.</p>';return;
+   }
+   const into=Number(document.getElementById('uInto-'+from).value);
+   if(!into)throw new Error('Choose the record to keep.');
+   if(state.view!=='universal'){await gMerge(key,from,into);return;}
    const [other,keep]=await Promise.all([from,into].map(id=>api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${id}`)));
    if((other.project_id||null)!==(keep.project_id||null))throw new Error('Both records must belong to the same project.');
    uEditing=keep;render();uFillForm(uMergedValues(keep.values,other.values),keep.project_id);
-   uNotice=`Record #${into} with its empty fields filled from #${from}. Check it and send it for approval. After it is approved, delete #${from} yourself. Links and comments stay where they are.`;
+   uNotice=`Record #${into} with its empty boxes filled from #${from}. Check it and send it for approval. After it is approved, remove #${from} yourself. Links and comments stay where they are.`;
    document.getElementById('uNotice').textContent=uNotice;document.getElementById('uRecordForm').scrollIntoView({block:'center'});return;
   }
   if(action==='comments'){await uShowComments(Number(b.dataset.id));return;}
   if(action==='follow'){
    const id=Number(b.dataset.id),on=b.dataset.on==='1';
-   await api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${id}/follow`,{method:'PUT',body:JSON.stringify({following:on})});
+   await api(`/api/universal/records/${encodeURIComponent(uTalkKey(id))}/${id}/follow`,{method:'PUT',body:JSON.stringify({following:on})});
    await uShowComments(id);notify(on?'You will be told when this record changes.':'You stopped following it.');return;
   }
   if(action==='lock'){
    const id=Number(b.dataset.id),on=b.dataset.on==='1';
-   await api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${id}/lock`,{method:'PUT',body:JSON.stringify({locked:on})});
+   await api(`/api/universal/records/${encodeURIComponent(uTalkKey(id))}/${id}/lock`,{method:'PUT',body:JSON.stringify({locked:on})});
+   if(state.view==='work')await gOpen(id);else await uLoadRecords(uPage.query,uPage.offset);
    await uShowComments(id);notify(on?'Record locked.':'Record unlocked.');return;
   }
   if(action==='save-note'){
    const id=Number(b.dataset.id),body=document.getElementById('uNote-'+id).value;
-   await api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${id}/my-note`,{method:'PUT',body:JSON.stringify({body})});
+   await api(`/api/universal/records/${encodeURIComponent(uTalkKey(id))}/${id}/my-note`,{method:'PUT',body:JSON.stringify({body})});
    notify('Your note is saved.');return;
   }
   if(action==='add-comment'){
    const id=Number(b.dataset.id),input=document.getElementById('uSay-'+id),body=input.value.trim();
    if(!body)throw new Error('Write something first.');
-   const r=await api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${id}/comments`,{method:'POST',body:JSON.stringify({body})});
-   await uShowComments(id);
-   notify(r.told.length?'Comment saved. Told '+r.told.join(', ')+'.':'Comment saved.');return;
+   const r=await api(`/api/universal/records/${encodeURIComponent(uTalkKey(id))}/${id}/comments`,{method:'POST',body:JSON.stringify({body})});
+   input.value='';await uShowComments(id);
+   const missed=(r.not_told||[]).map(n=>'@'+n).join(', ');
+   notify('Comment saved.'+(r.told.length?' Told '+r.told.join(', ')+'.':'')+(missed?` Nobody here is called ${missed}, or they cannot open this record, so no one was told.`:''),Boolean(missed));return;
   }
   if(action==='edit-record'){
    const r=await api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${Number(b.dataset.id)}`);
    uEditing=r;render();
    uFillForm(r.values,r.project_id);
-   uNotice=`Editing record #${r.id}. Changes still need a change request.`;
    document.getElementById('uRecordForm').scrollIntoView({block:'center'});return;
   }
   if(action==='delete-record'){
-   const r=await api(`/api/universal/records/${encodeURIComponent(uSelected.key)}/${Number(b.dataset.id)}`);
-   if(!await askConfirm(`Propose soft-deleting record #${r.id}? Related records block deletion.`))return;
+   const r=await api(`/api/universal/records/${encodeURIComponent(uTalkKey(Number(b.dataset.id)))}/${Number(b.dataset.id)}`);
+   if(!await askConfirm(`Ask to remove “${r.label||'record'}” (#${r.id})? It goes after approval, and its history is kept. If it is linked to other records, remove those links first.`))return;
    const t=await api('/api/universal/proposals',{method:'POST',body:JSON.stringify({kind:'metadata_record_delete',
-     data:{type_key:uSelected.key,record_id:r.id,expected_version:r.current_version},
-     evidence:'User requests reversible soft-delete of metadata record '+r.id})});
-   uNotice=`Soft deletion is pending approval in ticket #${t.ticket_id}`;render();return;
+     data:{type_key:uTalkKey(r.id),record_id:r.id,expected_version:r.current_version},
+     evidence:'Removal asked for on the record'})});
+   uNotice=`Removing it waits for approval (request #${t.ticket_id}).`;notify(uNotice);if(state.view==='universal')render();return;
   }
   if(action==='load-companies'){uFinance=await api('/api/finance-ledger/entities');uBooks.at=0;render();return;}
   if(action==='integrity'){
@@ -961,7 +1021,7 @@ document.addEventListener('click',async e=>{
     <p class="muted">Creates a draft company and starter chart of accounts for approval.</p>
     <fieldset class="form-section"><legend>Company</legend><div class="form-section-body">
     <label class="field"><span>Company name</span><input class="form-input" name="entity_name" required maxlength="160" placeholder="e.g. Studio Design Pvt Ltd"></label>
-    <label class="field"><span>GST state</span><select class="form-input" name="state_code" required><option value="">Choose the company's state</option>${Object.entries(typeof SALES_STATES!=='undefined'?SALES_STATES:{}).map(([c,n])=>`<option value="${esc(c)}">${esc(n)} (${esc(c)})</option>`).join('')}</select></label>
+    <label class="field"><span>GST state</span><select class="form-input" name="state_code" required><option value="">Choose the company's state</option>${Object.entries(typeof SALES_STATES!=='undefined'?SALES_STATES:{}).sort((a,b)=>a[1].localeCompare(b[1])).map(([c,n])=>`<option value="${esc(c)}">${esc(n)} (${esc(c)})</option>`).join('')}</select></label>
     </div></fieldset><fieldset class="form-section"><legend>Bank account</legend><div class="form-section-body">
     <label class="field"><span>Bank account name</span><input class="form-input" name="bank_name" required maxlength="120" placeholder="e.g. HDFC Current"></label>
     <label class="field"><span>Bank account last 4 digits</span><input class="form-input" name="bank_masked" required inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" title="The last 4 digits of the account number"></label>

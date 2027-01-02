@@ -85,6 +85,17 @@ def mark_read(db: Session, user: User, event_id: int, at: dt.datetime | None = N
     return {'id': event_id, 'read': True}
 
 
+def mark_all_read(db: Session, user: User) -> dict:
+    """Every notice already delivered to this person. One that waits for quiet hours to end stays new."""
+    when = now()
+    seen = select(NotificationRead.event_id).where(NotificationRead.user_id == user.id)
+    for ident in db.scalars(select(NotificationEvent.id).where(NotificationEvent.recipient_id == user.id, NotificationEvent.deliver_at <= when,
+                                                               NotificationEvent.id.not_in(seen))).all():
+        db.add(NotificationRead(user_id=user.id, event_id=ident, read_at=when))
+    db.flush()
+    return {'read': True}
+
+
 def set_quiet_hours(db: Session, user: User, start: int, end: int, at: dt.datetime | None = None) -> dict:
     try:
         core.check_quiet_hours(start, end)

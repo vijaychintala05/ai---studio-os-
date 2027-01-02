@@ -7,6 +7,7 @@ or files that are not approved uploads of this project.
 """
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -27,6 +28,9 @@ from .security import permit
 
 router = APIRouter()
 RECORD_TYPE, ACTION_TYPE = 'conversation_record', 'conversation_action'
+
+
+CLIENT_DOES = re.compile(r'client\s*:\s*', re.I)        # "Client: pay the advance" is the client's own to do
 
 
 class ActionIn(BaseModel):
@@ -77,7 +81,9 @@ def _build(db, project_id, records, thread_ok, for_client):
         acts = []
         for a in sorted((x for x in actions if (x.data or {}).get('record') == rec.id), key=lambda x: x.id):
             d = a.data or {}
-            item = {'id': a.id, 'text': d.get('text', ''), 'owner': users.get(d.get('owner'), ''), 'due_date': d.get('due_date', ''),
+            by_client = CLIENT_DOES.match(str(d.get('text', '')))
+            item = {'id': a.id, 'text': d.get('text', '')[by_client.end():] if by_client and for_client else d.get('text', ''), 'by_client': bool(by_client),
+                    'owner': users.get(d.get('owner'), ''), 'due_date': d.get('due_date', ''),
                     'state': d.get('progress', 'Open'), 'note': d.get('resolution_note', ''),
                     'message_ids': [p.message_id for p in mine if p.action_id == a.id]}
             doc = db.get(Document, d['resolution_file']) if type(d.get('resolution_file')) is int else None

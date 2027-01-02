@@ -159,7 +159,7 @@ def _kind_flags(db,kind,data,exclude_id=None):
         current = db.get(Project, ident) if kind == 'update_project' and type(ident) is int else None
         name = data.get('name', current.name if current else None)
         if not name:flags.append('missing_project_name')
-        if not data.get('location', current.location if current else None):flags.append('missing_location')
+        if (current is None or 'location' in data) and not data.get('location'):flags.append('missing_location')
         # An edit is checked for a repeat only where it changes the name, client or phone; the rest was checked when it was added.
         renamed=current is None or normalized(name)!=normalized(current.name)
         for p in db.scalars(select(Project)).all() if renamed else []:

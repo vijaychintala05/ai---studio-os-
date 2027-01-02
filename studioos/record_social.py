@@ -37,7 +37,7 @@ def tell_followers(db, rec, *, actor_id: int | None, what: str, skip=()):
     to = [p.id for p in people if p.id != actor_id and p.id not in skip and universal_engine.can_read_record(db, p, rt, rec)]
     if to:
         notifications.send(db, to, kind='record_followed', urgency='normal', title='A record you follow changed',
-                           body=f'{what} {rt.title} #{rec.id}.', created_by_id=actor_id)
+                           body=f'{what} {rt.title} #{rec.id}.', link=_link(rec), created_by_id=actor_id)
 
 
 class LockIn(BaseModel):
@@ -72,14 +72,26 @@ def mentioned_people(db, rt, rec, text: str, author_id: int) -> list[User]:
     return [p for p in people if p.id != author_id and universal_engine.can_read_record(db, p, rt, rec)]
 
 
+def _people_to_tell(db, rt, rec, user) -> list[dict]:
+    """Who can be named with @ here: active people who may open this record."""
+    people = db.scalars(select(User).where(User.active.is_(True), User.id != user.id).order_by(User.display_name).limit(300)).all()
+    return [{'username': p.username, 'name': p.display_name or p.username} for p in people
+            if universal_engine.can_read_record(db, p, rt, rec)]
+
+
+def _link(rec) -> str:
+    return f'/#/record/{rec.id}'
+
+
 @router.get('/records/{type_key}/{record_id}/comments')
 def list_comments(type_key: str, record_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    _record(db, user, type_key, record_id)
+    rt, rec = _record(db, user, type_key, record_id)
     rows = db.scalars(select(RecordComment).where(RecordComment.record_id == record_id)
                       .order_by(RecordComment.id.desc()).limit(100)).all()
     return {'comments': [_out(r) for r in reversed(rows)], 'can_add': user.role != 'viewer',
             'following': db.get(RecordFollow, (user.id, record_id)) is not None,
-            'locked': record_is_locked(db, record_id), 'can_lock': user.role == 'admin'}
+            'people': [] if user.role == 'viewer' else _people_to_tell(db, rt, rec, user),
+            **universal_engine.change_state(db, user, record_id)}
 
 
 @router.put('/records/{type_key}/{record_id}/lock')
@@ -128,12 +140,14 @@ def add_comment(type_key: str, record_id: int, v: CommentIn, user: User = Depend
     if people:
         notifications.send(db, [p.id for p in people], kind='record_mention', urgency='needs_action',
                            title='You were mentioned in a comment', body=f'{author} mentioned you on {rt.title} #{rec.id}.',
-                           created_by_id=user.id)
+                           link=_link(rec), created_by_id=user.id)
     tell_followers(db, rec, actor_id=user.id, what=f'{author} commented on', skip={x.id for x in people})
     db.commit()
     if people:
         web_push.deliver_due(db)
-    return {'comment': _out(row), 'told': [p.display_name or p.username for p in people]}
+    found = {p.username.lower() for p in people} | {user.username.lower()}
+    missed = sorted({m.rstrip('.-_') for m in _MENTION.findall(body) if m.rstrip('.-_').lower() not in found})
+    return {'comment': _out(row), 'told': [p.display_name or p.username for p in people], 'not_told': missed}
 
 
 def stage_durations(history, field: str, today) -> dict:

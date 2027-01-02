@@ -9,7 +9,7 @@ read = lambda name: (STATIC / name).read_text(encoding='utf-8')
 def test_decision_cards_are_one_shared_piece_and_timesheets_uses_it():
     kit = read('gapkit.js')
     assert 'function gkDecisionCards(' in kit and 'function gkDecided(' in kit
-    assert 'need your decision' in kit and "event.key !== 'j' && event.key !== 'k'" in kit
+    assert 'your decision</strong>' in kit and "event.key !== 'j' && event.key !== 'k'" in kit
     assert 'gkDecisionCards' in read('timework.js') and "gkDecided('tw:sheets', id)" in read('timework.js')
     assert '.gk-dcard' in read('uikit.css')
 

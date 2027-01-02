@@ -15,7 +15,7 @@ FIELDS = {
                       'due_date': 'date', 'total': 'money'}),
     'system.payment': ('Supplier bill payment', {'company': 'text', 'payment_reference': 'text', 'payment_date': 'date',
                        'amount': 'money'}),
-    'system.approval': ('Waiting change request', {'ticket': 'integer', 'status': 'text', 'submitted_date': 'date'}),
+    'system.approval': ('Waiting change request', {'title': 'text', 'ticket': 'integer', 'status': 'text', 'submitted_date': 'date'}),
     'system.account': ('Account', {'company': 'text', 'code': 'text', 'name': 'text', 'kind': 'text'}),
     'system.journal': ('Journal', {'company': 'text', 'status': 'text', 'source_event': 'text'}),
     'system.bill': ('Supplier bill', {'company': 'text', 'supplier': 'text', 'supplier_key': 'text', 'invoice_number': 'text',
@@ -169,7 +169,13 @@ def rows(db, user, base, projects, limit):
         from .tickets import visible_ticket_query
 
         stmt = visible_ticket_query(user).where(_waiting_ticket_filter())
-        make_values = lambda row: {'ticket': row.id, 'status': row.status, 'submitted_date': _firm_date(row.created_at).isoformat()}
+        from .approval_facts import request_words
+        from .db import ApprovalTicketItem
+
+        def said(row):
+            items = db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id == row.id).order_by(ApprovalTicketItem.id)).all()
+            return request_words(db, row, items)['headline']
+        make_values = lambda row: {'title': said(row), 'ticket': row.id, 'status': row.status, 'submitted_date': _firm_date(row.created_at).isoformat()}
     else:
         raise ValueError('Choose a record type you can see.')
     model = stmt.column_descriptions[0]['entity']

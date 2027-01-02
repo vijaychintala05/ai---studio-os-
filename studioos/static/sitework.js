@@ -7,7 +7,7 @@
 
 const SW_KEEP_MS = 24 * 60 * 60 * 1000;
 const SW_RESULTS = {pass: 'Pass', fail: 'Fail', na: 'Not needed'};
-const SW_STEP_WORDS = {reported: 'Reported', started: 'Started', fixed: 'Marked fixed', sent_back: 'Sent back', verified: 'Verified', reopened: 'Reopened'};
+const SW_STEP_WORDS = {reported: 'Reported', started: 'Started', fixed: 'Marked fixed', sent_back: 'Sent back', verified: 'Verified', reopened: 'Reopened', corrected: 'Changed', comment: 'Comment'};
 const SW_TONES = {'Open': 'warn', 'In progress': 'info', 'Resolved': 'info', 'Closed': 'ok'};
 const SW_TABS = [['today', 'Today'], ['snags', 'Snags'], ['checks', 'Checklists'], ['reports', 'Reports']];
 
@@ -163,26 +163,29 @@ function swSnags(p) {
       <label class="sw-tick"><input type="checkbox" id="swPdfPhotos" checked> With photos</label><button type="button" class="btn btn-secondary" data-sw="pdf">Open the PDF</button></details>`}`;
 }
 function swChecks(p) {
-  const cards = p.checks.map(c => { const n = swCheckCount(c);
+  const card = c => { const n = swCheckCount(c);
     return `<li><button type="button" class="sw-card" data-sw="check" data-id="${Number(c.id)}"><span class="sw-card-text"><strong>${esc(c.name)}</strong>
       <span class="muted">${esc([c.place, swTime(c.created_at), c.by].filter(Boolean).join(' · '))}</span>
-      <span class="sw-chips">${swChip(n.words, n.failed ? 'bad' : n.done === n.total ? 'ok' : 'info')}${sw.waiting.checks[c.id] ? swChip('Changes not sent yet', 'warn') : ''}</span></span></button></li>`; }).join('');
+      <span class="sw-chips">${swChip(n.words, n.failed ? 'bad' : n.done === n.total ? 'ok' : 'info')}${sw.waiting.checks[c.id] ? swChip('Changes not sent yet', 'warn') : ''}</span></span></button></li>`; };
+  const half = p.checks.filter(c => { const n = swCheckCount(c); return n.done < n.total; }), cards = p.checks.filter(c => !half.includes(c)).map(card).join('');
   return `<section class="sw-part"><h2>Start a checklist</h2>${p.checklists.length ? `<div class="sw-grid">${p.checklists.map(t =>
       `<button type="button" class="btn btn-secondary sw-pick" data-sw="start-check" data-id="${Number(t.id)}"><span>${esc(t.name)}<small>${t.items.length} lines${t.trade ? ' · ' + esc(t.trade) : ''}</small></span></button>`).join('')}</div>`
       : `<p class="sw-none">${sw.data.can_manage ? 'Add the first checklist, for example False ceiling or Painting.' : 'A manager has not added any checklists yet.'}</p>`}
     ${sw.data.can_manage && !swOffline() ? `<div class="row-actions"><button type="button" class="btn btn-secondary" data-sw="edit-list">Add a checklist</button>${p.checklists.length ? `<label class="sw-inline">Change one
       <select class="form-input" data-sw-edit-list><option value="">Choose…</option>${p.checklists.map(t => `<option value="${Number(t.id)}">${esc(t.name)}</option>`).join('')}</select></label>` : ''}</div>` : ''}</section>
+    ${half.length ? `<section class="sw-part"><h2>Not finished yet <span class="sw-count">${half.length}</span></h2><ul class="sw-list">${half.map(card).join('')}</ul></section>` : ''}
     <section class="sw-part"><h2>Done on this site</h2>${sw.waiting.newChecks ? `<p class="sw-note">${sw.waiting.newChecks} on this phone, not sent yet.</p>` : ''}${cards ? `<ul class="sw-list">${cards}</ul>` : '<p class="sw-none">None yet.</p>'}</section>`;
 }
 // Each part of a report on its own row, with its name in bold.
 const swNote = note => `<p>${String(note || '').split('\n').map(line => { const m = /^([A-Z][^:]{2,40}): (.*)$/.exec(line); return m ? `<strong>${esc(m[1])}</strong> ${esc(m[2])}` : esc(line); }).join('\n')}</p>`;
 function swReports(p) {
+  const sent = p.reports.some(r => r.date === sw.data.today) || sw.waiting.reports > 0;
   const rows = p.reports.map(r => `<li class="sw-report"><h3>${esc(dayText(r.date))}${r.by ? ` <span class="muted">${esc(r.by)}</span>` : ''}</h3>${swNote(r.note)}
     ${(r.plan || []).filter(x => x.needs_task).map(x => `<span class="sw-chips">${swChip('Needs a task: ' + x.text, 'warn')}</span>`).join('')}
     ${r.photos.length ? `<div class="sw-strip">${r.photos.map(ph => `<button type="button" class="sw-shot" data-sw="photo" data-url="${esc(ph.url)}" data-kind="site" data-id="${Number(ph.id)}">${swThumb(ph)}</button>`).join('')}</div>` : ''}
     <div class="row-actions">${r.problems ? `<button type="button" class="btn btn-secondary" data-sw="snag-from-report" data-id="${Number(r.id)}">Make a snag from the problem</button>` : ''}
     ${r.can_correct && r.workers ? `<button type="button" class="btn btn-secondary" data-sw="correct-report" data-id="${Number(r.id)}">Correct this report</button>` : ''}</div></li>`).join('');
-  return `${sw.data.can_report ? `<div class="sw-actions"><button type="button" class="btn btn-primary sw-big" data-sw="new-report">${icon('report', 22)} Write today's report</button></div>` : ''}
+  return `${sw.data.can_report ? `<div class="sw-actions"><button type="button" class="btn btn-primary sw-big" data-sw="new-report">${icon('report', 22)} ${sent ? 'Write another report' : "Write today's report"}</button></div>${sent ? '<p class="sw-note">Today’s report is sent.</p>' : ''}` : ''}
     ${sw.waiting.reports ? `<p class="sw-note">${sw.waiting.reports} on this phone, not sent yet.</p>` : ''}<ul class="sw-list">${rows || '<li class="sw-none">No reports yet.</li>'}</ul>`;
 }
 
@@ -335,7 +338,7 @@ function swSnagForm(start = {}) {
   const trades = [...p.trades, ...(p.firm_trades || []).filter(n => !own.has(n.toLowerCase())).map(n => ({id: 'name:' + n, name: n}))];
   const who = p.people.some(x => x.id === d.me) ? d.me : p.people[0]?.id, levels = ['Low', 'Medium', 'High', 'Critical'].map(x => ({id: x, name: x}));
   const tray = [trades.length && ['trade', 'Trade', 'hardware'], p.contractors.length && ['contractor', 'Contractor', 'vendor'], ['detail', 'More details', 'draft']].filter(Boolean);
-  swSheet('Report a snag', `<div class="fc">${start.where ? `<p class="sw-note">Placed on ${esc(start.where)}.</p>` : ''}${lead}
+  swSheet('Report a snag', `<div class="fc">${start.choose ? '' : `<p class="sw-note">For ${esc(p.name)}.</p>`}${start.where ? `<p class="sw-note">Placed on ${esc(start.where)}.</p>` : ''}${lead}
     <div class="fc-chips">${project}
       ${p.rooms.length ? pick('Room', 'room_id', blank('Choose a room…', p.rooms), {icon: 'tile', required: !start.pin}) : ''}
       ${fieldChip({id: 'sw-place', label: p.rooms.length ? 'Where in the room' : 'Where', icon: 'pin', kind: 'text', control: `<input class="form-input" id="sw-place" name="place" type="text" maxlength="80"${p.rooms.length || start.pin ? '' : ' required'} placeholder="${p.rooms.length ? 'Where in the room' : 'Where is it?'}" value="${esc(start.place || '')}">`})}
@@ -351,6 +354,7 @@ function swSnagForm(start = {}) {
       if (start.choose && Number(v.project) !== sw.pid) { swFail('Choose the project the snag is on.', document.getElementById('sw-project')); return; }
       if (!v.title.trim()) { swFail('Say what is wrong.', document.getElementById('sw-title')); return; }
       if (!start.pin && !v.room_id && !v.place.trim()) { swFail('Say where it is.', document.getElementById(v.room_id === undefined ? 'sw-place' : 'sw-room_id')); return; }
+      if (v.due_date && v.due_date < localTodayIso()) { swFail('Choose a date to fix it by that has not passed.', document.getElementById('sw-due_date')); return; }
       const data = {project_id: sw.pid, title: v.title.trim(), severity: v.severity, owner: Number(v.owner)};
       for (const k of ['place', 'detail', 'due_date']) if (v[k]?.trim()) data[k] = v[k].trim();
       for (const k of ['room_id', 'trade_id', 'contractor_id']) if (v[k]) data[k] = Number(v[k]);
@@ -406,9 +410,11 @@ async function swSnagOpen(id) {
     ${s.photos.length ? `<div class="sw-gallery">${s.photos.map(ph => `<button type="button" class="sw-shot" data-sw="photo" data-url="${esc(ph.url)}" data-kind="snag" data-id="${Number(ph.id)}">${swThumb(ph, 'sw-photo')}<small>${ph.slot === 'after' ? 'After' : ph.slot === 'before' ? 'Before' : 'Photo'}</small></button>`).join('')}</div>` : '<p class="sw-none">No photos yet.</p>'}
     ${s.detail ? `<p>${esc(s.detail)}</p>` : ''}<dl class="sw-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
     ${swMore.snag(s)}
+    ${full ? `<div class="row-actions">${full.can_change ? '<button type="button" class="btn btn-secondary" data-sw="snag-edit">Change this snag</button>' : ''}<button type="button" class="btn btn-secondary" data-sw="snag-comment">Add a comment</button></div>` : ''}
     ${full ? `<section class="sw-part"><h3>History</h3><ol class="sw-steps">${full.steps.map(x => `<li><strong>${SW_STEP_WORDS[x.step]}</strong> <span class="muted">${esc([x.by, swTime(x.at)].filter(Boolean).join(' · '))}</span>${x.note ? `<p>${esc(x.note)}</p>` : ''}</li>`).join('')}</ol></section>`
       : '<p class="muted">The history needs signal.</p>'}`, foot);
   box.dataset.snag = id;
+  sw.snagOpen = s;
   box.dataset.after = full?.has_after_photo ? '1' : '';
 }
 const swTime = iso => iso ? time(iso) : '';
@@ -420,6 +426,35 @@ function swFixForm(id, hasAfter) {
     const waiting = await swSendPhotos({kind: 'snag', id, title: s?.title || 'Snag #' + id});       // the photo goes first: the server asks for it
     const r = await swSave('snag_step', {project_id: sw.pid, record_id: id, step: 'fixed', ...(v.note.trim() ? {note: v.note.trim()} : {})}, swSheetKey, waiting > 0 && !hasAfter);
     await swFinish(r, 'Marked fixed');
+  });
+}
+function swSnagComment(id) {
+  swSheet('Add a comment', `<p>${esc(sw.snagOpen?.title || '')}</p>${swArea('Comment', 'comment', 'maxlength="2000" required')}`,
+    '<button type="submit" class="btn btn-primary sw-big">Save comment</button>', async v => {
+      if (!v.comment.trim()) { swFail('Write the comment first.', document.getElementById('sw-comment')); return; }
+      await swFinish(await swSave('snag_edit', {project_id: sw.pid, record_id: id, comment: v.comment.trim()}, swSheetKey), 'Comment saved');
+    });
+}
+// Put right what was reported. Only what changed is sent, and the history says what it was.
+function swSnagEdit(id) {
+  const s = sw.snagOpen, p = swProject();
+  if (!s || s.id !== id) return;
+  const had = {title: s.title, severity: s.severity, owner: String(s.owner || ''), due_date: s.due_date || '', place: s.place || '', trade: s.trade || '', contractor_id: String(s.contractor_id || ''), detail: s.detail || ''};
+  const names = [...new Set([...p.trades.map(t => t.name), ...(p.firm_trades || []), had.trade].filter(Boolean))].map(n => ({id: n, name: n}));
+  const people = p.people.some(x => String(x.id) === had.owner) || !had.owner ? p.people : [{id: had.owner, name: s.owner_name}, ...p.people];
+  const levels = ['Low', 'Medium', 'High', 'Critical'].map(x => ({id: x, name: x}));
+  const pick = (label, name, rows, blank) => swField(label, name, `<select class="form-input" id="sw-${name}" name="${name}">${blank ? `<option value="">${blank}</option>` : ''}${rows.map(r => `<option value="${esc(r.id)}"${String(r.id) === had[name] ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select>`);
+  swSheet('Change this snag', `${swArea('What is wrong', 'title', 'maxlength="200" required', had.title)}
+    ${p.rooms.length ? swSelect('Move it to another room', 'room_id', p.rooms, 'Keep it where it is') : ''}${swInput('Where', 'place', 'maxlength="170"', had.place)}
+    ${pick('How serious', 'severity', levels)}${pick('Who will get it fixed', 'owner', people)}${swInput('Fix by', 'due_date', 'type="date"', had.due_date)}
+    ${names.length ? pick('Trade', 'trade', names, 'Not chosen') : ''}${p.contractors.length ? pick('Contractor', 'contractor_id', p.contractors, 'Not chosen') : ''}
+    ${swArea('More details', 'detail', 'maxlength="2000"', had.detail)}`, '<button type="submit" class="btn btn-primary sw-big">Save changes</button>', async v => {
+    const data = {project_id: sw.pid, record_id: id};
+    for (const k of Object.keys(had)) if (v[k] !== undefined && v[k].trim() !== had[k]) data[k] = ['owner', 'contractor_id'].includes(k) ? Number(v[k]) || null : v[k].trim();
+    if (v.room_id) { data.room_id = Number(v.room_id); data.place = v.place.trim() === had.place ? '' : v.place.trim().slice(0, 80); }
+    if (data.due_date && data.due_date < localTodayIso()) { swFail('Choose a date to fix it by that has not passed.', document.getElementById('sw-due_date')); return; }
+    if (Object.keys(data).length === 2) { swFail('Nothing has changed.'); return; }
+    await swFinish(await swSave('snag_edit', data, swSheetKey), 'Snag changed');
   });
 }
 function swStepForm(id, step) {
@@ -655,7 +690,7 @@ function swCheckForm(template, check) {
     ${i.by ? `<p class="muted">${esc(i.by)} · ${esc(swTime(i.at))}</p>` : ''}
     ${check && i.result === 'fail' ? (i.snag_id ? `<p class="muted">Snag #${Number(i.snag_id)} was made from this line.</p>` : `<button type="button" class="btn btn-secondary" data-sw="snag-from-check" data-check="${Number(check.id)}" data-item="${i.no}">Make a snag</button>`) : ''}</fieldset>`;
   const shots = (check?.photos || []).map(ph => `<button type="button" class="sw-shot" data-sw="photo" data-url="${esc(ph.url)}" data-kind="site" data-id="${Number(ph.id)}">${swThumb(ph)}</button>`).join('');
-  swSheet(check ? check.name : template.name, `${check ? `<p class="muted">${esc([check.place, swTime(check.created_at), check.by].filter(Boolean).join(' · '))}</p>` : `${p.rooms.length ? swSelect('Room', 'room_id', p.rooms, 'Choose a room…') : ''}${swInput(p.rooms.length ? 'Where in the room (optional)' : 'Where', 'place', 'maxlength="80"')}`}
+  swSheet(check ? check.name : template.name, `${check ? `<p class="muted">${esc([check.place, swTime(check.created_at), check.by].filter(Boolean).join(' · '))}</p>` : `${p.rooms.length ? swSelect('Room <span class="req-star">*</span>', 'room_id', p.rooms, 'Choose a room…') : ''}${swInput(p.rooms.length ? 'Where in the room (optional)' : 'Where <span class="req-star">*</span>', 'place', 'maxlength="80"')}`}
     ${shots ? `<div class="sw-strip">${shots}</div>` : ''}${items.map(line).join('')}`, '<button type="submit" class="btn btn-primary sw-big">Save checklist</button>', async v => {
     if (!check && !v.room_id && !v.place.trim()) { swFail('Say where this was checked.', document.getElementById(p.rooms.length ? 'sw-room_id' : 'sw-place')); return; }
     const answers = [];
@@ -704,6 +739,8 @@ document.addEventListener('click', async e => {
   if (act === 'correct-report') swReportForm(p.reports.find(x => x.id === id));
   if (['row-add', 'row-drop', 'same-workers', 'carry'].includes(act)) swReportTap(act, b);
   if (act === 'snag') swSnagOpen(id);
+  if (act === 'snag-edit') swSnagEdit(Number($('swSheet').dataset.snag));
+  if (act === 'snag-comment') swSnagComment(Number($('swSheet').dataset.snag));
   if (act === 'fix') swFixForm(Number($('swSheet').dataset.snag), !!$('swSheet').dataset.after);
   if (act === 'start-check') swCheckForm(p.checklists.find(t => t.id === id));
   if (act === 'check') { const c = p.checks.find(x => x.id === id); swCheckForm(null, c); }

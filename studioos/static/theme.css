@@ -12,8 +12,8 @@ body{background:var(--page);color:var(--ink);font-size:var(--fs-small);line-heig
 .btn-secondary,.btn-danger{background:var(--card);color:var(--ink);border:var(--line-width) solid var(--edge)}
 .btn-danger{color:var(--bad)}
 a,.link-btn,.cx-link{color:var(--link)}
-.tag{background:var(--sel);color:var(--link)}
-.tag.good{background:var(--ok-bg);color:var(--ok)}.tag.warn{background:var(--warn-bg);color:var(--warn)}
+.tag{background:var(--sel);color:var(--ink)}
+.tag:is(.good,.success){background:var(--ok-bg);color:var(--ok)}.tag.warn{background:var(--warn-bg);color:var(--warn)}
 .tag.critical{background:var(--bad-bg);color:var(--bad)}.tag.gray{background:var(--subtle);color:var(--muted)}
 .notice.warn{background:var(--warn-bg);border-color:var(--warn-edge);color:var(--warn)}.notice.fail{background:var(--bad-bg);color:var(--bad)}
 .w-table th,.w-table td,table th,table td{border-color:var(--line);color:var(--ink)}

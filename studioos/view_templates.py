@@ -28,7 +28,7 @@ TEMPLATES = [
     {'key': 'task_board', 'title': 'Tasks by status', 'about': 'Every open task in columns by status.', 'scope': 'system',
      'spec': _spec('tpl.task_board', 'Tasks by status', 'board', 'system.task', ['title', 'assignee', 'due_date', 'status'],
                    group={'columns': {'field': 'status'}}, actions=['open', 'move_status'], layout={'card': 'compact'},
-                   item={'sort': [{'field': 'due_date', 'dir': 'asc'}]})},
+                   item={'filter': {'and': NOT_FINISHED}, 'sort': [{'field': 'due_date', 'dir': 'asc'}]})},
     {'key': 'overdue_tasks', 'title': 'Overdue tasks', 'about': 'Tasks past their due date and not done, oldest first.', 'scope': 'system',
      'spec': _spec('tpl.overdue_tasks', 'Overdue tasks', 'table', 'system.task', ['title', 'assignee', 'due_date', 'status'],
                    colour=[{'when': {'and': NOT_FINISHED}, 'token': 'danger'}],

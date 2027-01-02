@@ -41,7 +41,7 @@ function asInput(s) {
     return `<select class="form-input" name="${name}" aria-label="${esc(s.label)}">${gkOptions([['true', 'On'], ['false', 'Off']], String(Boolean(s.value)))}</select>`;
   }
   if (s.choices) {
-    return `<select class="form-input" name="${name}" aria-label="${esc(s.label)}">${gkOptions(s.choices.map(c => [c.value, c.label]), s.value)}</select>`;
+    return `<select class="form-input" name="${name}" aria-label="${esc(s.label)}">${gkOptions(s.choices.map(c => [c.value, c.label]), String(s.value ?? ''))}</select>`;
   }
   const shown = s.kind === 'money' ? (Number(s.value || 0) / 100).toFixed(2) : (s.value ?? '');
   const mode = ['int', 'decimal', 'money'].includes(s.kind) ? ' inputmode="decimal"' : '';

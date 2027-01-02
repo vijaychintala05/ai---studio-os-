@@ -38,6 +38,20 @@ def day_or_none(value) -> dt.date | None:
         return None
 
 
+def typed_day(value) -> dt.date | None:
+    """A day as people in India write it, day first (02/01/2027, 2-1-27, 2 Jan 2027), or as YYYY-MM-DD. None when it is no real day."""
+    day = day_or_none(value)
+    if day or not isinstance(value, str):
+        return day
+    text = ' '.join(value.replace('.', '/').replace('-', '/').replace(',', ' ').split())
+    for form in ('%d/%m/%Y', '%d/%m/%y', '%d %b %Y', '%d %B %Y', '%d/%b/%Y', '%d/%b/%y', '%d/%B/%Y', '%d %b %y', '%Y/%m/%d'):
+        try:
+            return dt.datetime.strptime(text, form).date()
+        except ValueError:
+            continue
+    return None
+
+
 def iso_day(value, label: str = 'Date', *, required: bool = True) -> dt.date | None:
     """A real calendar day written YYYY-MM-DD. Blank gives None when not required."""
     if value is None or (isinstance(value, str) and not value.strip()):

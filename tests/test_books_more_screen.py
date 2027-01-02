@@ -55,7 +55,7 @@ state.bm.inbox = [{date: '2026-01-01', amount_paise: 100, note: 'x', candidates:
 state.bm.impPrev = {rows: [{date: '2026-01-02', amount_paise: 50, note: 'tea'}], total_paise: 50};
 state.rp.opts.projects = [{id: 1, name: 'Proj <p>', company_id: 7}];
 out.exp = rpReportsView();
-state.bm.tool = 'gstr'; state.bm.gstr = {totals: {matched: 1, mismatch: 1, in_books_only: 0, in_2b_only: 0, tax_at_risk_paise: 600}, mismatch: [{gstin: 'X', invoice_number: 'A', difference: {igst_paise: -600, cgst_paise: 0, sgst_paise: 0}}], in_books_only: [], in_2b_only: []};
+state.bm.tool = 'gstr'; state.bm.gstr = {totals: {matched: 1, mismatch: 1, in_books_only: 0, in_2b_only: 0, tax_at_risk_paise: 600}, mismatch: [{gstin: 'X', invoice_number: 'A', gstr2b: {igst_paise: 0, cgst_paise: 0, sgst_paise: 0}, books: {igst_paise: 600, cgst_paise: 0, sgst_paise: 0}, difference: {igst_paise: -600, cgst_paise: 0, sgst_paise: 0}}], in_books_only: [], in_2b_only: []};
 out.gstr2 = rpReportsView();
 const p = __bm.bmPaise;
 console.log(JSON.stringify({out, money: [p('12500.50'), p('₹1,000'), p('-5'), p('abc'), p('1.5'), p('12')]}));

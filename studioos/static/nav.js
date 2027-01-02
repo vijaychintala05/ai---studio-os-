@@ -47,8 +47,8 @@ const NAV_SECTIONS = [
     {view: 'sales', label: 'Sales and receipts', sub: 'Sales', need: 'finance', words: 'quotes tax invoices credit notes retention held back'},
     {view: 'receipts', label: 'Receipts and retainers', need: 'finance', parent: 'sales', words: 'client payments advances customer statement'},
     {view: 'budget', label: 'Budgets and costs', need: 'finance', words: 'expenses bills purchase orders po'},
-    {view: 'reports', label: 'Reports and tax', sub: 'Reports', need: 'books', words: 'profit loss balance sheet cash flow budget actual'},
-    {view: 'taxtools', label: 'Tax and recurring', need: 'books', parent: 'reports', words: 'gst tds calculator recurring budgets'},
+    {view: 'reports', label: 'Reports and tax', sub: 'Reports', need: 'books', words: 'profit loss balance sheet cash flow budget actual gstr gstr-1 gstr-3b returns'},
+    {view: 'taxtools', label: 'Tax and recurring', need: 'books', parent: 'reports', words: 'gst gstr gstr-1 gstr1 gstr-3b gstr3b gstr-2b gstr2b returns filing tds calculator recurring budgets petty cash'},
     {view: 'ledger', label: 'Accounting and setup', need: 'finance', words: 'ledger journal entries'},
     {view: 'chart', label: 'Chart of accounts', need: 'finance', parent: 'ledger', words: 'ledger heads'},
     {view: 'activity', label: 'Activity log', need: 'finance', parent: 'ledger', words: 'audit history'},
@@ -70,7 +70,7 @@ const NAV_SECTIONS = [
     {view: 'newtypes', group: 'Records', tab: 'types', label: 'Record types', words: 'fields kinds of record'},
     {view: 'universal', group: 'Records', label: 'Custom record types', words: 'custom records'},
     {view: 'restructure', group: 'Records', label: 'Edit a record type', need: 'admin', words: 'rename fields'},
-    {view: 'allsettings', group: 'System', label: 'All settings', need: 'admin', words: 'every setting limits switches spending cap chat email address numbering prefix server file history'},
+    {view: 'allsettings', group: 'System', label: 'All settings', need: 'admin', words: 'email choices quiet hours every setting limits switches spending cap chat email address numbering prefix server file history'},
     {view: 'selfcheck', group: 'System', label: 'System check', words: 'health diagnostics'},
     {view: 'approvalrules', group: 'People', label: 'Approval rules', need: 'admin', words: 'rules who approves roles policy', short: 'Approval rules'},
     {view: 'worktime', label: 'Working time', need: 'admin', words: 'holidays rates working days limits', inside: 'approvalrules'},
@@ -88,7 +88,7 @@ const NAV_BELONGS = {party: 'money', expenses: 'money', bills: 'money', orders: 
 // Screens reached from the top bar or the account block, not from a section.
 const NAV_EXTRA = [
   {view: 'assistant', label: 'Ask Sensy', words: 'chat ai question assistant sensy studio'},
-  {view: 'account', label: 'My account', words: 'password two-factor profile sign out'},
+  {view: 'account', label: 'My account', words: 'password two-factor profile sign out email notices calendar link google todoist quiet hours'},
   {view: 'me', label: 'Me and all screens', words: 'menu everything list screens account theme sign out'},
 ];
 const NAV_ALL_VIEWS = [...new Set(NAV_SECTIONS.flatMap(s => s.tabs.map(t => t.view)).concat(NAV_EXTRA.map(t => t.view), Object.keys(NAV_BELONGS)))];
@@ -330,7 +330,7 @@ function navFillIcons() {
   const a = document.querySelector('.ask-icon'); if (a && !a.firstChild) a.innerHTML = icon('capture', 16);
   // the account menu's theme buttons use the same icon set as the Me page (no Unicode glyphs)
   const themeIcons = {device: 'device', light: 'sun', dark: 'moon', sunlight: 'contrast'};
-  document.querySelectorAll('#userMenuPanel [data-theme-set]').forEach(b => { if (!b.firstChild) b.innerHTML = icon(themeIcons[b.dataset.themeSet], 20); });
+  document.querySelectorAll('#userMenuPanel [data-theme-set]').forEach(b => { if (!b.firstChild) b.innerHTML = icon(themeIcons[b.dataset.themeSet], 20) + `<span class="theme-word">${esc(b.title)}</span>`; });
 }
 
 // Both navigation surfaces use the same role-filtered destinations as Me.
@@ -760,7 +760,7 @@ function navMeView() {
     `<section class="panel me-panel"><div class="panel-body me-who"><span class="avatar" aria-hidden="true">${esc(name.slice(0, 1).toUpperCase())}</span>` +
     `<div><strong>${esc(name)}</strong><div class="muted">${esc(role)}</div></div></div>` +
     `<div class="panel-body me-actions"><div class="theme-switch" role="group" aria-label="Colour theme">` +
-    `${[['device', 'Match device', 'device'], ['light', 'Light', 'sun'], ['dark', 'Dark', 'moon'], ['sunlight', 'Sunlight (high contrast)', 'contrast']].map(([k, label, ic]) => `<button class="icon-btn" type="button" data-theme-set="${k}" aria-pressed="${(window.studioThemeChoice ? window.studioThemeChoice() : document.documentElement.getAttribute('data-theme')) === k}" aria-label="${label} theme" title="${label}">${icon(ic, 24)}</button>`).join('')}</div>` +
+    `${[['device', 'Match device', 'device'], ['light', 'Light', 'sun'], ['dark', 'Dark', 'moon'], ['sunlight', 'Sunlight', 'contrast']].map(([k, label, ic]) => `<button class="icon-btn" type="button" data-theme-set="${k}" aria-pressed="${(window.studioThemeChoice ? window.studioThemeChoice() : document.documentElement.getAttribute('data-theme')) === k}" aria-label="${label} theme${k === 'sunlight' ? ' (high contrast)' : ''}" title="${label}">${icon(ic, 24)}<span class="theme-word">${label}</span></button>`).join('')}</div>` +
     `<button type="button" class="btn btn-secondary" data-nav="refresh">Refresh data</button>` +
     `<button type="button" class="btn btn-secondary" data-view="account">My account</button>` +
     `<button type="button" class="btn btn-secondary" data-nav="signout">Sign out</button></div></section>` + find + sections;

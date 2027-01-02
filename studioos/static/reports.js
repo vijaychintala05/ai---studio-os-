@@ -381,7 +381,9 @@ function rpBodyHtml() {
       (d.typed_sales ? `<p class="muted">${esc(String(d.typed_sales))} ${Number(d.typed_sales) === 1 ? 'sale was' : 'sales were'} typed as a sentence and ${Number(d.typed_sales) === 1 ? 'has' : 'have'} no invoice number, place of supply or HSN code of ${Number(d.typed_sales) === 1 ? 'its' : 'their'} own. Check ${Number(d.typed_sales) === 1 ? 'it' : 'them'} with your CA before you file.</p>` : '') +
       table('To registered clients (B2B)', d.b2b, 'invoice_number', 'invoice_date') +
       table('To unregistered clients, other state, over ₹1 lakh (B2C Large)', d.b2cl, 'invoice_number', 'invoice_date') +
-      table('To unregistered clients, all others (B2C Small)', d.b2cs, 'invoice_number', 'invoice_date') +
+      table('To unregistered clients, all others (B2C Small)', [...(d.b2cs || []), ...(d.b2cs_notes || []).map(n => ({...n, invoice_number: `${n.note_number} (credit note)`, invoice_date: n.note_date,
+        taxable_paise: -n.taxable_paise, total_paise: -n.total_paise}))], 'invoice_number', 'invoice_date') +
+      ((d.b2cs_notes || []).length ? '<p class="muted">B2C Small is filed as one total. A credit note to an unregistered client comes off it.</p>' : '') +
       table('Credit notes to registered clients (CDNR)', d.cdnr, 'note_number', 'note_date') +
       table('Credit notes to unregistered clients (CDNUR)', d.cdnur, 'note_number', 'note_date') +
       `<div class="w-sub">HSN / SAC summary</div>` + ((d.hsn_summary || []).length
@@ -494,7 +496,7 @@ function rpTaxToolsView() {
       `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(tp.gst.total_tax_paise))}</div><div class="v-tile-label">${tp.place_of_supply.supply_type === 'intra' ? 'CGST + SGST' : 'IGST'}</div></div>` +
       (tp.tds ? `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(tp.tds.tds_paise))}</div><div class="v-tile-label">TDS (${esc(tp.tds.section)})</div></div>` : '') +
       (tp.net_cash_settlement_paise != null ? `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(tp.net_cash_settlement_paise))}</div><div class="v-tile-label">Net Cash Settlement</div></div>` : '') +
-      `</div><p class="muted">${esc(tp.place_of_supply.rule)}${tp.itc ? ' · ' + esc(tp.itc.reason) : ''}</p></div>`
+      `</div><p class="muted">${esc(tp.place_of_supply.rule)}${tp.itc ? ' · ' + esc(tp.itc.reason) : ''}</p>${tp.tds && !tp.tds.tds_paise ? `<p>${esc(tp.tds.reason)}</p>` : ''}</div>`
     : '';
 
   const recRows = (state.rp.recurring || []).map(r => `<tr><td><strong>${esc(r.title)}</strong></td><td>${esc({direct_bill: 'Supplier bill', sales_invoice: 'Client invoice', manual_journal: 'Journal entry', expense: 'Expense'}[r.entry_kind] || rpEventLabel(r.entry_kind))}</td><td>${esc({monthly: 'Every month', quarterly: 'Every 3 months', yearly: 'Every year'}[r.cadence] || r.cadence)}</td><td>${esc(rpDay(r.next_run_date))}</td>` +

@@ -29,10 +29,8 @@ def test_valid_entry_passes_and_each_rule_refuses():
         c.check_new_entry(**entry(work_date='2026-03-19'))
     with pytest.raises(ValueError, match='on leave'):
         c.check_new_entry(**entry(leave_days={'2026-03-17'}))
-    with pytest.raises(ValueError, match='holiday'):
-        c.check_new_entry(**entry(holidays={'2026-03-17'}))
-    with pytest.raises(ValueError, match='day off'):
-        c.check_new_entry(**entry(work_date='2026-03-15'))          # a Sunday
+    c.check_new_entry(**entry(holidays={'2026-03-17'}))             # work on a holiday is real and earns comp-off
+    c.check_new_entry(**entry(work_date='2026-03-15'))              # a Sunday: work on the day off can be logged
     with pytest.raises(ValueError, match='daily limit'):
         c.check_new_entry(**entry(minutes_that_day=500))
     with pytest.raises(ValueError, match='weekly limit'):

@@ -69,7 +69,7 @@ function anAlertState(p) {
 }
 
 function anAlertsHtml(data) {
-  if (!data.alerts_set_up) return '<p class="muted">Phone alerts are not set up on this server yet (see RUNBOOK, “Phone alerts”).</p>';
+  if (!data.alerts_set_up) return '<p class="muted">Phone alerts are not set up on this server yet. Whoever installed StudioOS adds the alert key (Phone alerts, in the installation guide).</p>';
   const trouble = (data.people || []).filter(p => !p.devices || p.failing).length;
   return `<p>${trouble ? `${trouble} of ${data.people.length} are not getting alerts.` : 'Everyone has alerts turned on.'}</p>` +
     `<ul class="an-list">${data.people.map(p => `<li><strong>${esc(p.name)}</strong> <span class="muted">${esc(anAlertState(p))}</span></li>`).join('')}</ul>` +

@@ -662,7 +662,7 @@ def list_boq(project_id: int | None = None, user: User = Depends(current_user), 
         {'id': b.id, 'project_id': b.project_id, 'project_name': pnames.get(b.project_id, ''),
          'item_code': b.item_code, 'description': b.description, 'unit': b.unit,
          'planned_qty': b.planned_qty, 'completed_qty': b.completed_qty,
-         'pct': round(min(100.0, (b.completed_qty / b.planned_qty) * 100.0), 1) if b.planned_qty else 0.0,
+         'pct': round(b.completed_qty / b.planned_qty * 100.0, 1) if b.planned_qty else 0.0,
          'rate_paise': int(b.rate_paise or 0), 'ordered_qty': ordered.get(b.id, 0)}
         for b in rows
     ]}

@@ -91,7 +91,7 @@ function mwShortDate(iso) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
   if (!m) return String(iso || '');
   return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
-    .toLocaleDateString('en-IN', {day: 'numeric', month: 'short'});
+    .toLocaleDateString('en-IN', {day: 'numeric', month: 'short'}).replace('Sept','Sep');
 }
 
 // When a finished item was finished, as the person's own day. A stored time with no zone is UTC.
@@ -99,7 +99,7 @@ function mwDoneDay(stamp) {
   const raw = String(stamp || '').trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return mwShortDate(raw);
   const d = new Date(/(Z|[+-]\d{2}:?\d{2})$/.test(raw) ? raw : raw.replace(' ', 'T') + 'Z');
-  return Number.isNaN(d.getTime()) ? raw : d.toLocaleDateString('en-IN', {day: 'numeric', month: 'short'});
+  return Number.isNaN(d.getTime()) ? raw : d.toLocaleDateString('en-IN', {day: 'numeric', month: 'short'}).replace('Sept','Sep');
 }
 
 function mwPriorityLabel(p) {
@@ -326,7 +326,9 @@ function mwRow(item) {
 function mwPlanView(plan) {
   const groups = (plan || []).filter(g => g.items.length);
   if (!groups.length) {
-    return empty('☑', 'Nothing to plan', 'No open work matches your filters. Clear the filters to see everything.');
+    return typeof mwHasFilters === 'function' && mwHasFilters()
+      ? empty('☑', 'Nothing to plan', 'No open work matches your filters. Clear the filters to see everything.')
+      : empty('☑', 'Nothing to plan', 'No open work is in your name.');
   }
   return `<div class="mw-groups">${groups.map(g => {
     const late = g.items.filter(i => i.overdue).length;
@@ -338,8 +340,10 @@ function mwPlanView(plan) {
 }
 
 function mwNeedsAttention(list, waiting = 0) {
+  const asks = Number(state.workQueue?.to_review) || 0;      // requests in the Inbox are people waiting too
+  const inbox = asks && navCanOpen('approvals') ? `<p><button type="button" class="cx-link" data-view="approvals">${asks} ${asks === 1 ? 'request waits' : 'requests wait'} for your decision in the Inbox</button></p>` : '';
   if (!list || !list.length) {
-    return `<section class="panel"><div class="panel-head"><div class="panel-title">Needs attention</div></div><div class="panel-body"><p class="muted">${waiting ? 'No one is waiting on you. What you are waiting for is under Blocked: chase.' : 'Nothing is blocked and no one is waiting on you.'}</p></div></section>`;
+    return `<section class="panel"><div class="panel-head"><div class="panel-title">Needs attention</div></div><div class="panel-body">${inbox}<p class="muted">${inbox ? (waiting ? 'What you are waiting for is under Blocked: chase.' : 'No task is blocked.') : waiting ? 'No one is waiting on you. What you are waiting for is under Blocked: chase.' : 'Nothing is blocked and no one is waiting on you.'}</p></div></section>`;
   }
   const rows = list.map(a => `<li class="mw-attn-item">
     <span>${pill(a.kind === 'blocking_others' ? 'Waiting on you' : 'Blocked', a.kind === 'blocking_others' ? 'critical' : 'warn')}</span>

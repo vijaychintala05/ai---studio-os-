@@ -82,4 +82,4 @@ def health(user: User = Depends(permit('admin')), db: Session = Depends(_db)):
 def run_job(job: str, user: User = Depends(permit('admin'))):
     if job not in IM.JOBS:
         raise HTTPException(404, 'Unknown job')
-    return W.run_job(job)
+    return W.run_job(job, again=True)

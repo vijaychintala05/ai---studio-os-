@@ -104,14 +104,18 @@ function uiToastPlace() {
   if (!box || !box.childElementCount || document.body.classList.contains('chat-mode')) { box?.classList.remove(...UI_TOAST_SPOTS.filter(Boolean)); return; }
   const open = [...document.querySelectorAll('dialog[open]')].pop() || document.querySelector('#senseDrawer:not([hidden])');
   const inUse = open && open.getClientRects().length ? open : document.body;
-  const things = [...inUse.querySelectorAll(UI_TOAST_AVOID)].filter(el => !box.contains(el) && !el.closest('#sidebar,[inert]'))
+  const things = [...inUse.querySelectorAll(UI_TOAST_AVOID)].filter(el => !box.contains(el) && !el.closest('[inert]'))
     .map(el => el.getBoundingClientRect()).filter(r => r.width && r.height && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth);
+  // The words of a table count too, and the box being filled in counts most.
+  const words = [...inUse.querySelectorAll('td,th')].map(el => el.getBoundingClientRect()).filter(r => r.width && r.bottom > 0 && r.top < innerHeight);
+  const at = document.activeElement?.matches?.('input,select,textarea') && inUse.contains(document.activeElement) ? document.activeElement.getBoundingClientRect() : null;
   let best = null;
   for (const spot of UI_TOAST_SPOTS) {
     box.classList.remove(...UI_TOAST_SPOTS.filter(Boolean));
     if (spot) box.classList.add(spot);
     const covers = [...box.querySelectorAll('.toast:not(.is-leaving)')].map(t => t.getBoundingClientRect());
-    const count = things.filter(r => covers.some(c => r.left < c.right && r.right > c.left && r.top < c.bottom && r.bottom > c.top)).length;
+    const under = r => covers.some(c => r.left < c.right && r.right > c.left && r.top < c.bottom && r.bottom > c.top);
+    const count = things.filter(under).length + words.filter(under).length / 4 + (at && under(at) ? 5 : 0);
     if (!best || count < best.count) best = {spot, count};
     if (!count) break;
   }
@@ -152,7 +156,11 @@ function uiToastLeaveErrors() {
   uiToastBox()?.querySelectorAll('.toast.error:not(.is-leaving)').forEach(node => { if (Date.now() - Number(node.dataset.at || 0) > 1500) uiToastLeave(node); });
 }
 // Trying again puts away the old problem: if it is still there, the new answer says so.
-if (typeof document !== 'undefined') document.addEventListener('submit', uiToastLeaveErrors, true);
+if (typeof document !== 'undefined') {
+  document.addEventListener('submit', uiToastLeaveErrors, true);
+  // So does correcting a box: the message was about what stood there before.
+  document.addEventListener('change', e => { if (e.target?.closest?.('form,dialog') && !e.target.closest('#toasts')) uiToastLeaveErrors(); }, true);
+}
 // Called by notify() in app.js with the finished message node.
 function uiToastAdd(node) {
   const box = uiToastBox();
@@ -161,6 +169,7 @@ function uiToastAdd(node) {
   const same = [...box.querySelectorAll('.toast:not(.is-leaving)')].find(other => other.className === node.className
     && other.textContent === node.textContent && other.dataset.pendingTicket === node.dataset.pendingTicket);
   if (same) same.remove();
+  if (!/\berror\b/.test(node.className) && typeof uiToastLeaveErrors === 'function') uiToastLeaveErrors();    // it worked now: the older problem is over
   box.appendChild(node);
   node.dataset.at = String(Date.now());
   uiToastTimers.set(node, {timer: 0, left: node.querySelector('.toast-action') ? UI_TOAST.life * 2 : UI_TOAST.life, started: 0});   // a message with a button stays longer
@@ -301,7 +310,13 @@ function uiFindEnhance(root = document) {
     input.type = 'search'; input.className = 'form-input ui-find'; input.placeholder = 'Type to narrow the list';
     input.setAttribute('aria-label', 'Type to narrow the list'); input.autocomplete = 'off';
     input.addEventListener('input', () => uiFindApply(select, input));
-    label.parentNode.insertBefore(input, label);
+    // In a form laid out in columns the two share one place, so the box never looks like a field of its own.
+    const grid = typeof getComputedStyle === 'function' && /grid/.test(getComputedStyle(label.parentNode).display);
+    if (!grid) { label.parentNode.insertBefore(input, label); return; }
+    const cell = document.createElement('div');
+    cell.className = 'ui-find-cell ' + [...label.classList].filter(c => /full|wide|span/.test(c)).join(' ');
+    label.parentNode.insertBefore(cell, label);
+    cell.append(input, label);
   });
 }
 if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {

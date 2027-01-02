@@ -29,8 +29,8 @@ HEALTH = {'on_track': 'On track', 'at_risk': 'At risk', 'off_track': 'Off track'
 
 class UpdateIn(BaseModel):
     health: Literal['on_track', 'at_risk', 'off_track']
-    done: str = Field(min_length=1, max_length=600)
-    next_step: str = Field(default='', max_length=600)
+    done: str = Field(min_length=1, max_length=3000)
+    next_step: str = Field(default='', max_length=3000)
 
 
 class PinIn(BaseModel):

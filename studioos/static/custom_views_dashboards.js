@@ -451,7 +451,7 @@ document.addEventListener('click', async e => {
       state.nw.openView = b.dataset.key;
       state.nw.views = null;
       switchView('savedviews');
-      if (typeof fbRun === 'function') fbRun(b.dataset.key);
+      if (typeof fbRun === 'function') { await fbRun(b.dataset.key); $('nwOpened')?.scrollIntoView({block: 'start'}); }
       return;
     }
     if (act === 'use-tpl') {

@@ -10,12 +10,14 @@ from sqlalchemy.orm import Session
 from .access import can_access_project, task_visible, visible_project_ids
 from .db import Document, FlexibleRecord, Party, Project, SiteReport, Task, User
 from .deps import get_db
+from .mywork_core import ROLE_LABELS
+from .work_mgmt_models import BoqItem, DrawingRevision, ProjectRfi
 from .security import current_user
 
 router = APIRouter(prefix='/api/search', tags=['Search'])
 
 PER_GROUP = 8
-from .roles import PARTY_READ_ROLES as PARTY_ROLES
+from .roles import PARTY_READ_ROLES as PARTY_ROLES, PEOPLE_DIRECTORY_ROLES
 
 
 def _like(q):
@@ -41,7 +43,7 @@ def search(q: str = Query(min_length=2, max_length=80), project_id: int | None =
 
     groups = {}
     if project_id is None:
-        stmt = select(Project).where(Project.deleted_at.is_(None), or_(Project.name.ilike(pat, escape='\\'), Project.client.ilike(pat, escape='\\')))
+        stmt = select(Project).where(Project.deleted_at.is_(None), or_(Project.name.ilike(pat, escape='\\'), Project.client.ilike(pat, escape='\\'), Project.project_code.ilike(pat, escape='\\')))
         if allowed is not None:
             stmt = stmt.where(Project.id.in_(allowed or {-1}))
         groups['projects'] = [{'type': 'project', 'id': p.id, 'title': p.name, 'detail': p.client or p.stage, 'project_id': p.id}
@@ -78,8 +80,23 @@ def search(q: str = Query(min_length=2, max_length=80), project_id: int | None =
         if permitted is not None:
             stmt = stmt.where(Party.id.in_(permitted or [-1]))
         groups['contacts'] = [{'type': 'party', 'id': x.id, 'title': x.name, 'detail': ' · '.join(filter(None, [{'client': 'Client', 'vendor': 'Supplier'}.get(x.kind, x.kind), x.phone if len(found) > 1 else ''])), 'project_id': None} for x in db.scalars(stmt.order_by(Party.name).limit(PER_GROUP))]
+    # Drawings, questions and BOQ items, by number or by name.
+    for name, kind, model, number, words in (('drawings', 'drawing', DrawingRevision, 'drawing_no', 'title'), ('questions', 'rfi', ProjectRfi, 'rfi_no', 'title'),
+                                             ('BOQ items', 'boq', BoqItem, 'item_code', 'description')):
+        col, said = getattr(model, number), getattr(model, words)
+        stmt = in_scope(select(model).where(model.project_id.in_(live), or_(col.ilike(pat, escape='\\'), said.ilike(pat, escape='\\'))), model.project_id)
+        found_rows = {}
+        for r in db.scalars(stmt.order_by(model.id.desc()).limit(PER_GROUP * 4)):
+            found_rows.setdefault((r.project_id, getattr(r, number)), r)          # the newest revision stands for the drawing
+        groups[name] = [{'type': kind, 'id': r.id, 'title': f'{getattr(r, number)} {getattr(r, words)}'.strip()[:120], 'detail': names.get(r.project_id, ''), 'project_id': r.project_id}
+                        for r in list(found_rows.values())[:PER_GROUP]]
+    if project_id is None and user.role in PEOPLE_DIRECTORY_ROLES:
+        groups['people'] = [{'type': 'person', 'id': u.id, 'title': u.display_name or u.username, 'detail': ROLE_LABELS.get(u.role, u.role), 'project_id': None}
+                            for u in db.scalars(select(User).where(User.active.is_(True), or_(User.display_name.ilike(pat, escape='\\'), User.username.ilike(pat, escape='\\')))
+                                                .order_by(User.display_name).limit(PER_GROUP))]
     if project_id is None:
         from .bookkeeping_find import find_money
         groups['invoices and bills'] = find_money(db, user, q, by_name=mention)   # finance roles only; a number or an exact amount (a name too, for @ in chat)
-    groups = {k: v for k, v in groups.items() if v}
+    first = ('people', 'projects')                # a name typed in full is most often the person or the project itself
+    groups = {k: groups[k] for k in (*first, *(k for k in groups if k not in first)) if groups.get(k)}
     return {'query': q, 'project_id': project_id, 'groups': groups, 'total': sum(len(v) for v in groups.values())}

@@ -218,6 +218,23 @@ def require_may_change(db:Session,person,record_id:int):
         raise ValueError('Only the person who created this record, a manager or the Admin can change it')
 
 
+def change_state(db:Session,person,record_id:int)->dict:
+    """May this person ask to change or remove this record, and if not, why: said before the form is filled in."""
+    locked=record_is_locked(db,record_id)
+    why=''
+    if person.role=='viewer':why='You can read this record, not change it.'
+    elif locked:why='This record is locked. The Admin can unlock it.'
+    else:
+        try:require_may_change(db,person,record_id)
+        except ValueError as ex:why=str(ex)+'.'
+    return {'locked':locked,'can_lock':person.role=='admin','can_change':not why,'why_not':why}
+
+
+def field_label(field:dict)->str:
+    """The words on the form: the field's meaning, else its name as ordinary words."""
+    return field.get('meaning') or field['name'].replace('_',' ').capitalize()
+
+
 def _asked_by(db:Session,item):
     ticket=db.get(ApprovalTicket,item.ticket_id) if item.ticket_id else None
     return db.get(User,ticket.submitter_id) if ticket and ticket.submitter_id else None
@@ -230,6 +247,7 @@ def validate_delete(db:Session,d:dict,actor=None):
     rec=db.get(FlexibleRecord,d.get('record_id')) if type(d.get('record_id')) is int else None
     if not rt or (rt.design or {}).get('runtime_fields') is None or not rec or rec.deleted_at or rec.record_type!=rt.key:
         raise ValueError('Active universal record required')
+    if record_is_locked(db,rec.id):raise ValueError(f'Record #{rec.id} is locked. The Admin can unlock it first.')
     if actor:
         require_project_access(db,actor,rec.project_id)
         require_may_change(db,actor,rec.id)

@@ -49,8 +49,8 @@ function salesInput(name, label, value = '', type = 'text', attributes = ' requi
   const id = `sales-field-${name}`;
   if (name === 'amount') return `<div class="sales-lead"><label for="${id}">${esc(label)}</label><div class="fc-name fc-amount"><span class="fc-rupee" aria-hidden="true">₹</span>${control(id).replace('class="form-input', 'class="form-input fc-title')}</div></div>`;
   if (name === 'reason' || name === 'note') return `<div class="sales-brief"><label class="sr-only" for="${id}">${esc(label)}</label>${control(id).replace('>', ` placeholder="${esc(label)}">`)}</div>`;
-  return fieldChip({id, label: esc(label), kind: type === 'date' ? 'date' : 'text', icon: type === 'date' ? 'calendar' : name === 'tds' ? 'payment' : 'scope',
-    control: type === 'date' ? control(id) : control(id).replace('>', ` placeholder="${esc(SALES_CHIP_HINTS[name] || label)}">`)});
+  return fieldChip({id, label: esc(label), kind: type === 'date' ? 'date' : 'text', prefix: type === 'date', icon: type === 'date' ? 'calendar' : name === 'tds' ? 'payment' : 'scope',
+    control: type === 'date' ? control(id) : control(id).replace('>', ` placeholder="${esc((SALES_CHIP_HINTS[name] || label) + (/\brequired\b/.test(attributes) ? ' *' : ''))}">`)});
 }
 // Photos or PDFs of the slip or cheque. They are uploaded as they are picked; their numbers go with the payment.
 const salesFilesField = () => `<div class="sales-brief sales-files"><label for="sales-field-files">Photo or PDF (optional, up to 5)</label>
@@ -298,7 +298,7 @@ function salesQuoteGroups(quotes) {
 
 function salesQuoteStatus(quote, group, today) {
   const active = !group.accepted && group.latest.id === quote.id;
-  if (quote.invoice_id && quote.left_paise > 0) return {key: 'part', label: `Part billed · ${salesMoney(quote.left_paise)} left`, tone: 'warn', active: false};
+  if (quote.invoice_id && quote.left_paise > 0) return {key: 'part', label: `Part billed · ${salesMoney(quote.left_total_paise ?? quote.left_paise)} left`, tone: 'warn', active: false};
   if (quote.invoice_id) return {key: 'invoiced', label: `Invoiced${quote.invoice_number ? ` · ${quote.invoice_number}` : ''}`, tone: 'success', active: false};
   if (quote.accepted) return {key: 'accepted', label: 'Accepted', tone: 'success', active};
   if (quote.declined) return {key: 'declined', label: 'Declined', tone: '', active};
@@ -308,6 +308,8 @@ function salesQuoteStatus(quote, group, today) {
   return {key: 'open', label: 'Open', tone: '', active};
 }
 
+// What a payment form starts with: what is due now. Money held back as retention waits for its own day, as on the invoice.
+const salesDueNow = row => ((Number(row.due_now_paise) || Number(row.owed_paise)) / 100).toFixed(2);
 const salesInvoiceIsUnpaid = invoice => !invoice.reversed && invoice.owed_paise > 0;
 
 // Paid in part and still owed, whether or not it is also late.
@@ -467,7 +469,7 @@ function salesRegister(book) {
     : '';
   const tabs = `<div class="money-toolbar" aria-label="Sales register">
     <div class="sense-filter-bar" role="tablist" aria-label="Register view">
-      <button type="button" class="sense-filter-pill${book.tab === 'quotes' ? ' active' : ''}" role="tab" aria-selected="${book.tab === 'quotes'}" data-sales-action="quotes" aria-pressed="${book.tab === 'quotes'}">Quotes (${book.quotes.length})</button>
+      <button type="button" class="sense-filter-pill${book.tab === 'quotes' ? ' active' : ''}" role="tab" aria-selected="${book.tab === 'quotes'}" data-sales-action="quotes" aria-pressed="${book.tab === 'quotes'}">Quotes (${salesQuoteGroups(book.quotes).size})</button>
       <button type="button" class="sense-filter-pill${book.tab === 'invoices' ? ' active' : ''}" role="tab" aria-selected="${book.tab === 'invoices'}" data-sales-action="invoices" aria-pressed="${book.tab === 'invoices'}">Invoices (${book.invoices.length})</button>
       <button type="button" class="sense-filter-pill${book.tab === 'credits' ? ' active' : ''}" role="tab" aria-selected="${book.tab === 'credits'}" data-sales-action="credits" aria-pressed="${book.tab === 'credits'}">Credit notes</button>
     </div>
@@ -630,7 +632,7 @@ function salesStageLines(quote, stage) {
 
 function salesStageChoices(quote, chosen) {
   const left = quote.left_paise ?? quote.subtotal_paise;
-  return salesOption('rest', quote.billed_paise ? `Everything left (${salesMoney(left)})` : 'The whole quote', chosen) +
+  return salesOption('rest', quote.billed_paise ? `Everything left (${salesMoney(left)} before GST)` : 'The whole quote', chosen) +
     SALES_STAGES.filter(pct => quote.subtotal_paise * pct / 100 < left).map(pct => salesOption(String(pct), `${pct}% of the quote`, chosen)).join('') +
     (chosen !== 'rest' && !SALES_STAGES.includes(Number(chosen)) ? salesOption(chosen, String(chosen).startsWith('sum:') ? `${salesMoney(Number(chosen.slice(4)))} before GST` : `${Number(chosen)}% of the quote`, chosen) : '') +
     salesOption('other', 'Another percentage or amount…', chosen);
@@ -867,7 +869,7 @@ function salesForm(book) {
       salesInput('date', invoice ? 'Invoice date' : 'Quote date', book.form.kept?.date ?? (revising ? (quote.quote_date || today) : today), 'date',
         ' required' + (linked ? ` min="${esc(quote.accepted_date || quote.quote_date || '')}"` : '')) +
       termsSelect +
-      salesInput('until', invoice ? 'Due date' : 'Valid until', book.form.kept?.until ?? defaultDue, 'date') +
+      salesInput('until', invoice ? 'Due date' : 'Valid until', book.form.kept?.until ?? defaultDue, 'date', invoice ? ' required' : ' required data-no-today') +
       (invoice ? salesInput('retention_pct', 'Retention held back (%, optional)', book.form.kept?.retention_pct ?? '', 'number', ' min="0.01" max="50" step="0.01"') +
         salesInput('retention_date', 'Retention due on (if any is held)', book.form.kept?.retention_date ?? '', 'date', '') : '');
     if (invoice) {
@@ -902,7 +904,7 @@ function salesForm(book) {
     // Opened from a bank deposit on the bank feed: its amount, date, reference and bank are filled in.
     const pre = book.form.prefill || {};
     fields = client() + `<div data-sales-invoice-picker>${book.clientId ? (unpaidRows.length ? invoicePicker(unpaidRows, chosen?.id ?? null) : `<p>No unpaid invoices for this client. If they paid in advance, record it as a retainer.</p>${salesButton('advance', 'Record an advance')}`) : '<p class="muted">Choose a client to see unpaid invoices.</p>'}</div>${book.clientId && !unpaidRows.length ? '' : `<p class="muted">Paid before any invoice? ${salesButton('advance', 'Record an advance')}</p>`}` +
-      salesAmount('amount', 'Received from client (₹)', chosen ? (Number(chosen.owed_paise) / 100).toFixed(2) : (pre.amount || '')) + salesAmount('tds', 'TDS deducted by client (₹, optional)', '', false) +
+      salesAmount('amount', 'Received from client (₹)', chosen ? salesDueNow(chosen) : (pre.amount || '')) + salesAmount('tds', 'TDS deducted by client (₹, optional)', '', false) +
       deposit(pre.depositAccountId ?? company.accounts?.deposit ?? null) + salesInput('date', 'Payment date', pre.date || today, 'date', ` required max="${esc(today || '')}"`) +
       salesInput('reference', 'Payment reference (UTR or cheque no.)', pre.reference || '', 'text', ' required maxlength="120"') +
       salesInput('note', 'Note (optional)', '', 'text', ' maxlength="500"') + salesFilesField();

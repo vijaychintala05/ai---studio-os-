@@ -133,6 +133,16 @@ function tpAskBlocked() {
     .then(value => (value === null ? null : value.trim()));
 }
 
+// {frequency: 'weekly', interval: 2, until: '2027-03-01'} -> "Every 2 weeks, until 1 Mar 2027"
+function tpRepeatWords(r) {
+  const [one, many, times] = {daily: ['day', 'days', 1], weekly: ['week', 'weeks', 1], biweekly: ['week', 'weeks', 2], monthly: ['month', 'months', 1], quarterly: ['month', 'months', 3]}[r.frequency] || [r.frequency, r.frequency, 1];
+  const n = (Number(r.interval) || 1) * times;
+  return `Every ${n === 1 ? one : `${n} ${many}`}${r.until ? `, until ${dayText(r.until)}` : ''}`;
+}
+
+// Saving a scope change says so: to the person it is no task.
+const tpSavedWord = type => ({selection: 'Material selection', drawing_pin: 'Drawing pin', scope_change: 'Scope change', handover: 'Handover check', warranty: 'Warranty', service_case: 'Service case'})[type] || 'Task';
+
 function tpIsMine(t) {
   const me = [state.user?.display_name, state.user?.username].filter(Boolean).map(n => n.trim().toLowerCase());
   return me.includes(String(t.assignee || '').trim().toLowerCase());
@@ -544,9 +554,18 @@ function tpStartAnother() {
   $('f-title').focus();
 }
 
+// The reminder being written in the "add" boxes. Its words say it is wanted, whether or not Add was pressed.
+function tpTypedReminder(d, needed = false) {
+  const choice = $('tpRemWhen')?.value || '', day = choice === 'day' ? $('tpRemDay')?.value : choice, note = ($('tpRemNote')?.value || '').trim();
+  if (!needed && !note && !(choice === 'day' && day)) return [];
+  if (!day) throw new Error('Choose the day for this reminder.');
+  if (choice !== 'day' && !d.due_date) throw new Error('Add a due date first, or choose a fixed day: this reminder counts back from the due date.');
+  return [{when: `${day}${choice === 'day' ? ' ' : ', '}${$('tpRemTime')?.value || '09:00'}`, note}];
+}
+
 // What was chosen or typed in an "add" box when Save is pressed. It is still wanted, whether or not Add was pressed first.
 function tpNotYetAdded(d) {
-  const kept = {dependencies: [...d.dependencies], links: [...d.links], attachments: [...d.attachments], tags: [...d.tags]};
+  const kept = {reminders: [...d.reminders, ...tpTypedReminder(d)], dependencies: [...d.dependencies], links: [...d.links], attachments: [...d.attachments], tags: [...d.tags]};
   const wait = $('tpDepTask'), opt = wait?.selectedOptions?.[0];
   if (wait?.value && !d.dependencies.some(x => x.predecessor_id === Number(wait.value))) {
     const kind = $('tpDepKind')?.value || 'hard', clash = tpDependencyClash(d, kind, opt?.dataset.title, opt?.dataset.due || '');
@@ -587,6 +606,8 @@ function tpBuildPayload() {
     throw new Error('More than one person matches this owner. Choose a listed name or username that identifies one person.');
   }
   const estHrs = parseFloat(d.estimated_hours);
+  if (String(d.estimated_hours ?? '').trim() && !(estHrs > 0 && estHrs <= 1500)) throw new Error('The estimate is hours above zero, like 4 or 1.5. Leave it empty when you do not know.');
+  if (d.recurring && !d.due_date) throw new Error('Choose a due date. The next task of the series is counted from it.');
   const typed = tpNotYetAdded(d);
   const estMins = Number.isFinite(estHrs) && estHrs > 0 ? Math.round(estHrs * 60) : null;
   const payload = {
@@ -614,7 +635,7 @@ function tpBuildPayload() {
     links: typed.links,
     tags: typed.tags,
     recurrence: d.recurring ? {frequency: d.recurrence_frequency, interval: Number(d.recurrence_interval || 1), until: d.recurrence_until || ''} : null,
-    reminders: d.reminders,
+    reminders: typed.reminders,
     type_fields: d.type_fields,
   };
   if (d.mode === 'project') {
@@ -742,7 +763,7 @@ async function openTaskDetailDrawer(taskId) {
         </div>` : ''}
       </div>
 
-      ${t.room || t.trade ? `<p>${esc([t.room, t.trade].filter(Boolean).join(' · '))}</p>` : ''}
+      
       ${t.automation ? taskFlowPanel(t) : canMove ? `<div class="tp-stage-stepper"  role="group" aria-label="Task workflow stage">
         ${[['open', 'Not started'], ['in_progress', 'In progress'], ['in_review', 'In review'], ['done', 'Done']].map(([k, lbl], idx) => {
           const cur = tpNormStatus(t.status);
@@ -757,9 +778,12 @@ async function openTaskDetailDrawer(taskId) {
       <div class="tp-prop-grid">
         <div class="tp-prop-row"><span class="tp-prop-k">Assignee</span><strong class="tp-prop-v" data-person="${esc(t.assignee || '')}">${esc(t.assignee || 'Unassigned')}</strong></div>
         <div class="tp-prop-row"><span class="tp-prop-k">Schedule</span><strong class="tp-prop-v">${esc(dateRange)}</strong></div>
+        ${t.room ? `<div class="tp-prop-row"><span class="tp-prop-k">Room or area</span><strong class="tp-prop-v">${esc(t.room)}</strong></div>` : ''}
+        ${t.trade ? `<div class="tp-prop-row"><span class="tp-prop-k">Trade</span><strong class="tp-prop-v">${esc(t.trade)}</strong></div>` : ''}
         <div class="tp-prop-row"><span class="tp-prop-k">Progress</span><strong class="tp-prop-v">${Number(t.progress || 0)}%</strong></div>
         <div class="tp-prop-row"><span class="tp-prop-k">Review rule</span><strong class="tp-prop-v">${esc(TP_REVIEW_RULE_WORDS[t.review_requirement || 'none'] || String(t.review_requirement).replaceAll('_', ' '))}${t.reviewer ? ' · ' + esc(t.reviewer) : ''}</strong></div>
         <div class="tp-prop-row"><span class="tp-prop-k">Visibility</span><strong class="tp-prop-v">${esc(TP_VISIBILITY_WORDS[t.visibility || 'project'] || t.visibility)}</strong></div>
+        ${t.recurrence?.frequency ? `<div class="tp-prop-row"><span class="tp-prop-k">Repeats</span><strong class="tp-prop-v">${esc(tpRepeatWords(t.recurrence))}</strong></div>` : ''}
         <div class="tp-prop-row"><span class="tp-prop-k">Time logged</span><strong class="tp-prop-v" data-tp-time-total>${esc(tpHoursText(t.time_spent_minutes))}${t.estimated_minutes ? ' of ' + esc(tpHoursText(t.estimated_minutes)) + ' estimated' : ''}</strong></div>
       </div>
 
@@ -1106,11 +1130,7 @@ document.addEventListener('click', async e => {
   } else if (act === 'rm-dep') {
     d.dependencies.splice(Number(b.dataset.i), 1); tpSyncMount();
   } else if (act === 'add-rem') {
-    const choice = $('tpRemWhen')?.value || '', day = choice === 'day' ? $('tpRemDay')?.value : choice;
-    const note = ($('tpRemNote')?.value || '').trim();
-    if (!day) { notify('Choose the day for this reminder.', true); $('tpRemDay')?.focus(); return; }
-    if (choice !== 'day' && !d.due_date) { notify('Add a due date first, or choose a fixed day: this reminder counts back from the due date.', true); return; }
-    d.reminders.push({when: `${day}${choice === 'day' ? ' ' : ', '}${$('tpRemTime')?.value || '09:00'}`, note});
+    try { d.reminders.push(...tpTypedReminder(d, true)); } catch (error) { notify(error.message, true); return; }
     tpSyncMount();
   } else if (act === 'rm-rem') {
     d.reminders.splice(Number(b.dataset.i), 1); tpSyncMount();
@@ -1592,6 +1612,7 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
   // A task list opens on what is still to do. Finished work comes back on asking: the button under the list, a status
   // chosen in Filters, or a search. The board keeps all of it, because it shows every stage.
   const tidy = view !== 'kanban' && f.status === 'all' && !(f.q || '').trim();
+  const foundDone = !tidy && view !== 'kanban' && f.status === 'all' ? list.filter(tpIsFinished).length : 0;      // a search looks in finished work too: say so
   const finishedCount = tidy ? list.filter(tpIsFinished).length : 0;
   if (finishedCount && !f.showDone) {
     list = list.filter(t => !tpIsFinished(t));
@@ -1600,7 +1621,9 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
   const doneButton = finishedCount ? `<p class="actions"><button type="button" class="btn btn-secondary btn-sm" data-tp-done="${context}">${f.showDone ? 'Hide completed' : `Show completed (${finishedCount})`}</button></p>` : '';
   const totalInScope = tidy && !f.showDone ? scoped.filter(t => !tpIsFinished(t)).length : scoped.length;
 
-  const bar = tpRenderTaskViewBar({context, view, scope, projectId, counts, totalInScope, shownCount: list.length, filter: f});
+  const bar = tpRenderTaskViewBar({context, view, scope, projectId, counts, totalInScope, shownCount: list.length, filter: f}) +
+    (foundDone ? `<p class="muted">${foundDone === list.length ? 'All of them are' : `${foundDone} of them ${foundDone === 1 ? 'is' : 'are'}`} finished. A search looks in finished tasks too.</p>` : '') +
+    (finishedCount && f.showDone ? doneButton : '');      // the way back is at the top, not under hundreds of rows
   if (!list.length) {
     if (finishedCount) return bar + empty('☑', 'Nothing pending', 'Every task here is finished.') + doneButton;
     const readOnly = state.user?.role === 'viewer';

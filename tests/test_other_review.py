@@ -105,6 +105,7 @@ def test_other_review_can_retry_the_chosen_month_without_showing_wrong_records()
     script = r'''
 const state = {view: 'workmgmt', wm: {tab: 'otherreview'}};
 const localMonthIso = () => '2026-12';
+const dayText = iso => ({'2026-11-01': '1 Nov 2026', '2026-12-01': '1 Dec 2026'})[iso] || iso;
 const roleIn = group => group === 'APPROVER_ROLES';
 const render = () => {};
 const esc = value => String(value ?? '');

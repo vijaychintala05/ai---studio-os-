@@ -9,6 +9,7 @@ Object.assign(state, {nw: {today: null, time: null, plan: null, projectId: null,
 const nwApi = (path, body) => api(path, body ? {method: 'POST', body: JSON.stringify(body)} : undefined);
 const NW_REASON = {overdue: ['Overdue', 'critical'], due_today: ['Due today', 'warn'], ready: ['Ready to start', 'good'], snag: ['Open snag', 'warn']};
 const NW_STATUS = {draft: 'Not submitted', submitted: 'Waiting for approval', approved: 'Approved', rejected: 'Rejected', sent_back: 'Sent back'};
+const nwEntryState = e => e.status === 'draft' && e.decision_reason ? 'sent_back' : e.status;      // a manager sent it back: it was submitted once
 const NW_HEALTH = {on_track: ['On track', 'good'], at_risk: ['At risk', 'warn'], overrun: ['Over budget', 'critical']};
 const nwMins = m => { m = Number(m) || 0; return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
 const nwRs = p => paiseText(p, {empty: '—'});
@@ -90,7 +91,8 @@ async function nwLoadTime() {
   const work = state.nw;
   const userId = Number(state.user.id);
   const [timer, entries, cal, settings] = await Promise.all([nwApi('/api/time/timer'), nwApi(`/api/time/entries?user_id=${userId}`), nwApi('/api/time/calendar'), nwApi('/api/time/settings')]);
-  if (state.nw === work) work.time = {timer, entries, cal, settings};
+  const asked = navCanOpen('leave') ? await nwApi('/api/people/requests').catch(() => null) : null;      // leave asked for and not decided yet
+  if (state.nw === work) work.time = {timer, entries, cal, settings, asked: (asked?.my_leave || []).filter(r => r.kind === 'leave' && r.status === 'waiting')};
 }
 
 function nwTimerPanel(tm) {
@@ -132,6 +134,10 @@ function nwWorkloadPanel() {
 
 const NW_LEAVE_WORDS = {leave: 'Leave', sick: 'Sick', comp_off: 'Comp off', casual: 'Casual', earned: 'Earned', holiday: 'Holiday', other: 'Other'};
 
+function nwAskedLeave(asked) {
+  return asked.length ? `<div class="w-sub">Waiting for approval</div><ul>${asked.map(r => `<li>${esc(r.from_date === r.to_date ? dayText(r.from_date) : `${dayText(r.from_date)} to ${dayText(r.to_date)}`)}${r.leave_type ? ' · ' + esc(r.leave_type) : ''}</li>`).join('')}</ul>` : '';
+}
+
 function nwTimeView(tools = null) {
   if (!state.nw.time) {
     const work = state.nw;
@@ -145,11 +151,11 @@ function nwTimeView(tools = null) {
       ? '<div class="notice fail" role="alert">Time and leave could not load. <button type="button" class="btn btn-secondary btn-sm" data-time-retry>Try again</button></div>'
       : '<div class="loading" role="status">Loading time and leave…</div>');
   }
-  const {timer, entries, cal, settings} = state.nw.time;
+  const {timer, entries, cal, settings, asked = []} = state.nw.time;
   const money = entries.some(e => 'cost_paise' in e);
   const shownNote = entries.length > 40 ? `<p class="muted v-pad">Showing the latest 40 of ${entries.length} entries.</p>` : '';
   const rows = entries.slice(0, 40).map(e => `<tr><td data-label="Date">${esc(dayText(e.work_date))}</td><td data-label="On">${e.task_id ? esc(nwTaskNames([e.task_id])) : esc(e.activity)}</td><td class="num" data-label="Time">${esc(nwMins(e.minutes))}</td>` +
-    `<td data-label="Status">${pill(NW_STATUS[e.status] || e.status, e.status === 'approved' ? 'good' : e.status === 'rejected' ? 'critical' : 'warn')}</td>${money ? `<td class="num" data-label="Cost">${esc(nwRs(e.cost_paise))}</td>` : ''}</tr>`).join('');
+    `<td data-label="Status">${pill(NW_STATUS[nwEntryState(e)] || e.status, e.status === 'approved' ? 'good' : e.status === 'rejected' ? 'critical' : 'warn')}${e.decision_reason && ['draft', 'rejected'].includes(e.status) ? `<div class="muted">${esc(e.decision_reason)}</div>` : ''}</td>${money ? `<td class="num" data-label="Cost">${esc(nwRs(e.cost_paise))}</td>` : ''}</tr>`).join('');
   const approved = entries.filter(e => e.status === 'approved').reduce((t, e) => t + e.minutes, 0);
   const submitted = entries.filter(e => e.status === 'submitted').reduce((t, e) => t + e.minutes, 0);
   // The calendar holds everyone's leave; this list is your own.
@@ -172,7 +178,7 @@ function nwTimeView(tools = null) {
     (rows ? `<div class="w-table-wrap"><table class="w-table w-table-stack"><thead><tr><th>Date</th><th>On</th><th>Time</th><th>Status</th>${money ? '<th>Cost</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>`
       : empty('◷', 'No time recorded yet', settings.can_log_time === false ? '' : 'Choose Start timer for work in progress or Add time for past work.')) + shownNote + '</section>' +
     `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Leave and holidays</div></div><div class="panel-body">` +
-    (leave ? `<div class="w-sub">Your leave</div><ul>${leave}</ul>` : '<p class="muted">No leave recorded for you.</p>') +
+    (leave ? `<div class="w-sub">Your leave</div><ul>${leave}</ul>` : asked.length ? '' : '<p class="muted">No leave recorded for you.</p>') + nwAskedLeave(asked) +
     (hol ? `<div class="w-sub">Holidays</div><ul>${hol}</ul>` : '') + '</div></section>' + nwWorkloadPanel() + '</div></div>';
 }
 
@@ -332,19 +338,20 @@ function nwFeed(shown) {
   return `<ul class="w-entries nw-feed">${rows.map(x => `<li><strong>${esc(x.cells[0])}</strong> ${x.cells.slice(1).map(c => esc(c)).join(' · ')}</li>`).join('')}</ul>`;
 }
 
+const NW_LOOKS = {table: 'Table', board: 'Board', calendar: 'Calendar', chart: 'Chart', feed: 'List of news', metric: 'Number', gallery: 'Cards', timeline: 'Timeline'};
 function nwViewsView() {
   if (!state.nw.views) {
     nwLoadViews().then(render).catch(err => { state.nw.views = []; notify(err.message, true); render(); });
     return head('Saved views', 'Views people have set up.') + '<div class="loading">Loading…</div>';
   }
   const list = state.nw.views.map(v => `<button class="w-type${state.nw.openView === v.key ? ' current' : ''}" data-nw="run-view" data-key="${esc(v.key)}"><strong>${esc(v.name)}</strong>` +
-    `<span class="muted">${esc(v.primitive)} · version ${Number(v.version)} · ${esc(v.scope)}</span></button>`).join('');
+    `<span class="muted">${esc(NW_LOOKS[v.primitive] || v.primitive)} · ${v.scope === 'user' ? 'only for you' : 'for everyone who may see it'}</span></button>`).join('');
   const r = state.nw.ran;
   const plain = r => `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">${esc(r.name)}</div><div class="panel-sub">Version ${Number(r.version)}. Only records you may see are shown.</div></div></div>` +
     `<div class="v-pad">${r.error ? `<p class="muted">${esc(r.error)}</p>` : r.primitive === 'feed' ? nwFeed(r.shown) : vRender(r.shown)}</div></section>`;
   // viewbar.js adds the filter bar, the look switcher and the builder; a feed, an error or a missing script keeps the plain panel
   const body = !r ? '' : (r.error || r.primitive === 'feed' || typeof fbRunPanel !== 'function') ? plain(r) : fbRunPanel(r);
-  const tpl = (state.nw.templates || []).map(t => `<div class="approval-card ticket-list-row"><div><strong>${esc(t.title)}</strong> <span class="muted">${esc(t.primitive)}</span>${t.in_use ? ' ' + pill('In use', 'good') : ''}<p>${esc(t.about)}</p></div>` +
+  const tpl = (state.nw.templates || []).map(t => `<div class="approval-card ticket-list-row"><div><strong>${esc(t.title)}</strong> <span class="muted">${esc(NW_LOOKS[t.primitive] || t.primitive)}</span>${t.in_use ? ' ' + pill('In use', 'good') : ''}<p>${esc(t.about)}</p></div>` +
     `<div><button type="button" class="btn btn-secondary btn-sm" data-nw="use-template" data-key="${esc(t.key)}" data-scope="user">Add for me</button>` +
     `${roleIn('MANAGE_ROLES') && !t.in_use ? ` <button type="button" class="btn btn-primary btn-sm" data-nw="use-template" data-key="${esc(t.key)}" data-scope="system">Add for everyone</button>` : ''}</div></div>`).join('');
   const readyMade = tpl ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Ready-made views</div><div class="panel-sub">Adding one opens a change request; it appears once it is approved.</div></div></div><div class="panel-body">${tpl}</div></section>` : '';
@@ -352,8 +359,8 @@ function nwViewsView() {
   const fb = state.nw.fb, bar = typeof fbBuilderPanel === 'function';
   const oneStep = bar && (!fb?.catalog || (fb.catalog.enabled && FB_PROPOSERS.includes(state.user?.role)));
   const cvdNewBtn = !oneStep && typeof cvdCanBuildView === 'function' && cvdCanBuildView() ? '<div class="section-gap"><button type="button" class="btn btn-primary" data-cvd="new-view">+ New view</button></div>' : '';
-  return head('Saved views', 'Views set up by your team, run for you with your own access. New views and changes go through a change request.') + cvdNewBtn + (typeof fbBuilderPanel === 'function' ? fbBuilderPanel() : '') + readyMade +
-    `<section class="panel"><div class="panel-head"><div class="panel-title">Views you can see</div></div><div class="w-types">${list || empty('◔', 'No saved views yet', 'A view is made by proposing it; an AI client can draft one for you to approve.', {label: 'Open dashboards', view: 'insights'})}</div></section>` + body;
+  return head('Saved views', 'Views set up by your team, run for you with your own access. New views and changes go through a change request.') + cvdNewBtn + (typeof fbBuilderPanel === 'function' ? fbBuilderPanel() : '') +
+    `<section class="panel"><div class="panel-head"><div class="panel-title">Views you can see</div></div><div class="w-types">${list || empty('◔', 'No saved views yet', 'A view is made by proposing it; an AI client can draft one for you to approve.', {label: 'Open dashboards', view: 'insights'})}</div></section>` + (body ? `<div id="nwOpened" tabindex="-1">${body}</div>` : '') + readyMade;
 }
 
 // ------------------------------------------------------------------ wiring
@@ -455,7 +462,8 @@ document.addEventListener('click', async e => {
       return;
     } else if (b.dataset.nw === 'use-template') {
       const r = await nwApi(`/api/viewspecs/templates/${encodeURIComponent(b.dataset.key)}/propose`, {scope: b.dataset.scope});
-      notify(`Change request #${r.ticket_id} opened. The view appears once it is approved.`);
+      notify(r.already ? 'You have this view already, and it is the newest.' : r.auto_approved ? 'View added. It is in your list.' : `Change request #${r.ticket_id} opened. The view appears once it is approved.`);
+      if (r.auto_approved) state.nw.views = null;
       render();
       return;
     } else if (b.dataset.nw === 'run-view') {
@@ -464,6 +472,7 @@ document.addEventListener('click', async e => {
       try { state.nw.ran = await nwApi(`/api/viewspecs/${encodeURIComponent(b.dataset.key)}/run`); }
       catch (err) { state.nw.ran = {name: b.dataset.key, version: '', error: err.message}; }
       render();
+      $('nwOpened')?.scrollIntoView({block: 'start'});      // the view opens below the list: go to it
       return;
     } else if (b.dataset.nw === 'discard') {
       if (typeof askConfirm === 'function' && !await askConfirm('Discard this running timer? The tracked time will not be saved.', 'Discard')) { b.disabled = false; return; }

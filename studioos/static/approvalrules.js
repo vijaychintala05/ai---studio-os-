@@ -58,7 +58,7 @@ function arView() {
   }).join('');
   return head(title, sub) +
     gkPanel('Changes other roles can approve', 'Tick a role to let it approve that kind of change.',
-      `<div class="ar-tools"><input type="search" id="arFilter" class="form-input ar-filter" placeholder="Find a kind of change, for example leave" aria-label="Find a kind of change" value="${esc(state.gk.ui.arFilter || '')}">` +
+      `<div class="ar-tools"><input type="search" id="arFilter" class="form-input ar-filter" placeholder="Find a kind of change" aria-label="Find a kind of change" value="${esc(state.gk.ui.arFilter || '')}">` +
       `<span class="ar-summary">${shared(open)} of ${open.length} kinds are handed to other roles</span></div>` +
       `<p class="muted ar-none" data-ar-none${open.some(k => arMatches(k, words)) ? ' hidden' : ''}>Nothing matches. Try a shorter word.</p>` +
       body +

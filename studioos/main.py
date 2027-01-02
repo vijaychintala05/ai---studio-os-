@@ -1753,7 +1753,8 @@ def activity(kind:Literal['all','changes','money','sign_in']='all',actor:str|Non
 @app.get('/api/activity/people')
 def activity_people(user:User=Depends(permit(*FINANCE_READ)),db:Session=Depends(get_db)):
     """Who appears in the log, for its Person filter: the sign-in name the log keeps, and the person's own name to show."""
-    names=everybody(db)
+    from types import SimpleNamespace
+    names={**everybody(db),**sender_names(db,[SimpleNamespace(actor=x) for x in db.scalars(select(Audit.actor).distinct()) if x])}
     return sorted(({'actor':x,'name':names.get(x,x)} for x in db.scalars(select(Audit.actor).distinct()) if x),key=lambda p:p['name'].casefold())
 
 def _change_stamp(db):
@@ -1968,14 +1969,17 @@ def authorize_intent(user,intent,data=None):
 
 # Read-only questions are not proposals, so they have no entry in ALLOWED_FIELDS; without this list their
 # filters (which project, whose tasks, tasks with approvals) were dropped before the question was answered.
-QUERY_FIELDS={'query_tasks':{'project','assignee','with_approvals'}}
+QUERY_FIELDS={'query_tasks':{'project','assignee','with_approvals','mine','overdue','due_within','count_by_person'}}
 
 def sanitize_ai_data(intent,data):
     """Whitelist by proposal type. Preserve incomplete values for preview but never commit invalid data."""
     if not isinstance(data,dict):return {}
     allowed=ALLOWED_FIELDS.get(intent) or QUERY_FIELDS.get(intent,set())
     result={k:v for k,v in data.items() if k in allowed}
-    if 'with_approvals' in result:result['with_approvals']=result['with_approvals'] is True
+    for flag in ('with_approvals','mine','overdue'):
+        if flag in result and intent=='query_tasks':result[flag]=result[flag] is True
+    if 'due_within' in result and (type(result['due_within']) is not int or not 0<=result['due_within']<=99):result.pop('due_within')
+    if 'count_by_person' in result and result['count_by_person'] not in ('open','overdue'):result.pop('count_by_person')
     for key,v in result.items():
         if isinstance(v,str):result[key]=v.strip()[:5000]
         if key in ('amount_paise','id','cost_id','progress') and (type(v) is not int or v<0):result[key]=None
@@ -2078,7 +2082,11 @@ def handle_query(intent,data,db,user=None):
         open_tickets=db.scalars(stmt.limit(20)).all()
         if not open_tickets:
             return 'No approvals are waiting right now.'
-        return 'Waiting for approval:\n'+'\n'.join(f"#{t.id}: {(t.summary or 'Change request').split('{')[0].strip()[:90]}" for t in open_tickets)
+        from .approval_facts import day_words,request_words
+        from .chart_of_accounts import local_date
+        items={}
+        for i in db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id.in_([t.id for t in open_tickets])).order_by(ApprovalTicketItem.id)):items.setdefault(i.ticket_id,[]).append(i)
+        return 'Waiting for approval:\n'+'\n'.join(f"#{t.id}: {request_words(db,t,items.get(t.id,[]))['headline']} ({day_words(local_date(t.created_at).isoformat())})" for t in open_tickets)
     if intent=='query_tasks':
         tasks=task_rows(db,allowed)
         if data.get('project'): tasks=[t for t in tasks if t['project'].casefold()==str(data['project']).casefold()]
@@ -2086,7 +2094,30 @@ def handle_query(intent,data,db,user=None):
             wanted = str(data['assignee']).strip().casefold()
             tasks = [t for t in tasks if wanted in (t.get('assignee') or '').casefold()]
         tasks=[t for t in tasks if t['status'] not in CLOSED_TASK_STATUSES]
-        task_lines=[f"#{t['id']}: {t['project']} — {t['title']} (assigned: {t['assignee'] or 'unassigned'})" for t in tasks[:20]]
+        from .chart_of_accounts import local_today
+        from .approval_facts import day_words
+        today=local_today().isoformat()
+        if data.get('mine') and user is not None:
+            me={str(x).casefold() for x in (user.username,user.display_name) if x}
+            tasks=[t for t in tasks if str(t.get('assignee') or '').casefold() in me]
+        if data.get('overdue') or data.get('count_by_person')=='overdue':
+            tasks=[t for t in tasks if t.get('due_date') and t['due_date']<today]
+        if type(data.get('due_within')) is int:
+            last=(local_today()+timedelta(days=data['due_within'])).isoformat()
+            tasks=[t for t in tasks if t.get('due_date') and today<=t['due_date']<=last]
+        if data.get('count_by_person'):
+            held={}
+            for t in tasks:held[t.get('assignee') or 'Nobody yet']=held.get(t.get('assignee') or 'Nobody yet',0)+1
+            late=data['count_by_person']=='overdue'
+            if not held:return 'Nobody has an overdue task.' if late else 'Nobody has an open task.'
+            return ('Overdue tasks' if late else 'Open tasks')+' by person:\n'+'\n'.join(f'{name}: {n}' for name,n in sorted(held.items(),key=lambda x:(-x[1],x[0].casefold()))[:10])
+        if data.get('overdue') or data.get('due_within') is not None or data.get('mine'):
+            tasks=sorted(tasks,key=lambda t:(t.get('due_date') or '9999',t['id']))
+            if not tasks and not data.get('with_approvals'):
+                return 'Nothing is overdue.' if data.get('overdue') else f"Nothing is due in the next {data['due_within']} days." if data.get('due_within') is not None else 'You have no open tasks.'
+        when=lambda t:f", due {day_words(t['due_date'])}" if t.get('due_date') else ''
+        task_lines=[f"#{t['id']}: {t['project']} — {t['title']} (assigned: {t['assignee'] or 'unassigned'}{when(t)})" for t in tasks[:20]]
+        if len(tasks)>20:task_lines.append(f'and {len(tasks)-20} more')
         if data.get('with_approvals'):
             approvals=handle_query('query_approvals',{},db,user) if user is not None else ''
             tasks_part='Open tasks:\n'+'\n'.join(task_lines) if task_lines else 'No open tasks.'
@@ -4268,6 +4299,8 @@ def chat_sessions(q:str=Query('',max_length=80),user:User=Depends(current_user),
                  ChatSession.title,ChatSession.pinned_at)
                     .select_from(counts).join(ChatSession,ChatSession.id==counts.c.session_id).join(first,first.id==counts.c.first_id).join(last,last.id==counts.c.last_id)
                     .outerjoin(ApprovalTicket,ApprovalTicket.session_id==counts.c.session_id)
+                    # a quick form (Attendance, Meeting note …) writes its boxes as "Title:; box: value": that is a form, not a talk
+                    .where(or_(~first.content.like('%:; %: %'),ChatSession.title.is_not(None),counts.c.messages>6))
                     .order_by(ChatSession.pinned_at.is_(None),last.created_at.desc(),last.id.desc()))
     if len(wanted)>1:
         from .search_routes import _like
@@ -4696,8 +4729,23 @@ def _waiting_ticket_filter(item_statuses=('pending', 'approved', 'returned')):
     return ApprovalTicket.status.not_in(('committed', 'reversed', 'rejected')) & active_item
 
 
+def _ticket_words(db, words):
+    """Requests that hold these words: in what was sent, or as the number, project, client, supplier or person they name."""
+    from sqlalchemy import String, cast
+    from .search_routes import _like
+    number=words.lstrip('#')
+    pat=_like(words)
+    held=[cast(ApprovalTicketItem.after_data,String).ilike(pat,escape='\\')]
+    for keys,model in ((('project_id',),Project),(('client_id','supplier_id','vendor_id','party_id'),Party)):
+        for ident in db.scalars(select(model.id).where(model.name.ilike(pat,escape='\\')).limit(20)):
+            held+=[cast(ApprovalTicketItem.after_data,String).like(f'%"{key}": {ident}{end}%') for key in keys for end in (',','}')]
+    people=select(User.id).where(or_(User.display_name.ilike(pat,escape='\\'),User.username.ilike(pat,escape='\\')))
+    return or_(ApprovalTicket.id==(int(number) if number.isdigit() and len(number)<10 else -1),ApprovalTicket.summary.ilike(pat,escape='\\'),ApprovalTicket.submitter_id.in_(people),
+               select(ApprovalTicketItem.id).where(ApprovalTicketItem.ticket_id==ApprovalTicket.id,or_(*held)).exists())
+
+
 @app.get('/api/tickets')
-def tickets_list(limit:int=100,offset:int=0,waiting:bool=False,status:str|None=None,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def tickets_list(limit:int=100,offset:int=0,waiting:bool=False,status:str|None=None,q:str=Query('',max_length=80),user:User=Depends(current_user),db:Session=Depends(get_db)):
     from .tickets import visible_ticket_query
 
     if not 1<=limit<=200 or offset<0:raise HTTPException(422,'Invalid ticket page')
@@ -4719,6 +4767,7 @@ def tickets_list(limit:int=100,offset:int=0,waiting:bool=False,status:str|None=N
             stmt = stmt.where(ApprovalTicket.status.in_(('rejected', 'reversed')) | has_rejected_item)
         elif st == 'pending':
             stmt = stmt.where(_waiting_ticket_filter())
+    if q.strip():stmt=stmt.where(_ticket_words(db,' '.join(q.split())))
     tickets=db.scalars(stmt.limit(limit).offset(offset)).all()
     ids=[t.id for t in tickets];by_ticket={i:[]for i in ids}
     if ids:
@@ -5304,7 +5353,7 @@ def _commit_ticket(ticket_id,user,db):
         db.rollback();raise
     except (ValueError,PermissionError,IntegrityError,OperationalError) as ex:
         db.rollback()
-        raise HTTPException(409,f'Atomic ticket commit failed; no approved items were written: {str(ex)[:350]}')
+        raise HTTPException(409,f'Nothing was saved, because one part could not be: {str(ex)[:350]}' if isinstance(ex,(ValueError,PermissionError)) else 'Nothing was saved. Something else changed the same records at that moment. Refresh, check the request and approve it again.')
     finally:
         for key in ('ticket_commit','ticket_id','ticket_item_id','source_message_id','ai_origin','finance_created'):
             db.info.pop(key,None)

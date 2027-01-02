@@ -77,7 +77,7 @@ function dpDetailsHtml(d) {
   const rs = p => (Number(p) ? dpRs(p) : '');
   const facts = fact(d.party_label, d.party_name, `<button type="button" class="link-btn" data-dp-party="${Number(d.party_id)}">${esc(d.party_name)}</button>`) +
     fact('GSTIN', d.gstin) + fact('Date', d.date && dayText(d.date)) + fact('Due', d.due_date && dayText(d.due_date)) +
-    fact('Project', (d.projects || []).join(', ')) + fact('Company', d.company) + fact('Note', d.note);
+    fact('From quote', d.quote) + fact('Project', (d.projects || []).join(', ')) + fact('Company', d.company) + fact('Note', d.note);
   const lines = (d.lines || []).map(l => `<tr><td>${esc(l.description || l.account || 'Item')}${[l.description ? l.account : '', l.project].filter(Boolean).map(t => `<div class="muted">${esc(t)}</div>`).join('')}</td>` +
     `<td class="num">${l.quantity ? `${esc(l.quantity)}${l.rate_paise ? ` × ${esc(dpRs(l.rate_paise))}` : ''}` : ''}</td><td class="num">${l.tax_bps ? `${Number(l.tax_bps) / 100}%` : '—'}</td><td class="num">${esc(dpRs(l.amount_paise))}</td></tr>`).join('');
   const sums = fact('Before GST', rs(d.subtotal_paise)) + fact('CGST', rs(d.cgst_paise)) + fact('SGST', rs(d.sgst_paise)) + fact('IGST', rs(d.igst_paise)) +
@@ -163,7 +163,8 @@ function dpPaintActions(root, ctx) {
       : '';
   root.querySelector('[data-dp-actions]').innerHTML = (typeof approvalFiles === 'function' && h.attachments?.length ? `<div class="dp-files"><strong>Files on this bill</strong>${approvalFiles(h)}</div>` : '') +
     (links ? `<div class="dp-share"><strong>${isBill ? 'Tell the supplier' : 'Send to the client'}</strong><div class="row-actions">${links}</div>` +
-      `<p class="muted">Opens your own WhatsApp or email with the message filled in. Nothing is sent until you press send there; attach the PDF yourself.</p></div>` : '') + pay + writeOff + reverseBtn;
+      `<p class="muted">${share.whatsapp_url || share.email_url ? 'Opens your own WhatsApp or email with the message filled in. Nothing is sent until you press send there; attach the PDF yourself.' : 'Copy the message and send it yourself, with the PDF.'}` +
+      (share.whatsapp_url && share.email_url ? '' : ` ${esc(share.party_name || 'This contact')} has no ${[share.whatsapp_url ? '' : 'phone number', share.email_url ? '' : 'email'].filter(Boolean).join(' or ')} saved. Add it in Contacts to send from here.`) + `</p></div>` : '') + pay + writeOff + reverseBtn;
   const payForm = root.querySelector('[data-dp-pay]');
   if (payForm?.elements) dpReferenceRule(payForm);
 }

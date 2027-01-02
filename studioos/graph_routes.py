@@ -56,6 +56,7 @@ def records(type_key: str, q: str = '', project_id: int | None = None, limit: in
         raise HTTPException(422, str(ex))
     from .universal_engine import readable_fields
     shown = readable_fields(rt, user)[:6]
+    from .universal_engine import field_label
     term = q.strip().casefold()[:80]
     rows = []
     for n in reversed(nodes):
@@ -65,7 +66,7 @@ def records(type_key: str, q: str = '', project_id: int | None = None, limit: in
         if term and term not in n['label'].casefold() and not any(term in c.casefold() for c in cells):
             continue
         rows.append({'id': n['id'], 'label': n['label'], 'project_id': n.get('project_id'), 'cells': cells})
-    return {'type_key': type_key, 'title': rt.title, 'columns': [f.get('meaning') or f['name'] for f in shown],
+    return {'type_key': type_key, 'title': rt.title, 'columns': [field_label(f) for f in shown], 'limit': limit, 'offset': offset,
             'total': len(rows), 'records': rows[offset:offset + limit]}
 
 
@@ -90,7 +91,7 @@ def links_from(kind: str, obj_id: int, user: User = Depends(current_user), db: S
 def targets(target: str, q: str = '', project_id: int | None = None,
             user: User = Depends(current_user), db: Session = Depends(_db)):
     try:
-        return gq.targets(db, user, target, q, project_id)
+        return gq.targets(db, user, target, q, project_id, limit=500)
     except LookupError:
         raise HTTPException(404, 'Unknown target')
     except ValueError as ex:

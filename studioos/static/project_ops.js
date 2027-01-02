@@ -15,7 +15,7 @@ const operationEmpty = {selection: 'No materials recorded yet. Add each finish w
   handover: 'No checks yet. Add what must be true before the client takes over.', warranty: 'No warranties yet. Add each covered item with its start and end dates.',
   service_case: 'No service cases yet. Log one from the warranty it belongs to.'};
 const operationFields = {shade: 'Shade and finish', dimensions: 'Size', reference: 'Reference', material: 'Material', manufacturer: 'Maker', model: 'Model',
-  alternatives: 'Other options', page: 'Page', x: 'From left (%)', y: 'From top (%)', reason: 'Requested change', impact: 'Extra days', check: 'Must be true',
+  alternatives: 'Other options', chosen: 'Chosen', page: 'Page', x: 'From left (%)', y: 'From top (%)', reason: 'Requested change', impact: 'Extra days', check: 'Must be true',
   exception: 'Deferral', product: 'Covered item', supplier: 'Service contact', basis: 'Terms', begins: 'Cover starts', expires: 'Cover ends',
   reported: 'Reported', symptom: 'Problem', channel: 'Reported by', severity: 'Severity', decision: 'Coverage decision', visit: 'Visit', confirmation: 'Client confirmation'};
 
@@ -55,7 +55,7 @@ function projectWidgets(d) {
   const all = tasks?.completion?.overall?.All;
   const widgets = [];
   if (tasks) {
-    widgets.push(['progress', 'Completion', all ? Math.round(100 * all.done / all.total) + '%' : '—', all ? `${all.done} of ${all.total} tasks` : 'No eligible tasks', all]);
+    widgets.push(['progress', 'Completion', all ? Math.round(100 * all.done / all.total) + '%' : '—', all ? `${all.done} of ${all.total} tasks` : 'No tasks yet', all]);
     widgets.push(['tasks', 'Open tasks', tasks.open, tasks.overdue + ' overdue']);
   }
   if (tasks?.milestone && !d.as_role && navCanOpen('workmgmt')) {
@@ -153,11 +153,15 @@ document.addEventListener('click', e => {
   }
 });
 
+/* A step's stored name as a button: "send_internal_review" reads "Send internal review". */
+const opsStepName = name => { const said = String(name || '').replaceAll('_', ' ').trim(); return said.charAt(0).toUpperCase() + said.slice(1); };
+
 function runSummary(run) {
   if (!run) return '';
-  const elapsed=`<p>Inbox review · ${run.review_minutes} min · Other elapsed time · ${run.outside_review_minutes} min</p>`;
-  if (run.pending) return elapsed+'<p role="status">Step submitted. Waiting for approval in Inbox.</p>';
-  return elapsed+`<p>${run.working_days} working days in step · ${run.repeat_steps} repeated steps${run.handoff?' · Next person · '+esc(run.handoff):''}</p>
+  const spent=m=>m<60?`${m} min`:m<1440?`${Math.round(m/60)} h`:paCount(Math.round(m/1440),'day','days');
+  const elapsed=run.review_minutes?`<p>Waited ${spent(Number(run.review_minutes))} for approvals so far.</p>`:'';
+  if (run.pending) return elapsed+'<p role="status">Sent. It moves on after approval in Inbox.</p>';
+  return elapsed+`<p>${[run.working_days?`At this step for ${paCount(run.working_days,'working day','working days')}`:'At this step since today',run.repeat_steps?`sent back ${paCount(run.repeat_steps,'time','times')}`:'',run.handoff?'next: '+esc(run.handoff):''].filter(Boolean).join(' · ')}</p>
     ${run.working_days>=5?'<strong>Manager review due</strong>':run.working_days>=2?'<strong>Follow-up due</strong>':''}
     ${run.followup ? `<p>${run.spawned ? 'Created task #' + Number(run.spawned.task_id) : 'On first approved completion'} · ${esc(run.followup.title)} · due ${run.followup.days} days after completion</p>` : ''}
     ${run.waiting_on.length ? `<p>Waiting for · ${esc(run.waiting_on.join(', '))}</p>` : ''}
@@ -182,7 +186,7 @@ function taskFlowPanel(task) {
     ${w.actions.length ? w.actions.map(a => `<form class="ops-row" data-ops-propose="work_transition">
       <input type="hidden" name="expected_revision" value="${Number(task.revision_no)}"><input type="hidden" name="target_id" value="${Number(task.id)}"><input type="hidden" name="workflow_key" value="${esc(w.key)}">
       <input type="hidden" name="transition" value="${esc(a.name)}">${(a.requires || []).map(proof).join('')}
-      <button class="btn btn-primary btn-sm">Propose ${esc(a.name.replaceAll('_',' '))}</button><p role="status"></p></form>`).join('') :
+      <button class="btn btn-primary btn-sm">${esc(opsStepName(a.name))}</button><p role="status"></p></form>`).join('') :
       '<p class="muted">No further action for you at this step.</p>'}
     ${w.upgrade?`<details><summary>Review upgrade to v${w.upgrade.version}</summary>
       <p>Keep ${esc(w.label)} and previous evidence. New actions apply after approval.</p>
@@ -624,7 +628,9 @@ function pickProjectFile(projectId, photoOnly) {
     if (file.size > 8 * 1024 * 1024) { notify('Choose a file smaller than 8 MB.', true); return; }
     try {
       const asked = await sendProjectFile(file, projectId);
-      notify(file.name + ' is sent for approval.');
+      (state.pp.sentFiles = state.pp.sentFiles || []).push({project: projectId, name: file.name, ticket: asked.ticket_id});
+      notify(file.name + ' waits for approval in the Inbox. It is listed here after that.');
+      if (state.view === 'project') render();
       if (typeof senseOfferImmediateReview === 'function') await senseOfferImmediateReview(asked.ticket_id, 'Add ' + file.name);
     } catch (err) { notify(err.message || 'That file could not be added.', true); }
   };

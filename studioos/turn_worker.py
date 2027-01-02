@@ -20,7 +20,7 @@ from sqlalchemy.sql import func
 
 from . import ai_turns
 from .ai_turn_models import AiTurn
-from .db import SessionLocal, User
+from .db import ApprovalTicket, ApprovalTicketItem, SessionLocal, User
 
 log = logging.getLogger('studioos.turns')
 _THREAD: threading.Thread | None = None
@@ -30,6 +30,7 @@ _WAKE = threading.Event()
 POLL_SECONDS = 2.0
 HEARTBEAT_SECONDS = 25.0      # well inside the 90 s lease
 PLAIN_FAILURE = 'This did not finish. Nothing was saved from it. Try again.'
+DRAFTED_FAILURE = 'The answer did not finish, but change request #{} was made from it. Look at it in the Inbox before you ask again.'
 SAVED_FAILURE = 'The reply was saved, but something went wrong afterwards. Check the conversation before asking again.'
 
 
@@ -97,11 +98,20 @@ def _user_message_id(db, session_id: str, after_id: int, reply=None) -> int | No
     return rows[0] if len(rows) == 1 else None
 
 
+def _drafted_request(db, session_id, before):
+    """The request this turn had already put in the Inbox before it failed, or None."""
+    return db.scalar(select(ApprovalTicketItem.ticket_id).join(ApprovalTicket, ApprovalTicket.id == ApprovalTicketItem.ticket_id).where(
+        ApprovalTicket.session_id == session_id, ApprovalTicketItem.source_message_id > (before or 0)).order_by(ApprovalTicketItem.id.desc()).limit(1))
+
+
 def _plain_failure(error) -> str:
     """What the person is told. Only known plain-words causes (allowances, a refused request) are shown; the rest stays in the owner-only detail."""
     detail = getattr(error, 'detail', None)
     if getattr(error, 'status_code', None) and isinstance(detail, str):
         return detail[:300]
+    from .tickets import CHAT_USED
+    if str(error) == CHAT_USED:            # it says what to do next
+        return CHAT_USED
     low = str(error).casefold()
     if isinstance(error, RuntimeError) and any(k in low for k in ('daily ai allowance', 'spending limit', 'did not say who')):
         from .providers import friendly_ai_error
@@ -245,8 +255,10 @@ def run_turn(turn_id: str, owner: str, runner=None) -> str:
             saved = _reply_message_id(db, session_id, before)
         if saved is not None:       # the pipeline had already committed its reply: do not say nothing was saved
             return _finish_saved(turn_id, owner, scope, saved, error, before)
+        with SessionLocal() as db:
+            drafted = _drafted_request(db, session_id, before)
         _end(turn_id, owner, status='failed', error_code=type(error).__name__[:40],
-             error_detail=str(error), message=_plain_failure(error))
+             error_detail=str(error), message=DRAFTED_FAILURE.format(drafted) if drafted else _plain_failure(error))
         return 'failed'
     stop_beat()
     return _finish_with_reply(turn_id, owner, scope, session_id, before, reply)

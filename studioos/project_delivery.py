@@ -92,10 +92,10 @@ def validate_area(db, data):
     elif data.get('archived'):
         raise ValueError('Choose an existing entry to archive.')
     if kind == 'trade' and (row is None or row.normalized != normalized):      # a new or renamed trade comes from the firm's list
-        from .trade_list import firm_trades, listed
+        from .trade_list import firm_trades, listed, not_listed
         if firm_trades(db):
             if listed(db, name) is None:
-                raise ValueError('Choose a trade from the firm\'s trade list. The owner adds trades in Settings > All settings.')
+                raise ValueError(not_listed(db, name))
             name = listed(db, name)
     if db.scalar(select(ProjectArea.id).where(ProjectArea.project_id == pid, ProjectArea.kind == kind,
             ProjectArea.normalized == normalized, ProjectArea.id != (row.id if row else -1))):

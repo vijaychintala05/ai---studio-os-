@@ -114,9 +114,9 @@ function atBoard(people) {
 function atSetup(data) {
   const s = data.setup, spot = state.gk.ui.atSpot;
   return `<p>${data.on ? 'The office is saved. Check-in is on.' : 'Check-in is off until you save where the office is.'}</p>` +
-    `<p>Stand inside the office, then use this phone’s place.</p><p>${gkButton('spot', data.on ? 'Move the office to where I am' : 'Use this phone’s place')} ` +
+    `<p>Stand inside the office with this phone or laptop and use where it is. Or copy the office from a map: in Google Maps, press and hold (or right-click) on it, and copy the two numbers.</p><p>${gkButton('spot', data.on ? 'Move the office to where I am' : 'Use where I am now')} ` +
     `<span role="status">${spot ? `Place found, right to about ${Math.round(spot.accuracy_m)} m.` : ''}</span></p>` +
-    gkForm('office', gkInput('Office area in metres', 'radius_m', 'required min="50" max="500" step="1"', 'number', s.radius_m) +
+    gkForm('office', gkInput('Or the office from a map, like 17.4401, 78.3489', 'on_map', 'maxlength="60" autocomplete="off"') + gkInput('Office area in metres', 'radius_m', 'required min="50" max="500" step="1"', 'number', s.radius_m) +
       gkInput('The day starts at', 'start', 'required', 'time', s.start) +
       gkInput('Late after this many minutes', 'late_after', 'required min="0" max="240" step="1"', 'number', s.late_after), data.on ? 'Save' : 'Turn on check-in') +
     (data.on ? `<p>${gkButton('officeOff', 'Turn check-in off')}</p>` : '') +
@@ -172,8 +172,12 @@ gkScreen('attendance', {
   },
   submit: {
     office: async form => {
-      const v = gkValues(form), spot = state.gk.ui.atSpot, on = state.gk.data['at:today']?.value?.on;
-      if (!spot && !on) throw new Error('Stand in the office and tap “Use this phone’s place” first.');
+      const v = gkValues(form), on = state.gk.data['at:today']?.value?.on;
+      let spot = state.gk.ui.atSpot;
+      const typed = String(v.on_map || '').trim(), found = /^(-?\d{1,2}(?:\.\d+)?)\s*[, ]\s*(-?\d{1,3}(?:\.\d+)?)$/.exec(typed);
+      if (typed && !found) throw new Error('Paste the two numbers from the map with a comma between them, like 17.4401, 78.3489.');
+      if (found) spot = {latitude: Number(found[1]), longitude: Number(found[2])};
+      if (!spot && !on) throw new Error('Say where the office is first: stand in it and press “Use where I am now”, or paste it from a map.');
       await atOffice({radius_m: Number(v.radius_m), start: v.start.slice(0, 5), late_after: Number(v.late_after), ...(spot ? {latitude: spot.latitude, longitude: spot.longitude} : {})});
       notify('Saved. Check-in is on.');
     },

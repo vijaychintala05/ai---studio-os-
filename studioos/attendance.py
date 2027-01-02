@@ -86,7 +86,7 @@ def set_office(db: Session, actor: User, v: dict) -> dict | None:
     if lat is None or lon is None:
         lat, lon = old.get('latitude'), old.get('longitude')
     if lat is None or lon is None:
-        raise ValueError('Stand in the office and use this phone’s place first')
+        raise ValueError('Say where the office is first: stand in it and use this phone or laptop, or paste it from a map')
     if not (-90 <= lat <= 90 and -180 <= lon <= 180):
         raise ValueError('That place is not on the map')
     if not 50 <= v['radius_m'] <= 500:

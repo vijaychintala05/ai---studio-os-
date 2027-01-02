@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from . import notifications
 from .announcement_models import Announcement, AnnouncementAck
 from .db import NotificationEvent, NotificationRead, Project, ProjectMember, User, add_audit, now
+from .people_models import PersonProfile
 from .roles import ALL_ROLES
 from .time_rules import studio_today, studio_zone
 
@@ -34,7 +35,7 @@ def _aware(value):
     return value if value is None or value.tzinfo else value.replace(tzinfo=dt.timezone.utc)
 
 
-def audience_ids(db: Session, audience: dict) -> list[int]:
+def audience_ids(db: Session, audience: dict, sender_id: int | None = None) -> list[int]:
     """The active people a message is for, worked out when it is sent."""
     kind = audience.get('kind')
     q = select(User.id).where(User.active.is_(True))
@@ -46,6 +47,10 @@ def audience_ids(db: Session, audience: dict) -> list[int]:
         q = q.where(User.id.in_(audience.get('user_ids') or [-1]))
     elif kind != 'all':
         return []
+    if kind != 'people':                       # a group message is for the others; someone who left the firm is not part of a group
+        q = q.where(User.id.not_in(select(PersonProfile.user_id).where(PersonProfile.status == 'exited')))
+        if sender_id is not None:
+            q = q.where(User.id != sender_id)
     return list(db.scalars(q.order_by(User.id)))
 
 
@@ -122,7 +127,7 @@ def create(db: Session, sender: User, *, request_key: str, title: str, body: str
 
 def dispatch(db: Session, row: Announcement, when: dt.datetime | None = None) -> int:
     when = when or now()
-    ids = notifications.send(db, audience_ids(db, row.audience), kind=kinds(row.id)[0], urgency=row.urgency, title=row.title,
+    ids = notifications.send(db, audience_ids(db, row.audience, row.created_by_id), kind=kinds(row.id)[0], urgency=row.urgency, title=row.title,
                              body=row.body, link='/', created_by_id=row.created_by_id, at=when, phone=True)
     row.sent_at = when
     db.flush()

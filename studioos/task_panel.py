@@ -78,7 +78,7 @@ PROJECT_OPERATIONS = {
         ('material', 'Material or finish', 'text'), ('reference', 'Sample or product reference', 'text'),
         ('manufacturer', 'Manufacturer', 'text'), ('model', 'Model', 'text'),
         ('shade', 'Shade and finish', 'text'), ('dimensions', 'Size and unit', 'text'),
-        ('release_key', 'Client file version', 'delivery'), ('alternatives', 'Options for review', 'textarea')]),
+        ('release_key', 'Client file version', 'delivery'), ('alternatives', 'Options for review', 'textarea'), ('chosen', 'Which one was chosen', 'text')]),
     'drawing_pin': _project_task('Drawing pin', 'Measure from the top left of this revision', [
         ('original_pin', 'Original pin', 'hidden'), ('revision_id', 'Drawing revision', 'drawing'), ('document_id', 'Tagged file', 'hidden'), ('page', 'Page (starts at 1)', 'number'),
         ('issue', 'Link snag or question', 'delivery'), ('x', 'From left (%)', 'number'), ('y', 'From top (%)', 'number')]),

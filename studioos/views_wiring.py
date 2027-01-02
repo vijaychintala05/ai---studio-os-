@@ -122,6 +122,7 @@ def show_union(db: Session, user, definitions: list, display: dict | None) -> di
     rows = list(merged.values())
     if definitions[0].get('sort') == 'first_column':
         rows.sort(key=lambda r: r['cells'][0].casefold() if r['cells'] else '')
+    G.order_rows(rows, definitions[0].get('order'))
     limit = definitions[0].get('limit', 200)
     # exact when no branch was cut off; otherwise a lower bound, and the result says so
     result = dict(first, rows=rows[:limit], matched=max(len(rows), largest) if incomplete else len(rows), incomplete=incomplete)

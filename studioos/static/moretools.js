@@ -78,7 +78,7 @@ function mtAdminView() {
   const correct = costs.length ? gkForm('correct', gkSelect('Cost', 'cost', costs.map(c => [c.id, `${c.title} · Rs ${c.amount ?? ''}`]), costs[0].id) +
     gkInput('Correct amount (₹)', 'amount', 'required inputmode="decimal"') + gkInput('Why (at least 5 characters)', 'reason', 'required minlength="5" maxlength="300"'), 'Draft correction')
     : '<p class="muted">No older cost to correct.</p>';
-  return head('Checks and jobs', 'Checks and one-off jobs.') + '<div class="row-actions section-gap"><button type="button" class="btn btn-secondary btn-sm" data-view="tryout">Try a view before you ask for it</button><button type="button" class="btn btn-secondary btn-sm" data-view="typetools">Record designer tools</button></div>' + gkSections('mtAdminSection', [
+  return head('Checks and jobs', 'Checks and one-off jobs.') + gkSections('mtAdminSection', [
     ['history', 'History check', () => gkPanel('Check history has not been changed', 'Looks for edited, removed or inserted conversation and audit entries.',
       gkButton('integrity', 'Check now', '', true) + (ui.mtIntegrity === undefined ? '' : mtShow('mtIntegrity')))],
     ['jobs', 'Jobs', () => gkPanel('Run a scheduled job now', 'Jobs normally run by themselves.', `<div class="row-actions">${MT_JOBS.map(([k, label]) => gkButton('job', label, `data-job="${k}"`)).join(' ')}</div>` +

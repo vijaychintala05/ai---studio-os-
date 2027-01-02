@@ -60,11 +60,11 @@
   // "13 Dec 2026, 8:14 pm" for a time and "20 Dec 2026" for a day; blank, never "Invalid Date", when there is none.
   function when(iso) {
     var d = new Date(iso);
-    return iso && !isNaN(d.getTime()) ? d.toLocaleString('en-IN', {day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: (typeof state !== 'undefined' && state.zone) || undefined}) : '';
+    return iso && !isNaN(d.getTime()) ? d.toLocaleString('en-IN', {day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: (typeof state !== 'undefined' && state.zone) || undefined}).replace('Sept','Sep') : '';
   }
   function day(iso) {
     var d = new Date(String(iso || '').slice(0, 10) + 'T00:00:00');
-    return isNaN(d.getTime()) ? String(iso || '') : d.toLocaleDateString('en-IN', {day: 'numeric', month: 'short', year: 'numeric'});
+    return isNaN(d.getTime()) ? String(iso || '') : d.toLocaleDateString('en-IN', {day: 'numeric', month: 'short', year: 'numeric'}).replace('Sept','Sep');
   }
   function size(n) {
     if (!n && n !== 0) return '';
@@ -129,6 +129,10 @@
     ev.preventDefault();
     var ident = $('ident').value.trim();
     if (!ident) { fieldError($('ident'), kind().ask); return; }
+    if (ident.indexOf('@') >= 0 ? !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(ident) : state.by === 'email' || ident.replace(/\D/g, '').length < 10) {
+      fieldError($('ident'), ident.indexOf('@') < 0 && state.by === 'email' ? 'Codes go by email here. Type your email address.' : ident.indexOf('@') >= 0 ? 'Check the email address. It should look like name@example.com.' : 'Check the phone number. It needs 10 digits.');
+      return;
+    }
     state.ident = ident;
     var btn = ev.target.querySelector('button');
     askCode(btn).then(function () { btn.disabled = false; });
@@ -339,7 +343,8 @@
     head.appendChild(el('strong', '', a.text));
     li.appendChild(head);
     var meta = [];
-    meta.push(a.owner ? a.owner + ' from your studio does this' : 'Your studio does this');
+    if (a.by_client) meta.push('You do this');
+    else if (a.owner) meta.push(a.owner + ' from your studio does this');
     if (a.due_date) meta.push('Due ' + day(a.due_date));
     if (meta.length) li.appendChild(el('p', 'muted', meta.join(' · ')));
     if (a.note) li.appendChild(el('p', '', a.note));

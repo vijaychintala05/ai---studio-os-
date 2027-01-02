@@ -7,20 +7,21 @@ from __future__ import annotations
 
 import csv
 import re
-from datetime import date, datetime
+from datetime import date
 from io import StringIO
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .books_extras import bank_rule_stopped
-from .chart_rules import account_is_postable, bank_mask
+from .chart_rules import account_is_postable, bank_mask, postable_clause
 from .db import (AccountingEntity, FinanceBankReconciliation, FinanceBankRule,
                  FinanceBankStatementLine, FinanceBankUnreconcile, FinanceReversal,
                  Document, GLAccount, GLJournal, GLLine, Party, Project, RegisteredBank)
 
 from .bank_matching import BANK_MATCH_FIELDS, BANK_MATCH_TYPES
 from .amount_text import AmountError, paise_from_digits
+from .validators import typed_day
 
 BANK_FEED_TYPES = frozenset({'finance_bank_rule', 'finance_unreconcile_bank'}) | BANK_MATCH_TYPES
 BANK_FEED_FIELDS = {
@@ -109,24 +110,22 @@ def _parse_indian_date(raw: str, row_num: int) -> str:
     s = str(raw or '').strip()
     # Some banks add the time of the transaction ("15/11/2026 10:30:00"); the day is what matters.
     s = re.sub(r'(?i)[ T]\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:\s*[ap]m)?$', '', s).strip()
-    if len(s) == 10 and s[4] == '-' and s[7] == '-':
-        return date.fromisoformat(s).isoformat()
-    for fmt in ('%d/%m/%Y', '%d-%m-%Y', '%d/%m/%y', '%d-%m-%y', '%d-%b-%Y', '%d %b %Y', '%d-%b-%y', '%d %b %y', '%d/%b/%Y', '%Y/%m/%d',
-                '%d.%m.%Y', '%d.%m.%y', '%d %B %Y', '%d-%B-%Y', '%d %B, %Y'):
-        try:
-            return datetime.strptime(s, fmt).date().isoformat()
-        except ValueError:
-            continue
+    day = typed_day(s)
+    if day:
+        return day.isoformat()
     raise ValueError(f'Row {row_num}: unrecognized date {raw!r} (expected YYYY-MM-DD, DD/MM/YYYY, or DD-MMM-YYYY).')
 
 
+# The bank's own number for a line (UTR or cheque), under the names Indian banks give that column, spaces for any other sign.
+BANK_REFERENCES = ('chq ref no', 'chq ref number', 'cheque ref no', 'ref no cheque no', 'ref no chq no', 'chq no', 'cheque no', 'cheque number',
+                   'ref no', 'ref number', 'reference no', 'reference number', 'utr no', 'utr number', 'transaction id', 'tran id')
 CSV_COLUMNS = {
     'date': ('date', 'booking_date', 'txn date', 'transaction date', 'value date', 'posting date'),
     'reference': ('reference', 'statement_reference', 'utr', 'ref', 'narration', 'description', 'particulars',
-                  'transaction remarks', 'remarks', 'chq./ref.no.'),
+                  'transaction remarks', 'remarks', *BANK_REFERENCES),
     # The bank's wording, when the file also has a column for the reference (or the other way round). It never
     # decides whether a line was already imported: that stays with 'reference'.
-    'description': ('narration', 'description', 'particulars', 'transaction remarks', 'remarks', 'chq./ref.no.'),
+    'description': ('narration', 'description', 'particulars', 'transaction remarks', 'remarks', *BANK_REFERENCES),
     'amount': ('signed_amount', 'amount'),
     'amount_paise': ('signed_amount_paise',),
     'debit': ('debit', 'withdrawal', 'withdrawal amt.', 'withdrawal amount', 'withdrawals', 'debit amount', 'dr'),
@@ -161,7 +160,7 @@ def _csv_rows(csv_text):
 def _header_key(name):
     """'Withdrawal Amount (INR )' and 'withdrawal amount' are the same column."""
     key = re.sub(r'\(\s*(?:inr|rs\.?|₹)\s*\)', '', str(name).casefold())
-    return re.sub(r'\s+', ' ', key).strip()
+    return ' '.join(re.sub(r'[^\w\s]|_', ' ', key).split())
 
 
 def _suggest_columns(headers):
@@ -170,7 +169,7 @@ def _suggest_columns(headers):
         by_name.setdefault(_header_key(value), value)
     result = {}
     for field, aliases in CSV_COLUMNS.items():
-        if match := next((by_name[name] for name in aliases if name in by_name and by_name[name] not in result.values()), None):
+        if match := next((by_name[name] for name in map(_header_key, aliases) if name in by_name and by_name[name] not in result.values()), None):
             result[field] = match
     if 'amount_paise' in result:
         result.pop('amount', None)
@@ -819,6 +818,8 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
         'bank': {'id': bank.id, 'entity_id': bank.entity_id, 'display_name': bank.display_name,
                  'masked_identifier': bank_mask(db, bank)},
         'uncategorised': uncategorised,
+        'accounts': [{'id': a.id, 'code': a.code, 'name': a.name, 'kind': a.kind} for a in db.scalars(
+            select(GLAccount).where(GLAccount.entity_id == bank.entity_id, postable_clause()).order_by(GLAccount.name, GLAccount.id))],
         'rules': [
             {'id': r.id, 'match_text': r.match_text, 'direction': r.direction, 'bank_id': r.bank_id,
              'suggested_account_id': r.suggested_account_id, 'suggested_party_id': r.suggested_party_id,

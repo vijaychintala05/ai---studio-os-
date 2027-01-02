@@ -344,7 +344,10 @@ def rule_proposal(action: dict, record: dict, today: dt.date) -> dict | None:
                 'expected_version': record.get('version', 1), 'project_id': record.get('project_id'),
                 'values': {**data, action['field']: action['value']}}}
     if k == 'open_task':
-        title = re.sub(r'\{(\w+)\}', lambda m: str(data.get(m.group(1), ''))[:60], action['title'])[:200]
+        title = re.sub(r'\{(\w+)\}', lambda m: str(data.get(m.group(1), ''))[:60], action['title'])
+        if '{' not in action['title'] and record.get('title'):      # "Chase this issue" 181 times tells nobody which one
+            title = f'{title}: {record["title"]}'
+        title = title[:200]
         return {'kind': 'create_task', 'data': {'project': record.get('project_name') or '', 'title': title,
                 'due_date': (today + dt.timedelta(days=action.get('due_in_days', 3))).isoformat()}}
     if k == 'draft_record':
@@ -356,6 +359,8 @@ def rule_proposal(action: dict, record: dict, today: dt.date) -> dict | None:
 
 # ------------------------------------------------------------------ the scheduler
 
+JOB_WORDS = {'daily_rules': 'Daily rules', 'email_poll': 'Reading new emails', 'summaries_daily': 'Daily summaries', 'summaries_weekly': 'Weekly summaries',
+             'suggestions': 'Weekly suggestions'}
 JOBS = {'daily_rules': 'day', 'email_poll': 'hour', 'summaries_daily': 'day', 'summaries_weekly': 'week', 'suggestions': 'week'}
 
 
@@ -380,6 +385,15 @@ def due_jobs(now: dt.datetime, last_runs: dict, hour: int = 7) -> list[str]:
 
 # ------------------------------------------------------------------ self-check
 
+def ago_words(age: dt.timedelta) -> str:
+    hours = int(age.total_seconds() // 3600)
+    if hours < 1:
+        return 'within the last hour'
+    if hours < 48:
+        return f'{hours} hour{"s" if hours != 1 else ""} ago'
+    return f'{hours // 24} days ago'
+
+
 def health(facts: dict, now: dt.datetime) -> list[dict]:
     """facts: the numbers the app gathers. Returns checks with level ok / warn / fail and what to do."""
     out = []
@@ -387,7 +401,7 @@ def health(facts: dict, now: dt.datetime) -> list[dict]:
     def add(key, title, level, detail, action=''):
         out.append({'key': key, 'title': title, 'level': level, 'detail': detail, 'action': action})
     sv, lv = facts.get('schema_version'), facts.get('latest_version')
-    add('schema', 'Database version', 'ok' if sv == lv else 'fail', f'{sv} of {lv}', '' if sv == lv else 'Restart StudioOS to finish the upgrade')
+    add('schema', 'Database', 'ok' if sv == lv else 'fail', 'Up to date' if sv == lv else f'Step {sv} of {lv} of the upgrade is done', '' if sv == lv else 'Restart StudioOS to finish the upgrade')
     b = facts.get('backup') or {}
     ok_b = b.get('overall') in ('ok', 'pass')
     add('backup', 'Backups', 'ok' if ok_b else ('warn' if b.get('overall') == 'warn' else 'fail'), b.get('summary') or 'No backup status',
@@ -398,18 +412,18 @@ def health(facts: dict, now: dt.datetime) -> list[dict]:
         if job == 'email_poll' and not facts.get('email_configured'):
             continue
         if last is None:
-            add('job_' + job, f'Scheduled job: {job.replace("_", " ")}', 'warn', 'Has not run yet', 'Check that the scheduler is on')
+            add('job_' + job, JOB_WORDS[job], 'warn', 'Has not run yet', 'Whoever installed StudioOS checks that its timer service is on')
         else:
             age = now - last
-            add('job_' + job, f'Scheduled job: {job.replace("_", " ")}', 'ok' if age <= limit else 'fail',
-                f'Last run {int(age.total_seconds() // 3600)} hour(s) ago', '' if age <= limit else 'Check the scheduler and the server clock')
+            add('job_' + job, JOB_WORDS[job], 'ok' if age <= limit else 'fail',
+                f'Last ran {ago_words(age)}', '' if age <= limit else 'Whoever installed StudioOS checks its timer service and the server clock')
     failed = facts.get('job_failures') or 0
-    add('job_errors', 'Job errors this week', 'ok' if not failed else 'warn', f'{failed} failed run(s)', 'See the list below' if failed else '')
+    add('job_errors', 'Job errors this week', 'ok' if not failed else 'warn', 'None' if not failed else f'{failed} did not finish', 'See the list below' if failed else '')
     old = facts.get('tickets_waiting_over_3_days') or 0
-    add('tickets', 'Tickets waiting', 'ok' if old == 0 else 'warn', f'{facts.get("tickets_waiting", 0)} waiting, {old} for more than 3 days',
+    add('tickets', 'Requests waiting', 'ok' if old == 0 else 'warn', f'{facts.get("tickets_waiting", 0)} waiting, {old} for more than 3 days',
         'Open Approvals' if old else '')
     q = facts.get('quarantined') or 0
-    add('quarantine', 'Unknown senders', 'ok' if q == 0 else 'warn', f'{q} message(s) in quarantine', 'Open Inbox' if q else '')
+    add('quarantine', 'Unknown senders', 'ok' if q == 0 else 'warn', 'None' if not q else f'{q} message' + ('s' if q != 1 else '') + ' from people StudioOS does not know', 'Open Inbox' if q else '')
     ai = facts.get('ai') or {}
     if ai.get('on'):
         spent, cap = Decimal(ai.get('spent_usd', '0')), Decimal(ai.get('cap_usd', '0'))

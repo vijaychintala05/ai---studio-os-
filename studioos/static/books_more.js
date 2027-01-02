@@ -284,7 +284,7 @@ function bmAssetsPanel() {
   const sel = (n, l, options, help) => bmField(l, `<select name="${n}" class="form-input" required><option value="">Choose an account</option>${options}</select>`, help);
   const all = state.bm.accounts || [], missing = [!all.some(x => spent(x) && losesValue(x)) && 'Depreciation, under expenses', !all.some(x => !spent(x) && losesValue(x)) && 'Accumulated Depreciation, under Fixed Assets'].filter(Boolean);
   const first = missing.length ? `<p class="notice">Add ${missing.length > 1 ? 'these accounts' : 'this account'} first, so depreciation is kept apart from your other spending: ${missing.map(m => `<strong>${m}</strong>`).join(' and ')}. ` +
-    '<button type="button" class="cx-link" data-view="chart">Open the chart of accounts</button></p>' : '';
+    `<button type="button" class="btn btn-secondary btn-sm" data-action="bm-asset-accounts">Add ${missing.length > 1 ? 'both' : 'it'} for me</button> <button type="button" class="cx-link" data-view="chart">Open the chart of accounts</button></p>` : '';
   return bmPanel('Fixed assets', 'Things you own and use for years, such as a scooter or a laptop. Register each one, then post its depreciation every month.',
     `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Asset</th><th scope="col">How it loses value</th><th scope="col">Cost</th><th scope="col">Depreciation so far</th><th scope="col">Book value</th><th scope="col">Next to post</th><th scope="col"><span class="sr-only">Change</span></th></tr></thead><tbody>${rows || '<tr><td colspan="7">No assets yet.</td></tr>'}</tbody></table></div>` + bmAssetOutForm(list) + bmAssetsGone() +
     (list.length ? '<form id="bmDepForm" class="section-gap"><div class="g-form"><label class="g-field"><span>Post depreciation for month</span><input type="month" name="ym" class="form-input" required></label></div><div class="money-form-actions"><button type="submit" class="btn btn-secondary">Send for approval</button></div></form>' : '') +
@@ -367,12 +367,21 @@ document.addEventListener('change', async e => {
   try { await bmLoadBudgets(); render(); } catch (err) { notify(err.message, true); }
 });
 
+const BM_GSTR_SUMS = [['Before GST', m => m.taxable_paise], ['CGST', m => m.cgst_paise], ['SGST', m => m.sgst_paise], ['IGST', m => m.igst_paise]];
+function bmGstrTable(title, rows, sums, day) {
+  if (!rows?.length) return '';
+  return `<h3>${title} (${rows.length})</h3><div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Supplier</th><th scope="col">Invoice</th>${day ? '<th scope="col">Date</th>' : ''}${sums.map(s => `<th scope="col" class="num">${s[0]}</th>`).join('')}</tr></thead><tbody>` +
+    rows.slice(0, 500).map(m => `<tr><td>${bmEsc(m.supplier_name || 'Not in your contacts')}<div class="muted">${bmEsc(m.gstin)}</div></td><td>${bmEsc(m.invoice_number)}</td>` +
+      `${day ? `<td>${bmEsc(typedDayIso(day(m)) ? dayText(typedDayIso(day(m))) : day(m) || '')}</td>` : ''}${sums.map(s => `<td class="num">${bmEsc(bmRs(s[1](m)))}</td>`).join('')}</tr>`).join('') + '</tbody></table></div>';
+}
+
 function bmGstrPanel() {
   const g = state.bm.gstr;
   const t = g && g.totals;
   const sum = t ? `<p>Matched <strong>${Number(t.matched)}</strong> · Different <strong>${Number(t.mismatch)}</strong> · Only in your books <strong>${Number(t.in_books_only)}</strong> · Only on GSTR-2B <strong>${Number(t.in_2b_only)}</strong>. Tax at risk: ${bmEsc(bmRs(t.tax_at_risk_paise))}. A difference of ₹1 or less in a tax head counts as matched.</p>` +
-    bmTables({different: (g.mismatch || []).map(m => ({gstin: m.gstin, invoice_number: m.invoice_number, igst_diff_paise: m.difference.igst_paise, cgst_diff_paise: m.difference.cgst_paise, sgst_diff_paise: m.difference.sgst_paise})),
-      only_in_books: g.in_books_only, only_on_gstr2b: g.in_2b_only}) : '';
+    bmGstrTable('Different amounts', g.mismatch, [['IGST in the file', m => m.gstr2b.igst_paise], ['IGST in your books', m => m.books.igst_paise], ['CGST in the file', m => m.gstr2b.cgst_paise],
+      ['CGST in your books', m => m.books.cgst_paise], ['SGST in the file', m => m.gstr2b.sgst_paise], ['SGST in your books', m => m.books.sgst_paise]]) +
+    bmGstrTable('Only in your books', g.in_books_only, BM_GSTR_SUMS, m => m.bill_date) + bmGstrTable('Only in the GSTR-2B file', g.in_2b_only, BM_GSTR_SUMS, m => m.invoice_date) : '';
   return bmPanel('Check supplier bills against GSTR-2B', 'Upload the GSTR-2B file from the GST portal (JSON), or a CSV with the columns gstin, invoice_number, invoice_date, taxable, cgst, sgst, igst (in rupees). Nothing is saved.',
     '<label class="g-field"><span>GSTR-2B file</span><input type="file" id="bmGstrFile" class="form-input" accept=".json,.csv,application/json,text/csv">' + fileChosenHtml('bmGstrFile') + '</label>' + sum);
 }
@@ -393,7 +402,7 @@ function bmExpensePanel() {
     '<label class="g-field"><span>Bill total (₹)</span><input name="total" class="form-input" required inputmode="decimal"></label><label class="g-field"><span>Note</span><input name="note" class="form-input" maxlength="400"></label></div>' +
     `${shareRows}<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form>` +
     `<form id="bmBulkForm" class="section-gap"><h3>Add several expenses</h3><div class="g-form">${shared}</div>` +
-    '<label class="g-field"><span>One expense per line: date (YYYY-MM-DD), amount in ₹, note</span><textarea name="rows" class="form-input" rows="6" required></textarea></label>' +
+    '<label class="g-field"><span>One expense per line: date, amount in ₹, note</span><textarea name="rows" class="form-input" rows="6" required placeholder="02/01/2027, 1250, Courier"></textarea></label>' +
     '<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form>' +
     '<form id="bmFindForm" class="section-gap"><h3>Find expenses</h3><div class="g-form">' +
     `<label class="g-field"><span>Entered by</span><select name="by" class="form-input"><option value="">Anyone</option>${(state.bm.people || []).map(p => `<option value="${Number(p.id)}">${bmEsc(p.name)}</option>`).join('')}</select></label>` +
@@ -401,7 +410,7 @@ function bmExpensePanel() {
     '<label class="g-field"><span>From</span><input type="date" name="from" class="form-input"></label><label class="g-field"><span>To</span><input type="date" name="to" class="form-input"></label>' +
     '<label class="g-field"><span>Words in the note</span><input name="q" class="form-input" maxlength="80"></label></div><div class="money-form-actions"><button type="submit" class="btn btn-secondary">Find</button></div>' +
     (state.bm.found ? bmTables({expenses: state.bm.found.map(x => ({date: x.date, supplier: x.vendor, note: x.note, entered_by: x.submitted_by, billing: x.billing || 'not billable', amount_paise: x.amount_paise}))}) : '') + '</form>' +
-    `<form id="bmImportForm" class="section-gap"><h3>Import from a file</h3><p class="muted">A CSV with the columns date (YYYY-MM-DD), amount (₹) and note. It uses the paying account, expense account and supplier chosen above, and takes up to 50 rows.</p>` +
+    `<form id="bmImportForm" class="section-gap"><h3>Import from a file</h3><p class="muted">A CSV with the columns date (like 02/01/2027, day first), amount (₹) and note. It uses the paying account, expense account and supplier chosen above, and takes up to 50 rows.</p>` +
     `<div class="g-form">${shared}<label class="g-field"><span>CSV file</span><input type="file" id="bmImportFile" class="form-input" accept=".csv,text/csv">${fileChosenHtml('bmImportFile')}</label></div>` +
     (state.bm.impPrev ? `<p>${Number(state.bm.impPrev.rows.length)} expenses, ${bmEsc(bmRs(state.bm.impPrev.total_paise))} in all.</p>${bmTables({rows: state.bm.impPrev.rows})}<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div>` : '') + '</form>' +
     ((state.bm.inbox || []).length ? '<h3>Receipts waiting in the inbox</h3><p class="muted">Expenses with no receipt, and inbox items that show the same amount. Open the inbox to attach one.</p>' + bmTables({matches: state.bm.inbox.map(m => ({date: m.date, amount_paise: m.amount_paise, note: m.note, may_be: m.candidates.map(c => c.filename + ' (' + c.source + ')').join('; ')}))}) : '') +
@@ -452,6 +461,10 @@ function bmToolbar() {
 }
 
 function bmToolPanel() {
+  if (state.bm.stale && typeof bmLoad === 'function') {      // something was approved since this list was read: read it again
+    state.bm.stale = false;
+    Promise.resolve().then(() => bmLoad(state.bm.tool)).then(render).catch(() => {});
+  }
   switch (state.bm.tool) {
     case 'reports': return bmReportsPanel();
     case 'bank': return bmBankPanel();
@@ -507,9 +520,10 @@ function bmTicket(r, text) {
 /* One typed line of "Add several expenses": date, amount, note. An amount may carry its own commas (1,250 or 1,25,000.50):
    those have no space after them and end in three digits, so they are never read as the start of the note. */
 function bmExpenseLine(line) {
-  const m = /^\s*(\d{4}-\d{2}-\d{2})\s*,\s*(₹?\s*(?:\d{1,3}(?:,\d{2,3})*,\d{3}|\d+)(?:\.\d{1,2})?)\s*(?:,\s*(.*))?$/.exec(line);
+  const m = /^\s*([^,]{6,20}?)\s*,\s*(₹?\s*(?:\d{1,3}(?:,\d{2,3})*,\d{3}|\d+)(?:\.\d{1,2})?)\s*(?:,\s*(.*))?$/.exec(line);
   const paise = m ? bmPaise(m[2].replace(/\s/g, '')) : null;
-  return paise ? {date: m[1], amount_paise: paise, note: (m[3] || '').trim()} : null;
+  const date = m ? typedDayIso(m[1]) : '';
+  return paise && date ? {date, amount_paise: paise, note: (m[3] || '').trim()} : null;
 }
 
 function bmPaise(raw) {
@@ -649,6 +663,14 @@ document.addEventListener('click', async e => {
     if (a === 'bm-cat-cancel') { b.cat = null; render(); return; }
     if (a === 'bm-approve-all') {
       bmTicket(await api(`/api/books/bank-feed/${Number(b.bankId)}/approve-suggested`, {method: 'POST', body: JSON.stringify({})}), 'Approve it to match the suggested lines.'); return;
+    }
+    if (a === 'bm-asset-accounts') {
+      const all = b.accounts || [], lost = x => /deprec/i.test(x.name), spent = x => ['expense', 'other_expense'].includes(x.account_type);
+      const wanted = [!all.some(x => spent(x) && lost(x)) && ['Depreciation', 'expense'], !all.some(x => !spent(x) && lost(x)) && ['Accumulated Depreciation', 'fixed_asset']].filter(Boolean);
+      const sent = [];
+      for (const [name, account_type] of wanted) sent.push(await api('/api/books/accounts', {method: 'POST', body: JSON.stringify({entity_id: bmEntity(), name, account_type, request_key: `asset-accounts:${bmEntity()}:${name}`})}));
+      if (sent.length) { await refresh(); notify(sent.length === 1 ? 'The account is in your Inbox. Approve it, then register the asset.' : 'Both accounts are in your Inbox. Approve them, then register the asset.'); }
+      return;
     }
     if (a === 'bm-categorise') {
       b.cat = Number(el.dataset.id); render(); document.getElementById('bmCatForm')?.scrollIntoView({block: 'center'}); return;
@@ -816,7 +838,7 @@ document.addEventListener('submit', async e => {
       const expenses = [];
       for (const line of f.rows.value.split('\n').map(x => x.trim()).filter(Boolean)) {
         const read = bmExpenseLine(line);
-        if (!read) { notify(`Check this line: ${line}`, true); return; }
+        if (!read) { notify(`This line can’t be read: ${line}. Write the date, the amount and a note with commas between them, like 02/01/2027, 1250, Courier.`, true); return; }
         expenses.push({...base, ...read});
       }
       bmTicket(await api('/api/books/expenses/bulk', {method: 'POST', body: JSON.stringify({expenses, batch_key: key('bulk')})}), 'Approve it to record the expenses.'); return;

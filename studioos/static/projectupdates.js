@@ -26,7 +26,7 @@ function puPanels(projectId, panel) {
   if (!updates) return panel('Weekly update', '<p class="muted">Loading…</p>');
   const list = updates.updates.slice(0, 3).map(u => `<li><div>${pill(u.health_words, PU_TONES[u.health] || 'gray')} <span class="muted">${esc(u.by)}, ${esc(time(u.at))}</span></div>` +
     `<p>${esc(u.done)}</p>${u.next_step ? `<p class="muted">Next: ${esc(u.next_step)}</p>` : ''}</li>`).join('');
-  const box = (name, label, required) => `<div class="field"><label for="pu-${name}">${label}</label><textarea class="form-input" id="pu-${name}" name="${name}" rows="2" maxlength="600"${required ? ' required' : ''}></textarea></div>`;
+  const box = (name, label, required) => `<div class="field"><label for="pu-${name}">${label}</label><textarea class="form-input" id="pu-${name}" name="${name}" rows="3" maxlength="3000"${required ? ' required' : ''}></textarea></div>`;
   const form = !updates.can_post ? '' : `<details><summary class="btn btn-secondary btn-sm">Write this week's update</summary><form id="puForm" class="pp-stack" data-project="${Number(projectId)}">` +
     `<div class="field"><label for="pu-health">How is it going?</label><select class="form-input" id="pu-health" name="health"><option value="on_track">On track</option><option value="at_risk">At risk</option><option value="off_track">Off track</option></select></div>` +
     box('done', 'What happened', true) + box('next_step', 'What is next', false) +
@@ -34,7 +34,8 @@ function puPanels(projectId, panel) {
   const pin = `<button type="button" class="btn btn-secondary btn-sm" data-pu="pin" data-project="${Number(projectId)}" aria-pressed="${updates.pinned}">${updates.pinned ? 'Unpin project' : 'Pin project'}</button>`;
   const asked = waiting.approvals || waiting.payments;   // a role that deals with neither is sent neither
   const body = !updates.can_read ? '' : (list ? `<ul class="pp-snags">${list}</ul>` : '<p class="muted">No update written yet.</p>') + form;
-  return panel(updates.can_read ? 'Weekly update' : 'Your list', body, pin) +
+  return panel('Your list', `<p class="muted">${updates.pinned ? 'Pinned: this project is listed first for you.' : 'Pin it to list this project first for you.'}</p>`, pin) +
+    (updates.can_read ? panel('Weekly update', body) : '') +
     (asked ? panel('Waiting on client', puWaiting(waiting), '', true) : '');
 }
 
@@ -60,8 +61,9 @@ document.addEventListener('click', async e => {
   b.disabled = true;
   try {
     const out = await api(`/api/projects/${Number(b.dataset.project)}/pin`, {method: 'PUT', body: JSON.stringify({pinned: b.getAttribute('aria-pressed') !== 'true'})});
-    state.pu.updates.pinned = out.pinned;
+    if (state.pu.updates && Number(state.pp?.id) === Number(b.dataset.project)) state.pu.updates.pinned = out.pinned;
     state.pl.of = null;
+    notify(out.pinned ? 'Pinned. It is listed first for you.' : 'Unpinned.');
     render();
   } catch (err) {
     b.disabled = false;

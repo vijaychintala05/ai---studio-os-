@@ -91,10 +91,10 @@ GST_RATE = re.compile(r'(\d{1,2}(?:\.\d+)?)\s*%\s*(?:i?gst|tax)|(?:i?gst|tax)\s*
 GST_AMOUNT = re.compile(rf'\bi?gst\s*(?:of|amount|is|:)?\s*(?:₹|rs\.?|inr)?\s*{RUPEES}(?!\s*%|\d)', re.I)
 VERB_ITEM = re.compile(r'\b(?:bought|purchased|procured|purchase of|supplied|kharida|kharide)\s+(.+?)(?=\s+(?:from|for|at|on|by|worth|costing|plus|incl\w*|with)\b|[,.;:]|\s+(?:₹|rs\b)|$)', re.I)
 FOR_ITEM = re.compile(r'\bfor\s+(.+?)(?=\s+(?:from|to|at|on|by|in|via|worth|costing|plus|incl\w*|with)\b|[,.;:]|\s+(?:₹|rs\b)|\s+\d|$)', re.I)
-PARTY = r'\s+(?:m/s\.?\s+)?(.+?)(?=\s+(?:for|at|on|by|in|via|bank se|cash se|through|against|towards|plus|incl\w*|with|worth|of|as)\b|[,.;:]|\s+(?:₹|rs\b)|\s+\d|$)'
+PARTY = r'\s+(?:m/s\.?\s+)?(.+?)(?=\s+(?:for|at|on|by|in|via|bank se|cash se|through|against|towards|plus|incl\w*|with|worth|of|as)\b|[,.;:]|\s+(?:₹|rs\b)|\s+(?!0\d\b)\d|$)'   # \"Client 03\" is a name: no amount starts with a nought
 # A marked rupee amount disambiguates digits in names (Sector 7, Vendor 01).
 # Without a currency marker retain the conservative stop before a bare amount.
-PARTY_MARKED_AMOUNT = PARTY.replace(r'|\s+\d|$', r'|$')
+PARTY_MARKED_AMOUNT = PARTY.replace(r'|\s+(?!0\d\b)\d|$', r'|$')
 REFERENCE = re.compile(r'\b(?:(?:ref(?:erence)?)\b\s*(?:(?:no\.?|number|#)\s*)?[:\-]?\s*|(?:bill|invoice|inv|receipt)\s*(?:no\.?|number|#)\s*[:\-]?\s*)([A-Za-z0-9/\-]{2,30})', re.I)
 
 CHEQUE_NUMBER = re.compile(r'\b(?:cheque|chq|utr|txn|transaction)\s*(?P<marked>(?:no\.?|number|#|id)\s*)?[:\-]?\s*(?P<number>(?=[A-Za-z]*\d)[A-Za-z0-9/\-]{4,30})\b', re.I)

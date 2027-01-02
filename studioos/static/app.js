@@ -7,7 +7,7 @@ function accountName(a){return String(a?.name||a?.code||'').trim();}   // an acc
 function accountLabel(a){const code=String(a?.display_code||a?.code||'').trim();return /^\d[\d./-]*$/.test(code)?`${code} · ${accountName(a)}`:accountName(a);}
 function text(s){return esc(s).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>');}
 function inr(n){const v=Number(n||0),a=Math.abs(v);return (v<0?'-₹':'₹')+a.toLocaleString('en-IN',{minimumFractionDigits:Math.round(a*100)%100?2:0,maximumFractionDigits:2});}
-function time(s){if(!s)return '';const raw=String(s).trim();const iso=/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(raw)?raw.replace(' ','T')+'Z':raw;let d=new Date(iso);return Number.isNaN(d.getTime())?s:d.toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:studioZone()});}
+function time(s){if(!s)return '';const raw=String(s).trim();const iso=/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(raw)?raw.replace(' ','T')+'Z':raw;let d=new Date(iso);return Number.isNaN(d.getTime())?s:d.toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:studioZone()}).replace('Sept','Sep');}
 function csrf(){return decodeURIComponent(document.cookie.split('; ').find(x=>x.startsWith('studioos_csrf='))?.split('=')[1]||'');}
 function hasFinance(){return roleIn('MONEY_READ_ROLES');}
 function isApprover(){return roleIn('APPROVER_ROLES');}
@@ -15,7 +15,7 @@ function isAdmin(){return state.user?.role==='admin';}
 function studioZone(){return (state&&state.facts&&state.facts.time_zone)||'Asia/Kolkata';}   // the Studio time zone setting, served by /api/studio-facts
 function studioGreeting(){const h=Number(new Intl.DateTimeFormat('en-GB',{timeZone:studioZone(),hour:'2-digit',hourCycle:'h23'}).format(new Date()));return h<12?'Good morning':h<17?'Good afternoon':'Good evening';}   // the one greeting, by the Studio's clock (the server's My work brief uses the same zone), never the device's
 function localTodayIso(){try{return new Intl.DateTimeFormat('en-CA',{timeZone:studioZone(),year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}catch(e){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}}   // the studio's day, the same day the server's books use, wherever the browser is
-function dayText(iso){const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso??'').trim());if(!m)return String(iso??'');return new Date(Date.UTC(+m[1],+m[2]-1,+m[3])).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});}   // 2026-11-10 -> 10 Nov 2026, for reading; forms and files keep the ISO date
+function dayText(iso){const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso??'').trim());if(!m)return String(iso??'');return new Date(Date.UTC(+m[1],+m[2]-1,+m[3])).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).replace('Sept','Sep');}   // 2026-11-10 -> 10 Nov 2026, for reading; forms and files keep the ISO date
 function localMonthIso(){return localTodayIso().slice(0,7);}
 function gstRatesBps(){return (state.facts&&state.facts.gst_rates_bps)||[0,500,1200,1800,2800];}   // the server's one GST list (tax_engine.GST_RATES_BPS); the fallback is only for the first moment before it loads
 function gstRateOptions(selected){const list=gstRatesBps().slice();const cur=Number(selected);if(Number.isInteger(cur)&&!list.includes(cur))list.push(cur);return list.sort((a,b)=>a-b).map(b=>`<option value="${b}"${b===cur?' selected':''}>${b/100}%</option>`).join('');}
@@ -63,7 +63,7 @@ async function api(path,opts={}){
 const VIEW_DATA={documents:['documents'],agents:['agents']};   // loaded only when that screen is open, so every refresh is lighter
 // Approvals asks the server for what is waiting (200 a page), so a request older than the newest 100 of all requests still shows.
 const TICKET_PAGE=100,DECISION_PAGE=200;
-function ticketPageKey(){if(state.view==='approvals')return `tickets?limit=${DECISION_PAGE}&offset=${state.ticketPageOffset||0}&waiting=true`;const f=state.ticketFilter;const q=f==='pending'?'&waiting=true':(f==='approved'||f==='rejected')?`&status=${encodeURIComponent(f)}`:'';return `tickets?limit=${TICKET_PAGE}&offset=${state.ticketPageOffset||0}${q}`;}
+function ticketPageKey(){if(state.view==='approvals')return `tickets?limit=${DECISION_PAGE}&offset=${state.ticketPageOffset||0}&waiting=true`;const f=state.ticketFilter;const q=f==='pending'?'&waiting=true':(f==='approved'||f==='rejected')?`&status=${encodeURIComponent(f)}`:'';const words=(state.ticketWords||'').trim();return `tickets?limit=${TICKET_PAGE}&offset=${state.ticketPageOffset||0}${q}${words?'&q='+encodeURIComponent(words):''}`;}
 function refreshKeys(){if(state.mustSetup2fa)return ['auth/2fa'];return ['auth/2fa','studio-facts','projects',...(roleIn('APPROVER_ROLES')?['projects/form-options']:[]),'summary','tasks','settings','site-reports','work-queue',ticketPageKey(),'new-types/inbox',...(hasFinance()?['budgets','activity']:[]),...(isAdmin()?['users','system/data-safety']:[]),...(VIEW_DATA[state.view]||[]).filter(k=>k!=='agents'||isApprover()),...(state.view==='documents'&&isApprover()?['documents/categories']:[])];}
 let _refreshSeq=0;
 async function refresh(){
@@ -254,7 +254,7 @@ function openSiteReport(id){const s=(state.site||[]).find(x=>x.id===Number(id));
  <div class="modal-actions"><button type="button" class="btn btn-secondary" data-action="open-project" data-id="${Number(s.project_id)}">Open the project</button><button type="button" class="btn btn-primary" data-report-shut>Close</button></div>`;
  box.addEventListener('close',()=>box.remove());box.addEventListener('click',e=>{if(e.target.closest('[data-report-shut],[data-action]'))box.close();});document.body.append(box);box.showModal();}
 document.addEventListener('click',e=>{const row=e.target.closest('[data-record-type="site_report"]');if(row&&state.view==='site'&&!e.target.closest('a'))openSiteReport(row.dataset.recordId);});
-function documents(){const viewer=state.user?.role==='viewer';const pick=Number(state.docPick)||0;const named=(state.projects||[]).filter(p=>state.docs.some(d=>d.project_id===p.id));const shown=state.docs.filter(d=>!pick||d.project_id===pick);return head(viewer?'Project documents':'Documents',viewer?'Files indexed for your projects.':'Files found in the project folder on your NAS. StudioOS lists them and never changes them.','Scan NAS folder','index-nas')+(named.length>1?`<div class="pl-tools"><select class="form-input pl-filter" id="docPick" aria-label="Show files for"><option value="">All projects</option>${named.map(p=>`<option value="${Number(p.id)}"${p.id===pick?' selected':''}>${esc(p.name)}</option>`).join('')}</select><span class="muted pl-count">${shown.length} file${shown.length===1?'':'s'}</span></div>`:'')+`<div class="panel"><div class="panel-head"><div><div class="panel-title">Document index</div><div class="panel-sub">Click any document to open or download it. The original files stay in the project folder.</div></div>${viewer?'':pill(state.settings?.nas_configured?'Project folder connected':'Project folder not connected',state.settings?.nas_configured?'good':'warn')}</div>${shown.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Document</th><th>Category</th><th>Format</th><th>Relative path</th><th>Size</th><th>File</th></tr></thead><tbody>${shown.map(d=>`<tr tabindex="-1" data-record-type="document" data-record-id="${Number(d.id)}"><td><a class="cx-link" href="/api/documents/${Number(d.id)}/file" target="_blank" rel="noopener"><strong>${esc(d.name)}</strong></a></td><td>${isApprover()&&state.docCategories?.categories?docCategorySelect(d):pill(d.category||'Uncategorized',d.category?'ok':'gray')}</td><td>${pill(d.doc_type||'file','gray')}</td><td><span class="code">${esc(d.relative_path)}</span></td><td>${(d.size_bytes/1024).toFixed(0)} KB</td><td><a class="btn btn-secondary btn-sm" href="/api/documents/${Number(d.id)}/file" target="_blank" rel="noopener">Open</a></td></tr>`).join('')}</tbody></table></div>`:empty('▥','No documents yet',viewer?'Project files will appear here once shared.':state.settings?.nas_configured?(isApprover()?'The project folder is connected. Press Scan NAS folder to list what is in it, or add a file on a project’s Files page.':'Nothing has been listed from the project folder yet. You can add a file on a project’s Files page.'):'The project folder is not connected yet. You can still add a file on a project’s Files page.')}</div>`;}
+function documents(){const viewer=state.user?.role==='viewer';const pick=Number(state.docPick)||0;const named=(state.projects||[]).filter(p=>state.docs.some(d=>d.project_id===p.id));const shown=state.docs.filter(d=>!pick||d.project_id===pick);return head(viewer?'Project documents':'Documents',viewer?'Files indexed for your projects.':'Files found in the project folder on your NAS. StudioOS lists them and never changes them.','Scan NAS folder','index-nas')+(named.length>1?`<div class="pl-tools"><select class="form-input pl-filter" id="docPick" aria-label="Show files for"><option value="">All projects</option>${named.map(p=>`<option value="${Number(p.id)}"${p.id===pick?' selected':''}>${esc(p.name)}</option>`).join('')}</select><span class="muted pl-count">${shown.length} file${shown.length===1?'':'s'}</span></div>`:'')+`<div class="panel"><div class="panel-head"><div><div class="panel-title">Document index</div><div class="panel-sub">Click any document to open or download it. The original files stay in the project folder.</div></div>${viewer?'':pill(state.settings?.nas_configured?'Project folder connected':'Project folder not connected',state.settings?.nas_configured?'good':'warn')}</div>${shown.length?`<div class="table-wrap"><table class="data-table doc-table"><thead><tr><th>Document</th><th>Project</th><th>Added</th><th>Category</th><th>Format</th><th>Place in the folder</th><th>Size</th><th>File</th></tr></thead><tbody>${shown.map(d=>`<tr tabindex="-1" data-record-type="document" data-record-id="${Number(d.id)}"><td><a class="cx-link" href="/api/documents/${Number(d.id)}/file" target="_blank" rel="noopener"><strong>${esc(d.name)}</strong></a></td><td>${esc((state.projects||[]).find(p=>p.id===d.project_id)?.name||'No project')}</td><td>${d.created_at?esc(time(d.created_at)):'—'}</td><td>${isApprover()&&state.docCategories?.categories?docCategorySelect(d):pill(d.category||'Uncategorized',d.category?'ok':'gray')}</td><td>${pill(d.doc_type||'file','gray')}</td><td><span class="code">${esc(d.relative_path)}</span></td><td>${(d.size_bytes/1024).toFixed(0)} KB</td><td><a class="btn btn-secondary btn-sm" href="/api/documents/${Number(d.id)}/file" target="_blank" rel="noopener">Open</a></td></tr>`).join('')}</tbody></table></div>`:empty('▥','No documents yet',viewer?'Project files will appear here once shared.':state.settings?.nas_configured?(isApprover()?'The project folder is connected. Press Scan NAS folder to list what is in it, or add a file on a project’s Files page.':'Nothing has been listed from the project folder yet. You can add a file on a project’s Files page.'):'The project folder is not connected yet. You can still add a file on a project’s Files page.')}</div>`;}
 document.addEventListener('change',e=>{if(e.target.id==='docPick'){state.docPick=e.target.value;render();}});
 function aiExperiencePanel(){
  const data=state.aiExperience?.provider===state.settings?.provider ? state.aiExperience : null;
@@ -337,13 +337,15 @@ function friendlyValue(k,value,itemType){   // names and rupees in review, not r
  return null;}
 function evidenceGrid(i){
  if(i.item_type==='finance_text_entry'&&i.facts?.length)return changeFacts(i);   // typed money: names and rupees, never saved codes and paise
- const data=i.after||{}, source=i.field_evidence||{};
+ const own=i.item_type==='metadata_record'&&i.after?.values&&typeof i.after.values==='object'?{...i.after,...i.after.values}:i.after||{};if(own.values&&own!==i.after)delete own.values;      // a record keeps its boxes one level down
+ const data=own, source=Object.fromEntries(Object.entries(i.field_evidence||{}).map(([k,v])=>[own!==i.after?k.replace(/^values\./,''):k,v]));
  const keys=[...new Set([...Object.keys(data),...Object.keys(source)])].filter(k=>k!=='idempotency_key'&&k!=='request_key');   // internal request keys are not for people
- const typed=/^Typed form|\n\{"/.test(state.ticketDetail?.summary||'')||!Object.values(source).some(x=>x?.source_words);   // a form: the person typed every value, so there is nothing to trace
+ const talked=!state.ticketDetail?.conversation||state.ticketDetail.conversation.some(m=>m.speaker==='assistant');      // a request from a button has no message to trace
+ const typed=!talked||/^Typed form|\n\{"/.test(state.ticketDetail?.summary||'')||!Object.values(source).some(x=>x?.source_words);   // a form: the person typed every value, so there is nothing to trace
  const filled=k=>!typed||(data[k]!==null&&data[k]!==undefined&&data[k]!=='');                                                      // and a box left empty is not a missing one
  return `<div class="preview-fields">${keys.filter(filled).map(k=>{
   const value=data[k], e=source[k]||{marker: value==null||value===''?'missing':'guessed'};
-  const status=e.marker||'guessed', sourceText=typed?'':e.source_words?`<small>From your message: “${esc(e.source_words)}”</small>`:'<small>Not found in your message, so check it</small>';
+  const status=e.marker||'guessed', sourceText=typed?'':e.source_words&&/^\d+$/.test(e.source_words)&&/_id$/.test(k)?'<small>You chose this</small>':e.source_words?`<small>From your message: “${esc(e.source_words)}”</small>`:'<small>Not found in your message, so check it</small>';
   const named=i.display_values?.[k]??friendlyValue(k,value,i.item_type);const v=named!==null?named:value===null||value===undefined||value===''?'— missing —':(k.endsWith('_paise')&&Number.isInteger(value))?inr(value/100):typeof value==='object'?plainStructuredValue(value):String(value);
   return `<div class="preview-field"><div class="field-key">${esc(changeFieldLabel(k))}${typed?'':` <span class="source-chip ${esc(status)}">${esc(({guessed:'Check this',missing:'Missing',interpreted:'Worked out',sourced:'From your message'})[status]||statusWords(status))}</span>`}</div><div class="field-value">${esc(v)}</div>${sourceText}<button class="field-edit" data-action="edit-ticket-field" data-id="${Number(i.id)}" data-field="${esc(k)}">Edit field</button></div>`;
  }).join('')}</div>`;
@@ -471,7 +473,7 @@ async function finishReviewedWork(t){
  if(work)await api('/api/tasks/'+Number(work.id)+'/review-decision',{method:'POST',body:JSON.stringify({decision:'approve',note:''})});
 }
 function requestTitle(t){return t.headline||changeRequestSummary(t.summary);}
-function requestBy(t){return t.submitter_id===state.user?.id?'You sent this':t.requested_by?'Asked by '+t.requested_by:'';}
+function requestBy(t){return t.made_by_studioos?'A rule or a set-up step in StudioOS asked for this':t.submitter_id===state.user?.id?'You sent this':t.requested_by?'Asked by '+t.requested_by:'';}
 async function requestTakeBack(id){
  if(!await askConfirm('Take this request back? Nobody will be asked to approve it. You can send a new one any time.','Take it back'))return false;
  try{
@@ -747,14 +749,16 @@ function safetyView(){const s=state.safety;const label={ok:['All good','good'],w
  if(!s)return head('Data safety','Backups, the off-site safety copy and restore checks.')+empty('⛨','No status yet','The backup service has not reported yet.')+safetyExportPanel();
  const [word,variant]=label[s.overall]||label.fail;
  return head('Data safety','Backups, the off-site safety copy and restore checks. Checked automatically.')+
- `<section class="panel"><div class="panel-head"><div><div class="panel-title">Overall</div><div class="panel-sub">${s.environment==='production'?'Live data':s.environment==='test'?'Test copy (not live data)':'Development'} · updated ${esc(time(s.updated_at)||'never')}</div></div>${pill(word,variant)}</div><div class="panel-body"><div class="safety-list">${s.checks.map(c=>`<div class="safety-row ${esc(c.level)}"><span class="safety-icon">${c.level==='ok'?'✓':c.level==='warn'?'!':'✕'}</span><div><div class="safety-title">${esc(c.title)}</div><div class="muted">${esc(c.detail)}</div></div></div>`).join('')}</div></div></section>
+ `<section class="panel"><div class="panel-head"><div><div class="panel-title">Overall</div><div class="panel-sub">${s.environment==='production'?'Live data':s.environment==='test'?'Test copy (not live data)':'Development'} · ${s.updated_at?'updated '+esc(time(s.updated_at)):'no report yet'}</div></div>${pill(word,variant)}</div><div class="panel-body"><div class="safety-list">${s.checks.map(c=>`<div class="safety-row ${esc(c.level)}"><span class="safety-icon">${c.level==='ok'?'✓':c.level==='warn'?'!':'✕'}</span><div><div class="safety-title">${esc(c.title)}</div><div class="muted">${esc(c.detail)}</div></div></div>`).join('')}</div></div></section>
  <section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">If something goes wrong</div><div class="panel-sub">Step-by-step recovery instructions are included with your StudioOS operations guide.</div></div></div><div class="panel-body"><ol class="steps"><li>A backup is a snapshot. Changes made since that snapshot may be missing. Check the last successful backup and restore status before relying on it.</li><li>You can inspect an older backup as a separate copy without touching live records.</li><li>Before rolling back, follow the recovery guide and verify that a separate copy of the current data is available.</li></ol></div></section>`+safetyExportPanel();}
 function account(){const t=state.twoFactor||{};return head('My account','Your profile, password and two-factor login.')+'<div id="myProfileSlot"></div>'+
+ (state.mustSetup2fa?'':'<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Email, calendar, Todoist and quiet hours</div><div class="panel-sub">How notices reach you, and when they wait.</div></div><button type="button" class="btn btn-secondary btn-sm" data-notice-choices>Choose</button></div></section>')+
  (state.mustSetup2fa?`<div class="notice warn">Two-factor login is required for the Admin account. Finish the setup below to unlock StudioOS.</div>`:'')+
  `<div class="grid-2"><section class="panel"><div class="panel-head"><div><div class="panel-title">Two-factor login</div><div class="panel-sub">A code from your phone as well as your password.</div></div>${pill(t.enabled?'On':'Off',t.enabled?'good':'warn')}</div><div class="panel-body">${twoFactorBody()}</div></section>
  <section class="panel"><div class="panel-head"><div><div class="panel-title">Change password</div><div class="panel-sub">Your other devices will be signed out.</div></div></div><div class="panel-body"><form id="changePasswordForm" class="form-grid">${accountField('cp','Current password','current_password','password','current-password')}${accountField('cp','New password (12+ characters)','new_password','password','new-password','minlength="12"')}${accountField('cp','Repeat new password','repeat_password','password','new-password','minlength="12"')}<button class="btn btn-primary" type="submit">Change password</button></form></div></section></div>`+(typeof passkeyPanel==='function'?passkeyPanel():'');}
 
 
+document.addEventListener('click',e=>{if(e.target.closest('[data-notice-choices]')){e.stopPropagation();window.openNoticeChoices?.();}});
 // What each automatic check does, in plain words. The names in the code stay in the code.
 const CHECK_WORDS={'schema-reviewer':['New kinds of information','Looks at a new record type or field before it is added, and warns when the same thing already exists.'],
  'financial-auditor':['Money entries','Looks for amounts that do not add up, a bill entered twice, and an entry without its proof.'],
@@ -795,7 +799,7 @@ const AUTH_SCREENS={
 function showAuthForm(id){
  for(const key of Object.keys(AUTH_SCREENS)){const form=$(key);form.hidden=key!==id;if(key!==id&&key!=='loginForm')form.reset();}
  const [title,intro,focus]=AUTH_SCREENS[id];$('authTitle').textContent=title;$('authIntro').textContent=intro;
- for(const id of ['setupError','forgotError','emailError','resetError','profileError'])$(id).textContent='';$(focus).focus();
+ $('loginError').classList.remove('ok');for(const id of ['setupError','forgotError','emailError','resetError','profileError'])$(id).textContent='';$(focus).focus();
 }
 async function offerGoogle(){try{$('googleLogin').hidden=!(await api('/api/auth/google/status')).sign_in;}catch(error){/* the button stays hidden */}}
 offerGoogle();
@@ -818,7 +822,7 @@ $('resetCodes').addEventListener('click',()=>{const name=$('loginUsername').valu
 $('resetBack').addEventListener('click',()=>showAuthForm('loginForm'));
 $('resetForm').addEventListener('submit',e=>authSubmit(e,'resetError','Sending…',async v=>{
  const r=await api('/api/auth/reset/request',{method:'POST',body:JSON.stringify({email:v.email.trim()})});
- showAuthForm('loginForm');$('loginPassword').value='';$('loginError').textContent=r.message;
+ showAuthForm('loginForm');$('loginPassword').value='';$('loginError').textContent=r.message;$('loginError').classList.add('ok');
 }));
 $('forgotBack').addEventListener('click',()=>showAuthForm('loginForm'));
 $('setupForm').addEventListener('submit',e=>authSubmit(e,'setupError','Creating…',async v=>{
@@ -885,6 +889,7 @@ function updateIdentity(){
  $('userRole').textContent=roleDisplayLabel(state.user?.role);
  const footAvatar=document.querySelector('.foot-user .avatar');
  if(footAvatar)footAvatar.textContent=displayName.slice(0,1).toUpperCase();
+ if(state.user)window.showOwnPhoto?.();
  applyRoleMenu();
 }
 function signedIn(r){state.user=r.user;state.roles=r.roles||{};state.mustSetup2fa=!!r.two_factor_setup_required;if(state.mustSetup2fa)state.view='account';$('loginError').textContent='';$('toasts').replaceChildren();state.profileNeeded=!!r.profile_needed&&!state.mustSetup2fa;
@@ -1365,7 +1370,7 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
     if(!Object.keys(payload).some(k=>!['seen','request_key','direct_save'].includes(k))){d.close();d.classList.remove('tp-dialog');delete d.dataset.editTaskId;saveButton.disabled=false;saveButton.textContent=saveButton.dataset.label;saveButton.removeAttribute('aria-busy');refresh();return;}}
   }
   if(editId){delete payload.project_id;}
-  try{const saved=await api(url,{method,body:JSON.stringify(payload)});if(!editId&&tpState.again)tpStartAnother();else{d.close();d.classList.remove('tp-dialog');delete d.dataset.editTaskId;}if(saved.queued)return;notify(saved.direct_saved?(editId?'Task updated.':'Task saved.'):saved.ticket_id?(draftSentMessage()+(saved.budget_reminder?' '+saved.budget_reminder:'')):'Entry saved successfully.');await refresh();if(saved.ticket_id&&!saved.direct_saved&&!tpState.again)await senseOfferImmediateReview(saved.ticket_id,editId?'Task change ready to check':'Task ready to check');
+  try{const saved=await api(url,{method,body:JSON.stringify(payload)});if(!editId&&tpState.again)tpStartAnother();else{d.close();d.classList.remove('tp-dialog');delete d.dataset.editTaskId;}if(saved.queued)return;notify(saved.direct_saved?(editId?tpSavedWord(payload.task_type)+' updated.':tpSavedWord(payload.task_type)+' saved.'):saved.ticket_id?(draftSentMessage()+(saved.budget_reminder?' '+saved.budget_reminder:'')):'Entry saved successfully.');await refresh();if(saved.ticket_id&&!saved.direct_saved&&!tpState.again)await senseOfferImmediateReview(saved.ticket_id,editId?'Task change ready to check':'Task ready to check');
    if(saved.direct_saved && state.view === 'project' && state.pp?.id && await ppLoad(state.pp.id))render();
   }
   catch(err){notify(err.message,true);}finally{saveButton.disabled=false;saveButton.textContent=saveButton.dataset.label||saveButton.textContent;saveButton.removeAttribute('aria-busy');}
@@ -1814,6 +1819,7 @@ function invalidateMoneyCaches(){
   if(state.sales){state.sales.options=null;state.sales.books={};}
   if(state.coa){state.coa=null;}
   if(state.gk){state.gk.cache={};}
+  if(state.bm?.tool)state.bm.stale=true;
   if(typeof uFinance!=='undefined')uFinance=null;
 }
 // After a request is approved from the box beside a form, the page behind it shows what was just saved.

@@ -107,7 +107,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^GET /api/auth/me$', NEVER, 'The app reads this itself on load.'),
     (r'^POST /api/auth/enrol/(info|options|verify)$', NEVER, 'Used on the one-time sign-in link page, before anyone is signed in.'),
     (r'^GET /api/notifications/mine$', NEVER, 'Alerts are read on the Inbox screen; chat does not list or mark them.'),
-    (r'^POST /api/notifications/\{event_id\}/read$', NEVER, 'Marking an alert read is a tap on the Inbox screen.'),
+    (r'^POST /api/notifications/(\{event_id\}/read|read-all)$', NEVER, 'Marking an alert read is a tap on the Inbox screen.'),
     (r'^(GET|POST) /api/notifications/push/(status|subscribe|unsubscribe|test)$', NEVER, 'Phone alerts are turned on from the bell on the phone itself: the phone has to ask for permission.'),
     (r'^(GET|PUT) /api/notifications/quiet-hours$', NEVER, 'Quiet hours are set on the Settings screen, not in chat.'),
     (r'^(GET|PUT) /api/notifications/email$', NEVER, 'Which notices come by email is chosen under the bell, next to phone alerts.'),

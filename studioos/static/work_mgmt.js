@@ -158,7 +158,8 @@ const WM_NEW = {
     <div class="fc-part"><div class="field" id="wmRevisionFileWrap"><label for="wmRevisionDoc">Drawing file <span class="req-star" id="wmRevisionFileStar" hidden>*</span></label>
         <div class="fc-grid"><select class="form-input" id="wmRevisionDoc" name="document_id">${wmDocOpts((state.wm.options.projects || [])[0]?.id)}</select>
         <input class="form-input" id="wmRevisionLink" name="file_link" type="url" maxlength="500" placeholder="or paste a link, https://…" aria-label="Link to the drawing file"></div>
-        <small class="muted">The site screen needs a file kept in the project. Add it on the project page, Design & files, first.</small></div></div>
+        <label for="wmRevisionNew">Or add a new file from this computer</label><input class="form-input" id="wmRevisionNew" type="file" accept="image/jpeg,image/png,application/pdf">
+        <small class="muted">A new file is saved with the drawing and waits for approval in the Inbox. The site screen needs a file kept in the project, not a link.</small></div></div>
     ${fcFold('wm-notes', 'Notes', '<input class="form-input" id="wmDrwNotes" name="notes" placeholder="Revision notes" aria-label="Notes" maxlength="2000">')}
     <div class="fc-bar"><span class="fc-adds">${fcQuick([['wm-notes', 'Notes', 'draft']])}</span>
       <label class="fc-switch"><span>Send for revision</span><span class="fc-track" aria-hidden="true"></span><input type="checkbox" role="switch" id="wmSendForRevision" name="send_for_revision"></label></div>`},
@@ -181,10 +182,21 @@ const WM_NEW = {
       ${wmPickChip('wmBoqUnit', 'Unit', 'measure', 'unit', wmOptions(tax.boq_units))}
       ${wmTextChip('wmBoqRate', 'Rate (₹)', 'payment', 'name="rate_rupees" placeholder="Rate (₹)" step="1" min="0" inputmode="numeric"', {type: 'number', unit: '₹ each'})}</div>`},
 };
+// A file approved a minute ago is offered without reloading the page.
+async function wmFreshFiles() {
+  try {
+    const fresh = (await api('/api/work-mgmt/options')).documents || [];
+    state.wm.options.documents = fresh;
+  } catch (e) { return; }                       // the list it had still works
+  const box = $('wmRevisionDoc'), edit = $('wmEdit-document_id');
+  if (box) { const kept = box.value; box.innerHTML = wmDocOpts($('wmDrwProj')?.value); box.value = kept; }
+  if (edit) { const kept = edit.value; edit.innerHTML = wmDrawingFiles(wmEditRecord()).map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join(''); edit.value = kept; }
+}
 function wmOpenNew(kind) {
   const form = WM_NEW[kind];
   if (!form || !roleIn('WORK_ROLES') || document.getElementById(form.id)) return;
   fcDialog({id: form.id, title: form.title, save: form.save, body: form.body(state.wm.options.taxonomy || {}), onClose: kind === 'rfi' ? wmCaptureRfiDraft : null});
+  if (kind === 'drawing') wmFreshFiles();
   if (kind === 'rfi') { wmRestoreRfiDraft(); fcMount($(form.id)); if (state.wm.rfiSaving) wmSetRfiFormDisabled(true); }
 }
 document.addEventListener('click', e => {
@@ -207,7 +219,7 @@ function wmDrawingsTab() {
       <td>${esc(d.title)}<div class="muted">${esc(d.project_name)} · ${esc(d.discipline)}</div></td>
       <td>${esc(d.revision)}</td>
       <td>${WM_CAN_WRITE()
-        ? wmStatusSelect('drawings', d.id, d.status, (tax.drawing_statuses || []).filter(s => s !== 'revision_requested' || s === d.status))   // a revision is asked for with its own switch; one asked for can be ended here
+        ? wmStatusSelect('drawings', d.id, d.status, (tax.drawing_statuses || []).filter(s => !['revision_requested', 'issued_gfc'].includes(s) || s === d.status))   // a revision is asked for with its own switch; one asked for can be ended here
         : `<span class="badge">${esc(wmWord(d.status))}</span>`}</td>
       <td>${d.send_for_revision ? `<strong>Yes</strong> → ${esc(d.revision_assignee_name || 'Assigned')}` : 'No'}
         ${d.file_href ? `<div><a href="${esc(d.file_href)}" target="_blank" rel="noopener noreferrer">Open tagged file</a></div>` : ''}</td>
@@ -338,6 +350,7 @@ function wmOtherReviewTab() {
   const wm = state.wm;
   const month = wm.otherMonth || localMonthIso();
   const controls = `<section class="panel section-gap"><div class="panel-body">
+    <p class="muted">When nothing in a list fits, people choose “Other”: a kind of task, cost or snag. This page shows what was filed that way in a month, so you can add the missing choice.</p>
     <label>Review month <input type="month" class="form-input" id="wmOtherMonth" value="${esc(month)}" required></label>
     </div></section>`;
   if (wm.otherLoading) return controls + '<p class="loading" role="status">Loading Other records…</p>';
@@ -351,7 +364,7 @@ function wmOtherReviewTab() {
     </tbody></table></div></section>`).join('');
   const words = (r.words || []).map(w => `<span class="badge">${esc(w.word)} · ${Number(w.count)}</span>`).join(' ');
   const hints = (r.suggestions || []).map(t => `<p>${esc(t)}</p>`).join('');
-  return controls + `<section class="panel section-gap"><div class="panel-head"><h2>Filed under Other, ${esc(r.month)}</h2></div>
+  return controls + `<section class="panel section-gap"><div class="panel-head"><h2>Filed under Other, ${esc(dayText(r.month + '-01').replace(/^\d+ /, ''))}</h2></div>
     <div class="panel-body"><p class="muted">${esc(r.note)}</p>
     <p>${r.total ? `${Number(r.total)} record${r.total === 1 ? '' : 's'} this month.` : 'No records were filed under Other this month.'}</p>${r.total ? `<p>${words || 'No repeated terms yet. You can still review the records below.'}</p>` : ''}${hints}</div></section>` + lists;
 }
@@ -387,7 +400,7 @@ function workMgmtView() {
   else if (state.wm.tab === 'otherreview') body = wmOtherReviewTab();
   else body = wmTasksLeaveTab();
   return head('Drawings and milestones', 'Capacity, leave and other reviews are company-wide.') +
-    (state.scope ? `<button type="button" class="pp-back" data-project-open="${Number(scope)}">← ${esc(state.scope.name)}</button>` : '') + bar + body;
+    (state.scope && !(typeof flowReturn !== 'undefined' && flowReturn && flowReturn.view === state.view) ? `<button type="button" class="pp-back" data-project-open="${Number(scope)}">← ${esc(state.scope.name)}</button>` : '') + bar + body;
 }
 
 const _wmPrevRender = render;
@@ -452,9 +465,11 @@ document.addEventListener('click', e => {
     const raw = String(input?.value ?? '').trim();
     const qty = Number(raw);
     if (!raw || !Number.isFinite(qty) || qty < 0) { notify('Enter the quantity done so far, 0 or more.', true); input?.focus(); return; }
-    api(`/api/work-mgmt/boq/${id}`, {method: 'PATCH', body: JSON.stringify({completed_qty: qty})})
+    const item = (state.wm.boq || []).find(x => Number(x.id) === id), over = item && qty > Number(item.planned_qty);
+    Promise.resolve(over ? askConfirm(`${wmQty(qty)} ${item.unit} is more than the ${wmQty(item.planned_qty)} planned for ${item.description}. Save it?`, 'Save it') : true)
+      .then(go => go ? api(`/api/work-mgmt/boq/${id}`, {method: 'PATCH', body: JSON.stringify({completed_qty: qty})}) : Promise.reject(null))
       .then(() => { notify('Progress saved.'); wmLoadAll(); })
-      .catch(err => notify(err.message, true));
+      .catch(err => { if (err) notify(err.message, true); });
     return;
   }
   if (e.target.closest('[data-wm-open-leave]')) {
@@ -468,12 +483,16 @@ document.addEventListener('submit', async e => {
     e.preventDefault();
     const f = new FormData(e.target);
     const sendRev = Boolean($('wmSendForRevision')?.checked);
+    const added = $('wmRevisionNew')?.files?.[0];
+    if (added && added.size > 8 * 1024 * 1024) { notify('Choose a file smaller than 8 MB.', true); return; }
+    if (added && (f.get('document_id') || String(f.get('file_link') || '').trim())) { notify('Choose one file for the drawing: the new one, or the one already in the project.', true); return; }
+    if (added && sendRev) { notify('Save the drawing with its new file first. Once the file is approved, send it for revision with Change.', true); return; }
     if (sendRev && !f.get('document_id') && !String(f.get('file_link') || '').trim()) {
       notify('Tag the drawing file for the revision: pick a project document or paste a link.', true);
       return;
     }
     try {
-      await api('/api/work-mgmt/drawings', {
+      const saved = await api('/api/work-mgmt/drawings', {
         method: 'POST',
         body: JSON.stringify({
           project_id: Number(f.get('project_id')),
@@ -491,6 +510,12 @@ document.addEventListener('submit', async e => {
       e.target.closest('dialog')?.close();
       notify('Drawing saved.');
       wmLoadAll();
+      if (added) {
+        const asked = await sendProjectFile(added, Number(f.get('project_id')), {drawing_id: Number(saved.drawing.id), revision: saved.drawing.revision}, `File for drawing ${saved.drawing.drawing_no}`);
+        notify(`${added.name} waits for approval in the Inbox. The drawing shows it after that.`);
+        if (typeof senseOfferImmediateReview === 'function') await senseOfferImmediateReview(asked.ticket_id, 'Add ' + added.name);
+        wmLoadAll();
+      }
     } catch (err) { notify(err.message, true); }
   } else if (e.target.id === 'wmMilestoneForm') {
     e.preventDefault();
@@ -697,6 +722,7 @@ document.addEventListener('click', e => {
     state.wm.edit = {kind, id: Number(id)};
     render();
     document.getElementById('wmEditForm')?.scrollIntoView?.({block: 'start'});
+    if (kind === 'drawings') wmFreshFiles();
     return;
   }
   if (e.target.closest?.('[data-wm-edit-cancel]')) { state.wm.edit = null; render(); }

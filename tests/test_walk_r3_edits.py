@@ -78,13 +78,13 @@ def test_the_expense_change_form_matches_record_expense_and_sends_only_changes()
     got = _node(EXPENSE)
     html = got['html']
     form = (STATIC / 'money_form.js').read_text(encoding='utf-8')
-    labels = ['Date *', 'Expense Account *', 'Amount *', 'Paid Through *', 'Supplier *', 'Invoice#', 'Customer Name',
-              'Billable', 'Project', 'Notes', 'Why *']
+    labels = ['Date *', 'Expense Account *', 'Amount *', 'Paid Through *', 'Supplier *', 'Invoice#', 'Client',
+              'Bill this to the client', 'Project', 'Notes', 'Why *']
     for label in labels:
         assert f'<span>{label}</span>' in html, label
     order = [html.index(f'<span>{label}</span>') for label in labels]
     assert order == sorted(order)                                      # the order Record expense asks in
-    for create_label in ("'Paid Through'", "'Customer Name'", "'Invoice#'", '>Notes</label>'):
+    for create_label in ("'Paid Through'", "'Client'", "'Invoice#'", '>Notes</label>'):
         assert create_label in form
     assert '<optgroup label="Cost of Goods Sold">' in html            # the Record expense account list, grouped
     assert '<option value="">Office / common costs</option>' in html and 'No project' not in html
@@ -98,7 +98,7 @@ def test_the_expense_change_form_matches_record_expense_and_sends_only_changes()
                             'vendor_id': None, 'no_vendor_name': 'Fictional tea stall'}
     assert 'who was paid' in got['errors']['noPayee'].lower()
     assert 'only for No supplier' in got['errors']['payeeWithSupplier']
-    assert 'Choose a customer' in got['errors']['billableAlone']
+    assert 'Choose the client' in got['errors']['billableAlone']
     assert 'Choose a supplier' in got['errors']['noSupplier']
     assert 'Paid by a staff member' in got['claimHtml'] and 'name="paid_through_id" class="form-input" disabled' in got['claimHtml']
     assert 'paid_through_id' not in got['claimChange'] and got['claimChange']['note'] == 'Primer, two coats'
@@ -229,21 +229,21 @@ console.log(JSON.stringify({
 def test_a_job_change_checks_working_minutes_and_the_date_before_drafting():
     people = (STATIC / 'people.js').read_text(encoding='utf-8')
     job = people[people.index('function peJobForm'):people.index('function peDetailsForm')]
-    assert "'daily_minutes', 'inputmode=\"numeric\" min=\"60\" max=\"1440\" step=\"1\"', 'number'" in job
+    assert "'daily_hours', 'inputmode=\"decimal\"" in job              # typed as hours, 9 or 8.5, and kept as minutes
     got = _node(r"""
 const fs = require('node:fs'); const vm = require('node:vm');
 const src = fs.readFileSync('studioos/static/people.js', 'utf8');
 const pick = name => src.slice(src.indexOf(`function ${name}(`), src.indexOf('\n}\n', src.indexOf(`function ${name}(`)) + 3);
 const ctx = vm.createContext({}); vm.runInContext(pick('peNumberOrNull') + pick('peDailyMinutes'), ctx);
 const out = {};
-for (const raw of ['1', '59', '1441', '480', '']) {
+for (const raw of ['0.5', '25', '480', 'nine', '8', '8.5', '8:30', '']) {
   try { out[raw] = vm.runInContext(`peDailyMinutes(${JSON.stringify(raw)})`, ctx); } catch (e) { out[raw] = e.message; }
 }
 console.log(JSON.stringify(out));
 """)
-    for bad in ('1', '59', '1441'):
-        assert 'from 60 to 1440' in got[bad], bad
-    assert got['480'] == 480 and got[''] is None
+    for bad in ('0.5', '25', '480', 'nine'):
+        assert 'from 1 to 24' in got[bad], bad
+    assert got['8'] == 480 and got['8.5'] == got['8:30'] == 510 and got[''] is None
     handler = people[people.index('    job: async form => {'):people.index("await pePropose('person_job_change'")]
     assert 'A job change on that date already exists' in handler
 

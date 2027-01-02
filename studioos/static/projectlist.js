@@ -22,7 +22,7 @@ function plDue(day, today) {
 
 function plDate(day) {
   const d = new Date(String(day || '').slice(0, 10) + 'T00:00:00');
-  return Number.isNaN(d.getTime()) ? String(day || '') : d.toLocaleDateString('en-IN', {day: 'numeric', month: 'short', year: 'numeric'});
+  return Number.isNaN(d.getTime()) ? String(day || '') : d.toLocaleDateString('en-IN', {day: 'numeric', month: 'short', year: 'numeric'}).replace('Sept','Sep');
 }
 
 /* The stage line: one segment per project stage, filled up to where the job is. A stage name that is not on the list shows as words only. */
@@ -80,14 +80,14 @@ function plRow(p, info, budget, data) {
   if (report && !closed) counts.push(report);
   const code = p.project_code || budget?.project_code || '';
   const who = [p.client || 'No client', p.location, code].filter(Boolean);
-  return `<li class="project-card pl-row" data-pl-stage="${esc(p.stage || '')}" data-pl-attention="${attention ? 1 : 0}" data-pl-closed="${closed ? 1 : 0}" data-pl-text="${esc([p.name, p.client, p.location, code, p.manager, p.stage].filter(Boolean).join(' ').toLowerCase())}">` +
+  return `<li class="project-card pl-row" data-pl-stage="${esc(p.stage || '')}" data-pl-attention="${attention ? 1 : 0}" data-pl-closed="${closed ? 1 : 0}" data-pl-text="${esc([p.name, p.client, p.location, code, p.stage].filter(Boolean).join(' ').toLowerCase())}" data-pl-manager="${esc(String(p.manager || '').toLowerCase())}">` +
     `<div class="pl-id"><button type="button" class="project-name" data-project-open="${Number(p.id)}">${esc(p.name)}</button>${info?.pinned ? pill('Pinned', 'gray') : ''}` +
     `<div class="pl-who">${who.map(x => `<span>${esc(x)}</span>`).join('')}</div>${customLines(p.custom)}</div>` +
     plStageLine(p.stage, data?.stages) +
     `<div class="pl-health">${status ? pill(status[0], status[1]) : ''}<div class="pl-counts">${counts.map(c => `<span>${c}</span>`).join('')}</div>${puListLine(info?.update, data?.today, status?.[0])}</div>` +
     (plNext(info, data?.today) || '<div class="pl-next"></div>') +
     (plSpend(budget) || '<div class="pl-spend"></div>') +
-    `<div class="pl-act">${peopleButton(p)}</div></li>`;
+    `<div class="pl-act"><button type="button" class="btn btn-secondary btn-sm" data-pu="pin" data-project="${Number(p.id)}" aria-pressed="${Boolean(info?.pinned)}" aria-label="${info?.pinned ? 'Unpin' : 'Pin'} ${esc(p.name)}">${info?.pinned ? 'Unpin' : 'Pin'}</button>${peopleButton(p)}</div></li>`;
 }
 
 function plLoad() {
@@ -110,12 +110,20 @@ function projects() {
   const rows = sorted.map(p => plRow(p, info.get(p.id), money.get(p.id), data)).join('');
   const stages = [...new Set([...(data?.stages || []), ...list.map(p => p.stage)])].filter(s => s && list.some(p => p.stage === s));
   const bar = `<div class="sbar">` +
-    `<label class="sb-search">${icon('search', 14)}<input type="search" id="plSearch" placeholder="Find by project, client, place or code" aria-label="Find a project" value="${esc(state.pl.q)}"></label>` +
+    `<label class="sb-search">${icon('search', 14)}<input type="search" id="plSearch" placeholder="Name, client, place or code" aria-label="Find a project by its name, client, place or code" value="${esc(state.pl.q)}"></label>` +
     `<select class="sb-select" id="plStage" aria-label="Stage"><option value="">All stages</option>${stages.map(s => `<option value="${esc(s)}"${state.pl.stage === s ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>` +
     `<button type="button" class="sb-toggle" data-pl="attention" aria-pressed="${state.pl.attention}">Needs attention <span id="plAttentionCount"></span></button>` +
     `<button type="button" class="sb-toggle" data-pl="closed" aria-pressed="${state.pl.closed}" hidden>Show closed <span id="plClosedCount"></span></button>` +
     `<span class="sb-note" id="plCount" aria-live="polite"></span></div>`;
   return title + bar + `<ul class="pl-list">${rows}</ul><div class="pl-none" id="plNone" hidden>${empty('▤', 'No project matches', 'Clear the search or the filters to see them all.')}</div>`;
+}
+
+// The name, client, place, code and stage are searched together. A manager is found only by typing their name, so "Site 09" never
+// brings Site 08 because somebody called "User 09" runs it.
+function plFinds(row, typed, words) {
+  // A number has to start there: 09 is not the 009 of another project's code.
+  const has = w => /^\d+$/.test(w) ? new RegExp(`(^|[^0-9a-z])${w}`).test(row.plText) : row.plText.includes(w);
+  return words.every(has) || (words.length > 0 && row.plManager.startsWith(typed.trim().toLowerCase()));
 }
 
 // Filtering hides rows in place, so the search box keeps the cursor while you type. Closed projects stay out of the
@@ -127,13 +135,13 @@ function plApply() {
   const current = rows.filter(r => r.dataset.plClosed !== '1').length;
   let shown = 0;
   rows.forEach(r => {
-    const ok = (r.dataset.plClosed !== '1' || state.pl.closed || words.length > 0) && words.every(w => r.dataset.plText.includes(w)) &&
+    const ok = (r.dataset.plClosed !== '1' || state.pl.closed || words.length > 0 || state.pl.stage !== '') && plFinds(r.dataset, state.pl.q, words) &&
       (!state.pl.stage || r.dataset.plStage === state.pl.stage) && (!state.pl.attention || r.dataset.plAttention === '1');
     r.hidden = !ok;
     if (ok) shown++;
   });
   const count = document.getElementById('plCount'), waiting = document.getElementById('plAttentionCount'), none = document.getElementById('plNone');
-  const total = state.pl.closed || words.length ? rows.length : current;
+  const total = state.pl.closed || words.length || state.pl.stage ? rows.length : current;
   if (count) count.textContent = shown === total ? `${total} project${total === 1 ? '' : 's'}` : `${shown} of ${total}`;
   if (waiting) waiting.textContent = String(rows.filter(r => r.dataset.plAttention === '1').length);
   const closedButton = document.querySelector('[data-pl="closed"]'), closedCount = document.getElementById('plClosedCount');

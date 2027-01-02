@@ -4,7 +4,7 @@ Rules from the owner's plan:
 - time is logged to a task or to a named general activity, in whole minutes;
 - submitted, then approved by someone other than the person; a rejection needs a reason;
 - approved time is frozen: a change goes back through send-back with a reason;
-- leave days, holidays and the weekly day off refuse entries; daily and weekly limits refuse entries;
+- leave days refuse entries; work on a holiday or the weekly day off is kept (it earns comp-off) after the screen asks about it; daily and weekly limits refuse entries;
 - the cost rate in force on the work date is kept with the entry when it is approved;
 - assigning a task shows the person's load and warns (it never blocks) before saving.
 """
@@ -57,14 +57,15 @@ def check_new_entry(*, work_date, minutes, today, has_task, activity, off_weekda
         raise ValueError('Time cannot be logged for a future date')
     if work_date in leave_days:
         raise ValueError('Time cannot be logged on a day you are on leave')
-    if work_date in holidays:
-        raise ValueError('Time cannot be logged on a holiday')
-    if d.weekday() in off_weekdays:
-        raise ValueError('Time cannot be logged on the weekly day off')
     if minutes_that_day + minutes > daily_limit:
         raise ValueError(f'That would make {hours_text(minutes_that_day + minutes)} on one day; the daily limit is {hours_text(daily_limit)}')
     if minutes_that_week + minutes > weekly_limit:
         raise ValueError(f'That would make {hours_text(minutes_that_week + minutes)} in one week; the weekly limit is {hours_text(weekly_limit)}')
+
+
+def day_off_words(d, off_weekdays, holidays) -> str:
+    """Why this is no ordinary working day, or ''. Work on it is real and earns comp-off once approved, so it is asked about, not refused."""
+    return 'a holiday' if d.isoformat() in holidays else 'the weekly day off' if d.weekday() in off_weekdays else ''
 
 
 def week_bounds(d):

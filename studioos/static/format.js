@@ -29,6 +29,19 @@ function addDaysIso(iso, days) {
   return d.toISOString().slice(0, 10);
 }
 
+// A day as people in India write it, day first (02/01/2027, 2-1-27, 2 Jan 2027), or YYYY-MM-DD, as YYYY-MM-DD; '' when it is no real day. Same rule as validators.py.
+function typedDayIso(text) {
+  const said = String(text || '').trim();
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(said);
+  const own = iso ? null : /^(\d{1,2})[\/.\- ](\d{1,2}|[a-z]{3,9})[\/.\- ](\d{4}|\d{2})$/i.exec(said);
+  if (!iso && !own) return '';
+  const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  const month = iso ? Number(iso[2]) : /\d/.test(own[2]) ? Number(own[2]) : months.indexOf(own[2].slice(0, 3).toLowerCase()) + 1;
+  const year = iso ? Number(iso[1]) : own[3].length === 2 ? 2000 + Number(own[3]) : Number(own[3]), day = Number(iso ? iso[3] : own[1]);
+  const made = new Date(Date.UTC(year, month - 1, day));
+  return month && made.getUTCMonth() === month - 1 && made.getUTCDate() === day ? made.toISOString().slice(0, 10) : '';
+}
+
 const PE_HALVES = {first: 'first half', second: 'second half'};
 function leaveCancellationPrompt({start, end, half}) {
   const dates = start === end ? dayText(start) : `${dayText(start)} to ${dayText(end)}`;

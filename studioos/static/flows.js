@@ -88,6 +88,7 @@ const flowEntry = v => ({v, projectTab: v === 'project' ? state.pp.tab : null, o
 function flowNote() {
   const entry = flowEntry(state.view);
   try { history.pushState(entry, '', flowAddress(entry)); } catch (e) { /* history blocked */ }
+  flowSave();      // a browser refresh opens this page again, not the one before it
 }
 
 // history -------------------------------------------------------------------------------------------

@@ -564,7 +564,7 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
         _policy(db,entity.id)
         return
     if typ=='finance_goods_receipt':
-        if set(d)-{'po_line_id'}!={'po_id','quantity','unit_cost_paise','receipt_reference','idempotency_key'}:
+        if set(d)-{'po_line_id','receipt_date'}!={'po_id','quantity','unit_cost_paise','receipt_reference','idempotency_key'}:
             raise ValueError('Goods receipt needs PO, quantity, unit cost, references')
         po=_po(db,d)
         if actor:
@@ -576,6 +576,7 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
         qty=positive_minor(d.get('quantity'),'Quantity')
         rate=positive_minor(d.get('unit_cost_paise'),'Unit cost (paise)')
         if qty*rate>=MAX_AMOUNT:raise ValueError('Goods receipt value exceeds financial limit')
+        if d.get('receipt_date') is not None:_check_dated_posting(db,po.entity_id,'purchases',_calendar_date(d['receipt_date'],'Date received'),'Date received')
         ref=required_text(d['receipt_reference'],'Goods receipt reference')
         idem=required_text(d['idempotency_key'],'Goods receipt idempotency key')
         if db.scalar(select(FinanceGoodsReceipt.id).where(FinanceGoodsReceipt.idempotency_key==idem)) or stock_orders.reference_taken(db,FinanceGoodsReceipt,FinanceGoodsReceipt.receipt_reference,po.id,ref):
@@ -613,7 +614,7 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
         if clash:raise ValueError(clash)
         return
     if typ=='finance_material_issue':
-        if set(d)-{'po_line_id'}!={'po_id','quantity','issue_reference','idempotency_key'}:
+        if set(d)-{'po_line_id','issue_date'}!={'po_id','quantity','issue_reference','idempotency_key'}:
             raise ValueError('Material issue needs PO, quantity and unique references')
         po=_po(db,d)
         if actor:
@@ -622,6 +623,7 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
         _policy(db,po.entity_id);_inventory_policy(db,po.entity_id)
         from . import stock_orders
         qty=positive_minor(d.get('quantity'),'Quantity')
+        if d.get('issue_date') is not None:_check_dated_posting(db,po.entity_id,'purchases',_calendar_date(d['issue_date'],'Date sent'),'Date sent')
         ref=required_text(d['issue_reference'],'Stock issue reference')
         idem=required_text(d['idempotency_key'],'Stock issue idempotency key')
         if db.scalar(select(FinanceMaterialIssue.id).where(FinanceMaterialIssue.idempotency_key==idem)) or stock_orders.reference_taken(db,FinanceMaterialIssue,FinanceMaterialIssue.issue_reference,po.id,ref):
@@ -1424,7 +1426,7 @@ def apply_item(db:Session,item,actor):
         journal=_post(db,entity_id=po.entity_id,event_kind='GOODS_RECEIPT_GRNI',
             event_key=f'goods-receipt:{obj.id}',source_id=obj.id,debit_account=inventory.id,
             credit_account=grni.id,amount=value,project_id=po.project_id,supplier_id=po.supplier_id,
-            ticket_id=item.ticket_id,policy_version=policy.policy_version)
+            ticket_id=item.ticket_id,policy_version=policy.policy_version,entry_date=d.get('receipt_date'))
         obj.journal_id=journal.id;rid=obj.id;kind='goods_receipt'
     elif typ=='finance_material_issue':
         po_ref=db.get(FinancePurchaseOrder,d['po_id'])
@@ -1442,7 +1444,7 @@ def apply_item(db:Session,item,actor):
         journal=_post(db,entity_id=po.entity_id,event_kind='MATERIAL_CONSUMED',
             event_key=f'material-issue:{obj.id}',source_id=obj.id,debit_account=expense.id,
             credit_account=inventory.id,amount=value,project_id=po.project_id,supplier_id=po.supplier_id,
-            ticket_id=item.ticket_id,policy_version=policy.policy_version)
+            ticket_id=item.ticket_id,policy_version=policy.policy_version,entry_date=d.get('issue_date'))
         obj.journal_id=journal.id;rid=obj.id;kind='material_issue'
     elif typ=='finance_bank_statement_line':
         bank=db.get(RegisteredBank,d['bank_id'])

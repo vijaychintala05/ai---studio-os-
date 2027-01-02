@@ -29,7 +29,7 @@ def visible_documents(*, user, db, limit):
         query = query.where(Document.project_id.in_(allowed))
     rows = db.scalars(query.order_by(Document.id.desc()).limit(limit)).all()
     return [{"id":d.id,"name":d.name,"relative_path":d.relative_path,"project_id":d.project_id,
-             "size_bytes":d.size_bytes,"doc_type":d.doc_type,"category":d.category} for d in rows]
+             "size_bytes":d.size_bytes,"doc_type":d.doc_type,"category":d.category,"created_at":d.created_at.isoformat() if d.created_at else None} for d in rows]
 
 
 @router.get('/api/documents')

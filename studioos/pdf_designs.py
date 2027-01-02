@@ -765,17 +765,25 @@ def _cs_account(d, look):
     """For a statement asked for a period: what the client owed when it began, each item with the balance after
     it, and what the client owed at its end, like Zoho's statement of account."""
     acc = d.get('account') or {}
-    if not (acc.get('date_from') or acc.get('date_to')):
+    period = acc.get('date_from') or acc.get('date_to')
+    if not period and not acc.get('activity'):
         return []
     start = f"Opening balance on {pretty_date(acc['date_from'])}" if acc.get('date_from') else 'Opening balance'
     end = f"Closing balance on {pretty_date(acc['date_to'])}" if acc.get('date_to') else 'Closing balance'
-    kinds = {'invoice': 'Invoice', 'payment': 'Payment', 'retainer_applied': 'Retainer applied', 'credit_note': 'Credit note'}
-    rows = [['Date', 'Item', 'Invoiced', 'Paid or credited', 'Balance'], ['', start, '', '', num(acc.get('opening_balance_paise', 0))]]
-    rows += [[pretty_date(r.get('date')), f"{kinds.get(r['kind'], r['kind'])} {r.get('reference') or ''}".strip(),
-              num(r['charge_paise']) if r['charge_paise'] else '', num(r['credit_paise']) if r['credit_paise'] else '',
-              num(r['balance_paise'])] for r in acc.get('activity') or []]
+    kinds = {'invoice': 'Invoice', 'payment': 'Payment', 'retainer_applied': 'Retainer applied', 'credit_note': 'Credit note',
+             'refund': 'Refund', 'write_off': 'Written off'}
+    rows = [['Date', 'Item', 'Invoiced', 'Paid or credited', 'Balance']]
+    if period:
+        rows.append(['', start, '', '', num(acc.get('opening_balance_paise', 0))])
+    for r in acc.get('activity') or []:
+        tds = int(r.get('tds_paise') or 0)       # tax the client paid to the government for the firm: not money received, so on its own line
+        rows.append([pretty_date(r.get('date')), f"{kinds.get(r['kind'], r['kind'])} {r.get('reference') or ''}".strip(),
+                     num(r['charge_paise']) if r['charge_paise'] else '', num(r['credit_paise'] - tds) if r['credit_paise'] else '',
+                     num(r['balance_paise'] + tds)])
+        if tds:
+            rows.append([pretty_date(r.get('date')), 'TDS deducted by you', '', num(tds), num(r['balance_paise'])])
     rows.append(['', end, '', '', num(acc.get('closing_balance_paise', 0))])
-    return [gap(16), Label('Account for this period', look.text), gap(6),
+    return [gap(16), Label('Account for this period' if period else 'How the balance was reached', look.text), gap(6),
             grid(rows, [80, 150, 95, 95, 95], look, ['l', 'l', 'r', 'r', 'r'], head_fill=look.t1, bold_last=True, row_pad=6)]
 
 
@@ -813,7 +821,8 @@ def _cs_a(d, look):
         story += [Rule(LINE, 0.6), gap(8), Label('Payments received')]
         for pay in d['payments']:
             story += [gap(6), columns([[P(f"{pay['reference']}  /  {pretty_date(pay.get('receipt_date'))}  /  invoice {pay.get('invoice_number') or ''}", look, 'Helvetica-Bold', 11)],
-                                       [P(rs(pay['amount_paise'] + (pay.get('tds_paise') or 0)), look, 'Helvetica-Bold', 12, look.text, 2)]], [CW * 0.62, CW * 0.38])]
+                                       [P(rs(pay['amount_paise']), look, 'Helvetica-Bold', 12, look.text, 2),
+                                        *([P(f"and {rs(pay['tds_paise'])} TDS", look, size=9.5, color=MUTED, align=2)] if pay.get('tds_paise') else [])]], [CW * 0.62, CW * 0.38])]
     if d.get('advances'):
         story += [Rule(LINE, 0.6), gap(8), Label('Unused retainer')]
         for adv in d['advances']:
@@ -849,9 +858,9 @@ def _cs_b(d, look):
               columns([[P('Due now or soon' if held else 'Total open receivable', look, size=10.5)], [P(rs(d.get('receivable_paise', 0) - held), look, 'Helvetica-Bold', 13, look.text, 2)]], [CW * 0.5, CW * 0.5])]
     if d.get('payments'):
         story += [gap(16), Label('Payments received', look.text), gap(6),
-                  grid([['Reference', 'Date', 'Invoice', 'Amount']] + [[p['reference'], pretty_date(p.get('receipt_date')), p.get('invoice_number') or '',
-                                                                       num(p['amount_paise'] + (p.get('tds_paise') or 0))] for p in d['payments']],
-                       [140, 110, 130, 135], look, ['l', 'l', 'l', 'r'], head_fill=look.t1, bold_last=True, row_pad=7)]
+                  grid([['Reference', 'Date', 'Invoice', 'Received', 'TDS you deducted']] + [[p['reference'], pretty_date(p.get('receipt_date')), p.get('invoice_number') or '',
+                                                                       num(p['amount_paise']), num(p['tds_paise']) if p.get('tds_paise') else ''] for p in d['payments']],
+                       [125, 85, 105, 100, 100], look, ['l', 'l', 'l', 'r', 'r'], head_fill=look.t1, bold_last=False, row_pad=7)]
     if d.get('advances'):
         story += [gap(16), Label('Retainers', look.text), gap(6),
                   grid([['Reference', 'Received', 'Original', 'Still available']] + [[a['reference'], pretty_date(a.get('receipt_date')), num(a['amount_paise']), num(a['remaining_paise'])] for a in d['advances']],

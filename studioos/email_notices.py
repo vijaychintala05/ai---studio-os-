@@ -349,7 +349,7 @@ def send_test(user: User, mail=None) -> None:
     """Send this person a test email at their own address, so they can see that email reaches them."""
     mail = mail or sender()
     if not mail.configured():
-        raise LookupError('Email is not set up on this StudioOS yet. Ask the owner to add the mail server settings (see RUNBOOK).')
+        raise LookupError('Email is not set up on this StudioOS yet. Whoever installed it adds the mail server settings (Email, in the installation guide).')
     if not address_ok(user.email):
         raise ValueError('Add your email address to your StudioOS profile first.')
     from . import email_design

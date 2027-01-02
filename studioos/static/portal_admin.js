@@ -11,7 +11,7 @@ Object.assign(state, {pa: {pid: null, ...paFresh()}});
 const PA_ROLES = ['admin', 'manager', 'architect'];
 const PA_KINDS = ['Drawing', 'Render', 'Material selection', 'Report', 'Other'];
 // "13 Dec 2026, 8:14 pm": the day and the minute, without seconds.
-const paWhen = iso => { const d = new Date(iso); return iso && !Number.isNaN(d.getTime()) ? d.toLocaleString('en-IN', {day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: (typeof studioZone === 'function' ? studioZone() : undefined)}) : ''; };
+const paWhen = iso => { const d = new Date(iso); return iso && !Number.isNaN(d.getTime()) ? d.toLocaleString('en-IN', {day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: (typeof studioZone === 'function' ? studioZone() : undefined)}).replace('Sept','Sep') : ''; };
 const paCount = (n, one, many) => `${Number(n)} ${Number(n) === 1 ? one : many}`;
 const paSize = n => (n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1048576).toFixed(1) + ' MB');
 const paOpts = (items, sel) => items.map(x => `<option value="${esc(x.value ?? x)}"${String(x.value ?? x) === String(sel ?? '') ? ' selected' : ''}>${esc(x.label ?? x)}</option>`).join('');
@@ -27,6 +27,10 @@ async function paLoad(pid) {
       a.tab === 'chat' ? api(`/api/portal/${pid}/chat`) : null]);
     if (a.pid !== pid) return;
     a.status = status; a.inbox = inbox;
+    if (a.draft) {
+      const now = await api(`/api/tickets/${Number(a.draft.ticket_id)}`).catch(() => null);
+      if (now && a.draft && now.id === a.draft.ticket_id && ['committed', 'reversed', 'rejected'].includes(now.status)) a.draft = null;      // decided in the Inbox meanwhile
+    }
     if (chat) a.chat = chat.messages;
     if (a.tab === 'files' || a.tab === 'records') {
       const [shared, held] = await Promise.all([api(`/api/portal/${pid}/deliverables`), api(`/api/portal/${pid}/documents`)]);
@@ -83,7 +87,7 @@ function paRecordForm() {
     <p class="muted">The record and each checklist line will point to the ${paCount(state.pa.picked.length, 'message', 'messages')} you ticked, as proof.</p>
     <label class="w-sub" for="paRt">Title</label><input id="paRt" name="title" class="form-input" maxlength="150" required>
     <label class="w-sub" for="paRs">Summary of what was agreed</label><textarea id="paRs" name="summary" class="form-input" rows="4" maxlength="4000" required></textarea>
-    <label class="w-sub" for="paRa">Checklist (one item per line)</label><textarea id="paRa" name="actions" class="form-input" rows="4" placeholder="Send revised kitchen layout&#10;Add a socket near the window"></textarea>
+    <label class="w-sub" for="paRa">Checklist (one item per line)</label><textarea id="paRa" name="actions" class="form-input" rows="4" placeholder="Send revised kitchen layout&#10;Client: pay the advance"></textarea><p class="muted">Start a line with “Client:” when the client does it. They then see “You do this”.</p>
     <label class="pa-check"><input type="checkbox" name="shared"> Show this record to the client</label>
     <div class="mt-17"><button type="submit" class="btn btn-primary">Save as draft</button> <button type="button" class="btn btn-secondary" data-pa="cancel-form">Cancel</button></div></form>`;
 }
@@ -216,7 +220,7 @@ function paSetup() {
   const portal = s.portal, owner = s.can_manage === true;
   const contacts = s.contacts.map(c => `<tr><td>${esc(c.name)}</td><td>${esc(c.phone)}</td><td>${esc(c.email)}</td><td>${c.active ? 'On' : 'Off'}</td>
     <td>${Number(c.passkeys) ? `${Number(c.passkeys)} passkey${Number(c.passkeys) === 1 ? '' : 's'}` : 'No passkey yet'}</td>
-    <td>${owner ? `<button type="button" class="btn btn-secondary btn-sm" data-pa="contact" data-id="${Number(c.id)}" data-on="${c.active ? '0' : '1'}">${c.active ? 'Switch off' : 'Switch on'}</button>` : ''}
+    <td>${owner ? `<button type="button" class="btn btn-secondary btn-sm" data-pa="edit-contact" data-id="${Number(c.id)}">Edit</button> <button type="button" class="btn btn-secondary btn-sm" data-pa="contact" data-id="${Number(c.id)}" data-on="${c.active ? '0' : '1'}">${c.active ? 'Switch off' : 'Switch on'}</button>` : ''}
     ${c.active && portal?.enabled ? `<button type="button" class="btn btn-secondary btn-sm" data-pa="contact-link" data-id="${Number(c.id)}">Sign-in link</button><button type="button" class="btn btn-secondary btn-sm" data-pa="contact-recover" data-id="${Number(c.id)}">Lost device</button>` : ''}</td></tr>`).join('');
   if (!owner) {
     return `<p class="muted">${portal ? paAddress(portal) : 'The portal is not set up for this project yet. Ask the owner.'} Give a client their one-time link in person or by phone or WhatsApp. It works once and expires in 24 hours.</p>
@@ -229,11 +233,22 @@ function paSetup() {
       <label class="pa-check"><input type="checkbox" name="enabled"${!portal || portal.enabled ? ' checked' : ''}> Portal is on</label>
       <div class="mt-17"><button type="submit" class="btn btn-primary">Save</button></div></form>
     <div class="w-sub section-gap">People who can sign in</div>
+    ${state.pa.form === 'contact-edit' ? paContactForm((s.contacts || []).find(c => c.id === state.pa.formId)) : ''}
     ${contacts ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Status</th><th>Passkeys</th><th></th></tr></thead><tbody>${contacts}</tbody></table></div>` : '<p class="muted">Nobody yet.</p>'}
-    <form data-pa-form="contact-add" class="pa-box"><label class="w-sub" for="paCn">Name</label><input id="paCn" name="name" class="form-input" maxlength="150" required>
-      <label class="w-sub" for="paCp">Phone (10 digits)</label><input id="paCp" name="phone" class="form-input" inputmode="numeric" maxlength="20">
-      <label class="w-sub" for="paCe">Email</label><input id="paCe" name="email" class="form-input" type="email" maxlength="200">
-      <div class="mt-17"><button type="submit" class="btn btn-primary">Add person</button></div></form>`;
+    ${paContactForm(null)}`;
+}
+// Adding starts from the client already on the project, unless they are on the list; correcting starts from what is saved.
+function paContactForm(c) {
+  const s = state.pa.setup, known = s.client, id = c ? Number(c.id) : 0;
+  const listed = known && (s.contacts || []).some(x => (known.phone && x.phone === known.phone) || (known.email && x.email === known.email) || x.name === known.name);
+  const v = c || (known && !listed ? known : {});
+  return `<form data-pa-form="${c ? 'contact-edit' : 'contact-add'}" data-id="${id}" class="pa-box"><div class="panel-title">${c ? 'Correct ' + esc(c.name) : 'Add a person'}</div>
+      ${!c && v.name ? '<p class="muted">Filled in from the client on this project. Check it before you add them.</p>' : ''}
+      <label class="w-sub" for="paCn${id}">Name</label><input id="paCn${id}" name="name" class="form-input" maxlength="150" required value="${esc(v.name || '')}">
+      <label class="w-sub" for="paCp${id}">Phone (10 digits)</label><input id="paCp${id}" name="phone" class="form-input" inputmode="numeric" maxlength="20" value="${esc(v.phone || '')}">
+      <label class="w-sub" for="paCe${id}">Email</label><input id="paCe${id}" name="email" class="form-input" type="email" maxlength="200" value="${esc(v.email || '')}">
+      ${c ? '<p class="muted">Changing the phone or email signs them out. Codes then go to the new one.</p>' : ''}
+      <div class="mt-17"><button type="submit" class="btn btn-primary">${c ? 'Save' : 'Add person'}</button>${c ? ' <button type="button" class="btn btn-secondary" data-pa="cancel-form">Cancel</button>' : ''}</div></form>`;
 }
 
 /* ---------- the section itself (called by the project page) ---------- */
@@ -251,7 +266,7 @@ function paProjectPanel(pid) {
   } else inner = ({chat: paChat, files: paFiles, records: paRecords, setup: paSetup}[x.tab] || paChat)();
   const unread = Number(x.inbox?.unread || 0);
   const news = (x.inbox?.items || []).filter(i => i.unread).slice(0, 5).map(i => `<li><span class="tag warn">new</span> <span class="pa-news">${esc(i.summary)}</span> <span class="muted">${esc(paWhen(i.at))}</span></li>`).join('');
-  const sub = x.status?.portal ? `Clients open ${esc(x.status.portal.address || x.status.portal.slug)} · ${Number(x.status.contacts)} person${x.status.contacts === 1 ? '' : 's'} can sign in` : 'What this project\'s client sees, and what they say.';
+  const sub = x.status?.portal ? `Clients open ${esc(x.status.portal.address || x.status.portal.slug)} · ${x.status.contacts ? paCount(x.status.contacts, 'person', 'people') : 'nobody'} can sign in${x.status.contacts ? '' : ' yet'}` : 'What this project\'s client sees, and what they say.';
   return `<section class="panel section-gap" id="pp-portal"><div class="panel-head"><div><div class="panel-title">Client portal</div><div class="panel-sub">${sub}</div></div>
     ${unread ? `<button type="button" class="btn btn-secondary btn-sm" data-pa="seen">${unread} new · Mark as read</button>` : ''}</div>
     <div class="panel-body">${paDraftBanner()}${news ? `<ul class="rs-history">${news}</ul>` : ''}${x.status ? paTabs() : ''}${inner}</div></section>`;
@@ -283,7 +298,7 @@ async function paSubmit(form) {
   const blank = v => (v === '' ? null : Number(v));
   try {
     if (kind === 'reply') { await paPost(`/api/portal/${pid}/chat`, {body: g('body')});
-      if (state.pa.inbox?.unread) await paPost(`/api/portal/${pid}/inbox/seen`).catch(() => {});      // whoever replies has read what came in
+      if (state.pa.inbox?.unread) await paPost(`/api/portal/${pid}/inbox/seen?only=messages`).catch(() => {});      // whoever replies has read the messages; an answer on a file is still news
       await paReload(); return; }
     if (kind === 'record') {
       const actions = g('actions').split('\n').map(x => x.trim()).filter(Boolean).map(text => ({text, message_ids: state.pa.picked}));
@@ -309,6 +324,8 @@ async function paSubmit(form) {
       await paPost(`/api/portal/${pid}`, {slug: g('slug'), enabled: f.get('enabled') === 'on'}, 'PUT');
       if (state.pa.status?.files_ready === false) await paFilesOn(pid);      // the owner sets the portal up once: sharing files comes with it
       notify('Portal saved.'); await paReload();
+    } else if (kind === 'contact-edit') {
+      await paPost(`/api/portal/${pid}/contacts/${id}`, {name: g('name'), phone: g('phone'), email: g('email')}, 'PATCH'); state.pa.form = ''; notify('Details saved.'); await paReload();
     } else if (kind === 'contact-add') {
       await paPost(`/api/portal/${pid}/contacts`, {name: g('name'), phone: g('phone'), email: g('email')}); notify('Person added.'); await paReload();
     }
@@ -356,6 +373,7 @@ document.addEventListener('click', async e => {
   else if (act === 'edit-file') { a.form = 'file-edit'; a.formId = id; paDraw(); }
   else if (act === 'add-items') { a.form = 'add-items'; a.formId = id; paDraw(); }
   else if (act === 'edit-record') { a.form = 'record-edit'; a.formId = id; paDraw(); }
+  else if (act === 'edit-contact') { a.form = 'contact-edit'; a.formId = id; paDraw(); document.getElementById('paCn' + id)?.focus(); }
   else if (act === 'edit-action') { a.form = 'action-edit'; a.formId = id; paDraw(); }
   else if (act === 'cancel-form') { a.form = ''; paDraw(); }
   else if (act === 'contact') {

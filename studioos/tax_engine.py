@@ -169,21 +169,26 @@ def compute_tds(section: str, taxable_paise: int, *, tds_deductor_active: bool =
         return {'applicable': False, 'section': sec, 'rate_bps': 0, 'tds_paise': 0, 'reason': 'Zero base.'}
 
     if sec == '194C':
+        limit = '₹30,000 for one bill, or ₹1,00,000 in the year'
         # Threshold: Rs 30,000 single bill (3,000,000 paise) OR Rs 1,00,000 FY aggregate (10,000,000 paise)
         crossed = taxable_paise > 3_000_000 or (fy_cumulative_paise + taxable_paise) > 10_000_000
         rate_bps = 100 if payee in ('individual', 'huf') else 200
     elif sec == '194J':
+        limit = '₹50,000 in the year'
         # FY 2025-26+ threshold Rs 50,000 (5,000,000 paise); 10% professional
         crossed = (fy_cumulative_paise + taxable_paise) > 5_000_000
         rate_bps = 1000
     elif sec == '194J_TECH':
+        limit = '₹50,000 in the year'
         crossed = (fy_cumulative_paise + taxable_paise) > 5_000_000
         rate_bps = 200
     elif sec == '194I':
+        limit = '₹50,000 in the month'
         # FY 2025-26+ monthly threshold Rs 50,000 (5,000,000 paise)
         crossed = taxable_paise > 5_000_000
         rate_bps = 1000
     elif sec == '194H':
+        limit = '₹20,000 in the year'
         # Commission: 2% from 1 Oct 2024; FY aggregate threshold Rs 20,000 (2,000,000 paise) from FY 2025-26
         crossed = (fy_cumulative_paise + taxable_paise) > 2_000_000
         rate_bps = 200
@@ -192,7 +197,7 @@ def compute_tds(section: str, taxable_paise: int, *, tds_deductor_active: bool =
 
     if not crossed:
         return {'applicable': False, 'section': sec, 'rate_bps': 0, 'tds_paise': 0,
-                'reason': f'Below {sec} threshold.'}
+                'reason': f'No TDS yet: it starts above {limit} for one payee.'}
 
     if not vendor_has_pan:
         rate_bps = max(rate_bps, 2000)  # Sec 206AA 20% override
@@ -464,10 +469,13 @@ def gstr1_summary(db: Session, entity_id: int, *, date_from: str | None = None, 
             acc = db.get(GLAccount, acc_id)
             parts[gst_column(heads, acc_id, acc.code if acc else '', acc.name if acc else '')] += amt
         cn_gstin = (client.gstin or '').strip() if client else ''
+        # CDNUR is only for notes on large sales to another state. Any other note to an unregistered buyer comes off the B2C Small total.
+        inv = db.get(SalesInvoice, cn.invoice_id) if cn.invoice_id else None
+        large = gstr1_section('', inv.supply_type, inv.total_paise) == 'B2CL' if inv else False
         credit_notes.append({
             'credit_note_id': cn.id, 'note_number': cn.note_number, 'note_date': cn.note_date,
             'client_name': client.name if client else f'Client #{cn.client_id}',
-            'gstin': cn_gstin, 'section': 'CDNR' if cn_gstin else 'CDNUR',
+            'gstin': cn_gstin, 'section': 'CDNR' if cn_gstin else 'CDNUR' if large else 'B2CS',
             'taxable_paise': cn.taxable_paise, **parts, 'tax_paise': cn.tax_paise, 'total_paise': cn.total_paise,
         })
         tot_taxable -= cn.taxable_paise
@@ -495,6 +503,7 @@ def gstr1_summary(db: Session, entity_id: int, *, date_from: str | None = None, 
         'b2cl': [r for r in b2c if r['section'] == 'B2CL'], 'b2cs': [r for r in b2c if r['section'] == 'B2CS'],
         'cdnr': [r for r in credit_notes if r['section'] == 'CDNR'],
         'cdnur': [r for r in credit_notes if r['section'] == 'CDNUR'],
+        'b2cs_notes': [r for r in credit_notes if r['section'] == 'B2CS'],
         'hsn_summary': [{**r, 'total_tax_paise': r['cgst_paise'] + r['sgst_paise'] + r['igst_paise']}
                         for _, r in sorted(hsn.items(), key=lambda kv: (kv[0][0] == '', kv[0]))],
         'lines_without_hsn': sum(1 for (code, _) in hsn if not code),

@@ -2,6 +2,15 @@
 (function () {
   const token = decodeURIComponent((location.hash || '').replace(/^#/, ''));
   const byId = id => document.getElementById(id);
+  for (const id of ['invitePassword', 'inviteRepeat']) {
+    const box = byId(id), button = document.createElement('button');
+    button.type = 'button'; button.className = 'pw-toggle'; button.textContent = 'Show password'; button.setAttribute('aria-pressed', 'false');
+    button.addEventListener('click', () => {
+      const show = box.type === 'password';
+      box.type = show ? 'text' : 'password'; button.textContent = show ? 'Hide password' : 'Show password'; button.setAttribute('aria-pressed', String(show));
+    });
+    box.insertAdjacentElement('afterend', button);
+  }
   async function answer(r) {
     const data = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Check what you typed and try again.');

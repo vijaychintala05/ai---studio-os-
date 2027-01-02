@@ -8,8 +8,18 @@ from .db import ApprovalTicketItem, User
 
 def sender_names(db, rows) -> dict[str, str]:
     """Sign-in name to the person's own name, for everyone in these log lines."""
-    return {username: name for username, name in db.execute(
-        select(User.username, User.display_name).where(User.username.in_({x.actor for x in rows} or {''}))) if name}
+    actors = {str(x.actor or '') for x in rows}
+    out = {username: name for username, name in db.execute(
+        select(User.username, User.display_name).where(User.username.in_(actors or {''}))) if name}
+    numbers = {int(a) for a in actors if a.isdigit()}                    # a few lines keep the person's number, not their sign-in name
+    for ident, username, name in db.execute(select(User.id, User.username, User.display_name).where(User.id.in_(numbers or {-1}))):
+        out.setdefault(str(ident), name or username)
+    clients = {int(a.split(':')[1]) for a in actors if re.fullmatch(r'client:\d+', a)}
+    if clients:
+        from .client_portal_models import ClientContact
+        for ident, name in db.execute(select(ClientContact.id, ClientContact.name).where(ClientContact.id.in_(clients))):
+            out[f'client:{ident}'] = f'{name} (client)'
+    return {**out, 'system': 'StudioOS', 'portal': 'Client portal'}
 
 
 def _plain_audit(x,said=None,names=None):
@@ -37,6 +47,13 @@ def _plain_audit(x,said=None,names=None):
         name=ITEM_TITLES.get(m.group(3)) or m.group(3).removeprefix('finance_').replace('_',' ').capitalize()
         what=(said or {}).get(int(m.group(2)))
         return f"Saved: {name}{f', {what}' if what else ''}"
+    m = re.fullmatch(r'Ticket #\d+: "(.+)" posted as journal #\d+ through recipe \w+ v\d+', x.description or '')
+    if m:
+        return f'Saved to the books: {m.group(1)}'
+    if x.action.startswith('universal_'):
+        kind = x.action.removeprefix('universal_')
+        if re.match(r'Ticket #\d+ applied [a-z_]+$', x.description or '') and kind in ITEM_TITLES:
+            return f'Saved: {ITEM_TITLES[kind]}'
     if x.action in PLAIN_ACTIONS:
         return PLAIN_ACTIONS[x.action]
     text = x.description or ''
@@ -49,7 +66,10 @@ PLAIN_ACTIONS = {
     'universal_metadata_type': 'Saved: Record type', 'universal_metadata_workflow': 'Saved: Workflow',
     'reject_ticket_item': 'Rejected a request', 'return_ticket_item': 'Returned a request for correction',
     'approve_ticket_item': 'Approved a request', 'edit_ticket_item': 'Corrected a request before approving it',
-    'intake_received': 'File received', 'project_chat': 'Wrote in a project chat', 'site_photo': 'Added a site photo',
+    'intake_received': 'File received', 'policy': 'Changed who approves what', 'chat_card_render': 'Sensy answered with cards',
+    'universal_daily_rule': 'A daily rule found something and told the person it is for', 'universal_workflow_notification': 'A rule told the person it is for',
+    'client_chat': 'Wrote to the client on the portal', 'portal_code_not_sent': 'A client asked for a sign-in code, but no sending service is set up',
+    'intake_file_kept': 'Kept a received file', 'project_chat': 'Wrote in a project chat', 'site_photo': 'Added a site photo',
 }
 
 
@@ -73,6 +93,10 @@ def _cleaned(text: str, names: dict) -> str:
     out = re.sub(r'\s*\((?:sha256|journal) [^)]*\)', '', out)
     out = re.sub(r'\s*[\[{][^\[\]{}]*[\]}]', '', out)
     out = re.sub(r'\s+through ticket #\d+', '', out)
+    out = re.sub(r';\s*(?:0 )?(?:other )?sessions ended$', '', re.sub(r';\s*0 (?:other )?sessions ended$', '', out))
+    out = re.sub(r'\b1 (other )?sessions ended', lambda m: f'1 {m.group(1) or ""}session ended', out)
+    out = re.sub(r'(\w[\w ]*?): None\b', r'\1: empty', out).replace("'exited'", "'left the firm'").replace("'active'", "'working'").replace("'on_notice'", "'on notice'")
+    out = re.sub(r"(?<!\w)'([^']*)'(?!\w)", lambda m: m.group(1) or 'empty', out)
     out = re.sub(r'\b\d{4}-\d{2}-\d{2}\b', day, out)
     out = re.sub(r'₹([\d,]+)\.(\d{2})\b', lambda m: inr(int(m.group(1).replace(',', '')) * 100 + int(m.group(2))), out)
     out = re.sub(r'\b[a-z]+(?:_[a-z]+)+\b', lambda w: ITEM_TITLES.get(w.group(0)) or w.group(0).replace('_', ' '), out)
