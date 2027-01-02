@@ -193,6 +193,7 @@ def test_every_notice_can_be_marked_as_read_at_once(admin):
     c, uid = staff(admin, 'fict.reader', 'architect')
     from studioos import notifications
     with SessionLocal() as db:
+        notifications.set_quiet_hours(db, db.get(User, uid), 3, 3)       # no quiet hours, so this passes at night too
         for n in range(3):
             notifications.send(db, [uid], kind=f'fict{n}', urgency='normal', title=f'Fictional {n}', body='', link='/', created_by_id=uid)
         db.commit()
