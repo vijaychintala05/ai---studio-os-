@@ -57,12 +57,13 @@
       </svg>
       <h1 id="authTitle">Welcome to StudioOS</h1><p id="authIntro">Sign in to your studio's private command centre.</p>
       <form id="loginForm" autocomplete="on">
+        <button type="button" class="btn btn-secondary" id="passkeyLogin" hidden>Sign in with a passkey</button>
         <label for="loginUsername">Email or username</label><input id="loginUsername" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="200" required autofocus placeholder="name@example.com" />
         <label for="loginPassword">Password</label><input id="loginPassword" name="password" type="password" autocomplete="current-password" required placeholder="Your private password" />
-        <div id="otpField" hidden><label for="loginOtp">Two-factor code</label><input id="loginOtp" name="otp" type="text" autocomplete="one-time-code" maxlength="40" placeholder="6-digit code, or a recovery code" /></div>
+        <div id="otpField" hidden><label for="loginOtp">Two-factor code</label><input id="loginOtp" name="otp" type="text" autocomplete="one-time-code" maxlength="40" placeholder="6-digit code, or a recovery code" /><button type="button" class="btn btn-secondary" id="otpRecovery">Use a recovery code</button></div>
         <div class="auth-error" id="loginError" role="alert"></div>
         <button type="submit" class="btn btn-primary auth-submit">Sign in securely</button>
-        <button type="button" class="btn btn-secondary" id="passkeyLogin" hidden>Sign in with a passkey</button>
+        <button type="button" class="btn btn-secondary" id="loginBack" hidden>Back</button>
         <a class="btn btn-secondary" id="googleLogin" href="/api/auth/google/start" hidden>Sign in with Google</a>
         <button type="button" class="btn btn-secondary" id="forgotOpen">Forgot password?</button>
         <button type="button" class="btn btn-secondary" id="workOffline" data-off="open" hidden>Work without signal</button>

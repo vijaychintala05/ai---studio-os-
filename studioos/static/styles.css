@@ -127,6 +127,7 @@
 .checkbox-row input{width:18px;height:18px;flex:none}
 @media (max-width:640px){.recovery-codes{columns:1}.row-actions .btn{flex:1 1 auto}}
 #otpField{display:grid;gap:10px}
+#loginForm.code-step>:not(#otpField,#loginError,.auth-submit,#loginBack){display:none !important}
 
 /* v0.6.3: Team table becomes one card per person. Its seven columns only fit a wide screen. */
 @media (max-width:1279px){

@@ -21,6 +21,7 @@ async function passkeyOfferSignIn(){
  try{const st=await api('/api/auth/passkey/status');passkeyState.available=st.available===true;passkeyState.passwordless=st.passwordless===true;}
  catch(error){passkeyState.available=false;passkeyState.passwordless=false;}
  const button=$('passkeyLogin');if(button)button.hidden=!passkeyState.available;
+ if(button&&passkeyState.available){button.classList.replace('btn-secondary','btn-primary');const other=$('loginForm').querySelector('.auth-submit');other.classList.replace('btn-primary','btn-secondary');}   // passkey is the main way in
  if(passkeyState.passwordless)passkeyHidePasswords();
 }
 /* Passwords switched off (STUDIOOS_PASSWORDLESS=true): the sign-in screen offers only the passkey button. */

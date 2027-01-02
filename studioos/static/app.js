@@ -799,6 +799,7 @@ const AUTH_SCREENS={
 function showAuthForm(id){
  for(const key of Object.keys(AUTH_SCREENS)){const form=$(key);form.hidden=key!==id;if(key!==id&&key!=='loginForm')form.reset();}
  const [title,intro,focus]=AUTH_SCREENS[id];$('authTitle').textContent=title;$('authIntro').textContent=intro;
+ if(id==='loginForm')loginStep(false);
  $('loginError').classList.remove('ok');for(const id of ['setupError','forgotError','emailError','resetError','profileError'])$(id).textContent='';$(focus).focus();
 }
 async function offerGoogle(){try{$('googleLogin').hidden=!(await api('/api/auth/google/status')).sign_in;}catch(error){/* the button stays hidden */}}
@@ -897,6 +898,17 @@ function signedIn(r){state.user=r.user;state.roles=r.roles||{};state.mustSetup2f
 function enterApp(){$('loginLayer').classList.add('hidden');document.querySelector('.shell').inert=false;}
 function askForEmail(){document.querySelector('.shell').inert=true;$('loginLayer').classList.remove('hidden');showAuthForm('emailForm');}   // nobody goes further without an address that reminders can reach
 async function initialize(){try{let r=await api('/api/auth/me');signedIn(r);await refresh();}catch(err){if(err instanceof TypeError&&siteOffStart())return;showLogin();if(err instanceof TypeError)$('loginError').textContent='StudioOS cannot be reached. Check your connection.';offerSetup();}}   // no answer at all is not a refusal: site work can go on (offline.js)
+/* Sign-in in two steps: once the password is accepted, only the code is asked for. */
+function onCodeStep(){return $('loginForm').classList.contains('code-step');}
+function codeMode(recovery){const input=$('loginOtp');input.value='';input.setAttribute('inputmode',recovery?'text':'numeric');input.setAttribute('autocomplete',recovery?'off':'one-time-code');input.setAttribute('autocapitalize','none');
+ input.placeholder=recovery?'Recovery code':'6-digit code';$('otpRecovery').textContent=recovery?'Use the app code instead':'Use a recovery code';$('otpRecovery').dataset.recovery=recovery?'1':'';}
+function loginStep(code){$('loginForm').classList.toggle('code-step',code);$('otpField').hidden=!code;$('loginBack').hidden=!code;codeMode(false);
+ const submit=$('loginForm').querySelector('.auth-submit'),main=code||$('passkeyLogin').hidden;submit.classList.toggle('btn-primary',main);submit.classList.toggle('btn-secondary',!main);   // main button unless passkey is offered
+ if(!code)return;
+ $('authTitle').textContent='Enter your code';$('authIntro').textContent=`Open your authenticator app and enter the code for ${$('loginUsername').value}.`;$('loginOtp').focus();}
+$('loginOtp').addEventListener('input',()=>{if(!$('otpRecovery').dataset.recovery&&/^\d{6}$/.test($('loginOtp').value.replace(/\s/g,'')))$('loginForm').requestSubmit();});   // the sixth digit signs in
+$('otpRecovery').addEventListener('click',()=>{codeMode(!$('otpRecovery').dataset.recovery);$('loginOtp').focus();});
+$('loginBack').addEventListener('click',()=>showAuthForm('loginForm'));
 $('loginForm').addEventListener('submit',async e=>{
  e.preventDefault();$('loginError').textContent='';
  const btn=$('loginForm').querySelector('.auth-submit');
@@ -904,8 +916,11 @@ $('loginForm').addEventListener('submit',async e=>{
  const prev=btn?btn.innerHTML:'';
  if(btn){btn.disabled=true;btn.setAttribute('aria-busy','true');btn.textContent='Signing in…';}
  try{let r=await api('/api/auth/login',{method:'POST',body:JSON.stringify({username:$('loginUsername').value,password:$('loginPassword').value,otp:$('loginOtp').value})});
-  $('loginPassword').value='';$('loginOtp').value='';$('otpField').hidden=true;state.view=homeViewFor(r.user&&r.user.role);signedIn(r);await refresh();switchView(state.view);}
- catch(err){if(err.data?.otp_required){$('otpField').hidden=false;$('loginOtp').focus();}$('loginError').textContent=err.message;siteOffOffer(err instanceof TypeError);}
+  $('loginPassword').value='';loginStep(false);state.view=homeViewFor(r.user&&r.user.role);signedIn(r);await refresh();switchView(state.view);}
+ catch(err){let message=err.message;
+  if(err.data?.otp_required){if(onCodeStep()){$('loginOtp').value='';$('loginOtp').focus();}else{loginStep(true);message='';}}   // the first ask is the next step, not an error
+  else if(err.status===401&&onCodeStep())showAuthForm('loginForm');   // the password is no longer accepted: back to it
+  $('loginError').textContent=message;siteOffOffer(err instanceof TypeError);}
  finally{if(btn){btn.disabled=false;btn.removeAttribute('aria-busy');btn.innerHTML=prev;}}
 });
 async function confirmSignOut(owner){   // photos that never reached StudioOS are named before they are deleted
