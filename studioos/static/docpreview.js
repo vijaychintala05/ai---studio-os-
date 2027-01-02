@@ -130,8 +130,8 @@ function dpPaintActions(root, ctx) {
   const left = isBill && h.available_payment_paise != null ? Number(h.available_payment_paise) : Number(h.owed_paise);
   const waitingNote = isBill && Number(h.pending_payment_paise) > 0
     ? `<p class="muted">${esc(dpRs(h.pending_payment_paise))} is already waiting for approval, so ${esc(dpRs(left))} is left to pay.</p>` : '';
-  // Retention is not due yet, so the amount starts at the rest. The client can still pay more.
-  const start = !isBill && Number(h.held_paise) ? Number(h.due_now_paise) : left;
+  // Retention is not due yet, so the amount starts at the rest. More can still be typed in.
+  const start = Number(h.held_paise) ? Math.min(left, Number(h.due_now_paise)) : left;
   ctx.payStart = start;
   const pay = left > 0
     ? `<details class="dp-pay"><summary>Record a payment</summary>` + waitingNote +

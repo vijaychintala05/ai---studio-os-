@@ -200,7 +200,7 @@ def _line(db: Session, line: dict) -> str:
 
 
 def percent(bps) -> str:
-    return f'{Decimal(bps) / 100:f}'.rstrip('0').rstrip('.') + '%' if bps else '0%'
+    return f'{Decimal(bps) / 100:.2f}'.rstrip('0').rstrip('.') + '%' if bps else '0%'
 
 
 def label(key: str) -> str:
@@ -283,10 +283,13 @@ def _undone_stock(db, key, ident):
     row = db.get(M.FinanceGoodsReceipt if key == 'receipt_id' else M.FinanceMaterialIssue, ident)
     if row is None:
         return []
-    from .stock_orders import named_lines, order_lines
+    from .stock_orders import live, named_lines, order_lines
     came = key == 'receipt_id'
     lines = order_lines(db, row.po_id)
-    line = named_lines(db, lines, [row] if came else [], [] if came else [row])[0 if came else 1][row.id]
+    both = [live(db, model, row.po_id) for model in (M.FinanceGoodsReceipt, M.FinanceMaterialIssue)]      # an issue is read with what had come by then
+    if row not in both[0 if came else 1]:
+        both[0 if came else 1].append(row)
+    line = named_lines(db, lines, *both)[0 if came else 1][row.id]
     material = next((x.item for x in lines if x.id == line), None)
     return [('Undoes', 'Goods received' if came else 'Material issued to site'), *([('Material', material)] if material else []), ('Purchase order', record_name(db, 'FinancePurchaseOrder', row.po_id)),
             ('Delivery note' if came else 'Issue slip', row.receipt_reference if came else row.issue_reference),
@@ -487,8 +490,13 @@ def _scope_price(db, item, d):
     delta, base = d.get('delta_paise'), d.get('base_paise')
     if type(delta) is not int:
         return []
-    out = [('Added to the contract' if delta >= 0 else 'Taken off the contract', inr(abs(delta)))]
-    out.append(('Contract value', f'{inr(base)} → {inr(base + delta)}' if type(base) is int else 'Not set yet, so only this change is saved'))
+    from .project_delivery import scope_added
+    out, had = [('Price to the client', f'{inr(abs(delta))} {"more" if delta >= 0 else "less"}')], 0
+    if item.status in ('pending', 'returned', 'approved'):
+        had = scope_added(db, d.get('project_id')).get(d.get('task_id'), 0)
+    if had:
+        out.append(('Already in the contract for this change', inr(had)))
+    out.append(('Contract value with this price', f'{inr(base)} → {inr(base + delta - had)}' if type(base) is int else 'Not set yet, so only this change is saved'))
     if type(d.get('cost_paise')) is int:
         out.append(('What it costs us', inr(d['cost_paise'])))
     return out
@@ -569,8 +577,43 @@ def _paid_to(db, item, d):
     return [('Paid to', name)] if d.get('no_vendor') and name else []
 
 
+def _typed_entry(db, item, d):
+    """Money typed as a sentence: the amount in rupees and the accounts by name, never the saved codes and paise."""
+    from .chart_of_accounts import CHOICE_LABELS, SLOT_FIELDS
+    slots, kind = d.get('slots') or {}, str(d.get('recipe') or '')
+    selling = kind.startswith('client_')
+    labels = {'from_party': 'Client' if selling else 'Supplier', 'to_party': 'Client' if selling else 'Supplier'}
+    out = [('Kind of entry', {'purchase': 'Purchase', 'expense': 'Expense', 'vendor_payment': 'Payment to a supplier',
+                              'client_invoice': 'Sale to a client', 'client_receipt': 'Money received from a client'}.get(kind, kind.replace('_', ' ').capitalize()))]
+    for key, label, how in SLOT_FIELDS:
+        value = slots.get(key)
+        if value in (None, '') or (key == 'gst_type' and slots.get('gst_mode') in (None, 'none')):
+            continue
+        words = (inr(value) if type(value) is int else str(value)) if how == 'money' else CHOICE_LABELS.get(value, str(value)) if how == 'choice' \
+            else day_words(value) if how == 'date' else f'{value:g}%' if how == 'decimal' and not isinstance(value, str) else str(value)
+        out.append((labels.get(key, label), words))
+    for slot, label in (('item', 'Account'), ('party', f'{labels["to_party"]} account'), ('bank', 'Bank account')):
+        ident = (d.get('accounts') or {}).get(slot)
+        if type(ident) is int:
+            row = db.get(M.GLAccount, ident)
+            out.append((label, row.name if row else ''))
+        elif isinstance(ident, str) and ident.startswith('@item:'):
+            new = db.get(M.ApprovalTicketItem, int(ident[6:]))
+            out.append((label, f'{(new.after_data or {}).get("name", "")} (new account)' if new else ''))
+    return out
+
+
+def _kept_file(db, item, d):
+    if not d.get('drawing_id'):
+        return []
+    from .work_mgmt_models import DrawingRevision
+    old = db.get(DrawingRevision, d['drawing_id'])
+    return [('Revised drawing', f'{old.drawing_no} {d.get("revision")}, {old.title}'), ('Comes after', old.revision)] if old else []
+
+
 EXTRA = {
-    'sales_invoice': _invoice_sums, 'sales_credit_note': _credit_sums, 'finance_direct_bill': _bill_sums, 'finance_recurring_entry': _repeating,
+    'intake_file_accept': _kept_file,
+    'finance_text_entry': _typed_entry, 'sales_invoice': _invoice_sums, 'sales_credit_note': _credit_sums, 'finance_direct_bill': _bill_sums, 'finance_recurring_entry': _repeating,
     'finance_opening_balances': _opening, 'work_variation': _scope_price, 'finance_asset_depreciate': _depreciation, 'finance_asset_dispose': _asset_out, 'work_workflow_publish': _workflow,
     'finance_asset_register': _asset, 'metadata_dashboard': _dashboard, 'finance_expense': _paid_to,
     **dict.fromkeys(REVERSES, _reversal), **dict.fromkeys(('finance_goods_receipt', 'finance_material_issue', 'finance_inventory_bill'), _stock), 'people_leave_request': _leave, 'finance_bank_match': _bank_match, 'finance_reconcile_bank': _bank_match,
@@ -579,7 +622,7 @@ EXTRA = {
     **dict.fromkeys(('time_submit', 'time_edit', 'time_approve', 'time_reject', 'time_send_back'), _time_entry),
 }
 # Raw fields the lines above already say better.
-SAID = {'project_budget_from_invoice': {'basis', 'margin_bps'}, 'people_leave_policy_set': {'types'}, 'time_setting': {'key', 'value'}, 'finance_bank_match': {'statement_line_ids', 'journal_ids', 'adjustments'},
+SAID = {'finance_text_entry': {'recipe', 'slots', 'accounts'}, 'project_budget_from_invoice': {'basis', 'margin_bps'}, 'people_leave_policy_set': {'types'}, 'time_setting': {'key', 'value'}, 'finance_bank_match': {'statement_line_ids', 'journal_ids', 'adjustments'},
         'finance_recurring_entry': {'payload_json'}, 'finance_opening_balances': {'balances'}, 'work_variation': {'delta_paise', 'cost_paise', 'base_paise', 'reference'},
         'work_workflow_publish': {'definition', 'applies_to', 'key'}, 'finance_asset_register': {'method', 'life_months', 'rate_bps'},
         'finance_asset_dispose': {'asset_id', 'how', 'date', 'amount_paise', 'received_account_id', 'result_account_id', 'reason'},

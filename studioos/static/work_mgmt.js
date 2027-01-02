@@ -154,10 +154,11 @@ const WM_NEW = {
       ${wmTextChip('wmDrwRev', 'Revision', 'refresh', 'name="revision" value="R0" maxlength="30" placeholder="Revision"')}</div>
     <div class="fc-part" id="wmRevisionFields" hidden>
       <div class="field" id="wmRevisionAssigneeWrap"><label for="wmRevisionAssignee">Assign revision to <span class="req-star">*</span></label>
-        <select class="form-input" id="wmRevisionAssignee" name="revision_assignee_id">${wmPeopleOpts()}</select></div>
-      <div class="field" id="wmRevisionFileWrap"><label for="wmRevisionDoc">Drawing file <span class="req-star">*</span></label>
+        <select class="form-input" id="wmRevisionAssignee" name="revision_assignee_id">${wmPeopleOpts()}</select></div></div>
+    <div class="fc-part"><div class="field" id="wmRevisionFileWrap"><label for="wmRevisionDoc">Drawing file <span class="req-star" id="wmRevisionFileStar" hidden>*</span></label>
         <div class="fc-grid"><select class="form-input" id="wmRevisionDoc" name="document_id">${wmDocOpts((state.wm.options.projects || [])[0]?.id)}</select>
-        <input class="form-input" id="wmRevisionLink" name="file_link" type="url" maxlength="500" placeholder="or paste a link, https://…" aria-label="Link to the drawing file"></div></div></div>
+        <input class="form-input" id="wmRevisionLink" name="file_link" type="url" maxlength="500" placeholder="or paste a link, https://…" aria-label="Link to the drawing file"></div>
+        <small class="muted">The site screen needs a file kept in the project. Add it on the project page, Design & files, first.</small></div></div>
     ${fcFold('wm-notes', 'Notes', '<input class="form-input" id="wmDrwNotes" name="notes" placeholder="Revision notes" aria-label="Notes" maxlength="2000">')}
     <div class="fc-bar"><span class="fc-adds">${fcQuick([['wm-notes', 'Notes', 'draft']])}</span>
       <label class="fc-switch"><span>Send for revision</span><span class="fc-track" aria-hidden="true"></span><input type="checkbox" role="switch" id="wmSendForRevision" name="send_for_revision"></label></div>`},
@@ -205,8 +206,8 @@ function wmDrawingsTab() {
       <td><strong>${esc(d.drawing_no)}</strong></td>
       <td>${esc(d.title)}<div class="muted">${esc(d.project_name)} · ${esc(d.discipline)}</div></td>
       <td>${esc(d.revision)}</td>
-      <td>${WM_CAN_WRITE() && d.status !== 'revision_requested'
-        ? wmStatusSelect('drawings', d.id, d.status, (tax.drawing_statuses || []).filter(s => s !== 'revision_requested'))   // a revision is asked for with its own button
+      <td>${WM_CAN_WRITE()
+        ? wmStatusSelect('drawings', d.id, d.status, (tax.drawing_statuses || []).filter(s => s !== 'revision_requested' || s === d.status))   // a revision is asked for with its own switch; one asked for can be ended here
         : `<span class="badge">${esc(wmWord(d.status))}</span>`}</td>
       <td>${d.send_for_revision ? `<strong>Yes</strong> → ${esc(d.revision_assignee_name || 'Assigned')}` : 'No'}
         ${d.file_href ? `<div><a href="${esc(d.file_href)}" target="_blank" rel="noopener noreferrer">Open tagged file</a></div>` : ''}</td>
@@ -422,6 +423,7 @@ document.addEventListener('change', e => {
   }
   if (e.target.id === 'wmSendForRevision') {
     $('wmRevisionFields').hidden = !e.target.checked;
+    $('wmRevisionFileStar').hidden = !e.target.checked;
     $('wmRevisionAssignee').required = e.target.checked;
   }
   if (e.target.id === 'wmDrwProj') {                       // the documents offered are those of the chosen project
@@ -595,6 +597,7 @@ const WM_EDIT = {
     ['title', 'Title', 'text', 'required maxlength="240"'],
     ['discipline', 'Discipline', 'select', '', () => wmTax('drawing_disciplines').map(d => [d, d])],
     ['revision', 'Revision', 'text', 'maxlength="30"'],
+    ['document_id', 'Drawing file', 'select', '', () => wmDrawingFiles(wmEditRecord())],
     ['notes', 'Notes', 'text', 'maxlength="2000"'],
   ]},
   rfis: {list: 'rfis', what: r => `${r.kind === 'rfi' ? 'RFI' : 'submittal'} ${r.rfi_no}`, url: id => `/api/work-mgmt/rfis/${id}`, fields: [
@@ -612,6 +615,13 @@ const WM_EDIT = {
     ['rate_rupees', 'Rate (₹)', 'number', 'step="1" min="0"'],
   ]},
 };
+
+// The project's files for a drawing. The one it has now is always offered, even when it is too old for the list.
+function wmDrawingFiles(d) {
+  const files = (state.wm.options.documents || []).filter(x => Number(x.project_id) === Number(d?.project_id)).map(x => [String(x.id), x.name]);
+  if (d?.document_id && !files.some(([id]) => id === String(d.document_id))) files.unshift([String(d.document_id), 'The file it has now']);
+  return [['', d?.file_link ? 'The link it has now' : 'No file yet'], ...files];
+}
 
 // What the form shows for a saved field: rupees for the BOQ rate, the stored value otherwise.
 function wmEditValue(kind, rec, name) {
@@ -672,7 +682,8 @@ function wmEditChanges(kind, rec, values) {
       const n = Number(raw);
       if (!raw || !Number.isFinite(n)) throw new Error('Enter a number.');
       body[name] = name === 'progress_pct' ? Math.round(n) : n;
-    } else if (type === 'date') body[name] = raw;   // "" clears the date
+    } else if (name === 'document_id') Object.assign(body, raw ? {document_id: Number(raw)} : {file_link: ''});
+    else if (type === 'date') body[name] = raw;   // "" clears the date
     else body[name] = raw;
   }
   if (!Object.keys(body).length) throw new Error('Nothing is changed yet. Change a field first.');

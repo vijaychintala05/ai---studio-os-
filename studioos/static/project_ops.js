@@ -603,6 +603,15 @@ document.addEventListener('change',e=>{
   if(e.target.matches('[data-ops-propose=work_apply_template] :is([data-owner],[name=start_date])'))templateDates(e.target.form);
 });
 
+/* One file, sent in with an approval to keep it in the project. ``more`` says what else it is, like the revision of a drawing. */
+async function sendProjectFile(file, projectId, more = {}, evidence = '') {
+  notify('Sending ' + file.name + '…');
+  const base64 = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = bad; r.readAsDataURL(file); });
+  const kept = await api('/api/intake/upload', {method: 'POST', body: JSON.stringify({filename: file.name, base64})});
+  return api('/api/universal/proposals', {method: 'POST', body: JSON.stringify({kind: 'intake_file_accept',
+    data: {intake_id: kept.id, name: file.name, project_id: projectId, ...more}, evidence: evidence || 'Add ' + file.name + ' to the project'})});
+}
+
 /* Add a photo or file to a project: it goes through the same door as Files to sort, already marked with this project, and is
    kept once it is approved. Whoever may approve sees the approval box straight away. */
 function pickProjectFile(projectId, photoOnly) {
@@ -614,13 +623,9 @@ function pickProjectFile(projectId, photoOnly) {
     if (!file) return;
     if (file.size > 8 * 1024 * 1024) { notify('Choose a file smaller than 8 MB.', true); return; }
     try {
-      notify('Sending ' + file.name + '…');
-      const base64 = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = bad; r.readAsDataURL(file); });
-      const kept = await api('/api/intake/upload', {method: 'POST', body: JSON.stringify({filename: file.name, base64})});
-      const asked = await api('/api/universal/proposals', {method: 'POST', body: JSON.stringify({kind: 'intake_file_accept',
-        data: {intake_id: kept.id, name: file.name, project_id: projectId}, evidence: 'Add ' + file.name + ' to the project'})});
+      const asked = await sendProjectFile(file, projectId);
+      notify(file.name + ' is sent for approval.');
       if (typeof senseOfferImmediateReview === 'function') await senseOfferImmediateReview(asked.ticket_id, 'Add ' + file.name);
-      else notify(file.name + ' is sent for approval.');
     } catch (err) { notify(err.message || 'That file could not be added.', true); }
   };
   box.click();

@@ -47,6 +47,38 @@ function nestedPlan(data) {
   return rows;
 }
 
+/* Money typed as a sentence, edited in rupees with its accounts by name. The server sends the boxes (entry_fields); a box
+   whose value the sentence did not give starts empty. */
+function typedEntryPlan(item) {
+  const data = JSON.parse(JSON.stringify(item.after || {}));
+  data.slots = data.slots || {};
+  data.accounts = data.accounts || {};
+  const rows = item.entry_fields.map((f, i) => {
+    const row = {key: 'pf' + i, path: f.key.split('.'), label: f.label, value: f.raw ?? null};
+    if (f.key === 'project_id') {
+      const choices = (state.projects || []).map(p => ({value: Number(p.id), label: p.name}));
+      return {...row, kind: 'pick', choices: [{value: null, label: 'Office (no project)'}, ...choices]};
+    }
+    if (f.type === 'choice') return {...row, kind: 'pick', choices: f.raw == null ? [{value: null, label: 'Choose…'}, ...f.choices] : f.choices};
+    if (f.type === 'money') return {...row, kind: 'amount', optional: f.raw == null};
+    if (f.type === 'decimal') return {...row, kind: 'number', optional: true};
+    return {...row, kind: f.type === 'date' ? 'day' : 'text'};
+  });
+  rows.nested = true;
+  rows.data = data;
+  rows.finish = after => {
+    for (const group of ['slots', 'accounts']) for (const [key, value] of Object.entries(after[group])) if (value === null) delete after[group][key];
+    return after;
+  };
+  return rows;
+}
+
+function pfPick(f) {
+  const known = f.choices.some(c => String(c.value) === String(f.value));
+  const choices = known || f.value == null ? f.choices : [{value: f.value, label: 'The account chosen now'}, ...f.choices];
+  return pfSelect(f, choices.map(c => [c.value ?? '', c.label]), f.value ?? '');
+}
+
 function pfSelect(f, choices, chosen) {
   return `<div class="field"><label for="${esc(f.key)}">${esc(f.label)}</label><select class="form-input" id="${esc(f.key)}" name="${esc(f.key)}">` +
     choices.map(([value, text]) => `<option value="${esc(value)}"${String(value) === String(chosen) ? ' selected' : ''}>${esc(text)}</option>`).join('') + '</select></div>';
@@ -67,7 +99,9 @@ function nestedMarkup(plan) {
     if (f.kind === 'readonly') return `<div class="field"><label>${esc(f.label)}</label><div class="muted">${esc(f.display)} (cannot be changed here)</div></div>`;
     if (f.kind === 'boolean') return pfSelect(f, [['true', 'Yes'], ['false', 'No']], f.value);
     if (f.kind === 'choice') return pfSelect(f, f.choices.map(c => [c, pfWords(c)]), f.value);
-    if (f.kind === 'amount') return pfInput({...f, label: f.label + ' (₹)'}, String(f.value / 100), 'type="text" inputmode="decimal"');
+    if (f.kind === 'pick') return pfPick(f);
+    if (f.kind === 'day') return pfInput(f, f.value ?? '', 'type="date"');
+    if (f.kind === 'amount') return pfInput({...f, label: f.label + ' (₹)'}, f.value === null ? '' : String(f.value / 100), 'type="text" inputmode="decimal"');
     if (f.kind === 'number') return pfInput(f, f.value ?? '', 'type="text" inputmode="decimal"');
     if (f.kind === 'list') return pfInput(f, (f.value || []).join(', '), 'type="text"', '<small class="muted">Separate with commas.</small>');
     const text = f.value ?? '';
@@ -85,7 +119,12 @@ function pfRead(f, raw) {
     const items = text.split(',').map(part => part.trim()).filter(Boolean);
     return items.length ? items : (f.value === null ? null : []);
   }
+  if (f.kind === 'pick') {
+    if (text === String(f.value ?? '')) return f.value;
+    return (f.choices.find(c => String(c.value ?? '') === text) || {value: null}).value;
+  }
   if (f.kind === 'amount') {
+    if (f.optional && !text.trim()) return null;
     const paise = rupeesToPaise(text);
     if (paise === null) throw new Error(f.label + ': enter rupees with up to two decimal places, such as 999.50.');
     return paise;

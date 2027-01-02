@@ -658,6 +658,48 @@ def entry_details(db: Session, journal_ids, lines=None) -> dict[int, str]:
     return out
 
 
+TOGETHER_DAYS = 7          # a transfer that paid several entries is looked for this many days either side
+TOGETHER_ENTRIES = 14      # entries nearest the line's date that are tried in twos and threes
+
+
+def together_matches(line_paise: int, line_date: date, candidates: list[dict], parties: dict[int, set]) -> list[dict]:
+    """Entries that add up to one bank line: two bills paid in one transfer, or cheques banked together. First what was sent in
+    one request, or is with one supplier or client on one day; then any two or three near the date. Suggestions only."""
+    from itertools import combinations
+    from .validators import day_or_none
+    near = []
+    for c in candidates:
+        gap = abs(((day_or_none(c['posted_date']) or line_date) - line_date).days)
+        same_way = (c['signed_amount_paise'] > 0) == (line_paise > 0)
+        if gap <= TOGETHER_DAYS and same_way and abs(c['signed_amount_paise']) < abs(line_paise):
+            near.append((gap, c))
+    near.sort(key=lambda pair: (pair[0], -pair[1]['journal_id']))
+    sets: dict[tuple, dict] = {}
+
+    def keep(group, why):
+        ids = tuple(sorted(c['journal_id'] for _, c in group))
+        if len(ids) > 1 and ids not in sets and sum(c['signed_amount_paise'] for _, c in group) == line_paise:
+            sets[ids] = {'journal_ids': list(ids), 'confidence': 'together', 'why': why, 'diff_paise': 0,
+                         'day_gap': max(gap for gap, _ in group), 'signed_amount_paise': line_paise,
+                         'parts': [{k: c[k] for k in ('journal_id', 'posted_date', 'memo', 'details', 'signed_amount_paise')}
+                                   for _, c in sorted(group, key=lambda pair: pair[1]['journal_id'])]}
+
+    requests, days = {}, {}
+    for gap, c in near:
+        requests.setdefault(c['ticket_id'], []).append((gap, c))
+        for party in parties.get(c['journal_id'], ()):
+            days.setdefault((party, c['posted_date']), []).append((gap, c))
+    for group in requests.values():
+        keep(group[:50], 'request')
+    for group in days.values():
+        keep(group[:50], 'party')
+    if not sets:
+        for size in (2, 3):
+            for group in combinations(near[:TOGETHER_ENTRIES], size):
+                keep(group, 'sum')
+    return list(sets.values())[:3]
+
+
 def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
     """Return uncategorised bank statement lines, match suggestions, and active rules."""
     bank = db.get(RegisteredBank, bank_id)
@@ -677,7 +719,7 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
 
     # Candidate posted journals on this bank's GL account that are not actively matched or reversed.
     cand_rows = db.execute(
-        select(GLJournal.id, GLJournal.entry_date, GLJournal.posted_at, GLJournal.source_event, GLLine.side, GLLine.amount_paise)
+        select(GLJournal.id, GLJournal.entry_date, GLJournal.posted_at, GLJournal.source_event, GLLine.side, GLLine.amount_paise, GLJournal.ticket_id)
         .join(GLLine, GLLine.journal_id == GLJournal.id)
         .where(GLJournal.entity_id == bank.entity_id, GLJournal.status == 'posted',
                GLLine.account_id == bank.gl_account_id)
@@ -685,7 +727,7 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
     ).all()
     from .financial_statements import _effective_date
     candidates = []
-    for jid, entry_date, posted_at, memo, side, amt in cand_rows:
+    for jid, entry_date, posted_at, memo, side, amt, ticket_id in cand_rows:
         if jid in active_journal_ids or jid in reversed_journals:
             continue
         signed = amt if side == 'debit' else -amt
@@ -694,8 +736,15 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
             # The day the money moved (the entry's own date), not the day it was approved.
             'posted_date': _effective_date(entry_date, posted_at) or None,
             'memo': entry_kind_label(memo),
-            'signed_amount_paise': signed,
+            'signed_amount_paise': signed, 'ticket_id': ticket_id,
         })
+    parties: dict[int, set] = {}
+    wanted = [c['journal_id'] for c in candidates]
+    for start in range(0, len(wanted), 500):
+        for jid, party in db.execute(select(GLLine.journal_id, func.coalesce(GLLine.party_id, GLLine.supplier_id)).where(
+                GLLine.journal_id.in_(wanted[start:start + 500]))):
+            if party:
+                parties.setdefault(jid, set()).add(party)
 
     details = entry_details(db, [c['journal_id'] for c in candidates])
     for c in candidates:
@@ -727,6 +776,8 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
             elif diff <= 500 and day_gap <= 3:
                 matches.append({**c, 'confidence': 'near', 'diff_paise': diff, 'day_gap': day_gap})
 
+        together = [] if any(m['confidence'] == 'exact' for m in matches) else together_matches(line.signed_amount_paise, line_date, candidates, parties)
+
         rule_hit = None
         direction = 'inflow' if line.signed_amount_paise > 0 else 'outflow'
         for r in rules:
@@ -749,6 +800,7 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
             'signed_amount_paise': line.signed_amount_paise,
             # Closest amount first, then closest date, so the likely entry is never pushed out of the five shown.
             'match_suggestions': sorted(matches, key=lambda m: (m['diff_paise'], m['day_gap']))[:5],
+            'together': together,
             'rule_suggestion': rule_hit,
         })
 

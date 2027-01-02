@@ -181,7 +181,7 @@ function bfRememberedColumns(bank, inspection) {
 
 function bfSuggestionHtml(line, s) {
   const exact = s.confidence === 'exact';
-  const picked = state.bf.picked[line.id] === s.journal_id;
+  const picked = String(state.bf.picked[line.id] || '') === String(s.journal_id);
   const why = exact
     ? `Same amount, ${Number(s.day_gap)} day${s.day_gap === 1 ? '' : 's'} apart`
     : `Differs by ${esc(bfRs(s.diff_paise))}. Only exact amounts can be matched; correct the entry first.`;
@@ -189,6 +189,16 @@ function bfSuggestionHtml(line, s) {
     `<input type="checkbox" data-bf="pick" data-line="${Number(line.id)}" data-journal="${Number(s.journal_id)}"${picked ? ' checked' : ''}${exact ? '' : ' disabled'}> ` +
     `${esc(bfEntry(s.memo, s))} <span class="muted">#${Number(s.journal_id)}</span> · ${esc(bfDay(s.posted_date) || '')} · ${bfAmountHtml(s.signed_amount_paise)} ` +
     `${pill(exact ? 'Exact' : 'Close', exact ? 'good' : 'warn')} <span class="muted">${why}</span></label></li>`;
+}
+
+/* Several entries one bank line paid: the line is matched to all of them in one go. */
+const BF_TOGETHER_WHY = {request: 'sent in one request', party: 'with the same person on one day', sum: 'add up to this amount, so check they belong together'};
+function bfTogetherHtml(line, s) {
+  const picked = String(state.bf.picked[line.id] || '') === String(s.journal_ids);
+  const sure = s.why !== 'sum';
+  return `<li><label class="bf-choice"><input type="checkbox" data-bf="pick" data-line="${Number(line.id)}" data-journal="${esc(s.journal_ids.map(Number).join(','))}"${picked ? ' checked' : ''}> ` +
+    `<strong>${s.parts.length} entries together</strong> · ${bfAmountHtml(s.signed_amount_paise)} ${pill(sure ? 'Exact' : 'Check it', sure ? 'good' : 'warn')} <span class="muted">${esc(BF_TOGETHER_WHY[s.why] || '')}</span>` +
+    `<ul class="bf-parts">${s.parts.map(p => `<li>${esc(bfEntry(p.memo, p))} <span class="muted">#${Number(p.journal_id)} · ${esc(bfDay(p.posted_date) || '')}</span> ${bfAmountHtml(p.signed_amount_paise)}</li>`).join('')}</ul></label></li>`;
 }
 
 function bfProjects() {
@@ -275,16 +285,16 @@ function bfFeedLinesHtml() {
   const count = Object.keys(state.bf.picked).length;
   const shown = lines.filter(bfLineShown);
   const rows = shown.map(line => {
-    const suggestions = line.match_suggestions || [];
+    const suggestions = line.match_suggestions || [], together = line.together || [];
     const rule = line.rule_suggestion;
     const account = rule && bfAccounts().find(a => a.id === rule.suggested_account_id);
-    const exact = suggestions.filter(s => s.confidence === 'exact').length;
-    const chip = state.bf.picked[line.id] ? pill('Ticked', 'good') : exact ? pill(exact === 1 ? '1 match found' : `${exact} matches found`, 'good') : suggestions.length ? pill('Close, check it', 'warn') : rule ? pill('Rule suggests', '') : pill('No match yet', '');
+    const exact = suggestions.filter(s => s.confidence === 'exact').length + together.filter(s => s.why !== 'sum').length;
+    const chip = state.bf.picked[line.id] ? pill('Ticked', 'good') : exact ? pill(exact === 1 ? '1 match found' : `${exact} matches found`, 'good') : suggestions.length || together.length ? pill('Close, check it', 'warn') : rule ? pill('Rule suggests', '') : pill('No match yet', '');
     return `<li><details class="bf-row" data-bf-line="${Number(line.id)}"${state.bf.openLine === line.id || state.bf.ruleFor === line.id ? ' open' : ''}>` +
       `<summary class="bf-line-head"><span class="bf-line-meta"><span class="code-mono">${esc(bfDay(line.booking_date))}</span>${bfWordsHtml(line)}</span><span class="bf-line-side">${chip} ${bfAmountHtml(line.signed_amount_paise)}</span></summary><div class="bf-line-body">` +
       (rule ? `<p class="muted">Rule “${esc(rule.match_text)}” suggests ${esc(account ? account.code + ' ' + account.name : 'account #' + rule.suggested_account_id)}${bfRuleProjectText(rule)}.</p>` : '') +
-      (suggestions.length
-        ? `<ul class="bf-list">${suggestions.map(s => bfSuggestionHtml(line, s)).join('')}</ul>`
+      (suggestions.length || together.length
+        ? `<ul class="bf-list">${together.map(s => bfTogetherHtml(line, s)).join('')}${suggestions.map(s => bfSuggestionHtml(line, s)).join('')}</ul>`
         : '<p class="muted">No book entry has this amount yet. Record the payment or receipt first, then match it here.</p>') +
       (state.bf.ruleFor === line.id ? bfRuleFormHtml(line)
         : `<div class="money-form-actions"><button type="button" class="btn btn-secondary btn-sm" data-bf="rule-open" data-line="${Number(line.id)}">Make a rule from this line</button>` +
@@ -293,7 +303,7 @@ function bfFeedLinesHtml() {
           `</div>`) +
       `</div></details></li>`;
   }).join('');
-  return `<div class="money-summary-bar"><div><strong>${shown.length === lines.length ? '' : `${shown.length} of `}${lines.length} line${lines.length === 1 ? '' : 's'} to match</strong> <span class="muted">· Open a line and tick one book entry for it.</span></div><button type="button" class="btn btn-primary btn-sm" data-bf="match"${count ? '' : ' disabled'}>` +
+  return `<div class="money-summary-bar"><div><strong>${shown.length === lines.length ? '' : `${shown.length} of `}${lines.length} line${lines.length === 1 ? '' : 's'} to match</strong> <span class="muted">· Open a line and tick what it paid: one book entry, or a set of entries that were paid together.</span></div><button type="button" class="btn btn-primary btn-sm" data-bf="match"${count ? '' : ' disabled'}>` +
     `Draft ${count} match${count === 1 ? '' : 'es'} for approval</button></div>` +
     bfFilterHtml() + (rows ? `<ul class="bf-list bf-rows">${rows}</ul>` : '<p class="muted">No lines match your search.</p>');
 }
@@ -388,16 +398,17 @@ async function bfSwitch(fn) {
   render();
 }
 
-/* One book entry per statement line, and one statement line per book entry, as the server requires. */
-function bfTogglePick(lineId, journalId, on) {
-  const picked = state.bf.picked;
-  if (!on) { if (picked[lineId] === journalId) delete picked[lineId]; return; }
-  for (const k of Object.keys(picked)) if (picked[k] === journalId) delete picked[k];
-  picked[lineId] = journalId;
+/* One choice per statement line (an entry, or entries paid together), and each book entry used once, as the server requires. */
+function bfTogglePick(lineId, journals, on) {
+  const picked = state.bf.picked, same = (a, b) => String(a) === String(b), ids = x => [].concat(x);      // one entry, or several paid together
+  if (!on) { if (same(picked[lineId] || '', journals)) delete picked[lineId]; return; }
+  for (const k of Object.keys(picked)) if (ids(picked[k]).some(id => ids(journals).includes(id))) delete picked[k];
+  picked[lineId] = journals;
 }
 
 async function bfDraftMatches() {
-  const matches = Object.entries(state.bf.picked).map(([line, journal]) => ({statement_line_id: Number(line), journal_id: Number(journal)}));
+  const matches = Object.entries(state.bf.picked).map(([line, journals]) => ({statement_line_id: Number(line),
+    ...([].concat(journals).length > 1 ? {journal_ids: journals} : {journal_id: [].concat(journals)[0]})}));
   if (!matches.length) return;
   // Each pair becomes its own match in one request, so a wrong one can be undone and matched again later.
   const r = await api('/api/books/bank-matches/pairs', {method: 'POST', body: JSON.stringify({bank_id: Number(state.bf.bankId), matches, request_key: bfKey()})});
@@ -535,7 +546,7 @@ document.addEventListener('change', e => {
   if (t.id === 'bfEvidence') { state.bf.evidenceId = t.value === BF_THIS_FILE ? BF_THIS_FILE : Number(t.value) || null; return; }
   if (t.id === 'bfBank') { state.bf.bankId = Number(t.value); bfReset(); bfSwitch(bfLoadTab); return; }
   if (t.dataset && t.dataset.bf === 'pick') {
-    bfTogglePick(Number(t.dataset.line), Number(t.dataset.journal), t.checked);
+    bfTogglePick(Number(t.dataset.line), String(t.dataset.journal).split(',').map(Number), t.checked);
     render();
     return;
   }

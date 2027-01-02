@@ -301,6 +301,12 @@ async function swSendPhotos(target) {
 }
 
 // ------------------------------------------------------------------ report a snag
+// From a notice: this project's snags, read fresh.
+function swOpenSnags(pid) {
+  if (pid && pid !== sw.pid) Object.assign(sw, {pid, data: null});
+  sw.tab = 'snags';
+  switchView('sitework');
+}
 // + New, Site snag: the project on screen (or the only one, or the last one used) and then the same form as Site work.
 async function swSnagNew(projectId) {
   await swLoad(Number(projectId) || sw.pid || null);
@@ -680,7 +686,6 @@ function swListForm(t) {
 
 // ------------------------------------------------------------------ taps
 document.addEventListener('click', async e => {
-  if (e.target.closest('[data-view="sitework"]')) { if (sw.data && !sw.loading) swLoad(); return; }      // opened again: show it at once, then read it fresh
   const b = e.target.closest('[data-sw]');
   if (!b || !b.closest('.sw-page, #swSheet')) return;
   const act = b.dataset.sw, p = swProject(), id = Number(b.dataset.id);
@@ -786,6 +791,13 @@ document.addEventListener('error', e => {
 }, true);
 document.addEventListener('studioos-outbox-sent', () => { if (state.user && state.view === 'sitework' && !$('swSheet')?.open) swLoad(); });
 
+// Opened again, from the menu or anywhere else: what it had is shown at once, then read fresh.
+const _swSwitchView = switchView;
+switchView = function (view) {
+  const out = _swSwitchView.apply(this, arguments);
+  if (view === 'sitework' && state.user && sw.data && !sw.loading && sw.owner === state.user.id) swLoad();
+  return out;
+};
 const _swRender = render;
 render = function () {
   if (state.view !== 'sitework') { _swRender(); return; }

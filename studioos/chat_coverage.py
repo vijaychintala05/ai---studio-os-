@@ -173,6 +173,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^GET /api/books/journals-and-transfers$', LINK, 'books'),   # past journals and money moves, reversed on the Books screen
     (r'^GET /api/books/orders-list$', LINK, 'budget'),   # every approved purchase order, a list under Money
     (r'^POST /api/sales/quotes/\{quote_id\}/decline$', LINK, 'sales'),   # note on a quote that the client said no; the reason is typed there
+    (r'^POST /api/tickets/\{ticket_id\}/reject-all$', LINK, 'tickets'),   # refuse everything in one request, on its own page
     (r'^POST /api/tickets/\{ticket_id\}/withdraw$', LINK, 'tickets'),   # take back your own waiting request, on its own page
     (r'^GET /api/books/bills-list$', LINK, 'books'),   # every supplier bill with its status, on the Books screen
     (r'^GET /api/books/payments-made$', LINK, 'books'),   # every payment to a supplier, on the Books screen

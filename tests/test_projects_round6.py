@@ -137,7 +137,7 @@ def test_closed_project_has_no_health(admin):
     p, a, b, today = _setup(admin, 'Fictional Handed Over House')
     assert any(h['project_id'] == p['id'] for h in admin.get('/api/rhythm/projects').json()['projects'])
     with SessionLocal() as db:
-        db.get(Project, p['id']).stage = 'Handover and closure'
+        db.get(Project, p['id']).stage = 'Completed'
         db.commit()
     assert not any(h['project_id'] == p['id'] for h in admin.get('/api/rhythm/projects').json()['projects'])
     with SessionLocal() as db:

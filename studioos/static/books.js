@@ -269,6 +269,8 @@ function bkDueGroupHtml(title, rows) {
     const late = r.days_late > 0 ? ' ' + pill(`${Number(r.days_late)} days late`, 'critical') : '';
     const due = r.due_date ? `due ${esc(bkDay(r.due_date))}` : 'no due date';
     const available = Number(r.available_payment_paise ?? r.owed_paise);
+    const held = Number(r.held_paise || 0), payNow = Number(r.pay_now_paise ?? available);   // held-back money is not due yet; it can still be typed in
+    const heldNote = held ? `<div class="muted">${esc(bkRs(held))} held back until ${esc(bkDay(r.held_until))}</div>` : '';
     const pending = r.pending_payment_paise ? `<div class="muted">${esc(bkRs(r.pending_payment_paise))} awaiting approval</div>` : '';
     const disabled = available > 0 ? '' : ' disabled';
     const label = `${r.supplier_name || 'Supplier'} ${r.invoice_number}`;
@@ -277,10 +279,10 @@ function bkDueGroupHtml(title, rows) {
       ? `<div class="row-actions"><span>${esc(bkRs(credit))} supplier credit available</span> ` +
         `<button type="button" class="btn btn-secondary btn-sm" data-bk-due-credit="${Number(r.bill_id)}" aria-label="Apply credit to ${esc(label)}">Apply credit</button></div>`
       : '';
-    return `<tr><td><input type="checkbox" name="due_pick" value="${esc(r.kind + ':' + r.bill_id)}" data-entity="${Number(r.entity_id)}" data-owed="${available}" data-available="${available}" aria-label="Select ${esc(label)}"${disabled}></td>` +
+    return `<tr><td><input type="checkbox" name="due_pick" value="${esc(r.kind + ':' + r.bill_id)}" data-entity="${Number(r.entity_id)}" data-owed="${available}" data-available="${available}"${payNow ? '' : ' data-held-only'} aria-label="Select ${esc(label)}"${disabled}></td>` +
       `<td data-label="Bill"><div><strong>${esc(r.supplier_name || 'Supplier')}</strong> · ${esc(r.invoice_number)}<div class="muted">${due}${late}</div>${approvalFiles(r)}${creditAction}</div></td>` +
-      `<td class="num" data-label="Owed"><div>${esc(bkRs(r.owed_paise))}${pending}</div></td>` +
-      `<td class="bk-due-pay" data-label="Pay now (₹)"><input type="text" class="form-input" name="due_amt_${esc(r.kind + '_' + r.bill_id)}" inputmode="decimal" value="${esc((available / 100).toFixed(2))}" aria-label="Amount to pay in rupees for ${esc(label)}"${disabled}></td></tr>`;
+      `<td class="num" data-label="Owed"><div>${esc(bkRs(r.owed_paise))}${heldNote}${pending}</div></td>` +
+      `<td class="bk-due-pay" data-label="Pay now (₹)"><input type="text" class="form-input" name="due_amt_${esc(r.kind + '_' + r.bill_id)}" inputmode="decimal" value="${payNow ? esc((payNow / 100).toFixed(2)) : ''}" aria-label="Amount to pay in rupees for ${esc(label)}"${disabled}></td></tr>`;
   }).join('');
   return `<div class="w-sub">${esc(title)}</div><div class="w-table-wrap"><table class="w-table w-table-stack"><thead><tr><th></th><th>Bill</th><th class="num">Owed</th><th class="bk-due-pay">Pay now (₹)</th></tr></thead><tbody>${trs}</tbody></table></div>`;
 }
@@ -288,6 +290,7 @@ function bkDueGroupHtml(title, rows) {
 function bkUpdateDueSummary(form) {
   if (!form) return;
   const boxes = Array.from(form.querySelectorAll('input[name="due_pick"]:not(:disabled)'));
+  const due = boxes.filter(cb => !cb.hasAttribute('data-held-only'));
   const picked = boxes.filter(cb => cb.checked);
   let total = 0;
   let invalid = false;
@@ -309,8 +312,8 @@ function bkUpdateDueSummary(form) {
   if (out) out.textContent = `${picked.length} bill${picked.length === 1 ? '' : 's'} selected · ${issue || "Total " + bkRs(total)}`;
   const allCb = form.querySelector('#bkDueSelectAll');
   if (allCb) {
-    allCb.checked = boxes.length > 0 && picked.length === boxes.length;
-    allCb.indeterminate = picked.length > 0 && picked.length < boxes.length;
+    allCb.checked = due.length > 0 && due.every(cb => cb.checked);
+    allCb.indeterminate = picked.length > 0 && !allCb.checked;
   }
 }
 
@@ -331,7 +334,7 @@ function bkBillsDueHtml() {
   const week = (d.due_this_week || []).filter(filterRow);
   const later = (d.due_later || []).filter(filterRow);
   const shownCount = overdue.length + week.length + later.length;
-  const eligible = rawAll.filter(r => filterRow(r) && Number(r.available_payment_paise ?? r.owed_paise) > 0).length;
+  const eligible = rawAll.filter(r => filterRow(r) && Number(r.pay_now_paise ?? r.available_payment_paise ?? r.owed_paise) > 0).length;
   const accounts = (d.paying_accounts && d.paying_accounts[String(entId)]) || [];
   const defaultAcc = accounts.find(a => !/\bcash\b/i.test(String(a.name || ''))) || accounts[0];
   const defaultAccId = defaultAcc ? Number(defaultAcc.id) : null;
@@ -381,7 +384,7 @@ function partyFields(kind) {
     {name: 'gstin', label: 'GSTIN (mandatory if registered)', attrs: ' maxlength="15" data-party-format pattern="[0-9]{2}[A-Za-z]{5}[0-9]{4}[A-Za-z][1-9A-Za-z][Zz][0-9A-Za-z]" title="Enter a 15-character GSTIN such as 29ABCDE1234F1ZW."', placeholder: '29ABCDE1234F1ZW'},
     {name: 'pan', label: 'PAN', attrs: ' maxlength="10" data-party-format pattern="[A-Za-z]{5}[0-9]{4}[A-Za-z]" title="Enter five letters, four digits and one letter, like ABCDE1234F."', placeholder: 'ABCDE1234F'},
     {name: 'state_code', label: 'State', type: 'state'},
-    {name: 'phone', label: 'Phone (10 digits)', attrs: ' maxlength="10" inputmode="numeric" data-party-format pattern="[6-9][0-9]{9}" title="Enter a 10-digit Indian phone number starting with 6, 7, 8 or 9."', placeholder: '9876543210'},
+    {name: 'phone', label: 'Phone (10 digits)', attrs: ' maxlength="30" inputmode="tel" data-party-format data-phone pattern="[6-9][0-9]{9}" title="Enter a 10-digit Indian phone number starting with 6, 7, 8 or 9."', placeholder: '9876543210'},
     {name: 'email', label: 'Email', attrs: ' type="email" maxlength="120"', placeholder: supplier ? 'accounts@vendor.example' : 'client@example.com'},
     {name: 'trade', label: 'Trade / category', attrs: ' maxlength="120"' + (supplier ? '' : ' data-no-trades'), placeholder: supplier ? 'Tiles, Carpentry, Electrical' : 'e.g. Hospitality'},
     {name: 'payment_terms_days', label: 'Payment terms (days)', type: 'number', attrs: ' type="number" min="0" max="365"'},
@@ -403,6 +406,8 @@ document.addEventListener('input', event => {
 // Chrome may omit the pattern hint from its validation bubble.
 document.addEventListener('input', event => {
   const field = event.target;
+  const digits = field.matches?.('input[data-phone]') && phoneDigits(field.value);
+  if (digits && digits !== field.value) field.value = digits;
   if (field.matches?.('input[data-party-format]')) {
     field.setCustomValidity(field.validity.patternMismatch ? field.title : '');
   }
@@ -2026,7 +2031,7 @@ document.addEventListener('change', e => {
   const payForm = e.target.closest('#bkPaySelectedForm');
   if (payForm) {
     if (e.target.id === 'bkDueSelectAll') {
-      payForm.querySelectorAll('input[name="due_pick"]:not(:disabled)').forEach(cb => { cb.checked = e.target.checked; });
+      payForm.querySelectorAll('input[name="due_pick"]:not(:disabled)').forEach(cb => { cb.checked = e.target.checked && !cb.hasAttribute('data-held-only'); });
       bkUpdateDueSummary(payForm);
       return;
     }

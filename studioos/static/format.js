@@ -35,3 +35,10 @@ function leaveCancellationPrompt({start, end, half}) {
   const portion = half && PE_HALVES[half] ? `, ${PE_HALVES[half]}` : '';
   return `Ask to cancel your leave for ${dates}${portion}?`;
 }
+
+// The 10 digits of an Indian mobile number however it was pasted ("+91 98480 33001"), or '' when it is not one. Same rule as validators.py.
+function phoneDigits(text) {
+  const bare = String(text || '').replace(/\p{Cf}/gu, '').replace(/[\s\-()\u2010-\u2015\u2212]/g, '');
+  const digits = bare.startsWith('+91') ? bare.slice(3) : bare.length === 12 && bare.startsWith('91') ? bare.slice(2) : bare.length === 11 && bare.startsWith('0') ? bare.slice(1) : bare;
+  return /^[6-9]\d{9}$/.test(digits) ? digits : '';
+}

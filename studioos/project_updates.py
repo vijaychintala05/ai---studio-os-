@@ -64,6 +64,16 @@ def latest_updates(db, user, project_ids) -> dict[int, dict]:
     return {r.project_id: _update_out(r) for r in rows}
 
 
+def written_healths(db, project_ids=None) -> dict[int, dict]:
+    """{project: {'health', 'day'}} from each project's newest written update: how it was said to be going, and when. No words."""
+    from sqlalchemy import func
+    newest = select(func.max(ProjectUpdate.id)).group_by(ProjectUpdate.project_id)
+    if project_ids is not None:
+        newest = newest.where(ProjectUpdate.project_id.in_(project_ids or [-1]))
+    return {r.project_id: {'health': r.health, 'day': _firm_date(r.created_at).isoformat()}
+            for r in db.scalars(select(ProjectUpdate).where(ProjectUpdate.id.in_(newest)))}
+
+
 def pinned_ids(db, user) -> set[int]:
     return set(db.scalars(select(ProjectPin.project_id).where(ProjectPin.user_id == user.id)))
 

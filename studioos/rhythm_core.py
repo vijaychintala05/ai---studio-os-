@@ -123,7 +123,17 @@ def project_health(tasks, links, today, *, cal=None, finish_by=None):
     return {'status': 'on_track', 'overdue': 0, 'open': len(open_tasks), 'blocking': None}
 
 
-LABELS = {'on_track': 'On track', 'at_risk': 'At risk', 'delayed': 'Delayed'}
+def with_update(health, written):
+    """The project's health once its newest written update is read too: {'health', 'day'} or None. A person who wrote "Off track" is
+    believed, so no screen calls that project on track. The dates can still make it worse than the update says, never better."""
+    said = (written or {}).get('health')
+    if said not in ('at_risk', 'off_track') or health['status'] == 'delayed' or (said == 'at_risk' and health['status'] == 'at_risk'):
+        return health
+    return {**health, 'status': said,
+            'blocking': {'task_id': None, 'title': 'Written update', 'reason': f"marked {LABELS[said]} on {day_text(written['day'])}"}}
+
+
+LABELS = {'on_track': 'On track', 'at_risk': 'At risk', 'delayed': 'Delayed', 'off_track': 'Off track'}
 REASONS = {'overdue': 'overdue', 'due_today': 'due today', 'ready': 'ready to start', 'snag': 'open snag'}
 SNAG_TYPE = 'work_issue'                                   # the Work pack's issue record (its alias is "snag")
 from .work_rules_core import SNAG_CLOSED_STATUSES as SNAG_CLOSED   # any status that means no more work is waiting on the owner (one list)

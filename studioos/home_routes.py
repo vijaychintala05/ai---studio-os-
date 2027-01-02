@@ -64,7 +64,7 @@ def project_health_row(health, include_blocker=False):
     return {
         'label': f"{name}: {status}" + (f", {detail}" if detail else ''),
         'title': name, 'project_id': health['project_id'], 'status': status, 'detail': detail,
-        'tone': {'delayed': 'critical', 'at_risk': 'warn'}.get(health['status'], 'good'),
+        'tone': {'delayed': 'critical', 'off_track': 'critical', 'at_risk': 'warn'}.get(health['status'], 'good'),
     }
 
 

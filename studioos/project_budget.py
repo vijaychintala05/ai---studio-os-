@@ -33,10 +33,12 @@ PROJECT_STAGES = (
     'Commercial finalisation',
     'Execution',
     'Handover and closure',
+    'Completed',
 )
 # A project in one of these stages is finished: it no longer counts as active (BOOKS_PROJECTS_GAPS D1, D2).
-# The last real stage, plus the words older projects used. Compare with is_closed_stage(), never with a literal.
-CLOSED_PROJECT_STAGES = ('Handover and closure', 'Completed', 'Closed', 'Cancelled')
+# Handover is still work (snags, last bills), so a project is finished only when somebody says so by moving it to Completed.
+# The last stage, plus the words older projects used. Compare with is_closed_stage(), never with a literal.
+CLOSED_PROJECT_STAGES = ('Completed', 'Closed', 'Cancelled')
 
 
 def known_stage(text) -> str | None:

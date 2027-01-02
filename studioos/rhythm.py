@@ -55,14 +55,16 @@ def person_todos(db, user, today):
 
 def project_healths(db, today):
     from .schedule_rules import calendar
-    out, cal = [], calendar(db)
+    from .project_updates import written_healths
+    out, cal, written = [], calendar(db), written_healths(db)
     for p in db.scalars(select(Project).where(Project.deleted_at.is_(None)).order_by(Project.id)):
         if is_closed_stage(p.stage):
             continue                    # a closed project is never on track, at risk or delayed: nothing is left to judge
         rows = db.scalars(select(Task).where(Task.project_id == p.id, Task.deleted_at.is_(None))).all()
         tasks = [{'id': t.id, 'title': t.title, 'start': t.start_date, 'due': t.due_date, 'status': t.status} for t in rows]
         links = active_links(db, {t['id'] for t in tasks})
-        out.append({'project_id': p.id, 'project': p.name, **core.project_health(tasks, links, today, cal=cal, finish_by=p.end_date)})
+        out.append({'project_id': p.id, 'project': p.name, **core.with_update(
+            core.project_health(tasks, links, today, cal=cal, finish_by=p.end_date), written.get(p.id))})
     return out
 
 

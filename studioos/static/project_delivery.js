@@ -111,11 +111,15 @@ function deliveryVariation(d, t) {
   const amount = n => n == null ? 'not decided yet' : esc(ppRs(n));
   const last = history[0], contract = d.project.contract_value_paise, sign = n => (n < 0 ? 'less' : 'more');
   const said = last && d.data.money.scope_in_contract?.[`${t.id}:${last.version}`];
+  const had = Number(d.data.money.scope_added?.[t.id] || 0), more = last ? last.delta_paise - had : 0;   // an earlier price already in the contract counts
+  const earlier = Object.entries(d.data.money.scope_in_contract || {}).some(([key, state]) => state === 'waiting' && key.startsWith(t.id + ':'));
   const next = !last ? '' : said === 'added' ? `<p>${pill('Added to the contract value', 'good')}</p>`
     : said === 'waiting' ? `<p>${pill('Contract change waiting for approval', 'warn')}</p>`
+    : earlier ? '<p class="muted">An earlier price of this change is still waiting for approval. Approve or reject that request first.</p>'
     : contract == null ? '<p class="muted">Set the contract value in Edit project details first. Then this price can be added to it.</p>'
-    : last.delta_paise ? `<p>Contract value now ${amount(contract)}. With this change: <strong>${amount(contract + last.delta_paise)}</strong>.</p>
-      <button type="button" class="btn btn-primary btn-sm" data-scope-contract="${Number(t.id)}">Add to the contract value</button>` : '';
+    : more ? `<p>Contract value now ${amount(contract)}${had ? `, with ${amount(had)} already added for this change` : ''}. With this price: <strong>${amount(contract + more)}</strong>.</p>
+      <button type="button" class="btn btn-primary btn-sm" data-scope-contract="${Number(t.id)}">${had ? 'Update the contract value' : 'Add to the contract value'}</button>`
+    : had ? `<p>${pill('In the contract value', 'good')}</p>` : '';
   return `${last ? `<p><strong>Price: ${amount(Math.abs(last.delta_paise))} ${sign(last.delta_paise)}</strong> · your cost ${amount(last.cost_paise)}</p>${next}` : ''}
     <details${last ? '' : ' open'}><summary>${last ? 'Change the price' : 'Add its price'}</summary>
     ${history.length > 1 ? history.slice(1).map(v => `<p class="muted">Earlier price ${v.version}: ${amount(Math.abs(v.delta_paise))} ${sign(v.delta_paise)}, your cost ${amount(v.cost_paise)}</p>`).join('') : ''}
@@ -137,7 +141,7 @@ document.addEventListener('click', async e => {
   b.disabled = true;
   try {
     const sent = await api('/api/tickets/proposals', {method: 'POST', body: JSON.stringify({kind: 'update_project',
-      data: {id: d.project.id, contract_value_paise: d.project.contract_value_paise + last.delta_paise},
+      data: {id: d.project.id, contract_value_paise: d.project.contract_value_paise + last.delta_paise - Number(d.data.money.scope_added?.[task.id] || 0)},
       evidence: `Scope change #${task.id} price ${last.version}: ${task.title}`})});
     if (await ppLoad(d.project.id)) render();
     await senseOfferImmediateReview(sent.ticket_id, 'Contract value change');

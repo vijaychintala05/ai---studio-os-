@@ -212,7 +212,7 @@ def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None
         kept = held(owed, retention.get(b.id), today.isoformat())
         normal_due = due_day(b.due_date, b.bill_date or posted_at)
         late = days_overdue(today, normal_due) if owed > kept or not kept else 0
-        out.append({'id': b.id, 'direct_bill': True, 'retention_held_paise': kept,
+        out.append({'id': b.id, 'direct_bill': True, 'retention_held_paise': kept, 'retention_until': retention[b.id][1] if kept else '',
                     'ageing_parts': ageing_parts(owed, retention.get(b.id), today, normal_due), 'entity_id': b.entity_id, 'supplier_id': b.supplier_id,
                     'po_id': None, 'invoice_number': b.invoice_number, 'project_id': one_project,
                     'project_ids': sorted(p for p in projects if p),
@@ -310,14 +310,17 @@ def ap_ageing(db, entity_id, today=None, as_of=None):
         for key, amount in _bill_ageing_parts(r).items():
             rec[key] += amount
         rec['total_paise'] += r['owed_paise']
+    from .typed_entries import add_typed_owed
+    ahead = add_typed_owed(db, entity_id, 'vendor', by_supplier, today,
+                   lambda sid: {'supplier_id': sid, **empty_ageing(), 'total_paise': 0}, as_of=as_of)
     names = {p.id: p.name for p in db.scalars(select(Party).where(Party.id.in_(list(by_supplier) or [-1])))}
     for sid, rec in by_supplier.items():
         rec['supplier_name'] = names.get(sid) or f'Supplier #{sid}'
-    totals = ageing(rows)
+    totals = {key: sum(rec[key] for rec in by_supplier.values()) for key in empty_ageing()}
     available_credit = sum(amount for _, amount in _available_supplier_credits(
         db, FinanceVendorCredit.entity_id == entity_id, as_of=as_of))
     return {'entity_id': entity_id, 'as_of': today.isoformat(), 'ageing': totals,
-            'available_supplier_credit_paise': available_credit,
+            'available_supplier_credit_paise': available_credit, 'paid_ahead_paise': ahead,
             'total_payable_paise': sum(totals.values()),
             'by_supplier': sorted(by_supplier.values(), key=lambda x: -x['total_paise'])}
 
@@ -730,7 +733,11 @@ def bills_due(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(
             'supplier_credits': credits_by_supplier[r['entity_id'], r['supplier_id']] if r.get('direct_bill') else [],
             **payment_availability(r, pending),
         }
+        kept = r.get('retention_held_paise', 0)
+        item.update(held_paise=kept, held_until=r.get('retention_until', ''), pay_now_paise=max(0, item['available_payment_paise'] - kept))
         due_str = r.get('due_date')
+        if kept and r['owed_paise'] <= kept:
+            due_str = item['due_date'] = item['held_until'] or due_str       # only the held-back part is left, due on its own day
         if due_str:
             due_d = date.fromisoformat(due_str)
             if due_d < today and r['owed_paise'] > r.get('retention_held_paise', 0):
@@ -1096,9 +1103,17 @@ def expenses_list(entity_id: int | None = None, submitted_by: int | None = None,
         query = query.where(FinanceExpense.note.ilike('%' + q.strip().replace('%', '').replace('_', '') + '%'))
     rows = list(db.scalars(query))
     out = expense_rows(db, rows[:limit])
+    more = len(rows) > limit
+    if submitted_by is None:
+        from .typed_entries import typed_expense_rows
+        typed = typed_expense_rows(db, entity_id=entity_id, project_id=project_id, allowed=visible_project_ids(db, user), date_from=date_from,
+                                   date_to=date_to, words=(q or '').strip(), include_reversed=include_reversed, limit=limit + 1)
+        out = sorted(out + typed, key=lambda x: (x['date'], abs(x['id'])), reverse=True)
+        more = more or len(out) > limit
+        out = out[:limit]
     if billing is not None:
         out = [x for x in out if (x['billing'] or 'non_billable') == billing]
-    return {'expenses': out, 'truncated': len(rows) > limit}
+    return {'expenses': out, 'truncated': more}
 
 
 @router.get('/expenses/{expense_id}/details')
@@ -1106,6 +1121,12 @@ def expense_page(expense_id: int, user: User = Depends(permit(*AMOUNT_ROLES)), d
     """One expense with its lines, journal entry, receipts and history. A reversed expense can still be opened."""
     from .db import FinanceExpense
     from .expense_list import expense_detail, expense_rows
+    if expense_id < 0:                                 # a typed entry, listed under its own number below zero
+        from .typed_entries import typed_expense_detail
+        found = typed_expense_detail(db, -expense_id, visible_project_ids(db, user))
+        if found is None:
+            raise HTTPException(404, 'Expense not found, or it is on a project you are not on.')
+        return found
     expense = db.scalar(_expense_query(db, user).where(FinanceExpense.id == expense_id))
     if expense is None:
         raise HTTPException(404, 'Expense not found, or it is on a project you are not on.')
@@ -1596,7 +1617,8 @@ def create_bank_unmatch_draft(v: BankUnmatchIn, user: User = Depends(permit(*FIN
 
 class BankMatchPair(BaseModel):
     statement_line_id: int
-    journal_id: int
+    journal_id: int | None = None
+    journal_ids: list[int] | None = Field(default=None, min_length=1, max_length=50)     # several entries one transfer paid
 
 
 class BankMatchPairsIn(BaseModel):
@@ -1614,8 +1636,11 @@ def create_bank_match_pairs_draft(v: BankMatchPairsIn, user: User = Depends(perm
     from sqlalchemy.exc import IntegrityError
     from .main import _first_ticket_for, _form_session_id
     from .tickets import add_proposal, validate_item
-    pairs = [p.model_dump() for p in v.matches]
-    if len({p['statement_line_id'] for p in pairs}) != len(pairs) or len({p['journal_id'] for p in pairs}) != len(pairs):
+    pairs = [{'statement_line_id': p.statement_line_id, 'journal_ids': p.journal_ids or [p.journal_id]} for p in v.matches]
+    entries = [j for p in pairs for j in p['journal_ids']]
+    if None in entries:
+        raise HTTPException(422, 'Choose an entry for each statement line.')
+    if len({p['statement_line_id'] for p in pairs}) != len(pairs) or len(set(entries)) != len(entries):
         raise HTTPException(422, 'Choose each statement line and entry only once.')
     session_id = _form_session_id(user, 'finance_bank_match_pairs', v.request_key) if v.request_key else str(uuid.uuid4())
     if v.request_key:
@@ -1634,7 +1659,7 @@ def create_bank_match_pairs_draft(v: BankMatchPairsIn, user: User = Depends(perm
         for p in pairs:
             ticket, item = add_proposal(db, session, 'finance_bank_match',
                                         {'bank_id': v.bank_id, 'statement_line_ids': [p['statement_line_id']],
-                                         'journal_ids': [p['journal_id']], 'adjustments': [], 'note': ''},
+                                         'journal_ids': p['journal_ids'], 'adjustments': [], 'note': ''},
                                         message.id, provider='form')
             validate_item(db, item)
         db.commit()
@@ -3238,6 +3263,9 @@ def supplier_bill_payment_history(bill_id: int, user: User = Depends(permit(*FIN
     hist = bill_payment_history(db, bill_id)
     hist = {**hist, **payment_availability({'direct_bill': True, 'id': bill.id, 'owed_paise': hist['owed_paise']},
                                            pending_payment_totals(db))}
+    from .retention import position, terms
+    now = position(hist['owed_paise'], terms(db, 'finance_direct_bill', [bill]).get(bill.id), bill.due_date, _today().isoformat())
+    hist.update(due_now_paise=max(0, hist['available_payment_paise'] - now['held_paise']), held_paise=now['held_paise'], held_until=now['held_until'])
     vendor = db.get(Party, bill.supplier_id)
     company = db.get(AccountingEntity, bill.entity_id)
     subject, body = compose_message('bill', party=vendor.name if vendor else '', company=company.name if company else '',

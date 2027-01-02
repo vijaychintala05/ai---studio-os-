@@ -38,15 +38,18 @@ def _system_user(db: Session):
     return db.scalar(select(User).where(User.role == 'admin', User.active.is_(True)).order_by(User.id).limit(1))
 
 
-def propose(db: Session, kind: str, data: dict, evidence: str, user=None):
+def propose(db: Session, kind: str, data: dict, evidence: str, user=None, into=None):
+    """One proposal. ``into`` is a request made in the same run: this joins it, so one rule leaves one request in the Inbox, not hundreds."""
     from .tickets import add_proposal, validate_item
     user = user or _system_user(db)
     if user is None:
         raise ValueError('No active Admin to submit the proposal')
-    session = ChatSession(id=str(uuid.uuid4()), user_id=user.id, pending=None)
-    db.add(session)
-    db.flush()
-    msg = ChatMessage(session_id=session.id, user_id=user.id, speaker='user', content=evidence[:2000])
+    session = db.get(ChatSession, into.session_id) if into is not None else None
+    if session is None:
+        session = ChatSession(id=str(uuid.uuid4()), user_id=user.id, pending=None)
+        db.add(session)
+        db.flush()
+    msg = ChatMessage(session_id=session.id, user_id=session.user_id, speaker='user', content=evidence[:2000])
     db.add(msg)
     db.flush()
     ticket, item = add_proposal(db, session, kind, data, msg.id, provider='rules')
@@ -69,7 +72,10 @@ def validate_rule_action(db: Session, d: dict):
         raise ValueError(str(ex)) from None
 
 
-def rule_proposal(db: Session, workflow, rec, version: int, today: dt.date):
+RULE_REQUEST_ITEMS = 50      # the most proposals one request holds, so it can still be read and decided in one go
+
+
+def rule_proposal(db: Session, workflow, rec, version: int, today: dt.date, into=None):
     action = (workflow.definition or {}).get('action')
     if not isinstance(action, dict):
         return None
@@ -79,7 +85,8 @@ def rule_proposal(db: Session, workflow, rec, version: int, today: dt.date):
     if p is None or (p['kind'] == 'create_task' and not p['data']['project']):
         return None
     try:
-        return propose(db, p['kind'], p['data'], f'Rule "{workflow.key}" matched record #{rec.id} on {today.isoformat()}')
+        with db.begin_nested():          # one that cannot be made leaves nothing behind in the shared request
+            return propose(db, p['kind'], p['data'], f'Rule "{workflow.key}" matched record #{rec.id} on {today.isoformat()}', into=into)
     except ValueError as ex:
         # v0.15.1: a rule that cannot make its proposal says why (the daily check still goes on).
         import logging

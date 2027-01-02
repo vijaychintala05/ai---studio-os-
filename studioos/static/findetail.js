@@ -217,7 +217,8 @@ function fdIssue(s) {
   const heading = '<div class="money-subcard"><h3 class="money-subcard-title">3. Issue material to site</h3>';
   if (s.items && !held.length) return heading + '<p class="muted">Nothing from this order is in stock now.</p></div>';
   const pick = held.length > 1
-    ? gkSelect('Which item goes to site', 'po_line_id', held.map(i => [i.po_line_id, `${i.item} (${Number(i.available_quantity)} in hand)`]), v.po_line_id) : '';
+    ? gkSelect('Which item goes to site', 'po_line_id', held.map(i => [i.po_line_id, `${i.item} (${Number(i.available_quantity)} in hand)`]), v.po_line_id)
+    : held.length ? `<p>${esc(held[0].item)}, ${Number(held[0].available_quantity)} in hand</p>` : '';
   return heading + gkForm('issue', pick + gkInput('Quantity issued to site', 'quantity', 'required inputmode="numeric"', 'text', v.quantity || '') +
     gkInput('Issue slip number', 'reference', 'required maxlength="120"', 'text', v.reference || ''), 'Draft material issue') + '</div>';
 }

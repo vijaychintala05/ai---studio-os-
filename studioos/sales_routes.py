@@ -27,11 +27,21 @@ from .universal_engine import _today
 router = APIRouter(prefix='/api/sales', tags=['Sales'])
 
 
+TDS_RECEIVABLE = (('asset',), ('TDS_RECEIVABLE',), ('tds receivable',))      # kinds, codes, names
+
+
 def _named_account(accounts, kinds, codes, names):
     eligible = [account for account in accounts if account.kind in kinds]
     configured = [account.id for account in eligible if account.code.upper() in codes]
     matches = configured or [account.id for account in eligible if account.name.strip().casefold() in names]
     return matches[0] if len(matches) == 1 else None
+
+
+def _tds_account(db, invoice_id: int) -> int | None:
+    """The invoice's company's one TDS Receivable account, as New, Client payment starts with."""
+    invoice = db.get(SalesInvoice, invoice_id)
+    accounts = db.scalars(select(GLAccount).where(postable_clause(), GLAccount.entity_id == invoice.entity_id)).all() if invoice else []
+    return _named_account(accounts, *TDS_RECEIVABLE)
 
 
 def _sole_account_of_type(chart, account_ids, account_type):
@@ -108,7 +118,7 @@ def sales_options(user: User = Depends(permit(*FINANCE_READ)), db: Session = Dep
             'sgst': _named_account(accounts, tax_kinds, ('OUTPUT_SGST',), ('output sgst',)),
             'igst': _named_account(accounts, tax_kinds, ('OUTPUT_IGST',), ('output igst',)),
             'rounding': _named_account(accounts, ('expense', 'income'), ('ROUNDING_OFF',), ROUNDING_NAMES),
-            'tds_receivable': _named_account(accounts, ('asset',), ('TDS_RECEIVABLE',), ('tds receivable',)),
+            'tds_receivable': _named_account(accounts, *TDS_RECEIVABLE),
             'client_advance': _named_account(accounts, ('liability',), ('CLIENT_ADVANCES',), ('client advances', 'advances from clients')),
             'payable': policy.payable_account_id if policy and policy.payable_account_id in ids else None,
             # With one bank account, a receipt starts there; with several (or only cash) the person picks.
@@ -799,6 +809,8 @@ def create_sales_receipt_draft(v: SalesReceiptIn, user: User = Depends(permit(*F
     key = v.request_key or uuid.uuid4().hex
     payload = v.model_dump(exclude={'request_key'} | {k for k in ('note', 'receipt_ids') if not getattr(v, k)})
     payload['idempotency_key'] = f'srec:{user.id}:{key}'[:120]
+    if v.tds_paise and not v.tds_account_id:       # the short form on the invoice itself has no box for it
+        payload['tds_account_id'] = _tds_account(db, v.invoice_id)
     try:
         return _manual_draft(db, user, 'sales_receipt', payload,
                              evidence='Client receipt drafted in Sales', request_key=key)

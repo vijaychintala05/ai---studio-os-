@@ -119,7 +119,7 @@ def test_sensy_reads_what_the_screens_show(admin):
 def _project_closed(admin, name='Fictional Closed Cafe'):
     from studioos.db import Project
     with SessionLocal() as db:
-        db.add(Project(name=name, stage='Handover and closure'))
+        db.add(Project(name=name, stage='Completed'))
         db.commit()
     return name
 

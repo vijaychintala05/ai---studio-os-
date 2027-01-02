@@ -333,7 +333,7 @@ function ppBuildProjectPayload() {
   if (!d) return null;
   if (!d.name || d.name.trim().length < 2) throw new Error('Enter a project name (at least 2 characters).');
   if (d.client_id === '__new__' && !d.client_new.trim()) throw new Error('Enter the new client\'s name, or choose Assign later.');
-  if (d.client_id === '__new__' && d.client_phone.trim() && !/^[6-9]\d{9}$/.test(d.client_phone.trim())) throw new Error('Enter the client phone as a 10-digit mobile number, or leave it blank.');
+  if (d.client_id === '__new__' && d.client_phone.trim() && !phoneDigits(d.client_phone)) throw new Error('Enter the client phone as a 10-digit mobile number, or leave it blank.');
   if (d.start_date && d.end_date && d.end_date < d.start_date) throw new Error('Target completion cannot be before expected start date.');
   ppCheckRequiredExtras(d);
   const payload = {

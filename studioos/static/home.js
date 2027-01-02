@@ -424,10 +424,10 @@ function homeView() {
   const counts = homeHealthCounts(health);
   const projectFigure = counts ? {
     detail: counts.late || counts.risk
-      ? [counts.late && `${counts.late} delayed`, counts.risk && `${counts.risk} at risk`].filter(Boolean).join(' · ') : counts.ok ? 'All on track' : 'No projects yet',
+      ? [counts.late && `${counts.late} late or off track`, counts.risk && `${counts.risk} at risk`].filter(Boolean).join(' · ') : counts.ok ? 'All on track' : 'No projects yet',
     tone: counts.late ? 'critical' : counts.risk ? 'warn' : '',
     visual: homeSegs([[counts.ok, 'hm-ok'], [counts.risk, 'hm-risk'], [counts.late, 'hm-late']],
-      `${counts.ok} on track, ${counts.risk} at risk, ${counts.late} delayed`),
+      `${counts.ok} on track, ${counts.risk} at risk, ${counts.late} late or off track`),
   } : {};
   const week = homeTaskWeek();
   const taskFigure = week ? {

@@ -779,7 +779,12 @@ def collect_work_items(
         )
         if allowed is not None:
             dr_query = dr_query.where(DrawingRevision.project_id.in_(allowed or {-1}))
-        for dr in db.scalars(dr_query).all():
+        revisions = db.scalars(dr_query).all()
+        sent_in = {(data or {}).get('drawing_id') for data in db.scalars(select(ApprovalTicketItem.after_data).join(
+            ApprovalTicket, ApprovalTicket.id == ApprovalTicketItem.ticket_id).where(
+            ApprovalTicketItem.item_type == 'intake_file_accept', ApprovalTicketItem.status == 'pending',
+            ApprovalTicket.submitter_id == user.id))} if revisions else set()
+        for dr in revisions:
             if str(dr.status or '').strip().casefold() in ('approved', 'closed', 'done'):
                 continue
             items.append(core.make_work_item(
@@ -794,7 +799,7 @@ def collect_work_items(
                 priority='high',
                 due_date='',
                 status='open',
-                next_action='Review the drawing',
+                next_action='Wait for the revised drawing to be approved' if dr.id in sent_in else 'Add the revised drawing',
                 today=today,
                 source={
                     'entity_type': 'drawing',
@@ -802,6 +807,8 @@ def collect_work_items(
                     'label': f'Drawing {dr.drawing_no}',
                     'screen': 'projects',
                     'tab': 'documents',
+                    'revision': dr.revision,
+                    'sent_in': dr.id in sent_in,
                 },
                 impact=dr.notes[:120] if dr.notes else f'{dr.discipline} revision requested',
                 attachments_count=1 if (dr.document_id or dr.file_link) else 0,

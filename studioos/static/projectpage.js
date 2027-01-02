@@ -5,7 +5,7 @@
 
 Object.assign(state, {pp: {id: null, data: null, chat: null, accounting: null, tab: 'overview'}});
 
-const PP_HEALTH = {on_track: ['On track', 'good'], at_risk: ['At risk', 'warn'], delayed: ['Delayed', 'critical']};
+const PP_HEALTH = {on_track: ['On track', 'good'], at_risk: ['At risk', 'warn'], delayed: ['Delayed', 'critical'], off_track: ['Off track', 'critical']};
 // How much of a purchase order the supplier has billed so far, in words.
 function ppPoBilling(po) {
   const billed = Number(po.billed_paise) || 0, total = Number(po.amount_paise) || 0;

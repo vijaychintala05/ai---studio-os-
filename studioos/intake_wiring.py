@@ -367,7 +367,7 @@ def apply_import(db: Session, item, actor: str):
 
 
 def validate_file_accept(db: Session, d: dict, actor=None):
-    if not isinstance(d, dict) or set(d) - {'intake_id', 'name', 'project_id'} or type(d.get('intake_id')) is not int:
+    if not isinstance(d, dict) or set(d) - {'intake_id', 'name', 'project_id', 'drawing_id', 'revision'} or type(d.get('intake_id')) is not int:
         raise ValueError('Name the inbox item to keep')
     it = db.get(IntakeItem, d['intake_id'])
     if not it or not it.stored_path or it.scan in ('infected', 'scan_error') or it.status in ('rejected', 'quarantined'):
@@ -385,7 +385,30 @@ def validate_file_accept(db: Session, d: dict, actor=None):
             require_project_access(db,actor,d['project_id'])
     if db.scalar(select(Document.id).where(Document.relative_path == 'intake/' + it.sha256)):
         raise ValueError('This file is already kept')
+    if d.get('drawing_id') is not None or d.get('revision') is not None:
+        revised_drawing(db, d, actor)
     return it
+
+
+def revised_drawing(db: Session, d: dict, actor=None):
+    """The drawing this file is the revised version of. The person asked for it, or someone who runs projects, sends it in."""
+    from .roles import PROJECT_MANAGE_ROLES
+    from .work_mgmt_models import DrawingRevision
+    drawing = db.get(DrawingRevision, d['drawing_id']) if type(d.get('drawing_id')) is int else None
+    if drawing is None or drawing.project_id != d.get('project_id'):
+        raise ValueError('Choose a drawing of this project')
+    if not drawing.send_for_revision:
+        raise ValueError('This drawing is no longer waiting for a revision')
+    if actor is not None and actor.role not in PROJECT_MANAGE_ROLES and drawing.revision_assignee_id != actor.id:
+        raise ValueError('This drawing was not sent to you for revision')
+    name = str(d.get('revision') or '').strip()
+    if not name or len(name) > 30:
+        raise ValueError('Give the new revision, like R1')
+    same = db.scalars(select(DrawingRevision.revision).where(DrawingRevision.project_id == drawing.project_id,
+                                                             DrawingRevision.drawing_no == drawing.drawing_no))
+    if name.casefold() in {r.strip().casefold() for r in same}:
+        raise ValueError(f'{drawing.drawing_no} already has {name}. Give the new one the next number')
+    return drawing, name
 
 
 def apply_file_accept(db: Session, item, actor: str):
@@ -395,7 +418,15 @@ def apply_file_accept(db: Session, item, actor: str):
     requester=db.get(User,ticket.submitter_id)if ticket else None
     if not requester or not requester.active:raise ValueError('File sender is no longer active')
     it = validate_file_accept(db, d,actor=requester)
+    revised = revised_drawing(db, d, requester) if d.get('drawing_id') is not None else None
     doc = keep_verified_file(db, item, it, d.get('project_id'), d.get('name'), actor)
+    if revised:
+        from .work_mgmt_models import DrawingRevision
+        old, name = revised
+        db.add(DrawingRevision(project_id=old.project_id, drawing_no=old.drawing_no, title=old.title, discipline=old.discipline, revision=name,
+                               status='in_review', document_id=doc.id, created_by=requester.id))
+        old.send_for_revision, old.revision_assignee_id = False, None      # asked for and answered: it leaves My work
+        add_audit(db, 'revise', 'drawing', old.id, f'{old.drawing_no} {name} replaces {old.revision}, from {requester.display_name or requester.username}', actor=actor)
     return {'type': 'document', 'id': doc.id, 'item_id': item.id}
 
 

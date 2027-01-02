@@ -77,7 +77,7 @@
   function toLogin(note) {
     stopPolling();
     show('loading', false); show('main', false); show('login', true);
-    show('ask-form', !window.portalPasskeyOnly); show('code-form', false);   // portalPasskeyOnly: set by portal_passkey.js when codes are off
+    show('ask-form', !window.portalPasskeyOnly && !state.noCodes); show('code-form', false);   // portalPasskeyOnly: set by portal_passkey.js when codes are off
     say('login-msg', note || '');
   }
   // The page says whose it is, and asks only for the kind of address a code can go to.
@@ -88,6 +88,13 @@
   function kind() { return KINDS[state.by || 'both']; }
   api('/login/ways').then(function (w) {
     if (w.studio) { $('login-studio').textContent = w.studio; show('login-studio', true); }
+    if (!w.email && !w.phone) {                 // nothing can be sent from here: say so instead of promising a code that never comes
+      if (window.portalPasskeyOnly) return;
+      state.noCodes = true;
+      show('ask-form', false);
+      $('login-how').textContent = 'This page can\u2019t send sign-in codes yet. Ask your studio for a sign-in link. They can make one for you in a moment.';
+      return;
+    }
     if (w.email === w.phone) return;
     state.by = w.email ? 'email' : 'phone';
     $('ident-label').textContent = kind().label;

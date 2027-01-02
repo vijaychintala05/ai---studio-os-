@@ -53,11 +53,11 @@ function plLastReport(day, today) {
 const PU_TONES = {on_track: 'good', at_risk: 'warn', off_track: 'critical'};
 
 // One line under a project's health: what the last written update said, and how old it is.
-function puListLine(update, today) {
+function puListLine(update, today, said = '') {
   if (!update) return '';
   const days = plDays(update.day, today);
   const age = days === null || days >= 0 ? 'today' : days === -1 ? 'yesterday' : `${-days} days ago`;
-  return `<div class="pl-counts">${pill(update.health_words, PU_TONES[update.health] || 'gray')}<span>Update ${esc(age)}</span></div>`;
+  return `<div class="pl-counts">${update.health_words === said ? '' : pill(update.health_words, PU_TONES[update.health] || 'gray')}<span>Update ${esc(age)}</span></div>`;
 }
 
 function plNext(info, today) {
@@ -71,7 +71,7 @@ function plNext(info, today) {
 function plRow(p, info, budget, data) {
   const over = Boolean(budget && !budget.budget_undecided && Number(budget.remaining) < 0);
   const closed = Boolean(info?.closed);
-  const status = closed ? ['Closed', 'gray'] : info && info.tasks ? PL_STATUS[info.status] : null;
+  const status = closed ? ['Closed', 'gray'] : info && (info.tasks || info.status !== 'on_track') ? PL_STATUS[info.status] || null : null;
   // A finished or cancelled job no longer needs attention, even with old tasks or spend left on it.
   const attention = !closed && Boolean((status && status[2] < 2) || over);
   const counts = info && info.tasks !== undefined && (info.tasks || info.snags)
@@ -84,7 +84,7 @@ function plRow(p, info, budget, data) {
     `<div class="pl-id"><button type="button" class="project-name" data-project-open="${Number(p.id)}">${esc(p.name)}</button>${info?.pinned ? pill('Pinned', 'gray') : ''}` +
     `<div class="pl-who">${who.map(x => `<span>${esc(x)}</span>`).join('')}</div>${customLines(p.custom)}</div>` +
     plStageLine(p.stage, data?.stages) +
-    `<div class="pl-health">${status ? pill(status[0], status[1]) : ''}<div class="pl-counts">${counts.map(c => `<span>${c}</span>`).join('')}</div>${puListLine(info?.update, data?.today)}</div>` +
+    `<div class="pl-health">${status ? pill(status[0], status[1]) : ''}<div class="pl-counts">${counts.map(c => `<span>${c}</span>`).join('')}</div>${puListLine(info?.update, data?.today, status?.[0])}</div>` +
     (plNext(info, data?.today) || '<div class="pl-next"></div>') +
     (plSpend(budget) || '<div class="pl-spend"></div>') +
     `<div class="pl-act">${peopleButton(p)}</div></li>`;
@@ -105,7 +105,7 @@ function projects() {
   const data = state.pl.data;
   const info = new Map((data?.projects || []).map(r => [r.id, r]));
   const money = new Map((state.budgets || []).map(b => [b.id, b]));
-  const rank = p => { const i = info.get(p.id); return i?.closed ? 3 : i && i.tasks ? PL_STATUS[i.status]?.[2] ?? 2 : 2; };
+  const rank = p => { const i = info.get(p.id); return i?.closed ? 3 : i && (i.tasks || i.status !== 'on_track') ? PL_STATUS[i.status]?.[2] ?? 2 : 2; };
   const sorted = [...list].sort((a, b) => Boolean(info.get(b.id)?.pinned) - Boolean(info.get(a.id)?.pinned) || rank(a) - rank(b) || (info.get(b.id)?.overdue || 0) - (info.get(a.id)?.overdue || 0) || String(a.name).localeCompare(String(b.name)));
   const rows = sorted.map(p => plRow(p, info.get(p.id), money.get(p.id), data)).join('');
   const stages = [...new Set([...(data?.stages || []), ...list.map(p => p.stage)])].filter(s => s && list.some(p => p.stage === s));

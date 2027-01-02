@@ -284,7 +284,8 @@ def draft(db: Session, session, data: dict, source_message_id: int, keep=None):
         group = coa.group_by_code(rows, sug['parent_code'])
         if group is None:
             continue
-        if str(sug.get('name') or '').strip().casefold() in existing_names:
+        # A saved supplier or client still needs its own account: it is made under the contact, which the approval links.
+        if sug.get('role') != 'party' and str(sug.get('name') or '').strip().casefold() in existing_names:
             continue
         details = {'entity_id': data['entity_id'], 'name': sug['name'][:180], 'parent_id': group['id'],
                    'aliases': [sug['phrase'][:60]] if sug['phrase'].casefold() != sug['name'].casefold() else [],
@@ -430,7 +431,11 @@ def edit(db: Session, user, ticket, item, after: dict, note: str):
         if after.get('project_id') != old.get('project_id'):
             changes['project_id'] = after.get('project_id')
         if not changes:
-            return
+            plan = coa.plan_entry(db, old, ticket.id)['plan']
+            if all(line.get('slot') is None or line['slot'] in (old.get('accounts') or {}) for line in plan['lines']):
+                return                       # nothing to save; a draft still without an account is worked out again below
+        # A new name clears the account chosen for the old one, so the details go first and a chosen account last.
+        changes = dict(sorted(changes.items(), key=lambda pair: pair[0].startswith('accounts.')))
         change(db, user, ticket, item, changes, note=note)
         return
     if item.item_type == 'finance_open_account':
@@ -676,6 +681,34 @@ def fill(db: Session, item: dict) -> None:
 
 
 NO_SUPPLIER = 'Choose the vendor for this entry.'       # chart_of_accounts.typed_party
+
+
+def entry_fields(db: Session, item) -> list[dict]:
+    """The boxes for changing a typed entry outside the chat: the card's own fields, in rupees, with the accounts to choose
+    from, plus a box for any account that still has to be chosen."""
+    after = item.after_data or {}
+    card = {'id': item.id, 'item_type': item.item_type, 'status': item.status, 'after': after, 'ticket_id': item.ticket_id,
+            'field_evidence': item.field_evidence or {}, 'flags': item.flags}
+    fill(db, card)
+    fields = [{k: f.get(k) for k in ('key', 'label', 'raw', 'type', 'choices', 'marker')} for f in card.get('fields') or []]
+    for f in fields:
+        if f['key'] == 'project_id':
+            f['raw'] = after.get('project_id')
+        elif f['key'].startswith('accounts.'):
+            # offered as the account it is now; the approval makes it if it is new
+            f['raw'] = (after.get('accounts') or {}).get(f['key'][9:])
+    try:
+        worked = coa.plan_entry(db, after, item.ticket_id)
+    except ValueError:
+        return fields
+    rec, have = worked['recipe'].definition, {f['key'] for f in fields}
+    names = {'item': 'Account', 'party': 'Account for ' + str(worked['slots'].get(coa._party_slot(rec)) or 'the other side'), 'bank': 'Bank account'}
+    for slot in names:
+        if 'accounts.' + slot in have or not {'choose:' + slot, 'account:' + slot} & set(worked['plan']['missing']):
+            continue
+        fields.append({'key': 'accounts.' + slot, 'label': names[slot], 'raw': None, 'type': 'choice', 'marker': 'missing',
+                       'choices': [{'value': c['id'], 'label': c['name']} for c in coa.candidates_for(db, after['entity_id'], rec, slot, item.ticket_id)]})
+    return fields
 
 
 def _supplier_field(db, worked, marks):

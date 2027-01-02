@@ -106,6 +106,8 @@ def project_register(user: User = Depends(current_user), db: Session = Depends(g
     # A finished or cancelled project is listed last and never counts as needing attention.
     rows = {i: {'id': i, 'closed': is_closed_stage(stage)} for i, stage, _ in found}
     ends, cal = {i: end for i, _, end in found}, calendar(db)
+    from .project_updates import written_healths
+    written = written_healths(db, ids) if 'tasks' in allowed else {}
     if 'tasks' in allowed:
         tasks = {}
         for t in db.scalars(select(Task).where(Task.project_id.in_(ids or [-1]), Task.deleted_at.is_(None)).order_by(Task.due_date, Task.id)):
@@ -113,11 +115,11 @@ def project_register(user: User = Depends(current_user), db: Session = Depends(g
         links = active_links(db, {t['id'] for group in tasks.values() for t in group})
         for i in ids:
             mine = tasks.get(i, [])
-            health = core.project_health(mine, links, today, cal=cal, finish_by=ends.get(i))
+            health = core.with_update(core.project_health(mine, links, today, cal=cal, finish_by=ends.get(i)), written.get(i))
             by_id = {t['id']: t for t in mine}
             blocking = health.get('blocking')
             upcoming = sorted((t for t in mine if t['status'] not in core.CLOSED), key=lambda t: (not t['due'], t['due'] or '', t['id']))
-            first = by_id.get(blocking['task_id']) if blocking else (upcoming[0] if upcoming else None)
+            first = (by_id.get(blocking['task_id']) if blocking else None) or (upcoming[0] if upcoming else None)
             rows[i].update(status=health['status'], tasks=len(mine), open=health['open'], overdue=health['overdue'],
                            next={k: first[k] for k in ('title', 'due', 'assignee')} if first else None)
     if 'snags' in allowed:
@@ -158,7 +160,9 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
                    key=lambda t: (not t.due_date, t.due_date or '', t.id))
     from .schedule_rules import calendar
     rows = [{'id': t.id, 'title': t.title, 'start': t.start_date, 'due': t.due_date, 'status': t.status} for t in tasks]
-    health = core.project_health(rows, active_links(db, {r['id'] for r in rows}), today, cal=calendar(db), finish_by=p.end_date)
+    from .project_updates import written_healths
+    health = core.with_update(core.project_health(rows, active_links(db, {r['id'] for r in rows}), today, cal=calendar(db), finish_by=p.end_date),
+                              written_healths(db, [p.id]).get(p.id))
     open_tasks = [r for r in rows if r['status'] not in core.CLOSED]
     overdue = [r for r in open_tasks if core._date(r['due']) and core._date(r['due']) < today]
     from . import project_budget
