@@ -3109,7 +3109,7 @@ def test_project_operations_walkthrough(admin, browser, width):
         expect(page.locator('#mainContent h3')).to_contain_text(p['name'])
         page.locator('[data-ov=widen]').click()
         expect(page.locator('#mainContent h3')).to_contain_text('All projects')
-        expect(page.locator('#mainContent')).to_contain_text('Waiting for approval in Inbox')
+        expect(page.locator('#mainContent')).to_contain_text('It moves on after approval in Inbox')
         page.get_by_role('button', name='Project automation', exact=True).click()
         page.get_by_text('Create a project automation').click()
         form = page.locator('[data-ops-propose=work_template_publish]')
