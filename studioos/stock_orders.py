@@ -289,7 +289,7 @@ def overview(db: Session, entity_id: int, allowed) -> dict:
     """Every order of a company whose goods can come into stock, and the material in hand, on the projects a person may see."""
     from .db import Party, Project
     from .po_models import PoLine
-    query = select(FinancePurchaseOrder).where(FinancePurchaseOrder.entity_id == entity_id, FinancePurchaseOrder.status == 'approved')
+    query = select(FinancePurchaseOrder).where(FinancePurchaseOrder.entity_id == entity_id, FinancePurchaseOrder.status.in_(('approved', 'closed')))
     if allowed is not None:
         query = query.where(FinancePurchaseOrder.project_id.in_(allowed or {-1}))
     pos = list(db.scalars(query.order_by(FinancePurchaseOrder.id.desc()).limit(500)))
@@ -302,9 +302,13 @@ def overview(db: Session, entity_id: int, allowed) -> dict:
     orders, held = [], {}
     for po in pos:
         project = projects.get(po.project_id, '')
+        closed = po.status == 'closed'
+        if closed and (po.id not in stocked or (received_paise(db, po.id) <= stock_billed_paise(db, po.id)
+                                                and not any(i['available_quantity'] for i in items(db, po.id)))):
+            continue                # closed, billed and used up: nothing is left to do on it
         orders.append({'id': po.id, 'po_number': po.po_number, 'supplier_id': po.supplier_id, 'supplier': suppliers.get(po.supplier_id, ''),
                        'project': project, 'amount_paise': po.amount_paise, 'items': names.get(po.id, []),
-                       'received': received_words(db, po) if po.id in stocked else ''})
+                       'closed': closed, 'received': received_words(db, po) if po.id in stocked else ''})
         for i in items(db, po.id) if po.id in stocked else []:
             if i['available_quantity'] > 0:
                 row = held.setdefault(i['item'].strip().casefold(), {'item': i['item'], 'quantity': 0, 'value_paise': 0, 'where': []})

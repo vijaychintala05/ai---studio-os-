@@ -113,7 +113,12 @@ function deliveryVariation(d, t) {
   const said = last && d.data.money.scope_in_contract?.[`${t.id}:${last.version}`];
   const had = Number(d.data.money.scope_added?.[t.id] || 0), more = last ? last.delta_paise - had : 0;   // an earlier price already in the contract counts
   const earlier = Object.entries(d.data.money.scope_in_contract || {}).some(([key, state]) => state === 'waiting' && key.startsWith(t.id + ':'));
-  const next = !last ? '' : said === 'added' ? `<p>${pill('Added to the contract value', 'good')}</p>`
+  // Before 0.40.0 a new price was added whole, on top of the earlier one. That contract value is too high, or too low, until it is put right.
+  const wrong = said === 'added' && contract != null && more;
+  const next = !last ? '' : wrong && !earlier ? `<p>${pill('Check the contract value', 'warn')}</p><p>This change added ${amount(had)} to the contract value, but its price is ${amount(last.delta_paise)}.
+      If nobody has put the contract value right since, it should go from ${amount(contract)} to <strong>${amount(contract + more)}</strong>.</p>
+      <button type="button" class="btn btn-primary btn-sm" data-scope-contract="${Number(t.id)}">Update the contract value</button>`
+    : said === 'added' ? `<p>${pill('Added to the contract value', 'good')}</p>`
     : said === 'waiting' ? `<p>${pill('Contract change waiting for approval', 'warn')}</p>`
     : earlier ? '<p class="muted">An earlier price of this change is still waiting for approval. Approve or reject that request first.</p>'
     : contract == null ? '<p class="muted">Set the contract value in Edit project details first. Then this price can be added to it.</p>'

@@ -12,6 +12,7 @@ import pytest
 from studioos.db import GLAccount, SessionLocal
 
 from .conftest import write
+from .gk_harness import needs_node, run
 from .test_m2_bill_form import _setup_company_and_vendor
 from .test_quote_invoiced_once import _accepted_quote
 from .test_retention import _post
@@ -164,3 +165,24 @@ def test_a_new_scope_price_changes_the_contract_by_the_difference(admin):
     assert facts['Contract value with this price'] == '₹10,10,000 → ₹10,12,000' and facts['Already in the contract for this change'] == '₹10,000'
     money = admin.get(f'/api/projects/{pid}/page').json()['data']['money']
     assert money['scope_added'] == {str(tid): 10_000_00}
+
+
+@needs_node
+def test_a_contract_value_that_was_added_twice_can_be_put_right():
+    """Before 0.40.0 the second price of a change was added whole. The card then said Added, and nothing offered the right figure."""
+    run(['project_delivery.js'], '''
+      globalThis.ppRs = n => 'Rs ' + n / 100;
+      deliveryForm = acceptancePanel = () => '';
+      deliveryWriteAllowed = () => true;
+      const card = (contract, added) => deliveryVariation({project: {contract_value_paise: contract}, data: {tasks: {released: {}}, money: {
+        variations: [{task_id: 7, version: 2, delta_paise: 1200000, cost_paise: 0}, {task_id: 7, version: 1, delta_paise: 1000000, cost_paise: 0}],
+        scope_in_contract: {'7:1': 'added', '7:2': 'added'}, scope_added: {7: added}}}}, {id: 7});
+      const twice = card(102200000, 2200000);
+      assert.match(twice, /Check the contract value/);
+      assert.match(twice, /added Rs 22000 .* its price is Rs 12000/);
+      assert.match(twice, /from Rs 1022000 to <strong>Rs 1012000</);
+      assert.match(twice, /data-scope-contract="7">Update the contract value/);
+      const right = card(101200000, 1200000);
+      assert.match(right, /Added to the contract value/);
+      assert.doesNotMatch(right, /data-scope-contract/);
+    ''')

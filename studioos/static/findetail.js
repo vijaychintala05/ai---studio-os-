@@ -144,7 +144,7 @@ function fdStock() {
   const orders = all.orders.filter(o => o.supplier_id === ui.fdVendor);
   if (!orders.some(o => o.id === ui.fdOrder)) ui.fdOrder = orders[0].id;
   let body = fdSwitch(all) + `<div class="g-form">${gkSelect('Supplier', 'vendor', vendors, ui.fdVendor, 'data-gk-change="vendor"')}` +
-    gkSelect('Purchase order', 'order', orders.map(o => [o.id, [o.po_number, (o.items || []).join(', ').slice(0, 60), gkRs(o.amount_paise), o.received].filter(Boolean).join(' · ')]), ui.fdOrder, 'data-gk-change="order"') + '</div>';
+    gkSelect('Purchase order', 'order', orders.map(o => [o.id, [o.po_number, (o.items || []).join(', ').slice(0, 60), gkRs(o.amount_paise), o.received, o.closed ? 'Closed' : ''].filter(Boolean).join(' · ')]), ui.fdOrder, 'data-gk-change="order"') + '</div>';
   const s = gkGet(`fd:stock:${ui.fdOrder}`, () => api(fdStockUrl(ui)));
   if (!s || !s.receipts) return gkPanel(title, sub, body + gkWait(s));
   body += fdItems(s) + fdEntries(s);
@@ -175,12 +175,13 @@ function fdReceive(s) {
   const items = fdRows(s).filter(i => i.po_line_id);
   const open = items.filter(i => Number(i.received_quantity) < Number(i.ordered_quantity));
   const heading = '<div class="money-subcard"><h3 class="money-subcard-title">1. Receive goods (GRN)</h3>';
+  if (s.closed) return heading + '<p class="muted">This order is closed, so no more goods can come in on it. You can still bill what came and send it to site.</p></div>';
   if (items.length && !open.length) return heading + '<p class="muted">Everything on this order has been received.</p></div>';
   const chosen = open.find(i => String(i.po_line_id) === String(v.po_line_id)) || open[0];
   const rate = chosen ? String(Number(chosen.ordered_rate_paise) / 100) : '';
   const pick = items.length > 1
     ? gkSelect('Which item came', 'po_line_id', open.map(i => [i.po_line_id, `${i.item} (${+(Number(i.ordered_quantity) - Number(i.received_quantity)).toFixed(3)} left)`]), chosen.po_line_id, 'data-gk-change="grn-item"') : '';
-  return heading + gkForm('grn', pick + gkInput('Quantity received', 'quantity', 'required inputmode="numeric"', 'text', v.quantity || '') +
+  return heading + gkForm('grn', pick + gkInput('Quantity received', 'quantity', 'required inputmode="decimal"', 'text', v.quantity || '') +
     gkInput('Cost of one, before GST (₹)', 'unit', 'required inputmode="decimal"', 'text', v.unit || rate) +
     gkInput('Date received', 'day', `required max="${esc(localTodayIso())}"`, 'date', v.day || localTodayIso()) +
     gkInput('Delivery note number', 'reference', 'required maxlength="120"', 'text', v.reference || ''), 'Draft goods receipt') + '</div>';
@@ -220,7 +221,7 @@ function fdIssue(s) {
   const pick = held.length > 1
     ? gkSelect('Which item goes to site', 'po_line_id', held.map(i => [i.po_line_id, `${i.item} (${Number(i.available_quantity)} in hand)`]), v.po_line_id)
     : held.length ? `<p>${esc(held[0].item)}, ${Number(held[0].available_quantity)} in hand</p>` : '';
-  return heading + gkForm('issue', pick + gkInput('Quantity issued to site', 'quantity', 'required inputmode="numeric"', 'text', v.quantity || '') +
+  return heading + gkForm('issue', pick + gkInput('Quantity issued to site', 'quantity', 'required inputmode="decimal"', 'text', v.quantity || '') +
     gkInput('Date sent', 'day', `required max="${esc(localTodayIso())}"`, 'date', v.day || localTodayIso()) +
     gkInput('Issue slip number', 'reference', 'required maxlength="120"', 'text', v.reference || ''), 'Draft material issue') + '</div>';
 }

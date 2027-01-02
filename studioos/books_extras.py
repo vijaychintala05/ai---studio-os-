@@ -491,9 +491,10 @@ def preview(db: Session, typ: str, d: dict, actor=None) -> dict:
         from .direct_bills import po_billed_paise
         from .purchase_orders import untouched
         po = db.get(FinancePurchaseOrder, clean['po_id'])
-        left = _rupees(max(0, po.amount_paise - po_billed_paise(db, po.id)))
+        from .stock_orders import received_paise
+        left = _rupees(max(0, po.amount_paise - max(po_billed_paise(db, po.id), received_paise(db, po.id))))
         return {'summary': f'Cancel order {po.po_number}. No bill or goods can be entered on it after this.' if untouched(db, po) else
-                f'Close order {po.po_number}. {left} of it is not expected any more; the bills and goods already entered stay.', 'lines': []}
+                f'Close order {po.po_number}. {left} of it is not expected any more. The bills and goods already entered stay, and goods that came can still be billed and sent to site.', 'lines': []}
     if typ == 'sales_client_refund':
         label = _client_refund_source(db, clean['source_kind'], clean['source_id'])[5]
         dr, cr = db.get(GLAccount, clean['debit_account_id']), db.get(GLAccount, clean['paid_from_account_id'])

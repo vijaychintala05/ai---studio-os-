@@ -116,7 +116,7 @@ def orders_list(db: Session, user) -> dict:
     for ln in db.scalars(select(PoLine).where(PoLine.po_id.in_([po.id for po in orders] or [-1])).order_by(PoLine.id)):
         lines.setdefault(ln.po_id, []).append({**line_out(ln), 'boq_item_id': ln.boq_item_id})
     details = order_details(db, orders)
-    from .stock_orders import received_words, with_stock
+    from .stock_orders import received_paise, received_words, with_stock
     stocked = with_stock(db, [po.id for po in orders])
     ended = {c.po_id: c for c in db.scalars(select(FinancePoClosure).where(FinancePoClosure.po_id.in_([po.id for po in orders] or [-1])))}
     numbers = {po.id: po.po_number for po in orders}
@@ -124,10 +124,12 @@ def orders_list(db: Session, user) -> dict:
     for po in orders:
         billed = po_billed_paise(db, po.id)
         left = max(0, po.amount_paise - billed)
+        came = received_paise(db, po.id) if po.id in stocked else 0
         status = po.status.capitalize() if po.status != 'approved' else 'Not billed' if billed <= 0 else 'Partly billed' if left else 'Billed'
         rows.append({'id': po.id, 'po_number': po.po_number, 'supplier_id': po.supplier_id, 'supplier_name': names.get(po.supplier_id, ''),
                      'project_ids': [po.project_id], 'project': projects.get(po.project_id, ''), 'company': companies.get(po.entity_id, ''),
-                     'amount_paise': po.amount_paise, 'billed_paise': billed, 'left_paise': left if po.status == 'approved' else 0, 'status': status,
+                     'amount_paise': po.amount_paise, 'billed_paise': billed, 'left_paise': left if po.status == 'approved' else max(0, came - billed), 'status': status,
+                     'not_come_paise': max(0, po.amount_paise - max(billed, came)) if po.status == 'approved' else 0,
                      'entity_id': po.entity_id, 'can_close': po.status == 'approved' and left > 0, 'can_change': po.status == 'approved' and billed <= 0 and po.id not in stocked,
                      'why_ended': ended[po.id].reason if po.id in ended else '', 'replaced_by': numbers.get(ended[po.id].replaced_by_id, '') if po.id in ended else '',
                      'received': received_words(db, po) if po.id in stocked else '',

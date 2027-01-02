@@ -7,7 +7,7 @@ from studioos.db import FinancePurchaseOrder, SessionLocal, User
 
 from .conftest import approved_form, write
 from .test_join_and_sign_in_by_email import mail      # noqa: F401 (fixture)
-from .test_stock_orders import balances, issue, receive, stock
+from .test_stock_orders import STOCK, balances, bill, issue, receive, stock
 from .test_v018_time_app import staff
 from .test_v0910_inventory_reconciliation import denied, policy
 from .test_v098_universal_accounting import finance_setup, project, propose, save, vendor
@@ -86,6 +86,32 @@ def test_an_order_is_cancelled_or_closed_and_takes_nothing_more(admin, firm):
     denied(admin, 'finance_goods_receipt', {'po_id': part, **receipt, 'receipt_reference': 'DN-B', 'idempotency_key': 'DN-B'}, 'Approved purchase order')
     denied(admin, 'finance_close_po', {'po_id': part, 'reason': 'Fictional again'}, 'already closed')
     denied(admin, 'finance_po', {**firm, 'po_number': 'FICT-PART-9', 'amount_paise': 416_663, 'lines': [PIPE], 'replaces_po_id': part}, 'already closed')
+
+
+def test_goods_that_came_before_an_order_was_closed_are_still_billed_and_used(admin, firm):
+    po = order(admin, firm)
+    line = stock(admin, po)['items'][0]['po_line_id']
+    o = {'po': po, 'ent': firm['entity_id'], 'pipe': line}
+    came = receive(admin, o, 'pipe', 2.5, 33_333, 'DN-A')
+    assert [x['amount_paise'] for x in came['accounting_preview']['journal_lines']] == [83_333, 83_333]      # whole paise
+    save(admin, came)
+    assert listed(admin, po)['not_come_paise'] == 416_663 - 83_333
+    save(admin, propose(admin, 'finance_close_po', {'po_id': po, 'reason': 'Fictional rest will not come'}))
+    assert listed(admin, po)['left_paise'] == 83_333 and not listed(admin, po)['can_close']
+    seen = admin.get(f"{STOCK}/{firm['entity_id']}").json()
+    assert [(x['id'], x['closed']) for x in seen['orders']] == [(po, True)] and seen['in_hand'][0]['quantity'] == 2.5
+    assert stock(admin, po)['closed'] and stock(admin, po)['to_bill_paise'] == 83_333
+    sent = bill(admin, o, 'FICT-LATE', 83_333)
+    assert sent.status_code == 200, sent.text
+    save(admin, sent.json())
+    used = issue(admin, o, 'pipe', 2.5, 'IS-A')
+    assert [x['amount_paise'] for x in used['accounting_preview']['journal_lines']] == [83_333, 83_333]
+    save(admin, used)
+    now = balances(admin, o)
+    assert now['grni'] == 0 and now['inventory'] == 0 and now['payable'] < 0
+    seen = admin.get(f"{STOCK}/{firm['entity_id']}").json()
+    assert seen['orders'] == [] and seen['in_hand'] == []          # billed and used up: nothing is left to do on it
+    assert bill(admin, o, 'FICT-MORE', 1_000).status_code == 422
 
 
 def test_a_closed_order_cannot_be_opened_again_by_hand(admin, firm):

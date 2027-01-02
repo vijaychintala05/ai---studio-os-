@@ -489,7 +489,7 @@ document.addEventListener('click', async e => {
     return;
   }
   const reason = await askReason(order.can_change ? `Cancel order ${order.po_number}? No bill or goods can be entered on it after this.`
-    : `Close order ${order.po_number}? ${mlRs(order.left_paise)} of it will not be expected any more. What is already entered stays.`, 'Send for approval');
+    : `Close order ${order.po_number}? ${mlRs(order.not_come_paise)} of it will not be expected any more. What is already entered stays, and goods that came can still be billed.`, 'Send for approval');
   if (!reason) return;
   b.disabled = true;
   try {

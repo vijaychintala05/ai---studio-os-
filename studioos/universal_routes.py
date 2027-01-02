@@ -883,7 +883,7 @@ def inventory_stock(po_id:int,user:User=Depends(current_user),db:Session=Depends
                 'can_undo':not undone and so.can_undo(db,{field:x.id}),'journal_id':x.journal_id,'ticket_id':x.ticket_id}
     supplier=db.get(Party,po.supplier_id)
     received,billed=so.received_paise(db,po_id),so.stock_billed_paise(db,po_id)
-    return {'po_id':po_id,'stock_tracking':tracking,'project_id':po.project_id,'currency':'INR',**stock,
+    return {'po_id':po_id,'closed':po.status=='closed','stock_tracking':tracking,'project_id':po.project_id,'currency':'INR',**stock,
         'valuation':'Each item at the exact cost it came in at; the oldest stock goes out first',
         'items':items,'billed_paise':billed,'to_bill_paise':received-billed,
         'supplier_gstin':bool(supplier and (supplier.gstin or '').strip()),
