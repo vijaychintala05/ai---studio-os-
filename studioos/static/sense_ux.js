@@ -733,6 +733,7 @@ function diRow(t, activeId) {
     `<span class="di-chips"><span class="sr-only">${esc(kindWord)}, change request #${Number(t.id)}. </span>${laneChip}${checks}${mine}</span></span></button>`;
 }
 function diHead(rows) {
+  const all = Number(state.workQueue?.waiting_tickets) || 0;      // the same number as the Inbox tab; a long list comes a page at a time
   const ready = rows.filter(t => diLane(t) === 'ready').length, back = rows.filter(t => diLane(t) === 'returned').length, wait = rows.length - ready - back;
   const words = ready ? `${ready === 1 ? 'needs' : 'need'} your decision` : rows.length ? 'Nothing needs your decision right now' : 'All clear';
   const meter = typeof homeSegs === 'function' && rows.length
@@ -740,7 +741,7 @@ function diHead(rows) {
   const key = (cls, text) => `<span class="di-legend-item"><span class="di-key di-key-${cls}"></span>${text}</span>`;
   const legend = rows.length ? `<span class="di-legend">${key('ok', `${ready} ready`)}${key('info', `${back} sent back`)}${key('muted', `${wait} waiting on others`)}</span>` : '';
   const count = ready ? (typeof uiDigits === 'function' ? uiDigits(ready, 'di-ready') : String(ready)) + ' ' : '';
-  return `<header class="di-head${ready ? '' : ' is-clear'}"><div class="di-headline" aria-live="polite">${icon(ready ? 'attention' : 'done', 20)}<strong>${count}${esc(words)}</strong></div>` +
+  return `<header class="di-head${ready ? '' : ' is-clear'}"><div class="di-headline" aria-live="polite">${icon(ready ? 'attention' : 'done', 20)}<strong>${count}${esc(words)}${all > rows.length ? ` on this page, ${all} waiting in all` : ''}</strong></div>` +
     `${meter ? `<div class="di-meter">${meter}${legend}</div>` : ''}</header>`;
 }
 // "Request 2 of 5" above the open request, with Previous and Next (also J and K on a keyboard).

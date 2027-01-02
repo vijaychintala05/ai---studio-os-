@@ -3100,7 +3100,7 @@ def test_project_operations_walkthrough(admin, browser, width):
         page.get_by_text('Kitchen · 0/1').click()
         page.locator('[data-ops-task]').first.click()
         page.locator('[data-ops-propose] [name=comment]').fill('Checked the finish')
-        page.get_by_role('button', name='Propose verify').click()
+        page.get_by_role('button', name='Verify', exact=True).click()
         expect(page.locator('[data-ops-propose] [role=status]')).to_contain_text('sent to Inbox')
         page.keyboard.press('Escape')
         expect(page.locator('.ops-nav [data-ops-automations]')).to_have_count(0)
