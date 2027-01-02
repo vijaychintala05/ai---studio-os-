@@ -233,9 +233,10 @@ def _policy(db,entity_id):
     _check_open(db,entity_id)
     return entity,policy,debit,payable
 
-def _po(db,d):
+def _po(db,d,came=False):
+    """came: a step for goods that already came in. They are still billed and sent to site after the rest of the order was closed."""
     po=db.get(FinancePurchaseOrder,d.get('po_id')) if type(d.get('po_id')) is int else None
-    if not po or po.status!='approved':raise ValueError('Approved purchase order required')
+    if not po or po.status not in (('approved','closed') if came else ('approved',)):raise ValueError('Approved purchase order required')
     return po
 
 def _bill(db,d):
@@ -593,7 +594,7 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
         required = {'po_id','invoice_number','amount_paise'}
         if not required <= d.keys() or d.keys() - required - set(BILL_DATE_FIELDS):
             raise ValueError('Inventory bill needs approved PO, invoice number and amount')
-        po=_po(db,d)
+        po=_po(db,d,came=True)
         if actor:
             from .access import require_project_access
             require_project_access(db,actor,po.project_id)
@@ -616,7 +617,7 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
     if typ=='finance_material_issue':
         if set(d)-{'po_line_id','issue_date'}!={'po_id','quantity','issue_reference','idempotency_key'}:
             raise ValueError('Material issue needs PO, quantity and unique references')
-        po=_po(db,d)
+        po=_po(db,d,came=True)
         if actor:
             from .access import require_project_access
             require_project_access(db,actor,po.project_id)
@@ -1235,12 +1236,13 @@ def preview(db:Session,typ:str,d:dict,actor=None):
         return {'event':typ,'journal_lines':[],'gl_effect_paise':0,'requires_ticket_approval':True,
                 'note':'Account mapping, statement import and reconciliation do not change the GL; evidence/approval required'}
     if typ in ('finance_goods_receipt','finance_inventory_bill','finance_material_issue'):
-        po=_po(db,d)
+        po=_po(db,d,came=typ!='finance_goods_receipt')
         _,inv,grni=_inventory_policy(db,po.entity_id)
         _,policy,expense,ap=_policy(db,po.entity_id)
         if typ=='finance_goods_receipt':
             debit,credit=inv,grni
-            amount=d['quantity']*d['unit_cost_paise']
+            from .stock_orders import receipt_value
+            amount=receipt_value(db,po.id,d.get('po_line_id'),parse_quantity(d['quantity'],'Quantity'),d['unit_cost_paise'])
             event='GOODS_RECEIPT_GRNI'
         elif typ=='finance_inventory_bill':
             debit,credit=grni,ap
@@ -1249,7 +1251,7 @@ def preview(db:Session,typ:str,d:dict,actor=None):
         else:
             debit,credit=expense,inv
             from .stock_orders import issue_value
-            amount=issue_value(db,po.id,d['quantity'],d.get('po_line_id'))
+            amount=issue_value(db,po.id,parse_quantity(d['quantity'],'Quantity'),d.get('po_line_id'))
             event='MATERIAL_CONSUMED'
         return {'event':event,'currency':'INR','policy_version':policy.policy_version,
                 **{field: d[field] for field in BILL_DATE_FIELDS if field in d},

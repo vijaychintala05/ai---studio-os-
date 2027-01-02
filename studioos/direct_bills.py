@@ -456,7 +456,9 @@ def validate(db: Session, kind: str, data: dict, actor=None):
     po_id = data.get('po_id')
     if po_id is not None:
         po = db.get(FinancePurchaseOrder, po_id) if type(po_id) is int else None
-        if po is None or po.status != 'approved' or po.entity_id != ent.id or po.supplier_id != supplier.id:
+        # A closed order takes no more goods, but the bill for what came before it was closed still has to go in.
+        late = po is not None and po.status == 'closed' and all(ln['account'].kind == 'grni' for ln in lines)
+        if po is None or not (po.status == 'approved' or late) or po.entity_id != ent.id or po.supplier_id != supplier.id:
             raise ValueError('Choose an approved purchase order for this company and supplier.')
         already = po_billed_paise(db, po.id)
         if already + taxable_total > po.amount_paise:
