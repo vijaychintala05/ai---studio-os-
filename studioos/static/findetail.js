@@ -59,8 +59,8 @@ function fdTermsFill(changed, v) {
   return v;
 }
 
-function fdWhole(raw, what) {
-  if (!/^\d{1,9}$/.test(String(raw).trim()) || Number(raw) <= 0) throw new Error(`Give ${what} as a whole number above zero.`);
+function fdQuantity(raw, what) {
+  if (!/^\d{1,9}(\.\d{1,3})?$/.test(String(raw).trim()) || Number(raw) <= 0) throw new Error(`Give ${what} above zero, with at most three decimals, like 10 or 12.5.`);
   return Number(raw);
 }
 
@@ -157,7 +157,7 @@ const fdRows = s => (s.items || []);
 function fdItems(s) {
   if (!fdRows(s).length) return '';
   return '<h3 class="money-subcard-title section-gap">What is on this order</h3>' + gkStackTable(['Item', 'Ordered', 'Received', 'Issued to site', 'In hand', 'Cost of what is in hand'], fdRows(s).map(i => [esc(i.item),
-    i.ordered_quantity == null ? '' : `${Number(i.ordered_quantity)} at ${esc(gkRs(i.ordered_rate_paise))}`, Number(i.received_quantity), Number(i.issued_quantity),
+    i.ordered_quantity == null ? '' : `${Number(i.ordered_quantity)}${i.unit ? ' ' + esc(i.unit) : ''} at ${esc(gkRs(i.ordered_rate_paise))}`, Number(i.received_quantity), Number(i.issued_quantity),
     `<strong>${Number(i.available_quantity)}</strong>`, esc(gkRs(i.available_value_paise))]), '');
 }
 
@@ -179,7 +179,7 @@ function fdReceive(s) {
   const chosen = open.find(i => String(i.po_line_id) === String(v.po_line_id)) || open[0];
   const rate = chosen ? String(Number(chosen.ordered_rate_paise) / 100) : '';
   const pick = items.length > 1
-    ? gkSelect('Which item came', 'po_line_id', open.map(i => [i.po_line_id, `${i.item} (${Number(i.ordered_quantity) - Number(i.received_quantity)} left)`]), chosen.po_line_id, 'data-gk-change="grn-item"') : '';
+    ? gkSelect('Which item came', 'po_line_id', open.map(i => [i.po_line_id, `${i.item} (${+(Number(i.ordered_quantity) - Number(i.received_quantity)).toFixed(3)} left)`]), chosen.po_line_id, 'data-gk-change="grn-item"') : '';
   return heading + gkForm('grn', pick + gkInput('Quantity received', 'quantity', 'required inputmode="numeric"', 'text', v.quantity || '') +
     gkInput('Cost of one, before GST (₹)', 'unit', 'required inputmode="decimal"', 'text', v.unit || rate) +
     gkInput('Date received', 'day', `required max="${esc(localTodayIso())}"`, 'date', v.day || localTodayIso()) +
@@ -283,7 +283,7 @@ gkScreen('findetail', {
       if (reason) await fdPropose('finance_reverse_bill', {[el.dataset.key]: Number(el.dataset.id), reason});
     }},
   submit: {
-    grn: fdSubmit('grn', v => fdPropose('finance_goods_receipt', {po_id: state.gk.ui.fdOrder, quantity: fdWhole(v.quantity, 'the quantity'),
+    grn: fdSubmit('grn', v => fdPropose('finance_goods_receipt', {po_id: state.gk.ui.fdOrder, quantity: fdQuantity(v.quantity, 'the quantity'),
       unit_cost_paise: fdMoney(v.unit, 'the cost of one'), receipt_date: v.day, receipt_reference: v.reference, idempotency_key: gkKey(), ...(v.po_line_id ? {po_line_id: Number(v.po_line_id)} : {})})),
     invbill: async form => {
       const v = gkValues(form);
@@ -315,7 +315,7 @@ gkScreen('findetail', {
         delete ui.fdInvoiceSubmitting[scope];
       }
     },
-    issue: fdSubmit('issue', v => fdPropose('finance_material_issue', {po_id: state.gk.ui.fdOrder, quantity: fdWhole(v.quantity, 'the quantity'),
+    issue: fdSubmit('issue', v => fdPropose('finance_material_issue', {po_id: state.gk.ui.fdOrder, quantity: fdQuantity(v.quantity, 'the quantity'),
       issue_date: v.day, issue_reference: v.reference, idempotency_key: gkKey(), ...(v.po_line_id ? {po_line_id: Number(v.po_line_id)} : {})})),
     enable: fdSubmit('enable', v => fdPropose('finance_enable_inventory', {entity_id: state.gk.ui.fdEntity, inventory_code: v.inventory_code, grni_code: v.grni_code})),
     path: async form => {

@@ -19,6 +19,7 @@ from .direct_bills import po_billed_paise
 from .money_format import inr_with_paise as rs
 from .po_models import PoLine
 from .po_rules import boq_ordered
+from .purchase_orders import line_out
 from .work_mgmt_models import BoqItem
 
 REPORTS = ('boq_balance', 'last_rates', 'supplier_exposure', 'open_orders')
@@ -135,7 +136,7 @@ def last_rates(db, user, item):
         return _reply(f'No earlier order lists "{str(item).strip()}" on the projects you can see.')
     suppliers = {p.id: p.name for p in db.scalars(select(Party))}
     lines = [f'Last {len(matches)} rates for {str(item).strip()}:']
-    lines += [f"- {rs(line.unit_rate_paise)} each for {line.item}, {line.qty} on {po.po_number} ({suppliers.get(po.supplier_id, 'supplier')})"
+    lines += [f"- {rs(line.unit_rate_paise)} each for {line.item}, {line_out(line)['qty']:g}{(' ' + line.unit) if line.unit else ''} on {po.po_number} ({suppliers.get(po.supplier_id, 'supplier')})"
               for line, po in matches]
     return _reply('\n'.join(lines))
 

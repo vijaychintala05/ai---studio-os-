@@ -36,7 +36,7 @@ MONEY_ITEM_TYPES = ('record_cost','update_cost','record_payment','legacy_money_a
                     'sales_receipt','sales_reverse_receipt','sales_advance','sales_allocate_advance','sales_reverse_advance_allocation','sales_reverse_advance',
                     'finance_vendor_credit','finance_reverse_vendor_credit','sales_credit_note','sales_reverse_credit_note',
                     'finance_tax_setting','finance_recurring_entry','finance_account_budget',
-                    'finance_stop_bank_rule','finance_stop_recurring_entry','sales_client_refund','sales_reverse_client_refund','finance_supplier_refund','finance_reverse_supplier_refund','sales_apply_credit_note','sales_reverse_credit_note_allocation',
+                    'finance_stop_bank_rule','finance_stop_recurring_entry','finance_close_po','sales_client_refund','sales_reverse_client_refund','finance_supplier_refund','finance_reverse_supplier_refund','sales_apply_credit_note','sales_reverse_credit_note_allocation',
                     'sales_write_off','sales_reverse_write_off','finance_clear_account_budget')
 
 def admin_2fa_required() -> bool:
@@ -96,12 +96,31 @@ def dummy_password_check(password: str) -> None:
     if _DUMMY_HASH is None:_DUMMY_HASH=hash_password(secrets.token_urlsafe(24))
     password_ok(password,_DUMMY_HASH)
 
+# What people type first when asked for a password. Checked without its digits and signs, so "Password@1234" is one of them.
+EASY_WORDS = frozenset('password passwords passw0rd qwerty qwertyuiop asdfghjkl letmein welcome admin administrator studioos sensestudios iloveyou changeme '
+                       'default secret abcdef abcdefgh abcdefghijkl'.split())
+
+
+def easily_guessed(password: str) -> bool:
+    """One thing typed again and again, a run of numbers or letters, or a word everybody tries first."""
+    text = password.casefold()
+    if any(len(text) % size == 0 and text == text[:size] * (len(text) // size) for size in range(1, len(text) // 2 + 1)):
+        return True
+    steps = {ord(b) - ord(a) for a, b in zip(text, text[1:])}
+    if steps in ({1}, {-1}) or text in '12345678901234567890' or text in '09876543210987654321':
+        return True
+    letters = ''.join(c for c in text if c.isalpha())
+    return letters in EASY_WORDS or any(letters == word * (len(letters) // len(word)) for word in EASY_WORDS if letters)
+
+
 def check_new_password(password: str, username: str = '') -> None:
     if not isinstance(password,str) or len(password)<MIN_PASSWORD_LENGTH:
         raise ValueError(f'Password must be at least {MIN_PASSWORD_LENGTH} characters')
     if len(password)>200:raise ValueError('Password is too long')
     if username and username.casefold() in password.casefold():
         raise ValueError('Password must not contain the username')
+    if easily_guessed(password):
+        raise ValueError('That password is easy to guess. Use a few words that do not belong together, or a sentence only you would think of')
 
 def end_user_sessions(db: Session, user_id: int, keep_token_hash: str | None = None) -> int:
     """Sign a user out everywhere (optionally keeping the current session)."""
@@ -213,6 +232,15 @@ def permit(*roles: str):
         if user.role not in roles: raise HTTPException(status_code=403,detail='You do not have permission for this action')
         return user
     return authorize
+
+def signed_in(user: User) -> dict:
+    """The person's own sign-in: their account, and whether the owner made a dashboard for their role, so the menu can offer it."""
+    from sqlalchemy.orm import object_session
+    from .views_core import dashboard_for
+    from .views_wiring import latest
+    db = object_session(user)
+    return {**user_dict(user), 'dashboard': bool(db and dashboard_for(user.role, list(latest(db, 'dashboard').values())))}
+
 
 def user_dict(user: User):
     return {'id':user.id,'username':user.username,'display_name':user.display_name,'role':user.role,

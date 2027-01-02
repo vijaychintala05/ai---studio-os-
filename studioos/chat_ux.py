@@ -76,7 +76,7 @@ ITEM_TITLES = {
     'sales_credit_note': 'Client credit note', 'sales_reverse_credit_note': 'Client credit note reversal',
     'finance_tax_setting': 'Company GST and TDS settings',
     'finance_recurring_entry': 'Repeating entry', 'finance_account_budget': 'Monthly account budget',
-    'finance_stop_bank_rule': 'Switch off a bank matching rule', 'finance_stop_recurring_entry': 'Stop a repeating entry',
+    'finance_stop_bank_rule': 'Switch off a bank matching rule', 'finance_stop_recurring_entry': 'Stop a repeating entry', 'finance_close_po': 'Cancel or close a purchase order',
     'sales_client_refund': 'Refund to a client', 'sales_reverse_client_refund': 'Undo a client refund',
     'finance_supplier_refund': 'Refund from a supplier', 'finance_reverse_supplier_refund': 'Undo a supplier refund',
     'sales_apply_credit_note': 'Apply a client credit note to an invoice',

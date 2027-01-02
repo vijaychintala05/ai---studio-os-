@@ -6,15 +6,16 @@ from sqlalchemy import func, select
 from . import po_rules_core as core
 from .db import FinancePurchaseOrder
 from .po_models import PoLine
+from .quantity import qty_number
 from .work_mgmt_models import BoqItem
 
 
-def boq_ordered(db, boq_item_ids) -> dict[int, int]:
+def boq_ordered(db, boq_item_ids) -> dict[int, int | float]:
     """BOQ item id to the quantity already on approved purchase orders."""
-    rows = db.execute(select(PoLine.boq_item_id, func.coalesce(func.sum(PoLine.qty), 0)).join(
+    rows = db.execute(select(PoLine.boq_item_id, func.coalesce(func.sum(func.coalesce(PoLine.quantity_milli, PoLine.qty * 1000)), 0)).join(
         FinancePurchaseOrder, FinancePurchaseOrder.id == PoLine.po_id).where(
         PoLine.boq_item_id.in_(list(boq_item_ids)), FinancePurchaseOrder.status == 'approved').group_by(PoLine.boq_item_id))
-    return {item: int(qty) for item, qty in rows}
+    return {item: qty_number(int(milli)) for item, milli in rows}
 
 
 def reasons_for(db, d):

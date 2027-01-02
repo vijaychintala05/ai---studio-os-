@@ -12,6 +12,8 @@ from sqlalchemy.orm import Session
 from .db import (ApprovalTicketItem, FinanceDirectBill, FinanceDirectBillLine, FinanceGoodsReceipt, FinanceMaterialIssue,
                  FinancePurchaseOrder, FinanceSupplierBill, GLAccount, GLJournal)
 from .doc_numbers import not_reversed
+from .purchase_orders import line_out
+from .quantity import line_amount, line_milli, parse_quantity, qty_number, qty_text
 
 RECEIPT, ISSUE = 'finance_goods_receipt', 'finance_material_issue'
 
@@ -63,10 +65,10 @@ def _only_in_stock_then(issue, receipts, issues, came, went):
     left = {}
     for r in receipts:
         if r.journal_id < issue.journal_id:
-            left[came[r.id]] = left.get(came[r.id], 0) + r.quantity
+            left[came[r.id]] = left.get(came[r.id], 0) + line_milli(r)
     for i in issues:
         if i.journal_id < issue.journal_id and went[i.id] is not None:
-            left[went[i.id]] = left.get(went[i.id], 0) - i.quantity
+            left[went[i.id]] = left.get(went[i.id], 0) - line_milli(i)
     held = [line for line, quantity in left.items() if quantity > 0]
     return held[0] if len(held) == 1 else None
 
@@ -90,27 +92,30 @@ def items(db: Session, po_id: int) -> list[dict]:
     for line in [*lines, *([None] if None in by or not lines else [])]:
         key = line.id if line is not None else None
         receipts, issues = by.get(key, ([], []))
-        received, issued = sum(r.quantity for r in receipts), sum(i.quantity for i in issues)
+        received, issued = sum(map(line_milli, receipts)), sum(map(line_milli, issues))
+        ordered = line_out(line) if line is not None else {}
         out.append({'po_line_id': key, 'item': line.item if line is not None else 'Material not named on the order',
-                    'ordered_quantity': line.qty if line is not None else None,
+                    'ordered_quantity': ordered.get('qty'), 'unit': ordered.get('unit', ''),
                     'ordered_rate_paise': line.unit_rate_paise if line is not None else None,
-                    'received_quantity': received, 'issued_quantity': issued, 'available_quantity': received - issued,
+                    'received_quantity': qty_number(received), 'issued_quantity': qty_number(issued), 'available_quantity': qty_number(received - issued),
                     'available_value_paise': sum(r.total_paise for r in receipts) - sum(i.amount_paise for i in issues)})
     return out
 
 
 def issue_value(db: Session, po_id: int, quantity: int, po_line_id=None) -> int:
-    """What the next ``quantity`` units of one item cost: the oldest units still in hand go first, at their own cost."""
+    """What the next ``quantity`` (thousandths of a unit) of one item cost: the oldest units still in hand go first, at their own cost."""
     lines = order_lines(db, po_id)
     key = _which(db, po_id, lines, po_line_id, for_issue=True)
     receipts, issues = _movements(db, po_id, lines).get(key, ([], []))
-    skip, left, value = sum(i.quantity for i in issues), quantity, 0
+    skip, left, value = sum(map(line_milli, issues)), quantity, 0
     for r in receipts:
-        gone = min(skip, r.quantity)
+        whole = line_milli(r)
+        gone = min(skip, whole)
         skip -= gone
-        take = min(left, r.quantity - gone)
+        take = min(left, whole - gone)
         left -= take
-        value += take * r.unit_cost_paise
+        # Counted from the start of the receipt, so parts of a unit add up to exactly what the receipt cost.
+        value += (r.total_paise if gone + take == whole else line_amount(gone + take, r.unit_cost_paise)) - line_amount(gone, r.unit_cost_paise)
     if left:
         raise ValueError('Cannot issue more material than received stock')
     return value
@@ -133,14 +138,26 @@ def _which(db: Session, po_id: int, lines, po_line_id, *, for_issue=False):
     return lines[0].id if len(lines) == 1 else None
 
 
+def receipt_value(db: Session, po_id: int, po_line_id, quantity: int, rate: int) -> int:
+    """What goods coming in now are worth. At one rate it is counted on from what already came, so that parts of a unit
+    add up to the order's own line and never a paisa over it."""
+    lines = order_lines(db, po_id)
+    receipts = _movements(db, po_id, lines).get(_which(db, po_id, lines, po_line_id), ([], []))[0]
+    if any(r.unit_cost_paise != rate for r in receipts):
+        return line_amount(quantity, rate)
+    return line_amount(sum(map(line_milli, receipts)) + quantity, rate) - sum(r.total_paise for r in receipts)
+
+
 def check_line(db: Session, po_id: int, po_line_id, quantity: int) -> None:
-    """A receipt names an item of the order and brings no more of it than was ordered."""
+    """A receipt names an item of the order and brings no more of it (in thousandths) than was ordered."""
     key = _which(db, po_id, order_lines(db, po_id), po_line_id)
     for item in items(db, po_id):
-        if key is not None and item['po_line_id'] == key and item['received_quantity'] + quantity > item['ordered_quantity']:
-            left = max(0, item['ordered_quantity'] - item['received_quantity'])
-            raise ValueError(f"This goes over the order: {left} of {item['ordered_quantity']} {item['item']} is left to receive. "
-                             'If more came, change the order first.')
+        if key is None or item['po_line_id'] != key:
+            continue
+        ordered, came = (parse_quantity(item[k], 'Quantity') if item[k] else 0 for k in ('ordered_quantity', 'received_quantity'))
+        if came + quantity > ordered:
+            raise ValueError(f"This goes over the order: {qty_text(max(0, ordered - came))} of {qty_text(ordered)} {item['item']} is left to receive. "
+                             'If more came, make another order for the extra.')
 
 
 def stock_billed_paise(db: Session, po_id: int) -> int:
@@ -218,8 +235,8 @@ def to_reverse(db: Session, data: dict):
         if issues[-1].id != row.id:
             raise ValueError('Undo the later issues of this item first, newest first, so the stock keeps its right cost.')
         return row
-    before = sum(r.quantity for r in receipts if r.id < row.id)
-    if sum(i.quantity for i in issues) > before:
+    before = sum(line_milli(r) for r in receipts if r.id < row.id)
+    if sum(map(line_milli, issues)) > before:
         raise ValueError('Some of these goods have gone to site. Undo that issue to site first, then this receipt.')
     if received_paise(db, row.po_id) - row.total_paise < stock_billed_paise(db, row.po_id):
         raise ValueError('These goods are on a supplier bill. Reverse that bill first, then this receipt.')
@@ -291,7 +308,7 @@ def overview(db: Session, entity_id: int, allowed) -> dict:
         for i in items(db, po.id) if po.id in stocked else []:
             if i['available_quantity'] > 0:
                 row = held.setdefault(i['item'].strip().casefold(), {'item': i['item'], 'quantity': 0, 'value_paise': 0, 'where': []})
-                row['quantity'] += i['available_quantity']
+                row['quantity'] = round(row['quantity'] + i['available_quantity'], 3)
                 row['value_paise'] += i['available_value_paise']
                 row['where'].append({'po_id': po.id, 'po_number': po.po_number, 'project': project, 'quantity': i['available_quantity']})
     return {'orders': orders, 'in_hand': sorted(held.values(), key=lambda x: x['item'].casefold())}

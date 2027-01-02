@@ -86,7 +86,7 @@ function gkValues(form) {
 /* Put the shared tab bar of related screens under the heading, as the project workspace does. */
 function gkHubBar() {
   if (typeof navHubBar !== 'function') return;
-  const bar = navHubBar(state.view, state.user?.role, typeof ROLE_MENU !== 'undefined' ? ROLE_MENU[state.user?.role] : undefined);
+  const bar = navHubBar(state.view, state.user?.role, typeof navMenuFor === 'function' ? navMenuFor(state.user?.role, state.user?.dashboard) : undefined);
   const main = $('mainContent');
   if (!bar || !main?.querySelector) return;
   const heading = main.querySelector('.headline');

@@ -12,6 +12,8 @@ v88 adds two more:
 - write off what a client still owes on an invoice as a bad debt (sales_write_off), and undo it;
 - remove a monthly account budget (finance_clear_account_budget).
 
+v127 adds one: cancel a purchase order, or close one that was partly billed or received (finance_close_po).
+
 Undoing a supplier credit applied to a bill reuses finance_reverse_direct_bill_allocation (direct_bills.py), which
 now also undoes a credit applied without a journal by writing a FinanceAllocationUndo row.
 
@@ -24,7 +26,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from .chart_rules import account_is_postable
-from .db import (AccountingEntity, FinanceAccountBudget, FinanceAccountBudgetClear, FinanceAllocationUndo, FinanceBankRule, FinanceBankRuleStop,
+from .db import (AccountingEntity, FinanceAccountBudget, FinanceAccountBudgetClear, FinanceAllocationUndo, FinanceBankRule, FinanceBankRuleStop, FinancePurchaseOrder,
                  FinanceDirectBillAllocation, FinanceRecurringEntry, FinanceRecurringEntryStop, FinanceReversal,
                  FinanceSupplierAdvance, FinanceSupplierCashAdvance, FinanceSupplierRefund, FinanceVendorCredit,
                  GLAccount, GLJournal, GLLine, SalesAdvance, SalesClientRefund, SalesCreditNote,
@@ -32,7 +34,7 @@ from .db import (AccountingEntity, FinanceAccountBudget, FinanceAccountBudgetCle
 from .number_input import whole_number
 
 BOOKS_EXTRA_TYPES = frozenset({
-    'finance_stop_bank_rule', 'finance_stop_recurring_entry',
+    'finance_stop_bank_rule', 'finance_stop_recurring_entry', 'finance_close_po',
     'sales_client_refund', 'sales_reverse_client_refund',
     'finance_supplier_refund', 'finance_reverse_supplier_refund',
     'sales_apply_credit_note', 'sales_reverse_credit_note_allocation',
@@ -41,6 +43,7 @@ BOOKS_EXTRA_TYPES = frozenset({
 BOOKS_EXTRA_FIELDS = {
     'finance_stop_bank_rule': {'rule_id', 'reason'},
     'finance_stop_recurring_entry': {'recurring_entry_id', 'reason'},
+    'finance_close_po': {'po_id', 'reason'},
     'sales_client_refund': {'source_kind', 'source_id', 'paid_from_account_id', 'amount_paise', 'refund_date',
                             'reference', 'idempotency_key'},
     'sales_reverse_client_refund': {'refund_id', 'reason'},
@@ -295,6 +298,12 @@ def _validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             raise ValueError('This recurring template is already stopped.')
         return {'recurring_entry_id': entry.id, 'reason': _reason(d, 'stopping the template', required=False)}
 
+    if typ == 'finance_close_po':
+        from .purchase_orders import open_order
+        po = open_order(db, d.get('po_id'))
+        _project_access(db, actor, po.project_id)
+        return {'po_id': po.id, 'entity_id': po.entity_id, 'reason': _reason(d, 'ending the order')}
+
     if typ == 'sales_client_refund':
         kind = str(d.get('source_kind') or '').strip()
         sid = _int_id(d.get('source_id'), 'Choose a retainer or credit note to refund.')
@@ -478,6 +487,13 @@ def preview(db: Session, typ: str, d: dict, actor=None) -> dict:
         entry = db.get(FinanceRecurringEntry, clean['recurring_entry_id'])
         return {'summary': f'Stop the recurring template "{entry.title}". It makes no more drafts; '
                            'what it already made stays as it is.', 'lines': []}
+    if typ == 'finance_close_po':
+        from .direct_bills import po_billed_paise
+        from .purchase_orders import untouched
+        po = db.get(FinancePurchaseOrder, clean['po_id'])
+        left = _rupees(max(0, po.amount_paise - po_billed_paise(db, po.id)))
+        return {'summary': f'Cancel order {po.po_number}. No bill or goods can be entered on it after this.' if untouched(db, po) else
+                f'Close order {po.po_number}. {left} of it is not expected any more; the bills and goods already entered stay.', 'lines': []}
     if typ == 'sales_client_refund':
         label = _client_refund_source(db, clean['source_kind'], clean['source_id'])[5]
         dr, cr = db.get(GLAccount, clean['debit_account_id']), db.get(GLAccount, clean['paid_from_account_id'])
@@ -558,6 +574,8 @@ def _entity_of(db: Session, typ: str, d: dict) -> int | None:
         src = get(SalesInvoice, 'invoice_id')
     elif typ == 'sales_reverse_write_off':
         src = get(SalesInvoiceWriteOff, 'write_off_id')
+    elif typ == 'finance_close_po':
+        src = get(FinancePurchaseOrder, 'po_id')
     elif typ == 'finance_clear_account_budget':
         return d.get('entity_id') if type(d.get('entity_id')) is int else None
     elif typ == 'sales_reverse_credit_note_allocation':
@@ -595,6 +613,11 @@ def apply(db: Session, item, actor) -> dict:
         db.add(row)
         db.flush()
         add_audit(db, typ, 'recurring_entry', clean['recurring_entry_id'], 'Stopped a recurring template', actor=who)
+        return {'record_type': typ, 'id': row.id}
+
+    if typ == 'finance_close_po':
+        from .purchase_orders import close_order, open_order
+        row = close_order(db, open_order(db, clean['po_id']), clean['reason'], item.ticket_id, who)
         return {'record_type': typ, 'id': row.id}
 
     if typ in ('sales_client_refund', 'finance_supplier_refund'):

@@ -27,7 +27,7 @@ from .deps import get_db
 from .mywork_core import ROLE_LABELS
 from .form_fields import PERSON_FIELDS, details
 from .validators import iso_day
-from .security import current_user, hash_password, check_new_password, make_session, passwordless, permit, user_dict, ROLES
+from .security import current_user, hash_password, check_new_password, make_session, passwordless, permit, signed_in, ROLES
 from .work_rules_core import CLOSED_TASK_STATUSES
 
 router = APIRouter(tags=['Profile and invitations'])
@@ -295,4 +295,4 @@ def accept(v: AcceptIn, response: Response, db: Session = Depends(get_db)):
     token, csrf = make_session(db, person)
     from .auth_routes import _session_cookies
     _session_cookies(response, token, csrf)
-    return {'user': user_dict(person)}
+    return {'user': signed_in(person)}

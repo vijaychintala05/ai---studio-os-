@@ -866,6 +866,7 @@ def inventory_overview(entity_id:int,user:User=Depends(current_user),db:Session=
 def inventory_stock(po_id:int,user:User=Depends(current_user),db:Session=Depends(_db)):
     from . import stock_orders as so
     from .db import FinanceInventoryPolicy
+    from .quantity import line_milli, qty_number
     po=_stock_order(db,user,po_id)
     receipts=db.scalars(select(FinanceGoodsReceipt).where(FinanceGoodsReceipt.po_id==po_id).order_by(FinanceGoodsReceipt.id)).all()
     issues=db.scalars(select(FinanceMaterialIssue).where(FinanceMaterialIssue.po_id==po_id).order_by(FinanceMaterialIssue.id)).all()
@@ -877,7 +878,7 @@ def inventory_stock(po_id:int,user:User=Depends(current_user),db:Session=Depends
     chosen={**{('r',k):v for k,v in came.items()},**{('i',k):v for k,v in went.items()}}
     def row(kind,x,reference,value,field):
         undone=f._is_reversed(db,x.journal_id)
-        return {'id':x.id,'quantity':x.quantity,'value_paise':value,'reference':reference,'date':so.journal_day(db,x.journal_id),
+        return {'id':x.id,'quantity':qty_number(line_milli(x)),'value_paise':value,'reference':reference,'date':so.journal_day(db,x.journal_id),
                 'item':names.get(chosen[(kind,x.id)]) or (items[0]['item'] if len(items)==1 else ''),'reversed':undone,
                 'can_undo':not undone and so.can_undo(db,{field:x.id}),'journal_id':x.journal_id,'ticket_id':x.ticket_id}
     supplier=db.get(Party,po.supplier_id)

@@ -14,7 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy import func
 from sqlalchemy import inspect as sql_inspect, select as sql_select
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker, Session
+from sqlalchemy.orm import DeclarativeBase, Mapped, column_property, mapped_column, sessionmaker, Session
 
 
 def now():
@@ -899,9 +899,27 @@ class FinancePurchaseOrder(Base):
     project_id: Mapped[int] = mapped_column(ForeignKey('projects.id'))
     po_number: Mapped[str] = mapped_column(String(120))
     amount_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('amount_paise > 0', name='ck_po_positive'))
-    status: Mapped[str] = mapped_column(String(20), default='approved')
+    saved_status: Mapped[str] = mapped_column('status', String(20), default='approved')      # as approved; the row itself never changes
     ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
     __table_args__=(UniqueConstraint('entity_id','po_number',name='ux_po_number_entity'),)
+
+
+class FinancePoClosure(Base):
+    """v127: an approved order that was cancelled (nothing came and nothing was billed) or closed (no more will come). Added once
+    by an approved request and never edited; the order's own row stays as it was approved."""
+    __tablename__ = 'finance_po_closures'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    po_id: Mapped[int] = mapped_column(ForeignKey('finance_purchase_orders.id'), unique=True)
+    outcome: Mapped[str] = mapped_column(String(20))            # cancelled | closed
+    reason: Mapped[str] = mapped_column(String(400))
+    replaced_by_id: Mapped[int | None] = mapped_column(ForeignKey('finance_purchase_orders.id'), nullable=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+
+
+# The one reader of an order's state, in Python and in SQL: approved, unless a closure says cancelled or closed.
+FinancePurchaseOrder.status = column_property(func.coalesce(
+    sql_select(FinancePoClosure.outcome).where(FinancePoClosure.po_id == FinancePurchaseOrder.id).correlate_except(FinancePoClosure).scalar_subquery(),
+    FinancePurchaseOrder.saved_status))
 
 class FinanceSupplierBill(Base):
     __tablename__ = 'finance_supplier_bills'
@@ -1798,6 +1816,7 @@ class FinanceGoodsReceipt(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     po_id: Mapped[int] = mapped_column(ForeignKey('finance_purchase_orders.id'),index=True)
     quantity: Mapped[int] = mapped_column(BigInteger,CheckConstraint('quantity > 0',name='ck_grn_quantity'))
+    quantity_milli: Mapped[int | None] = mapped_column(BigInteger, CheckConstraint('quantity_milli > 0', name='ck_grn_qty_milli'), nullable=True)   # v127: thousandths, see quantity.py
     unit_cost_paise: Mapped[int] = mapped_column(BigInteger,CheckConstraint('unit_cost_paise > 0',name='ck_grn_cost'))
     total_paise: Mapped[int] = mapped_column(BigInteger,CheckConstraint('total_paise > 0',name='ck_grn_total'))
     receipt_reference: Mapped[str] = mapped_column(String(120))
@@ -1811,6 +1830,7 @@ class FinanceMaterialIssue(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     po_id: Mapped[int] = mapped_column(ForeignKey('finance_purchase_orders.id'),index=True)
     quantity: Mapped[int] = mapped_column(BigInteger,CheckConstraint('quantity > 0',name='ck_issue_quantity'))
+    quantity_milli: Mapped[int | None] = mapped_column(BigInteger, CheckConstraint('quantity_milli > 0', name='ck_issue_qty_milli'), nullable=True)   # v127: thousandths, see quantity.py
     amount_paise: Mapped[int] = mapped_column(BigInteger,CheckConstraint('amount_paise > 0',name='ck_issue_amount'))
     issue_reference: Mapped[str] = mapped_column(String(120))
     idempotency_key: Mapped[str] = mapped_column(String(120),unique=True)
@@ -2544,7 +2564,7 @@ _TRACKED = frozenset({
     'client_sessions', 'closed_accounting_periods',
     'cost_rates', 'costs', 'data_dictionary_entries', 'documents', 'finance_advance_allocations',
     'finance_advance_policies', 'finance_bank_reconciliations', 'finance_bank_statement_lines', 'finance_expenses',
-    'finance_goods_receipts', 'finance_inventory_policies', 'finance_material_issues', 'finance_po_lines',
+    'finance_goods_receipts', 'finance_inventory_policies', 'finance_material_issues', 'finance_po_closures', 'finance_po_lines',
     'finance_expense_categories', 'finance_items', 'finance_direct_bill_allocations',
     'finance_petty_cash_accounts', 'finance_project_companies', 'finance_purchase_orders', 'finance_reversals', 'finance_standard_installs', 'finance_supplier_advances',
     'finance_staff_accounts', 'finance_staff_reimbursements', 'finance_supplier_cash_advances', 'finance_cash_advance_allocations',

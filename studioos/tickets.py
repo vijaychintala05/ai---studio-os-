@@ -143,7 +143,7 @@ ALLOWED_FIELDS={
  'finance_correct_expense':CORRECTION_FIELDS,
  'finance_reimburse_staff':PAYMENT_FIELDS,
  'finance_reverse_staff_payment':{'payment_id','reason'},
- 'finance_po':{'entity_id','supplier_id','project_id','po_number','amount_paise','lines','receipt_ids',*ORDER_DETAIL_FIELDS},
+ 'finance_po':{'entity_id','supplier_id','project_id','po_number','amount_paise','lines','receipt_ids','replaces_po_id',*ORDER_DETAIL_FIELDS},
  'finance_bill':{'po_id','invoice_number','amount_paise',*BILL_DATE_FIELDS},
  'finance_payment':{'bill_id','bank_id','paid_through_id','amount_paise','payment_reference','idempotency_key','receipt_ids',*PAYMENT_DATE_FIELDS},
  'finance_reverse_payment':{'payment_id','cash_payment_id','reason'},

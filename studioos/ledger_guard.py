@@ -65,7 +65,7 @@ END $$""",
 ]
 
 # Tables whose rows never change once written (added to the existing guard lists).
-APPEND_ONLY_TABLES = ('gl_account_profiles', 'finance_standard_installs', 'gl_posting_recipes',
+APPEND_ONLY_TABLES = ('finance_po_closures', 'gl_account_profiles', 'finance_standard_installs', 'gl_posting_recipes',
                       'finance_petty_cash_accounts', 'finance_expenses',
                       'finance_staff_accounts', 'finance_staff_reimbursements', 'finance_project_companies', 'finance_expense_categories', 'finance_items',
                       'finance_direct_bill_lines', 'finance_direct_bill_allocations', 'finance_bank_rules', 'finance_bank_unreconciliations', 'finance_attachments',

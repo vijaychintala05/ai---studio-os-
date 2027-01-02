@@ -24,6 +24,7 @@ from .paid_through import CASH_CODE, CASH_NAME, expense_source, petty_cash_custo
 from .expense_entry import EXPENSE_EVENT
 from .staff_reimbursements import PAYMENT_EVENT as STAFF_PAYMENT_EVENT
 from .books_extras import BOOKS_EXTRA_TYPES
+from .quantity import line_amount, line_milli, parse_quantity, qty_number, whole_part
 
 _BANK_REVIEW_TYPES={'finance_bank_statement_line','finance_reconcile_bank'}
 BILL_DATE_FIELDS = ('bill_date', 'due_date', 'payment_terms_days')
@@ -472,13 +473,12 @@ def _issued(db:Session,po_id:int):
 
 def _stock(db:Session,po_id:int):
     receipts=_received(db,po_id);issues=_issued(db,po_id)
-    units=sum(r.quantity for r in receipts)-sum(i.quantity for i in issues)
+    came,went=sum(map(line_milli,receipts)),sum(map(line_milli,issues))
     rates={r.unit_cost_paise for r in receipts}
     rate=rates.pop() if len(rates)==1 else None   # items at different prices have no one cost: see stock_orders.items
     received=sum(r.total_paise for r in receipts)
-    return {'received_quantity':sum(r.quantity for r in receipts),
-            'issued_quantity':sum(i.quantity for i in issues),
-            'available_quantity':units,'unit_cost_paise':rate,
+    return {'received_quantity':qty_number(came),'issued_quantity':qty_number(went),
+            'available_quantity':qty_number(came-went),'unit_cost_paise':rate,
             'received_value_paise':received,
             'available_value_paise':received-sum(i.amount_paise for i in issues)}
 
@@ -573,9 +573,9 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
         _policy(db,po.entity_id);_inventory_policy(db,po.entity_id)
         from . import stock_orders
         from .money_format import inr
-        qty=positive_minor(d.get('quantity'),'Quantity')
+        qty=parse_quantity(d.get('quantity') if type(d.get('quantity')) in (int,float) else None,'Quantity')   # thousandths from here on
         rate=positive_minor(d.get('unit_cost_paise'),'Unit cost (paise)')
-        if qty*rate>=MAX_AMOUNT:raise ValueError('Goods receipt value exceeds financial limit')
+        if line_amount(qty,rate)>=MAX_AMOUNT:raise ValueError('Goods receipt value exceeds financial limit')
         if d.get('receipt_date') is not None:_check_dated_posting(db,po.entity_id,'purchases',_calendar_date(d['receipt_date'],'Date received'),'Date received')
         ref=required_text(d['receipt_reference'],'Goods receipt reference')
         idem=required_text(d['idempotency_key'],'Goods receipt idempotency key')
@@ -583,7 +583,7 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
             raise ValueError('Duplicate goods receipt: this delivery note is already recorded on this order.')
         stock_orders.check_line(db,po.id,d.get('po_line_id'),qty)
         receipts=_received(db,po.id)
-        if sum(r.total_paise for r in receipts)+qty*rate>po.amount_paise:
+        if sum(r.total_paise for r in receipts)+stock_orders.receipt_value(db,po.id,d.get('po_line_id'),qty,rate)>po.amount_paise:
             raise ValueError(f'Goods receipts exceed the order: {inr(po.amount_paise-sum(r.total_paise for r in receipts))} of order {po.po_number} is left to receive.')
         from .direct_bills import po_billed_paise
         if po_billed_paise(db,po.id)>stock_orders.stock_billed_paise(db,po.id):
@@ -622,7 +622,7 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
             require_project_access(db,actor,po.project_id)
         _policy(db,po.entity_id);_inventory_policy(db,po.entity_id)
         from . import stock_orders
-        qty=positive_minor(d.get('quantity'),'Quantity')
+        qty=parse_quantity(d.get('quantity') if type(d.get('quantity')) in (int,float) else None,'Quantity')
         if d.get('issue_date') is not None:_check_dated_posting(db,po.entity_id,'purchases',_calendar_date(d['issue_date'],'Date sent'),'Date sent')
         ref=required_text(d['issue_reference'],'Stock issue reference')
         idem=required_text(d['idempotency_key'],'Stock issue idempotency key')
@@ -828,7 +828,7 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
     if typ=='finance_po':
         base={'entity_id','supplier_id','project_id','po_number','amount_paise'}
         from .purchase_orders import ORDER_DETAIL_FIELDS, check_details
-        if not base<=set(d) or set(d)-base-{'lines','receipt_ids',*ORDER_DETAIL_FIELDS}:raise ValueError('A purchase order needs a company, supplier, project, order number and amount')
+        if not base<=set(d) or set(d)-base-{'lines','receipt_ids','replaces_po_id',*ORDER_DETAIL_FIELDS}:raise ValueError('A purchase order needs a company, supplier, project, order number and amount')
         check_details(d)
         ent=db.get(AccountingEntity,d['entity_id']) if type(d.get('entity_id')) is int else None
         supplier=db.get(Party,d.get('supplier_id')) if type(d.get('supplier_id')) is int else None
@@ -853,6 +853,9 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
                         raise ValueError('The BOQ item must be chosen from this project\'s BOQ')
         if db.scalar(select(FinancePurchaseOrder.id).where(FinancePurchaseOrder.entity_id==ent.id,
                     FinancePurchaseOrder.po_number==d['po_number'])):raise ValueError(f"Order number {d['po_number']} is already used. Give this order another number.")
+        if d.get('replaces_po_id') is not None:
+            from .purchase_orders import may_replace
+            may_replace(db,d['replaces_po_id'],ent.id)
         return
     if typ=='finance_bill':
         required = {'po_id','invoice_number','amount_paise'}
@@ -1418,9 +1421,9 @@ def apply_item(db:Session,item,actor):
         validate_finance_item(db,typ,d)
         _,inventory,grni=_inventory_policy(db,po.entity_id)
         _,policy,expense,ap=_policy(db,po.entity_id)
-        from .stock_orders import free_reference
-        qty=d['quantity'];rate=d['unit_cost_paise'];value=qty*rate
-        obj=FinanceGoodsReceipt(po_id=po.id,quantity=qty,unit_cost_paise=rate,total_paise=value,
+        from .stock_orders import free_reference,receipt_value
+        qty=parse_quantity(d['quantity'],'Quantity');rate=d['unit_cost_paise'];value=receipt_value(db,po.id,d.get('po_line_id'),qty,rate)
+        obj=FinanceGoodsReceipt(po_id=po.id,quantity=whole_part(qty),quantity_milli=qty,unit_cost_paise=rate,total_paise=value,
             receipt_reference=free_reference(db,FinanceGoodsReceipt,FinanceGoodsReceipt.receipt_reference,po.id,d['receipt_reference']),idempotency_key=d['idempotency_key'],ticket_id=item.ticket_id)
         db.add(obj);db.flush()
         journal=_post(db,entity_id=po.entity_id,event_kind='GOODS_RECEIPT_GRNI',
@@ -1437,8 +1440,8 @@ def apply_item(db:Session,item,actor):
         _,inventory,grni=_inventory_policy(db,po.entity_id)
         _,policy,expense,ap=_policy(db,po.entity_id)
         from .stock_orders import free_reference,issue_value
-        qty=d['quantity'];value=issue_value(db,po.id,qty,d.get('po_line_id'))
-        obj=FinanceMaterialIssue(po_id=po.id,quantity=qty,amount_paise=value,
+        qty=parse_quantity(d['quantity'],'Quantity');value=issue_value(db,po.id,qty,d.get('po_line_id'))
+        obj=FinanceMaterialIssue(po_id=po.id,quantity=whole_part(qty),quantity_milli=qty,amount_paise=value,
             issue_reference=free_reference(db,FinanceMaterialIssue,FinanceMaterialIssue.issue_reference,po.id,d['issue_reference']),idempotency_key=d['idempotency_key'],ticket_id=item.ticket_id)
         db.add(obj);db.flush()
         journal=_post(db,entity_id=po.entity_id,event_kind='MATERIAL_CONSUMED',
@@ -1613,10 +1616,14 @@ def apply_item(db:Session,item,actor):
         db.add(obj);db.flush();rid=obj.id;kind='purchase_order'
         from .po_models import PoLine
         for ln in d.get('lines') or []:
-            db.add(PoLine(po_id=obj.id,item=ln['item'].strip(),qty=ln['qty'],unit_rate_paise=ln['unit_rate_paise'],estimate_qty=ln.get('estimate_qty'),boq_item_id=ln.get('boq_item_id')))
+            milli=parse_quantity(ln['qty'],'Quantity');est=ln.get('estimate_qty')
+            db.add(PoLine(po_id=obj.id,item=ln['item'].strip(),qty=whole_part(milli),quantity_milli=milli,unit=ln.get('unit'),unit_rate_paise=ln['unit_rate_paise'],estimate_qty=whole_part(parse_quantity(est,'Estimate')) if est else None,boq_item_id=ln.get('boq_item_id')))
         from .project_parties import link_vendor
 
         link_vendor(db, obj.project_id, obj.supplier_id, item.ticket_id, actor)
+        if d.get('replaces_po_id') is not None:
+            from .purchase_orders import close_order, may_replace
+            close_order(db, may_replace(db, d['replaces_po_id'], d['entity_id']), f'Replaced by order {obj.po_number}', item.ticket_id, actor, replaced_by=obj)
         db.flush()
     elif typ in ('finance_bill','finance_inventory_bill'):
         po_ref=db.get(FinancePurchaseOrder,d['po_id'])
