@@ -15,7 +15,7 @@ def L(item='Cement', qty=10, rate=40000, **kw):
 
 def test_lines_must_add_up_and_be_whole_numbers():
     c.validate_lines([L(), L('Sand', 5, 20000)], 10 * 40000 + 5 * 20000)
-    for lines, total, text in [([], 1, 'lines'), ([L()], 1, 'add up'), ([L(qty=0)], 0, 'above zero'), ([L(rate=1.5)], 1, 'above zero'),
+    for lines, total, text in [([], 1, 'lines'), ([L()], 1, 'add up'), ([L(qty=0)], 0, 'more than zero'), ([L(rate=1.5)], 1, 'above zero'),
                                ([L(), L('cement')], 800000, 'two lines'), ([{'item': 'x', 'qty': 1}], 1, 'unit rate')]:
         with pytest.raises(ValueError, match=text):
             c.validate_lines(lines, total)

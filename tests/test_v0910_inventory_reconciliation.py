@@ -134,7 +134,7 @@ def test_partial_stock_and_cost_policy_rejections(admin):
     receipt(admin,po,qty=40,ref='GRN-40')
     denied(admin,'finance_goods_receipt',{'po_id':po,'quantity':40,'unit_cost_paise':35000,
         'receipt_reference':'GRN-40','idempotency_key':'DIFFERENT-KEY'},'Duplicate')
-    denied(admin,'finance_material_issue',{'po_id':po,'quantity':0,'issue_reference':'ZERO','idempotency_key':'ZERO'},'Positive')
+    denied(admin,'finance_material_issue',{'po_id':po,'quantity':0,'issue_reference':'ZERO','idempotency_key':'ZERO'},'more than zero')
     denied(admin,'finance_goods_receipt',{'po_id':po,'quantity':100,'unit_cost_paise':1.5,
         'receipt_reference':'FRACTION','idempotency_key':'FRACTION'},'whole number')
     issue=save(admin,propose(admin,'finance_material_issue',{'po_id':po,'quantity':50,

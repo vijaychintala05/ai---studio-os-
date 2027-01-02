@@ -3,6 +3,7 @@
 from datetime import timedelta
 from sqlalchemy import select
 from .db import Task, TicketRecordEvent
+from .purchase_orders import line_out
 from .project_delivery import (
     lock_project,
     source_query,
@@ -339,7 +340,7 @@ def order_lines(db, pid):
     )
     return {
         line.id: dict(
-            number=po.po_number, item=line.item, qty=line.qty, status=po.status, receipts=receipts.get(po.id, 0)
+            number=po.po_number, item=line.item, qty=line_out(line)['qty'], status=po.status, receipts=receipts.get(po.id, 0)
         )
         for line, po in db.execute(select(PoLine, PO).join(PO, PO.id == PoLine.po_id).where(PO.project_id == pid))
     }

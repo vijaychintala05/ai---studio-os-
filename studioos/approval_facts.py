@@ -26,7 +26,7 @@ IDS = {
     'project_id': 'Project', 'project': 'Project', 'entity_id': 'AccountingEntity', 'company_id': 'AccountingEntity',
     'client_id': 'Party', 'supplier_id': 'Party', 'vendor_id': 'Party', 'party_id': 'Party', 'contractor_id': 'Party', 'suggested_party_id': 'Party',
     'user_id': 'User', 'lead_id': 'User', 'manager_id': 'User', 'bank_id': 'RegisteredBank', 'document_id': 'Document',
-    'evidence_document_id': 'Document', 'po_id': 'FinancePurchaseOrder', 'invoice_id': 'SalesInvoice', 'quote_id': 'SalesQuote',
+    'evidence_document_id': 'Document', 'po_id': 'FinancePurchaseOrder', 'replaces_po_id': 'FinancePurchaseOrder', 'invoice_id': 'SalesInvoice', 'quote_id': 'SalesQuote',
     'task_id': 'Task', 'parent_task_id': 'Task', 'predecessor_id': 'Task', 'successor_id': 'Task',
     'credit_note_id': 'SalesCreditNote', 'category_id': 'FinanceExpenseCategory',
 }
@@ -41,7 +41,7 @@ REVERSES = {
     'finance_reverse_expense': ('expense_id', 'FinanceExpense'), 'finance_reverse_staff_payment': ('payment_id', 'FinanceStaffReimbursement'),
     'finance_reverse_transfer': ('transfer_id', 'FinanceTransfer'), 'finance_reverse_manual_journal': ('manual_journal_id', 'FinanceManualJournal'),
     'finance_reverse_vendor_credit': ('vendor_credit_id', 'FinanceVendorCredit'), 'finance_reverse_supplier_refund': ('refund_id', 'FinanceSupplierRefund'),
-    'finance_reverse_advance': ('advance_id', 'FinanceSupplierAdvance'), 'finance_stop_recurring_entry': ('recurring_entry_id', 'FinanceRecurringEntry'),
+    'finance_reverse_advance': ('advance_id', 'FinanceSupplierAdvance'), 'finance_stop_recurring_entry': ('recurring_entry_id', 'FinanceRecurringEntry'), 'finance_close_po': ('po_id', 'FinancePurchaseOrder'),
     'finance_stop_bank_rule': ('rule_id', 'FinanceBankRule'), 'finance_reverse_text_entry': ('entry_id', 'FinanceTextEntry'),
 }
 LABELS = {
@@ -61,7 +61,7 @@ LABELS = {
     'expense_account_id': 'Expense account', 'income_account_id': 'Income account', 'account_id': 'Account', 'signed_amount_paise': 'Amount',
     'booking_date': 'Date', 'statement_reference': 'Bank’s reference', 'closing_balance_paise': 'Bank’s closing balance', 'evidence_document_id': 'Proof',
     'budget_paise': 'Budget', 'fiscal_year': 'Financial year', 'next_run_date': 'First date', 'cadence': 'How often', 'entry_kind': 'What repeats',
-    'write_off_date': 'Date', 'refund_date': 'Date', 'allocation_date': 'Date', 'quantity': 'Quantity', 'unit_cost_paise': 'Cost of one',
+    'write_off_date': 'Date', 'refund_date': 'Date', 'allocation_date': 'Date', 'replaces_po_id': 'Takes the place of order', 'quantity': 'Quantity', 'unit_cost_paise': 'Cost of one',
     'receipt_reference': 'Delivery note', 'issue_reference': 'Issue slip', 'inventory_code': 'Account for stock you hold', 'grni_code': 'Account for goods not billed yet', 'why': 'Why', 'purpose': 'Used for', 'end_date': 'Target end date',
     'manager': 'Project manager', 'project_type': 'Kind of project', 'review_note': 'Review note', 'retention_paise': 'Held back', 'severity': 'How serious',
     'room_id': 'Room', 'trade_id': 'Trade', 'place': 'Place', 'owner': 'Who fixes it', 'detail': 'Detail', 'handover_date': 'Handover', 'start': 'Start',
@@ -183,7 +183,7 @@ def _line(db: Session, line: dict) -> str:
         parts.append(words)
     qty, rate = line.get('quantity', line.get('qty')), line.get('list_rate_paise') or line.get('rate_paise') or line.get('unit_rate_paise')
     if qty is not None and type(rate) is int:
-        parts.append(f'{qty} × {inr(rate, always_decimals=True)}')
+        parts.append(f"{qty} {line.get('unit') or ''}".strip() + f' × {inr(rate, always_decimals=True)}')
     if line.get('discount_bps'):
         parts.append(f'less {percent(line["discount_bps"])} discount')
     amount = line.get('amount_paise') or line.get('debit_paise') or line.get('credit_paise')
@@ -283,6 +283,7 @@ def _undone_stock(db, key, ident):
     row = db.get(M.FinanceGoodsReceipt if key == 'receipt_id' else M.FinanceMaterialIssue, ident)
     if row is None:
         return []
+    from .quantity import line_milli, qty_text
     from .stock_orders import live, named_lines, order_lines
     came = key == 'receipt_id'
     lines = order_lines(db, row.po_id)
@@ -293,11 +294,12 @@ def _undone_stock(db, key, ident):
     material = next((x.item for x in lines if x.id == line), None)
     return [('Undoes', 'Goods received' if came else 'Material issued to site'), *([('Material', material)] if material else []), ('Purchase order', record_name(db, 'FinancePurchaseOrder', row.po_id)),
             ('Delivery note' if came else 'Issue slip', row.receipt_reference if came else row.issue_reference),
-            ('Quantity', str(row.quantity)), ('Amount', inr(row.total_paise if came else row.amount_paise))]
+            ('Quantity', qty_text(line_milli(row))), ('Amount', inr(row.total_paise if came else row.amount_paise))]
 
 
 def _stock(db, item, d):
     """What a receipt, issue or stock bill is for: the material, whose order it is and what it is worth."""
+    from .quantity import line_amount, parse_quantity
     from .stock_orders import _which, issue_value, order_lines
     po = db.get(M.FinancePurchaseOrder, d.get('po_id')) if type(d.get('po_id')) is int else None
     if po is None:
@@ -312,9 +314,10 @@ def _stock(db, item, d):
     named = next((x.item for x in lines if x.id == line), lines[0].item if len(lines) == 1 else None)
     out = [('Material', named)] if named else []
     out += [('Supplier', record_name(db, 'Party', po.supplier_id)), ('Project', record_name(db, 'Project', po.project_id))]
-    if type(d.get('quantity')) is int:
+    if type(d.get('quantity')) in (int, float):
         try:
-            worth = d['quantity'] * d['unit_cost_paise'] if type(d.get('unit_cost_paise')) is int else issue_value(db, po.id, d['quantity'], d.get('po_line_id'))
+            milli = parse_quantity(d['quantity'], 'Quantity')
+            worth = line_amount(milli, d['unit_cost_paise']) if type(d.get('unit_cost_paise')) is int else issue_value(db, po.id, milli, d.get('po_line_id'))
             out.append(('Amount', inr(worth)))
         except ValueError:
             pass

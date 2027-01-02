@@ -70,7 +70,9 @@ def _money_note(kind):
     if kind.startswith(('finance_transfer', 'finance_manual_journal')):
         return 'This is in the accounts. To correct it, open Money, press “Past journals & moves” and then Reverse beside the entry.'
     if kind == 'finance_po':
-        return 'An approved purchase order stays as it is. If it is wrong, leave it unbilled and make a new one in Money, Purchase orders.'
+        return 'An approved purchase order stays as it is. To change, cancel or close it, open Money, Purchase orders and use the buttons beside the order.'
+    if kind == 'finance_close_po':
+        return 'An order that was cancelled or closed is not opened again. Make a new order in Money, Purchase orders.'
     if 'bill' in kind or 'payment' in kind or 'advance' in kind or 'credit' in kind or 'refund' in kind:
         return 'This is in the accounts. To correct it, open the supplier in Money and reverse it there.'
     return 'This is in the accounts, so it is never hidden. Correct it in Money with an entry that reverses it.'

@@ -82,6 +82,27 @@ def _send_links(email: str) -> None:
                 log.warning('StudioOS could not email a password reset link')
 
 
+def tell_changed(user_id: int, how: str) -> None:
+    """Email the person whose password has just changed, so a change they did not make is noticed. It holds no link and no
+    password. Sent after the answer; a mail that fails changes nothing."""
+    if not email_notices.configured():
+        return
+    with SessionLocal() as db:
+        person = db.get(User, user_id)
+        email = (person.email or '').strip() if person else ''
+        if not email or not email_notices.address_ok(email):
+            return
+        name = person.display_name or person.username
+    title = 'Your StudioOS password was changed'
+    words = f'{how}. You were signed out everywhere else.'
+    alarm = 'If this was not you, tell the owner of the studio at once.'
+    try:
+        email_notices.sender().send(email, title, f'Hello {name},\n\n{words}\n\n{alarm}\n', html=email_design.card(
+            greeting=f'Hello {name},', urgency='needs_action', title=title, items=[words], notes=[alarm], button_url='', button_text='', footer=''))
+    except Exception:
+        log.warning('StudioOS could not email that a password was changed')
+
+
 @router.get('/api/auth/reset/status')
 def status():
     return {'email': ready()}
@@ -123,7 +144,7 @@ def info(v: TokenIn, db: Session = Depends(get_db)):
 
 
 @router.post('/api/auth/reset/accept')
-def accept(v: NewPasswordIn, db: Session = Depends(get_db)):
+def accept(v: NewPasswordIn, after: BackgroundTasks, db: Session = Depends(get_db)):
     row, person = _open(db, v.token)
     try:
         check_new_password(v.password, person.username)
@@ -140,4 +161,5 @@ def accept(v: NewPasswordIn, db: Session = Depends(get_db)):
     add_audit(db, 'forgot_password_reset', 'user', person.id,
               f'{person.username} set a new password with an emailed link; {ended} sessions ended', actor=person.username)
     db.commit()
+    after.add_task(tell_changed, person.id, 'A new password was set with the link we emailed you')
     return {'ok': True}

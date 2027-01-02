@@ -72,6 +72,8 @@ class ProjectRfi(Base):
     rfi_no: Mapped[str] = mapped_column(String(80), index=True)
     kind: Mapped[str] = mapped_column(String(30), default='rfi')  # rfi | submittal
     title: Mapped[str] = mapped_column(String(240))
+    question: Mapped[str | None] = mapped_column(Text, nullable=True)                                # v127: what is asked, in full
+    answer_by_id: Mapped[int | None] = mapped_column(ForeignKey('users.id'), nullable=True)           # v127: who must answer
     status: Mapped[str] = mapped_column(String(30), default='open')
     due_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
     response: Mapped[str] = mapped_column(Text, default='')

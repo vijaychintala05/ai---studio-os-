@@ -178,7 +178,7 @@ class ProjectScheduleSetting(Base):
 
 
 class ProjectUpdate(Base):
-    """A short written update on a project (project_updates.py). Never edited or removed: the newest row is the current one."""
+    """A short written update on a project (project_updates.py). A row is never edited: a correction or a removal is a new row that names the one it takes the place of."""
     __tablename__ = 'project_updates'
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey('projects.id'), index=True)
@@ -188,6 +188,8 @@ class ProjectUpdate(Base):
     author: Mapped[str] = mapped_column(String(150), default='')
     user_id: Mapped[int] = mapped_column(ForeignKey('users.id'))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    replaces_id: Mapped[int | None] = mapped_column(ForeignKey('project_updates.id'), nullable=True)   # v127
+    removed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)                              # v127: this row only takes the other one away
 
 
 class ProjectPin(Base):

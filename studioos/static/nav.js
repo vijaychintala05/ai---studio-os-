@@ -291,7 +291,12 @@ function navInboxWaiting() {
   const c = state.inboxCounts || {};
   return (Number(c.tickets) || 0) + (Number(c.approvals) || 0) + (Number(c.timesheets) || 0);
 }
-function navMenu() { return typeof ROLE_MENU !== 'undefined' ? ROLE_MENU[navRole()] : undefined; }
+// The owner can make a dashboard for a role. Then that role's menu has Dashboards too (state.user.dashboard says so at sign-in).
+function navMenuFor(role, hasDashboard) {
+  const menu = typeof ROLE_MENU !== 'undefined' ? ROLE_MENU[role] : undefined;
+  return menu && hasDashboard && !menu.includes('insights') ? [...menu, 'insights'] : menu;
+}
+function navMenu() { return navMenuFor(navRole(), state.user?.dashboard); }
 
 // True when the signed-in person may open this screen (used by other screens for shortcuts).
 function navCanOpen(view) {

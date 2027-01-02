@@ -1717,9 +1717,18 @@ SIGN_IN_ACTIONS=('login','logout','passkey_added','recovery_code_used','change_p
 BOOKKEEPING_ACTIONS=('ticket_content_fingerprint','commit_ticket','approve_ticket_item')
 ACTIVITY_PAGE=80
 
-def _activity_query(kind='all',actor=None,q=None,day_from=None,day_to=None):
+def _own_or_open(user):
+    """Who signed in, and changes to people and their accounts, are for the owner and managers. Everybody else who reads the log
+    sees their own, and everything about work and money."""
+    from .roles import APPROVER_ROLES
+    if user is None or user.role in APPROVER_ROLES:return []
+    private=or_(Audit.action.in_(SIGN_IN_ACTIONS),Audit.entity_type.in_(('user','invitation')),Audit.entity_type.like('person%'),
+                Audit.entity_type.like('leave%'),Audit.action.like('person%'),Audit.description.like('%: person\\_%',escape='\\'))
+    return [or_(~private,Audit.actor==user.username)]
+
+def _activity_query(kind='all',actor=None,q=None,day_from=None,day_to=None,user=None):
     """The audit log, newest first, narrowed to what was asked for. Reading only: the log itself never changes."""
-    query=select(Audit).order_by(Audit.id.desc())
+    query=select(Audit).where(*_own_or_open(user)).order_by(Audit.id.desc())
     if kind=='sign_in':query=query.where(Audit.action.in_(SIGN_IN_ACTIONS))
     elif kind=='changes':query=query.where(Audit.action.not_in(SIGN_IN_ACTIONS+BOOKKEEPING_ACTIONS))
     elif kind=='money':query=query.where(Audit.action.not_in(SIGN_IN_ACTIONS+BOOKKEEPING_ACTIONS),or_(
@@ -1748,7 +1757,7 @@ def audit_rows(db,query=None,limit=ACTIVITY_PAGE):
 def activity(kind:Literal['all','changes','money','sign_in']='all',actor:str|None=Query(None,max_length=100),q:str|None=Query(None,max_length=80),
              day_from:str|None=Query(None,max_length=10),day_to:str|None=Query(None,max_length=10),limit:int=Query(ACTIVITY_PAGE,ge=1,le=500),
              user:User=Depends(permit(*FINANCE_READ)),db:Session=Depends(get_db)):
-    return audit_rows(db,_activity_query(kind,actor,q,day_from,day_to),limit)
+    return audit_rows(db,_activity_query(kind,actor,q,day_from,day_to,user),limit)
 
 @app.get('/api/activity/people')
 def activity_people(user:User=Depends(permit(*FINANCE_READ)),db:Session=Depends(get_db)):
@@ -2126,7 +2135,7 @@ def handle_query(intent,data,db,user=None):
             return f"No open tasks found assigned to {data['assignee']}." if data.get('assignee') else 'No open tasks found.'
         return '\n'.join(task_lines)
     if intent=='query_activity':
-        x=audit_rows(db)[:12]
+        x=audit_rows(db,_activity_query(user=user))[:12]
         return 'No activity recorded yet.' if not x else '\n'.join(f"{a['created_at'][:16]}: {a['description']}" for a in x)
     if intent=='query_summary':
         a=internal_summary(db)

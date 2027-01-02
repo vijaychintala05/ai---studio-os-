@@ -441,21 +441,23 @@ document.addEventListener('submit',async e=>{
    With lines the amount is their total; without any the form works as before. The server applies the same BOQ rules. */
 /* The lines of an order: an item from the project's BOQ, from the firm's item list, or typed. A BOQ item is linked, so its
    balance moves with the order. The amount is the lines added up; with no line, a total can be typed. */
-function purchaseOrderLines(form, firmItems, kept) {
+function purchaseOrderLines(form, firmItems, kept, units) {
  const list = form.querySelector('[data-po-lines]'), note = form.querySelector('[data-po-boq-note]'), choices = form.querySelector('#poItemChoices');
  const amount = form.elements.amount;
  const key = text => String(text || '').trim().toLowerCase();
  const boqName = item => `${item.item_code} · ${item.description}`;
  let boq = [], request = null;
  const rows = () => [...list.children];
- const read = row => ({item: row.querySelector('[data-po-item]').value.trim(), qty: row.querySelector('[data-po-qty]').value.trim(), rate: row.querySelector('[data-po-rate]').value.trim()});
+ const read = row => ({item: row.querySelector('[data-po-item]').value.trim(), qty: row.querySelector('[data-po-qty]').value.trim(), unit: row.querySelector('[data-po-unit]').value, rate: row.querySelector('[data-po-rate]').value.trim()});
+ const quantity = text => /^\d{1,9}(\.\d{1,3})?$/.test(text) ? Number(text) : 0;      // 10, 12.5 or 12.375
+ const lineTotal = (qty, rate) => Math.round(Math.round(qty * 1000) * rate / 1000);
  const filled = row => { const r = read(row); return Boolean(r.item || r.rate); };
  const linked = row => boq.find(item => key(boqName(item)) === key(read(row).item));
  function update() {
   let total = 0;
   rows().forEach((row, index) => {
-   const r = read(row), qty = Number(r.qty), rate = rupeesToPaise(r.rate), item = linked(row);
-   const line = Number.isInteger(qty) && qty > 0 && rate > 0 ? qty * rate : 0;
+   const r = read(row), qty = quantity(r.qty), rate = rupeesToPaise(r.rate), item = linked(row);
+   const line = qty > 0 && rate > 0 ? lineTotal(qty, rate) : 0;
    const left = item ? Math.max(0, item.planned_qty - item.ordered_qty) : 0;
    row.querySelector('[data-po-balance]').textContent = [line ? 'Line total ' + inr(line / 100) : '',
     item ? `${item.ordered_qty} ordered of ${item.planned_qty} ${item.unit} planned, ${left} left` + (qty > left ? '. This order is more than what is left.' : '') : ''].filter(Boolean).join(' · ');
@@ -470,14 +472,17 @@ function purchaseOrderLines(form, firmItems, kept) {
   const row = document.createElement('div');
   row.className = 'form-grid po-line';
   row.innerHTML = '<label class="field po-line-item"><span data-po-name>Item</span><input class="form-input" data-po-item list="poItemChoices" maxlength="120" autocomplete="off" placeholder="Type it, or pick from the list"></label>' +
-    '<label class="field"><span>Quantity</span><input class="form-input" data-po-qty type="number" min="1" step="1" inputmode="numeric" value="1"></label>' +
+    '<label class="field"><span>Quantity</span><input class="form-input" data-po-qty inputmode="decimal" autocomplete="off" value="1"></label>' +
+    '<label class="field"><span>Unit</span><select class="form-input" data-po-unit><option value="">None</option>' + (units || []).map(u => `<option>${esc(u)}</option>`).join('') + '</select></label>' +
     '<label class="field"><span>Rate each (₹)</span><input class="form-input" data-po-rate inputmode="decimal"></label>' +
     '<div class="row-actions"><button class="btn btn-secondary btn-sm" type="button" data-po-remove>Remove</button></div><p class="muted span-all" data-po-balance role="status"></p>';
   list.appendChild(row);
-  if (kept) for (const key of ['item', 'qty', 'rate']) row.querySelector(`[data-po-${key}]`).value = kept[key];
+  if (kept) for (const key of ['item', 'qty', 'unit', 'rate']) row.querySelector(`[data-po-${key}]`).value = kept[key] ?? '';
   row.querySelector('[data-po-item]').addEventListener('change', () => {
    const rate = row.querySelector('[data-po-rate]'), item = linked(row);
    if (item?.rate_paise && !rate.value) rate.value = (item.rate_paise / 100).toFixed(2);
+   const unit = row.querySelector('[data-po-unit]'), known = item?.unit || (firmItems || []).find(x => key(x.name) === key(read(row).item))?.unit;
+   if (known && !unit.value) unit.value = known;
    update();
   });
   row.addEventListener('input', update);
@@ -509,12 +514,12 @@ function purchaseOrderLines(form, firmItems, kept) {
   lines() {
    const wanted = rows().filter(filled), seen = wanted.map(row => key(linked(row)?.description));
    return wanted.map(row => {
-    const r = read(row), item = linked(row), qty = Number(r.qty), rate = rupeesToPaise(r.rate);
-    if (!r.item || !Number.isInteger(qty) || qty <= 0 || !rate || rate <= 0) throw new Error('For each item, enter its name, a whole quantity and a rate.');
-    if (!item) return {item: r.item, qty, unit_rate_paise: rate};
+    const r = read(row), item = linked(row), qty = quantity(r.qty), rate = rupeesToPaise(r.rate), unit = r.unit ? {unit: r.unit} : {};
+    if (!r.item || !qty || !rate || rate <= 0) throw new Error('For each item, enter its name, a quantity such as 10 or 12.5, and a rate.');
+    if (!item) return {item: r.item, qty, unit_rate_paise: rate, ...unit};
     // Two BOQ items can read the same; the code then keeps their lines apart.
     const name = seen.filter(d => d === key(item.description)).length > 1 ? `${item.item_code} ${item.description}` : item.description;
-    return {item: name.slice(0, 120), qty, unit_rate_paise: rate, boq_item_id: item.id};
+    return {item: name.slice(0, 120), qty, unit_rate_paise: rate, boq_item_id: item.id, ...unit};
    });
   },
  };
@@ -523,7 +528,7 @@ function purchaseOrderLines(form, firmItems, kept) {
 let poKept = null;      // {who, fields, lines}
 const poKeptNow = () => poKept?.who === state.session ? poKept : null;
 async function openPurchaseOrder(chosen = {}) {
- openSenseDrawer('New purchase order', 'What you are buying, from whom, and where it should go.', '<div class="loading">Loading the order form…</div>', '', 'order');
+ openSenseDrawer(chosen.replaces ? 'Change order ' + chosen.was : 'New purchase order', chosen.replaces ? 'This makes a new order with its own number. When it is approved, order ' + chosen.was + ' is cancelled.' : 'What you are buying, from whom, and where it should go.', '<div class="loading">Loading the order form…</div>', '', 'order');
  try {
   const options = await api('/api/books/bill-options');
   if (!SENSE_DRAWER.open || SENSE_DRAWER.kind !== 'order') return;
@@ -552,10 +557,14 @@ function purchaseOrderForm(output, options, chosen = {}) {
    '<div class="notice warn span-all" data-po-refused role="status" hidden></div><div class="row-actions form-actions"><button class="btn btn-primary" type="submit">Send for approval</button></div></form>';
  const form = output.querySelector('#uPurchaseOrderForm');
  const project = () => choices.find(row => row.id === Number(form.elements.project_id.value));
- const kept = poKeptNow();
+ const kept = chosen.replaces ? null : poKeptNow();      // changing an order starts from that order, not from a half-typed one
  if (kept) for (const [name, value] of Object.entries(kept.fields)) if (form.elements[name] && !(name in chosen && chosen[name])) form.elements[name].value = value;
- const items = purchaseOrderLines(form, options.items, kept?.lines);
- const keep = () => { poKept = {who: state.session, lines: items.typed(), fields: Object.fromEntries(['project_id', 'supplier_id', 'po_number', 'order_date', 'delivery_date', 'delivery_place', 'note'].map(name => [name, form.elements[name].value]))}; };
+ const items = purchaseOrderLines(form, options.items, chosen.lines || kept?.lines, options.units);
+ if (chosen.replaces) {
+  for (const name of ['order_date', 'delivery_date', 'delivery_place', 'note']) if (chosen[name]) form.elements[name].value = chosen[name];
+  if (!chosen.lines?.length) form.elements.amount.value = (Number(chosen.amount_paise) / 100).toFixed(2);
+ }
+ const keep = () => { if (chosen.replaces) return; poKept = {who: state.session, lines: items.typed(), fields: Object.fromEntries(['project_id', 'supplier_id', 'po_number', 'order_date', 'delivery_date', 'delivery_place', 'note'].map(name => [name, form.elements[name].value]))}; };
  form.addEventListener('input', keep);
  form.addEventListener('change', keep);
  const forProject = () => {
@@ -586,7 +595,7 @@ function purchaseOrderForm(output, options, chosen = {}) {
    const sent = await api('/api/finance-ledger/proposals', {method:'POST', body:JSON.stringify({
     kind:'finance_po', evidence:'Purchase order entered for the selected project',
     data:{project_id:selected.id, entity_id:selected.company_id, supplier_id:Number(form.elements.supplier_id.value),
-          po_number:said('po_number'), amount_paise:amount, ...(lines.length ? {lines} : {}), ...extra},
+          po_number:said('po_number'), amount_paise:amount, ...(lines.length ? {lines} : {}), ...extra, ...(chosen.replaces ? {replaces_po_id: Number(chosen.replaces)} : {})},
    })});
    delete form.dataset.edited;   // sent: closing the panel must not ask about it
    poKept = null;

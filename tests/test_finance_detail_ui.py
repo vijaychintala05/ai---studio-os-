@@ -106,7 +106,7 @@ def test_stock_drafts_use_the_ledger_field_names():
   const keptAfterSending = fdKept(state.gk.ui, 'issue').reference;
   await s.enable({values: {inventory_code: '1400', grni_code: '2200'}});
   let bad = '';
-  try { await s.grn({values: {quantity: '1.5', unit: '10', reference: 'x'}}); } catch (e) { bad = e.message; }
+  try { await s.grn({values: {quantity: '1.5555', unit: '10', reference: 'x'}}); } catch (e) { bad = e.message; }
   const keptAfterRefusal = fdKept(state.gk.ui, 'grn');
   const html = await settle(fdView);
   console.log(JSON.stringify({bad, keptAfterSending, keptAfterRefusal, incomplete, beforeIncomplete, afterIncomplete, retainedIncomplete, missingDue, retainedMissingDue, afterMissingDue, mismatch, mismatchCalls, retainedMismatch, fractional, negative, html,
@@ -123,9 +123,9 @@ def test_stock_drafts_use_the_ledger_field_names():
     assert bill_0 == {'invoice_number': 'INV-0', 'amount_paise': 175250, 'gst_rate_bps': 0, 'bill_date': '2026-12-10', 'due_date': '2026-12-10', 'payment_terms_days': 0}
     assert set(issue) == {'po_id', 'quantity', 'issue_reference', 'idempotency_key'}
     assert set(enable) == {'entity_id', 'inventory_code', 'grni_code'}
-    assert 'whole number' in got['bad']
-    assert got['keptAfterRefusal'] == {'quantity': '1.5', 'unit': '10', 'reference': 'x'} and got.get('keptAfterSending') is None
-    assert 'value="1.5"' in got['html'] and 'value="10"' in got['html']
+    assert 'at most three decimals' in got['bad']
+    assert got['keptAfterRefusal'] == {'quantity': '1.5555', 'unit': '10', 'reference': 'x'} and got.get('keptAfterSending') is None
+    assert 'value="1.5555"' in got['html'] and 'value="10"' in got['html']
     assert 'both dates' in got['incomplete'] and got['beforeIncomplete'] == got['afterIncomplete'] == 1
     assert got['retainedIncomplete'] == {'invoice': 'INV-1', 'amount': '1752.50', 'bill_date': '', 'due_date': '', 'terms': ''}
     assert 'both dates' in got['missingDue'] and got['afterMissingDue'] == 1

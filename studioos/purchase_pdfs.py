@@ -54,8 +54,8 @@ def render_purchase_order_pdf(db: Session, po_id: int) -> bytes:
     proj = db.get(Project, po.project_id)
     lines = db.scalars(select(PoLine).where(PoLine.po_id == po.id).order_by(PoLine.id)).all()
     billed = po_billed_paise(db, po.id)
-    rows = [{'item': str(ln.item), 'qty': ln.qty, 'unit_rate_paise': ln.unit_rate_paise,
-             'line_total_paise': ln.qty * ln.unit_rate_paise} for ln in lines]
+    from .purchase_orders import line_out
+    rows = [{**line, 'qty': f"{line['qty']:,} {line['unit']}".strip()} for line in map(line_out, lines)]
     if not rows:
         rows = [{'item': f'Purchase Order {po.po_number}', 'qty': 1, 'unit_rate_paise': po.amount_paise,
                  'line_total_paise': po.amount_paise}]

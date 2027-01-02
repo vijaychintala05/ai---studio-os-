@@ -98,7 +98,7 @@ NEVER = {
         finance_allocation_undos sales_advance_allocations sales_credit_note_allocations finance_bank_matches
         finance_bank_match_parts finance_bank_unmatches finance_bank_unreconciliations
         finance_bank_period_rec_undos finance_bank_line_exclusions finance_bank_line_restores
-        finance_deposit_parts finance_account_budget_clears finance_bank_rule_stops finance_entry_moves
+        finance_deposit_parts finance_account_budget_clears finance_po_closures finance_bank_rule_stops finance_entry_moves
         finance_expense_billings finance_journal_tags payment_reversals
     """.split(),
 }

@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import re
 
+from .quantity import line_amount, parse_quantity
+
 MAX_LINES = 50
 # How far above the BOQ quantity an item may be ordered (wastage, cut-offs, breakage) before the owner decides.
 # One setting for every trade for now (owner's default, 9 Dec 2026); a per-trade table would go here.
@@ -18,13 +20,19 @@ def item_key(name) -> str:
     return ' '.join(sorted(re.findall(r'[a-z0-9]+', text)))
 
 
+def units() -> tuple:
+    """The firm's one unit list."""
+    from .work_mgmt_models import BOQ_UNITS
+    return BOQ_UNITS
+
+
 def validate_lines(lines, amount_paise):
-    """lines: [{'item','qty','unit_rate_paise','estimate_qty'(optional)}]; the lines must add up to the PO value."""
+    """lines: [{'item','qty','unit_rate_paise','unit' and 'estimate_qty'(optional)}]; a quantity may have three decimals, and the lines must add up to the PO value."""
     if not isinstance(lines, list) or not 1 <= len(lines) <= MAX_LINES:
         raise ValueError(f'A PO with line detail needs 1 to {MAX_LINES} lines')
     total, seen = 0, set()
     for ln in lines:
-        if not isinstance(ln, dict) or set(ln) - {'item', 'qty', 'unit_rate_paise', 'estimate_qty', 'boq_item_id'} or not {'item', 'qty', 'unit_rate_paise'} <= set(ln):
+        if not isinstance(ln, dict) or set(ln) - {'item', 'qty', 'unit', 'unit_rate_paise', 'estimate_qty', 'boq_item_id'} or not {'item', 'qty', 'unit_rate_paise'} <= set(ln):
             raise ValueError('Each line needs an item, a quantity and a unit rate')
         item = ln['item']
         if not isinstance(item, str) or not 1 <= len(item.strip()) <= 120:
@@ -32,12 +40,16 @@ def validate_lines(lines, amount_paise):
         if item.strip().casefold() in seen:
             raise ValueError(f"The item {item.strip()} appears on two lines; combine them")
         seen.add(item.strip().casefold())
-        for key in ('qty', 'unit_rate_paise') + (('estimate_qty',) if 'estimate_qty' in ln else ()):
-            if type(ln[key]) is not int or ln[key] <= 0:
-                raise ValueError(f'{key} must be a whole number above zero')
+        if type(ln['unit_rate_paise']) is not int or ln['unit_rate_paise'] <= 0:
+            raise ValueError(f'Enter the rate of {item.strip()}, above zero.')
+        milli = parse_quantity(ln['qty'] if type(ln['qty']) in (int, float) else None, f'The quantity of {item.strip()}')
+        if 'estimate_qty' in ln:
+            parse_quantity(ln['estimate_qty'] if type(ln['estimate_qty']) in (int, float) else None, f'The estimate for {item.strip()}')
+        if 'unit' in ln and ln['unit'] not in units():
+            raise ValueError(f"Choose a unit from the list: {', '.join(units())}.")
         if 'boq_item_id' in ln and (type(ln['boq_item_id']) is not int or ln['boq_item_id'] <= 0):
             raise ValueError('The BOQ item must be chosen from the project\'s BOQ')
-        total += ln['qty'] * ln['unit_rate_paise']
+        total += line_amount(milli, ln['unit_rate_paise'])
     if total != amount_paise:
         raise ValueError('The lines (quantity times rate) must add up to the PO value')
 

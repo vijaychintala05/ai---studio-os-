@@ -521,6 +521,8 @@ class RfiIn(BaseModel):
     rfi_no: str = Field(min_length=1, max_length=80)
     kind: str = Field(default='rfi')
     title: str = Field(min_length=1, max_length=240)
+    question: str = Field(default='', max_length=4000)
+    answer_by_id: int | None = None          # the person who must answer
     due_date: str | None = Field(default=None, max_length=10)
     response: str = Field(default='', max_length=2000)
 
@@ -532,7 +534,26 @@ class RfiPatch(BaseModel):
     rfi_no: str | None = Field(default=None, min_length=1, max_length=80)
     kind: str | None = None
     title: str | None = Field(default=None, min_length=1, max_length=240)
+    question: str | None = Field(default=None, max_length=4000)
+    answer_by_id: int | None = None          # 0 takes the person off
     due_date: str | None = Field(default=None, max_length=10)
+
+
+def _answerer(db, project_id, user_id):
+    """Somebody active who can open the project, or nobody."""
+    if not user_id:
+        return None
+    person = db.get(User, user_id)
+    if person is None or not person.active or not can_access_project(db, person, project_id):
+        raise HTTPException(422, 'Choose someone who works on this project to answer.')
+    return person.id
+
+
+def rfi_out(db, r) -> dict:
+    person = db.get(User, r.answer_by_id) if r.answer_by_id else None
+    return {'id': r.id, 'project_id': r.project_id, 'rfi_no': r.rfi_no, 'kind': r.kind, 'title': r.title, 'question': r.question or '',
+            'answer_by_id': r.answer_by_id, 'answer_by': (person.display_name or person.username) if person else '',
+            'status': r.status, 'due_date': r.due_date, 'response': r.response or ''}
 
 
 @router.get('/rfis')
@@ -550,9 +571,7 @@ def list_rfis(project_id: int | None = None, user: User = Depends(current_user),
     pnames = {p.id: p.name for p in db.scalars(select(Project))}
     rows = list(db.scalars(q.order_by(ProjectRfi.id.desc())))
     return {'rfis': [
-        {'id': r.id, 'project_id': r.project_id, 'project_name': pnames.get(r.project_id, ''),
-         'rfi_no': r.rfi_no, 'kind': r.kind, 'title': r.title, 'status': r.status,
-         'due_date': r.due_date, 'response': r.response or ''}
+        {**rfi_out(db, r), 'project_name': pnames.get(r.project_id, '')}
         for r in rows
     ]}
 
@@ -564,9 +583,18 @@ def build_rfi(db, user, v):
     r = ProjectRfi(
         project_id=v.project_id, rfi_no=v.rfi_no.strip(), kind=v.kind,
         title=v.title.strip(), status='open', due_date=_iso(v.due_date, 'Due date'),
+        question=v.question.strip() or None, answer_by_id=_answerer(db, v.project_id, v.answer_by_id),
         response=v.response.strip(), created_by=user.id,
     )
     return r
+
+
+def _ask(db, r, user):
+    """Tell the person who must answer, once, unless they chose themselves."""
+    if r.answer_by_id and r.answer_by_id != user.id:
+        from . import notifications
+        notifications.send(db, [r.answer_by_id], kind='rfi_asked', urgency='normal', title='A question needs your answer',
+                           body=f'{r.rfi_no}: {r.title}', link='/#/rfiboq', created_by_id=user.id)
 
 
 @router.post('/rfis')
@@ -575,9 +603,10 @@ def create_rfi(v: RfiIn, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Se
     db.add(r)
     db.flush()
     add_audit(db, 'create', 'rfi', r.id, 'Added RFI or submittal', actor=user.username)
+    _ask(db, r, user)
     db.commit()
     db.refresh(r)
-    return {'rfi': {'id': r.id, 'project_id': r.project_id, 'rfi_no': r.rfi_no, 'kind': r.kind, 'title': r.title, 'status': r.status, 'due_date': r.due_date, 'response': r.response}}
+    return {'rfi': rfi_out(db, r)}
 
 
 def patch_rfi(db, user, r, v):
@@ -600,6 +629,10 @@ def patch_rfi(db, user, r, v):
         if not v.title.strip():
             raise HTTPException(422, 'Give the subject.')
         r.title = v.title.strip()
+    if v.question is not None:
+        r.question = v.question.strip() or None
+    if v.answer_by_id is not None:
+        r.answer_by_id = _answerer(db, r.project_id, v.answer_by_id)
     if v.due_date is not None:
         r.due_date = _iso(v.due_date, 'Due date')
     return r
@@ -610,11 +643,14 @@ def update_rfi(rfi_id: int, v: RfiPatch, user: User = Depends(permit(*WORK_WRITE
     r = db.get(ProjectRfi, rfi_id)
     if r is None:
         raise HTTPException(404, 'RFI/Submittal not found.')
+    before = r.answer_by_id
     r = patch_rfi(db, user, r, v)
     db.flush()
+    if r.answer_by_id != before:
+        _ask(db, r, user)
     add_audit(db, 'update', 'rfi', r.id, 'Updated RFI or submittal', actor=user.username)
     db.commit()
-    return {'rfi': {'id': r.id, 'rfi_no': r.rfi_no, 'kind': r.kind, 'title': r.title, 'status': r.status, 'due_date': r.due_date, 'response': r.response}}
+    return {'rfi': rfi_out(db, r)}
 
 
 # ---- 5. BOQ & Quantity Progress (integer paise) --------------------------------------------------------------

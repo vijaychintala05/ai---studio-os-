@@ -100,16 +100,17 @@ const ML_LISTS = {
     main: 'supplier_name', title: 'Purchase orders', one: 'order', many: 'orders', sub: 'Every approved order, with what is billed and what is still to bill.',
     url: () => '/api/books/orders-list', rows: d => d.orders, more: d => Number(d.total) > d.orders.length, date: 'order_date', amount: 'amount_paise', sort: ['id', -1],
     search: x => [x.supplier_name, x.po_number, x.project, x.company, x.items, x.delivery_place, x.note],
-    views: [['', 'All', () => true], ...['Not billed', 'Partly billed', 'Billed'].map(s => [s, s, x => x.status === s])],
+    views: [['', 'All', () => true], ...['Not billed', 'Partly billed', 'Billed', 'Closed', 'Cancelled'].map(s => [s, s, x => x.status === s])],
     filters: [mlChoice('supplier_name', 'Supplier'), mlChoice('project', 'Project'), mlChoice('company', 'Company')],
     scoped: true,
     columns: [mlDate('order_date', 'Order date'),
       mlCol('po_number', 'Order', {wrap: false, html: x => `<a class="link-btn ml-open" href="/api/books/purchase-orders/${Number(x.id)}/pdf" target="_blank" rel="noopener">${esc(x.po_number)}</a>`}),
       mlCol('supplier_name', 'Supplier', {html: x => `<button type="button" class="link-btn" data-sense-open-party="${Number(x.supplier_id)}">${esc(x.supplier_name || 'Supplier')}</button>`}),
       mlCol('project', 'Project'), mlCol('items', 'Items'), mlDate('delivery_date', 'Deliver by'), mlCol('delivery_place', 'Deliver to', {off: true}),
-      mlCol('status', 'Status', {html: x => pill(x.status, {Billed: 'good', 'Partly billed': 'warn'}[x.status] || '')}),
+      mlCol('status', 'Status', {html: x => pill(x.status, {Billed: 'good', 'Partly billed': 'warn'}[x.status] || '') + (x.why_ended ? `<div class="muted">${esc(x.why_ended)}</div>` : '')}),
       mlCol('received', 'Goods', {html: x => (x.received ? pill(x.received, x.received === 'All received' ? 'good' : 'warn') : '<span class="muted">Not recorded</span>')}), mlCol('company', 'Company', {off: true}),
-      mlMoney('amount_paise', 'Amount'), mlMoney('left_paise', 'Still to bill')],
+      mlMoney('amount_paise', 'Amount'), mlMoney('left_paise', 'Still to bill'),
+      mlCol('can_close', 'Change', {html: x => (!isAdmin() || !x.can_close ? '' : `<div class="row-actions">${x.can_change ? `<button type="button" class="btn btn-secondary btn-sm" data-po-change="${Number(x.id)}">Change</button>` : ''}<button type="button" class="btn btn-secondary btn-sm" data-po-end="${Number(x.id)}">${x.can_change ? 'Cancel order' : 'Close order'}</button></div>`)})],
     actions: () => (isAdmin() ? '<button type="button" class="btn btn-primary" data-sense-new="order-new">+ New purchase order</button>' : ''),
     empty: 'No purchase orders approved yet.',
   },
@@ -203,7 +204,7 @@ function mlTable(kind, all) {
     const n = base.filter(test).length;
     return key && !n && st.view !== key ? '' : `<button type="button" data-gk-click="mlView" data-id="${esc(key)}" aria-pressed="${st.view === key}">${esc(label)} (${n})</button>`;
   }).join('') + '</div>';
-  const total = def.amount ? ` · Total ${mlRs(rows.reduce((sum, x) => sum + Number(x[def.amount] || 0), 0))}` : '';
+  const total = def.amount ? ` · Total ${mlRs(rows.reduce((sum, x) => sum + (x.status === 'Cancelled' ? 0 : Number(x[def.amount] || 0)), 0))}` : '';
   const summary = `<p class="ml-summary" aria-live="polite">${esc(mlCount(def, rows.length) + total)}</p></div>`;
   const narrowed = (def.scoped || kind === 'expenses') && state.scope?.project_id;
   if (!rows.length) return pills + summary + `<div class="ml-none"><p>${esc(narrowed && !mlFiltered(kind) ? `No ${def.many} for ${state.scope.name}.` : all.length ? `No ${def.many} match these filters.` : def.empty)}</p>` +
@@ -475,3 +476,28 @@ const mlMenusShut = e => {
 document.addEventListener('click', mlMenusShut);
 document.addEventListener('keydown', mlMenusShut);
 document.addEventListener('scroll', e => { if (!e.target.closest?.('.money-more-menu')) mlMenusShut(e); }, {capture: true, passive: true});
+
+/* An approved order is changed by a new one that takes its place, or ended. Both go for approval. */
+document.addEventListener('click', async e => {
+  const b = e.target.closest?.('[data-po-change],[data-po-end]');
+  if (!b) return;
+  const order = (mlData('orders')?.orders || []).find(x => Number(x.id) === Number(b.dataset.poChange || b.dataset.poEnd));
+  if (!order) return;
+  if (b.dataset.poChange) {
+    openPurchaseOrder({...order, project_id: order.project_ids[0], replaces: order.id, was: order.po_number,
+      lines: order.lines.map(x => ({item: x.item, qty: String(x.qty), unit: x.unit, rate: (x.unit_rate_paise / 100).toFixed(2)}))});
+    return;
+  }
+  const reason = await askReason(order.can_change ? `Cancel order ${order.po_number}? No bill or goods can be entered on it after this.`
+    : `Close order ${order.po_number}? ${mlRs(order.left_paise)} of it will not be expected any more. What is already entered stays.`, 'Send for approval');
+  if (!reason) return;
+  b.disabled = true;
+  try {
+    const sent = await api('/api/universal/proposals', {method: 'POST', body: JSON.stringify({kind: 'finance_close_po', data: {po_id: Number(order.id), reason}, evidence: 'Ended from the list of purchase orders'})});
+    await refresh();
+    await senseOfferImmediateReview(sent.ticket_id, `${order.can_change ? 'Cancelling' : 'Closing'} order ${order.po_number} sent for approval`);
+  } catch (err) {
+    notify(err.message, true);
+    if (b.isConnected) b.disabled = false;
+  }
+});

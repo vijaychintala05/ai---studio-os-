@@ -98,7 +98,7 @@ def test_a_saved_purchase_order_says_where_to_change_it(admin):
     save(admin, propose(admin, 'finance_po', {'entity_id': ent, 'supplier_id': supplier, 'project_id': pid, 'po_number': 'FICT-UNDO', 'amount_paise': 1000}))
     with SessionLocal() as db:
         ticket = db.scalar(select(ApprovalTicket.id).order_by(ApprovalTicket.id.desc()))
-    assert 'make a new one in Money, Purchase orders' in admin.get(f'/api/tickets/{ticket}').json()['undo_note']
+    assert 'open Money, Purchase orders and use the buttons beside the order' in admin.get(f'/api/tickets/{ticket}').json()['undo_note']
 
 
 # ------------------------------------------------------------------ alerts

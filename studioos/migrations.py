@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 126
+LATEST_VERSION = 127
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -137,6 +137,14 @@ QUOTE_LINE_DISCOUNT_COLUMNS = {
 }
 # v102: an account's profile row can carry a changed masked bank number and whether it takes postings once it is no
 # longer a group (gl_accounts and registered_banks are never edited, so the newest profile row says what changed).
+# v127: orders in parts of a unit, with the unit; the question of an RFI and who answers it; a corrected project update.
+V127_COLUMNS = {
+    'finance_po_lines': {'quantity_milli': 'BIGINT CONSTRAINT ck_po_line_qty_milli CHECK (quantity_milli > 0)', 'unit': 'VARCHAR(20)'},
+    'finance_goods_receipts': {'quantity_milli': 'BIGINT CONSTRAINT ck_grn_qty_milli CHECK (quantity_milli > 0)'},
+    'finance_material_issues': {'quantity_milli': 'BIGINT CONSTRAINT ck_issue_qty_milli CHECK (quantity_milli > 0)'},
+    'project_rfis': {'question': 'TEXT', 'answer_by_id': 'INTEGER REFERENCES users(id)'},
+    'project_updates': {'replaces_id': 'INTEGER REFERENCES project_updates(id)', 'removed': 'BOOLEAN'},
+}
 ACCOUNT_PROFILE_COLUMNS = {
     'masked_identifier': 'VARCHAR(40)',
     'posting_allowed': 'BOOLEAN',
@@ -215,6 +223,8 @@ def _apply_migrations(engine, connection=None):
     needed_columns.setdefault('project_milestones', set()).add('stage_id')
     needed_columns.setdefault('sales_receipts', set()).add('note')
     needed_columns.setdefault('tasks', set()).add('assignee_id')
+    for table, columns in V127_COLUMNS.items():
+        needed_columns.setdefault(table, set()).update(columns)
     missing_columns={t:cols-{x['name'] for x in inspector.get_columns(t)}
                      for t,cols in needed_columns.items() if t in existing}
     # Version marker advances independently from any direct CREATE TABLE.
@@ -766,6 +776,13 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 126, 'Private notes on records', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=126)"))
+        # v127: nullable columns on five tables, and finance_po_closures, a new table made by create_all. Additive only.
+        for table, columns in V127_COLUMNS.items():
+            for name, spec in columns.items():
+                add_column(table, name, spec)
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 127, 'Order units, part quantities and closing an order; RFI question; corrected project updates', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=127)"))
         # v112: checking in from a phone. Three new tables from create_all, and one nullable column: a person's own working days.
         add_column('people_jobs', 'work_week', 'VARCHAR(300)')
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "

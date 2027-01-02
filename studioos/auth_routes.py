@@ -14,7 +14,7 @@ import os
 from datetime import timedelta
 from io import BytesIO
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select, func, delete
 from sqlalchemy.exc import IntegrityError
@@ -29,10 +29,12 @@ from .deps import get_db
 from .email_notices import address_ok, email_needed, profile_needed
 from .roles import role_lists
 from .security import (current_user, permit, ROLES, hash_password, password_ok, make_session, rotate_session, user_dict,
-                       check_new_password, end_user_sessions, admin_needs_2fa, admin_2fa_required, setup_code, passwordless)
+                       check_new_password, end_user_sessions, signed_in, admin_needs_2fa, admin_2fa_required, setup_code, passwordless)
 
 router = APIRouter()
 PASSWORDS_OFF='Passwords are switched off. Sign in with your passkey.'
+# One answer whatever was wrong, so it never tells which accounts exist.
+WRONG_SIGN_IN='The email, username or password is not right'
 NO_PASSWORD='!no-password-passkey-only'   # not a valid hash: password_ok() can never match it
 
 
@@ -161,10 +163,10 @@ def login(v:LoginIn, request:Request, response:Response):
             _main().dummy_password_check(v.password)
         if not user or not password_ok(v.password,user.password_hash):
             _record_failure(db,key,ip)
-            raise HTTPException(401,'Invalid username or password')
+            raise HTTPException(401,WRONG_SIGN_IN)
         user=db.scalar(select(User).where(User.id==user.id,User.active.is_(True)).with_for_update())
         if not user:
-            raise HTTPException(401,'Invalid username or password')
+            raise HTTPException(401,WRONG_SIGN_IN)
         if user.totp_enabled:
             if not v.otp.strip():
                 # Password correct; ask for the second factor. Nothing is counted or issued.
@@ -184,7 +186,7 @@ def login(v:LoginIn, request:Request, response:Response):
         db.execute(delete(LoginAttempt).where(LoginAttempt.key_type=='user',LoginAttempt.key==key))
         token,csrf=make_session(db,user)
         _session_cookies(response,token,csrf)
-        return {'user':user_dict(user),'two_factor_setup_required':admin_needs_2fa(user), 'email_needed':email_needed(user), 'profile_needed':profile_needed(user), 'roles': role_lists()}
+        return {'user':signed_in(user),'two_factor_setup_required':admin_needs_2fa(user), 'email_needed':email_needed(user), 'profile_needed':profile_needed(user), 'roles': role_lists()}
 
 
 # ---- first-time owner setup ---------------------------------------------------
@@ -243,7 +245,7 @@ def owner_setup(v:OwnerSetupIn,request:Request,response:Response):
             return {'enrolment_link':link_url(token),'enrolment_expires_at':expires.isoformat()}
         token,csrf=make_session(db,owner)
         _session_cookies(response,token,csrf)
-        return {'user':user_dict(owner),'two_factor_setup_required':admin_needs_2fa(owner), 'email_needed':email_needed(owner), 'profile_needed':profile_needed(owner), 'roles': role_lists()}
+        return {'user':signed_in(owner),'two_factor_setup_required':admin_needs_2fa(owner), 'email_needed':email_needed(owner), 'profile_needed':profile_needed(owner), 'roles': role_lists()}
 
 
 # ---- forgot password ----------------------------------------------------------
@@ -294,7 +296,7 @@ def forgot_password(v:ForgotPasswordIn,request:Request):
 
 @router.get('/api/auth/me')
 def whoami(user:User=Depends(current_user)):
-    return {'user':user_dict(user),'two_factor_setup_required':admin_needs_2fa(user), 'email_needed':email_needed(user), 'profile_needed':profile_needed(user), 'roles': role_lists()}
+    return {'user':signed_in(user),'two_factor_setup_required':admin_needs_2fa(user), 'email_needed':email_needed(user), 'profile_needed':profile_needed(user), 'roles': role_lists()}
 
 
 class MyEmailIn(BaseModel):
@@ -614,7 +616,7 @@ def set_user_role(user_id:int,v:RoleIn,user:User=Depends(permit('admin')),db:Ses
 
 
 @router.post('/api/users/{user_id}/reset-password')
-def reset_user_password(user_id:int,v:PasswordResetIn,user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
+def reset_user_password(user_id:int,v:PasswordResetIn,after:BackgroundTasks,user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
     """Admin sets a new password for an employee and signs them out everywhere."""
     if passwordless():raise HTTPException(409,'Passwords are switched off. Use Sign-in link or Lost device instead.')
     target=_managed_user(db,user_id,user)
@@ -623,11 +625,14 @@ def reset_user_password(user_id:int,v:PasswordResetIn,user:User=Depends(permit('
     target.password_hash=hash_password(v.new_password)
     ended=end_user_sessions(db,target.id)
     add_audit(db,'reset_password','user',target.id,f'Password reset for {target.username}; {ended} sessions ended',actor=user.username)
-    db.commit();return {'ok':True,'sessions_ended':ended}
+    db.commit()
+    from .password_reset_routes import tell_changed
+    after.add_task(tell_changed,target.id,f'{user.display_name or user.username} set a new password for you')
+    return {'ok':True,'sessions_ended':ended}
 
 
 @router.post('/api/auth/change-password')
-def change_own_password(v:PasswordChangeIn,request:Request,response:Response,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def change_own_password(v:PasswordChangeIn,request:Request,after:BackgroundTasks,response:Response,user:User=Depends(current_user),db:Session=Depends(get_db)):
     """Any user changes their own password; their other sessions are signed out."""
     if passwordless():raise HTTPException(409,PASSWORDS_OFF)
     me=_locked_me(db,user)
@@ -645,6 +650,8 @@ def change_own_password(v:PasswordChangeIn,request:Request,response:Response,use
     add_audit(db,'change_password','user',me.id,f'{me.username} changed their password; {ended} other sessions ended',actor=me.username)
     db.commit()
     _session_cookies(response,token,csrf)
+    from .password_reset_routes import tell_changed
+    after.add_task(tell_changed,me.id,'Your password was changed in My account')
     return {'ok':True,'other_sessions_ended':ended}
 
 

@@ -50,7 +50,7 @@ function wmRestoreRfiDraft() {
 }
 
 function wmSetRfiFormDisabled(disabled) {
-  $('wmRfiForm')?.querySelectorAll('input, select, button').forEach(field => { field.disabled = disabled; });
+  $('wmRfiForm')?.querySelectorAll('input, select, textarea, button').forEach(field => { field.disabled = disabled; });
 }
 
 function wmQuery(tasks = false) {
@@ -145,6 +145,8 @@ const wmPickChip = (id, label, ic, name, options) => fieldChip({id, label, icon:
 const wmDateChip = (id, label, name, o = {}) => fieldChip({id, label, icon: o.due ? 'overdue' : 'calendar', kind: 'date', prefix: true, clear: true, due: o.due, control: `<input class="form-input" id="${id}" name="${name}" type="date">`});
 const wmOptions = (rows, chosen) => (rows || []).map(x => `<option value="${esc(x)}"${x === chosen ? ' selected' : ''}>${esc(x)}</option>`).join('');
 
+const wmAnswerers = () => (state.wm.options.people || []).filter(p => p.role !== 'viewer').map(p => `<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('');
+
 const WM_NEW = {
   drawing: {id: 'wmDrawingForm', title: 'New drawing', save: 'Save drawing', body: tax => `
     ${fcLead('wmDrwTitle', 'Title', 'name="title" required maxlength="240"', {placeholder: 'Drawing title'})}
@@ -170,9 +172,11 @@ const WM_NEW = {
       ${wmPickChip('wmMsStage', 'Follows stage', 'done', 'stage_id', wmStageOpts((state.wm.options.projects || [])[0]?.id))}</div>`},
   rfi: {id: 'wmRfiForm', title: 'New RFI or submittal', save: 'Save RFI', body: () => `
     ${fcLead('wmRfiTitle', 'Subject', 'name="title" required maxlength="240"')}
+    <label class="field" for="wmRfiQuestion"><span>Question</span><textarea class="form-input" id="wmRfiQuestion" name="question" rows="3" maxlength="4000" placeholder="What do you need to know?"></textarea></label>
     <div class="fc-chips">${wmProjectChip('wmRfiProj')}
       ${wmTextChip('wmRfiNo', 'Ref no.', 'sheet', 'name="rfi_no" placeholder="Ref no." required maxlength="80"')}
       ${wmPickChip('wmRfiKind', 'Type', 'swatch', 'kind', '<option value="rfi">RFI</option><option value="submittal">Submittal</option>')}
+      ${wmPickChip('wmRfiWho', 'Who answers', 'person', 'answer_by_id', '<option value="">Nobody yet</option>' + wmAnswerers())}
       ${wmDateChip('wmRfiDue', 'Due date', 'due_date', {due: true})}</div>`},
   boq: {id: 'wmBoqForm', title: 'New quantity item', save: 'Add BOQ item', body: tax => `
     ${fcLead('wmBoqDesc', 'Description', 'name="description" required maxlength="240"', {placeholder: 'Item, e.g. Marble flooring'})}
@@ -284,7 +288,7 @@ function wmQty(n) {
 function wmRfiBoqTab() {
   const canWrite = roleIn('WORK_ROLES');
   const rRows = (state.wm.rfis || []).map(r => `
-    <tr><td><strong>${esc(r.rfi_no)}</strong> (${r.kind === 'rfi' ? 'RFI' : 'Submittal'})</td><td>${esc(r.title)}<div class="muted">${esc(r.project_name)}</div></td><td>${WM_CAN_WRITE() ? wmStatusSelect('rfis', r.id, r.status, (state.wm.options.taxonomy || {}).rfi_statuses || []) : `<span class="badge">${esc(wmWord(r.status))}</span>`}</td><td>${wmRfiLate(r) ? pill(wmDay(r.due_date), 'critical') + ' <span class="muted">Overdue</span>' : esc(wmDay(r.due_date))}</td><td>${wmEditButton('rfis', r)}</td></tr>`).join('');
+    <tr><td><strong>${esc(r.rfi_no)}</strong> (${r.kind === 'rfi' ? 'RFI' : 'Submittal'})</td><td>${esc(r.title)}${r.question ? `<div>${esc(r.question)}</div>` : ''}${r.response ? `<div><strong>Answer:</strong> ${esc(r.response)}</div>` : ''}<div class="muted">${esc([r.project_name, r.answer_by ? 'To be answered by ' + r.answer_by : ''].filter(Boolean).join(' · '))}</div></td><td>${WM_CAN_WRITE() ? wmStatusSelect('rfis', r.id, r.status, (state.wm.options.taxonomy || {}).rfi_statuses || []) : `<span class="badge">${esc(wmWord(r.status))}</span>`}</td><td>${wmRfiLate(r) ? pill(wmDay(r.due_date), 'critical') + ' <span class="muted">Overdue</span>' : esc(wmDay(r.due_date))}</td><td>${wmEditButton('rfis', r)}</td></tr>`).join('');
   const bRows = (state.wm.boq || []).map(b => `
     <tr><td><strong>${esc(b.item_code)}</strong></td><td>${esc(b.description)}<div class="muted">${esc(b.project_name)}</div></td><td>${esc(wmQty(b.completed_qty))} / ${esc(wmQty(b.planned_qty))} ${esc(b.unit)} (${Number(b.pct)}%)${WM_CAN_WRITE() ? `<div class="wm-inline"><input class="form-input" type="number" min="0" step="0.1" value="${Number(b.completed_qty)}" data-wm-qty="${Number(b.id)}" aria-label="Completed quantity for ${esc(b.item_code)}"> <button type="button" class="btn btn-secondary btn-sm" data-wm-qty-save="${Number(b.id)}">Save</button></div>` : ''}</td><td>${esc(inr(b.rate_paise / 100))}</td><td>${wmEditButton('boq', b)}</td></tr>`).join('');
   return wmEditPanel(['rfis', 'boq']) + `
@@ -554,6 +558,8 @@ document.addEventListener('submit', async e => {
           rfi_no: String(f.get('rfi_no') || '').trim(),
           kind: String(f.get('kind') || 'rfi'),
           title: String(f.get('title') || '').trim(),
+          question: String(f.get('question') || '').trim(),
+          answer_by_id: Number(f.get('answer_by_id')) || null,
           due_date: String(f.get('due_date') || '') || null,
         }),
       });
@@ -629,8 +635,10 @@ const WM_EDIT = {
     ['rfi_no', 'Ref no.', 'text', 'required maxlength="80"'],
     ['kind', 'Type', 'select', '', () => [['rfi', 'RFI'], ['submittal', 'Submittal']]],
     ['title', 'Subject', 'text', 'required maxlength="240"'],
+    ['question', 'Question', 'textarea', 'rows="3" maxlength="4000"'],
+    ['answer_by_id', 'Who answers', 'select', '', () => [['0', 'Nobody yet'], ...(state.wm.options.people || []).filter(p => p.role !== 'viewer').map(p => [String(p.id), p.name])]],
     ['due_date', 'Due date', 'date', ''],
-    ['response', 'Response', 'text', 'maxlength="2000"'],
+    ['response', 'Response', 'textarea', 'rows="3" maxlength="2000"'],
   ]},
   boq: {list: 'boq', what: b => `BOQ item ${b.item_code}`, url: id => `/api/work-mgmt/boq/${id}`, fields: [
     ['item_code', 'Code', 'text', 'required maxlength="80"'],
@@ -651,7 +659,7 @@ function wmDrawingFiles(d) {
 // What the form shows for a saved field: rupees for the BOQ rate, the stored value otherwise.
 function wmEditValue(kind, rec, name) {
   if (kind === 'boq' && name === 'rate_rupees') return String(Number(rec.rate_paise || 0) / 100);
-  if (name === 'stage_id') return String(Number(rec.stage_id || 0));
+  if (name === 'stage_id' || name === 'answer_by_id') return String(Number(rec[name] || 0));
   if (name === 'progress_pct') return String(Number(rec.progress_pct || 0));
   const v = rec[name];
   return v === null || v === undefined ? '' : String(v);
@@ -678,6 +686,7 @@ function wmEditPanel(kinds) {
     const value = wmEditValue(ed.kind, rec, name);
     const control = type === 'select'
       ? `<select class="form-input" id="${id}" name="${name}">${(opts ? opts() : []).map(([v, t]) => `<option value="${esc(v)}"${v === value ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`
+      : type === 'textarea' ? `<textarea class="form-input" id="${id}" name="${name}" ${attrs}>${esc(value)}</textarea>`
       : `<input class="form-input" id="${id}" name="${name}" type="${type}" value="${esc(value)}" ${attrs}>`;
     return `<div class="field"><label for="${id}">${esc(label)}</label>${control}</div>`;
   }).join('');
