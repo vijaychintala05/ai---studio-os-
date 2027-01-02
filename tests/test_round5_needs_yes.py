@@ -119,6 +119,7 @@ def test_a_weekly_update_can_be_corrected_and_removed(admin):
 def test_an_rfi_holds_its_question_and_tells_who_must_answer(admin):
     pid = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Villa', 'budget': '100000'}).json()['id']
     c, uid = staff(admin, 'fict.answer', 'architect')
+    assert write(c, 'put', '/api/notifications/quiet-hours', {'quiet_start': 0, 'quiet_end': 0}).status_code == 200   # or notices wait from 9 pm to 7 am
     body = {'project_id': pid, 'rfi_no': 'RFI-001', 'title': 'Fictional riser', 'question': 'Where does the fictional riser go?', 'answer_by_id': uid}
     assert write(admin, 'post', '/api/work-mgmt/rfis', body).status_code == 422          # not on this project yet
     write(admin, 'put', f'/api/projects/{pid}/members', {'user_ids': [uid]})
