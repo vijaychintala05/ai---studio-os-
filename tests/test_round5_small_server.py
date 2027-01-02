@@ -191,6 +191,7 @@ def test_a_date_of_birth_is_a_real_one_and_a_saved_phone_is_not_emptied(admin):
 
 def test_every_notice_can_be_marked_as_read_at_once(admin):
     c, uid = staff(admin, 'fict.reader', 'architect')
+    assert write(c, 'put', '/api/notifications/quiet-hours', {'quiet_start': 0, 'quiet_end': 0}).status_code == 200   # or notices wait from 9 pm to 7 am
     from studioos import notifications
     with SessionLocal() as db:
         for n in range(3):
