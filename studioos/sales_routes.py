@@ -352,7 +352,8 @@ def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINAN
             'invoice_id': linked_inv['id'] if linked_inv else None,
             'invoice_number': linked_inv['invoice_number'] if linked_inv else None,
             'invoices': taken['invoices'], 'billed_paise': taken['billed_paise'],
-            'left_paise': max(q.subtotal_paise - taken['billed_paise'], 0) if linked_inv else q.subtotal_paise,
+            'left_paise': (left := max(q.subtotal_paise - taken['billed_paise'], 0) if linked_inv else q.subtotal_paise),
+            'left_total_paise': round(left * q.total_paise / q.subtotal_paise) if q.subtotal_paise else left,      # with GST, like the quote's total
             'note': q.note,
             'lines': [{'description': l.description, 'sac_hsn': l.sac_hsn, 'billed_sac_hsn': codes.get(l.id, ''), 'quantity': qty_number(line_milli(l)),
                        'rate_paise': l.rate_paise, 'tax_rate_bps': l.tax_rate_bps,

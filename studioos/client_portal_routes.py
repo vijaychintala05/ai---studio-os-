@@ -314,8 +314,12 @@ class ContactIn(BaseModel):
     email: str = Field(default='', max_length=200)
 
 
-class ActiveIn(BaseModel):
-    active: bool
+class ContactChangeIn(BaseModel):
+    """Switch a person on or off, or correct their details. Only what is given changes."""
+    active: bool | None = None
+    name: str | None = Field(default=None, min_length=2, max_length=150)
+    phone: str | None = Field(default=None, max_length=20)
+    email: str | None = Field(default=None, max_length=200)
 
 
 def _project(db, project_id):
@@ -332,6 +336,17 @@ def _can_link(db: Session, user, project_id: int) -> bool:
     return user.role == 'admin' or (user.role in CLIENT_LINK_ROLES and can_access_project(db, user, project_id))
 
 
+def _project_client(db, project_id) -> dict | None:
+    """The client already on the project, so their details need not be typed again."""
+    from .db import Party
+    client_id = db.scalar(select(Project.client_id).where(Project.id == project_id))
+    row = db.get(Party, client_id) if client_id else None
+    if row is None or row.deleted_at is not None:
+        return None
+    phone, email = normalise_identifier(row.phone or ''), normalise_identifier(row.email or '')
+    return {'name': row.name, 'phone': phone[1] if phone[0] == 'phone' else '', 'email': email[1] if email[0] == 'email' else ''}
+
+
 @router.get('/api/portal/{project_id}')
 def staff_portal_status(project_id: int, user=Depends(permit(*CLIENT_LINK_ROLES)), db: Session = Depends(get_db)):
     if not _can_link(db, user, project_id):
@@ -346,6 +361,7 @@ def staff_portal_status(project_id: int, user=Depends(permit(*CLIENT_LINK_ROLES)
     return {'portal': {'slug': portal.slug, 'enabled': portal.enabled,
                        'address': f'{portal.slug}.{domain}' if domain else ''} if portal else None,
             'domain_set': bool(domain), 'codes_by': portal_sender.ready(), 'passkey_only': portal_passwordless(),
+            'client': _project_client(db, project_id),
             'can_manage': user.role == 'admin',          # only the owner changes the portal itself; a manager can send links
             'contacts': [{'id': c.id, 'name': c.name, 'phone': c.phone, 'email': c.email, 'active': c.active,
                           'passkeys': have.get(c.id, 0), 'party_id': c.party_id} for c in contacts]}
@@ -370,18 +386,25 @@ def staff_set_portal(project_id: int, v: PortalIn, user=Depends(permit('admin'))
     return {'slug': slug, 'enabled': v.enabled}
 
 
-@router.post('/api/portal/{project_id}/contacts')
-def staff_add_contact(project_id: int, v: ContactIn, user=Depends(permit('admin')), db: Session = Depends(get_db)):
-    project = _project(db, project_id)
-    phone_kind, phone = normalise_identifier(v.phone) if v.phone.strip() else ('', '')
-    email_kind, email = normalise_identifier(v.email) if v.email.strip() else ('', '')
-    if (v.phone.strip() and phone_kind != 'phone') or (v.email.strip() and email_kind != 'email'):
+def _ways_in(db, project_id, phone_text, email_text, but=None) -> tuple[str, str]:
+    """The phone and email a person signs in with, checked: real, at least one, and nobody else's on this project."""
+    phone_kind, phone = normalise_identifier(phone_text) if phone_text.strip() else ('', '')
+    email_kind, email = normalise_identifier(email_text) if email_text.strip() else ('', '')
+    if (phone_text.strip() and phone_kind != 'phone') or (email_text.strip() and email_kind != 'email'):
         raise HTTPException(422, 'Enter a valid 10-digit phone number and/or email address')
     if not phone and not email:
         raise HTTPException(422, 'A phone number or an email address is needed so the client can sign in')
     for col, val in ((ClientContact.phone, phone), (ClientContact.email, email)):
-        if val and db.scalar(select(ClientContact).where(ClientContact.project_id == project_id, col == val, ClientContact.active.is_(True))):
+        if val and db.scalar(select(ClientContact).where(ClientContact.project_id == project_id, col == val, ClientContact.active.is_(True),
+                                                         ClientContact.id != (but or 0))):
             raise HTTPException(409, 'Someone on this project already uses that phone number or email')
+    return phone, email
+
+
+@router.post('/api/portal/{project_id}/contacts')
+def staff_add_contact(project_id: int, v: ContactIn, user=Depends(permit('admin')), db: Session = Depends(get_db)):
+    project = _project(db, project_id)
+    phone, email = _ways_in(db, project_id, v.phone, v.email)
     # A person at the project's client: tied to that client's contact in Books (BOOKS_PROJECTS_GAPS H2).
     c = ClientContact(project_id=project_id, party_id=project.client_id, name=v.name.strip(), phone=phone, email=email,
                       created_by=user.username)
@@ -392,13 +415,22 @@ def staff_add_contact(project_id: int, v: ContactIn, user=Depends(permit('admin'
 
 
 @router.patch('/api/portal/{project_id}/contacts/{contact_id}')
-def staff_set_contact_active(project_id: int, contact_id: int, v: ActiveIn, user=Depends(permit('admin')), db: Session = Depends(get_db)):
+def staff_set_contact_active(project_id: int, contact_id: int, v: ContactChangeIn, user=Depends(permit('admin')), db: Session = Depends(get_db)):
     c = db.get(ClientContact, contact_id)
     if not c or c.project_id != project_id:
         raise HTTPException(404, 'Contact not found')
-    c.active = v.active
-    if not v.active:   # switching someone off signs them out everywhere at once
-        db.execute(delete(ClientSession).where(ClientSession.contact_id == c.id))
-    add_audit(db, 'portal_contact_active', 'client_contact', c.id, f'Client contact {c.name} {"on" if v.active else "off"}', actor=user.username)
+    if v.active is not None:
+        c.active = v.active
+        if not v.active:   # switching someone off signs them out everywhere at once
+            db.execute(delete(ClientSession).where(ClientSession.contact_id == c.id))
+        add_audit(db, 'portal_contact_active', 'client_contact', c.id, f'Client contact {c.name} {"on" if v.active else "off"}', actor=user.username)
+    if v.name is not None or v.phone is not None or v.email is not None:
+        phone, email = _ways_in(db, project_id, c.phone if v.phone is None else v.phone, c.email if v.email is None else v.email, but=c.id)
+        if (phone, email) != (c.phone, c.email):
+            # A code on its way to the old number or address, and anyone already signed in with it, must not get in.
+            db.execute(delete(ClientSession).where(ClientSession.contact_id == c.id))
+            db.execute(update(ClientLoginCode).where(ClientLoginCode.contact_id == c.id, ClientLoginCode.used_at.is_(None)).values(used_at=now()))
+        c.name, c.phone, c.email = (v.name or c.name).strip(), phone, email
+        add_audit(db, 'portal_contact_changed', 'client_contact', c.id, f'Client contact {c.name}: details corrected', actor=user.username)
     db.commit()
     return {'id': c.id, 'active': c.active}

@@ -43,7 +43,7 @@ def supplier_treatment(db: Session, supplier_id: int, on_date: str | None = None
     can = reg == 'regular'
     note = {'regular': 'Registered supplier: the bill can carry GST and the credit can be claimed.',
             'composition': 'Composition supplier: it cannot charge GST, so enter the bill without GST. No credit can be claimed.',
-            'unregistered': 'Unregistered supplier: it cannot charge GST. Some purchases from it (such as transport or rent) are under reverse charge: pick the kind below.',
-            'overseas': 'Overseas supplier: no GST on the bill. Import of services is under reverse charge: pick it below.'}[reg]
+            'unregistered': 'Unregistered supplier: it cannot charge GST. Some purchases from it (such as transport or rent) are under reverse charge: choose the kind under Reverse charge.',
+            'overseas': 'Overseas supplier: no GST on the bill. Import of services is under reverse charge: choose it under Reverse charge.'}[reg]
     return {'supplier_id': supplier_id, 'registration': reg, 'can_charge_gst': can, 'reverse_charge_possible': reg in ('unregistered', 'overseas'),
             'note': note, 'reverse_charge_kinds': [{'key': k, 'label': v} for k, v in RCM_KINDS.items()]}

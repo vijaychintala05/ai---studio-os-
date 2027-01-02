@@ -509,6 +509,16 @@ def project_accounting_summary(db: Session, project_id: int) -> dict:
             bill_total += b.amount_paise
             bill_owed += po_bill_outstanding(db, b.id) or 0
 
+    # Money typed as a sentence has no invoice or bill record, but the cash figures on the same page count it.
+    from .typed_entries import typed_project_totals
+    typed = typed_project_totals(db, proj.id, proj.company_id)
+    inv_total += typed['invoiced_paise']
+    collected += typed['collected_paise']
+    received += typed['collected_paise']
+    inv_owed += typed['invoiced_paise'] - typed['collected_paise']
+    bill_total += typed['bills_paise']
+    bill_owed += typed['bills_paise'] - typed['bills_paid_paise']
+
     from .operating_totals import amounts, portfolio_totals
     from .project_budget import budget_position, effective_budget_paise
     from .project_cash import project_cash
@@ -537,9 +547,9 @@ def project_accounting_summary(db: Session, project_id: int) -> dict:
         'reduced_paise': max(0, inv_total - inv_owed - collected),   # credit notes, write-offs and discounts
         'received_paise': received,                   # money that reached the bank
         'tds_withheld_paise': tds_withheld,
-        'receivable_paise': inv_owed,
+        'receivable_paise': max(0, inv_owed),
         'bills_total_paise': bill_total,
-        'bills_owed_paise': bill_owed,
+        'bills_owed_paise': max(0, bill_owed),
         'po_committed_paise': sum(p['amount_paise'] for p in po_rows),
         'po_billed_paise': sum(p['billed_paise'] for p in po_rows),
         'po_remaining_paise': sum(p['remaining_paise'] for p in po_rows),

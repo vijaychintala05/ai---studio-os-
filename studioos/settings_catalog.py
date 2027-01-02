@@ -64,6 +64,7 @@ class Setting:
     unit: str = ''
     note: str = ''                     # one plain line shown under the value (for example what else must be on)
     words: str = ''                    # other words people type to find it
+    pick: str = ''                     # a number that stands for a 'user', an 'admin' or a 'company': chosen by name
     place: tuple = ()                  # SCREEN: (the screen's own tab key, tab) or ('#', element id) to open it at the right spot
 
     @property
@@ -120,34 +121,34 @@ SETTINGS: tuple[Setting, ...] = (
          kind='guidance', edit=PANEL, default='',
          note='Studio preferences apply first. Your team preferences take priority on wording and format.')
       for key, label in CHAT_GUIDANCE),
-    _s('chat_leave_preview_paused', 'chat', 'Pause approved-leave deadline preview',
-       'Hide the owner preview while it is paused. The server must enable it first.',
+    _s('chat_leave_preview_paused', 'chat', 'Warning about deadlines during leave switched off',
+       'On hides it. It warns the owner when someone on approved leave has work due. The server must allow it first.',
        kind='bool', edit=PANEL, default=False),
-    *(_s('chat_auto_' + key + '_paused', 'chat', 'Pause ' + label,
-         'In-app only. Resume after interactive cutover and server approval. Uses the scheduled briefing reviewer.',
+    *(_s('chat_auto_' + key + '_paused', 'chat', label[0].upper() + label[1:] + ' switched off',
+         'On means it does not run. When it runs, it shows in StudioOS only, to the person chosen below. The server must allow it too.',
          kind='bool', edit=PANEL, default=True)
       for key, label in (('staff', 'staff briefing'), ('site', 'site briefing'), ('finance', 'Books briefing'),
                          ('leave', 'leave conflict scans'), ('blockers', 'site blocker scans'),
                          ('intake', 'upload recovery scans'))),
-    *(_s('chat_auto_' + key + '_recipient', 'chat', label + ' recipient ID',
-         'One active recipient for this pilot. Use 0 for none. Access is checked again when opening the card.',
-         kind='int', edit=PANEL, default=0, low=0, high=2147483647)
+    *(_s('chat_auto_' + key + '_recipient', 'chat', 'Who gets the ' + label[0].lower() + label[1:],
+         'One person. They see only what they may open.',
+         pick='user', kind='int', edit=PANEL, default=0, low=0, high=2147483647)
       for key, label in (('staff', 'Staff briefing'), ('site', 'Site briefing'), ('finance', 'Books briefing'),
                          ('intake', 'Upload recovery'))),
-    _s('chat_auto_company_id', 'chat', 'Books briefing company ID',
-       'Choose one explicit accounting entity. Use 0 to disable the Books briefing.',
-       kind='int', edit=PANEL, default=0, low=0, high=2147483647),
-    _s('chat_brief_paused', 'chat', 'Pause scheduled Ask Sensy briefing',
-       'Keep the in-app owner briefing paused. It does not send messages or run AI.',
+    _s('chat_auto_company_id', 'chat', 'Company in the Books briefing',
+       'The briefing is about one company.',
+       pick='company', kind='int', edit=PANEL, default=0, low=0, high=2147483647),
+    _s('chat_brief_paused', 'chat', 'Daily Ask Sensy briefing switched off',
+       'On means no briefing is prepared. The briefing shows in StudioOS only; it sends no messages and uses no paid AI.',
        kind='bool', edit=PANEL, default=True),
-    _s('chat_brief_owner_id', 'chat', 'Scheduled briefing reviewer ID',
-       'Set an active Admin account as the only recipient and reviewer. Use 0 for no reviewer.',
-       kind='int', edit=PANEL, default=0, low=0, high=2147483647),
-    _s('chat_brief_hour', 'chat', 'Scheduled briefing hour',
+    _s('chat_brief_owner_id', 'chat', 'Who gets the daily briefing',
+       'An owner account.',
+       pick='admin', kind='int', edit=PANEL, default=0, low=0, high=2147483647),
+    _s('chat_brief_hour', 'chat', 'Time of the daily briefing',
        'Prepare the in-app briefing each day at this hour in the studio time zone (24-hour clock).',
        kind='int', edit=PANEL, default=9, low=0, high=23),
-    _s('chat_site_preview_paused', 'chat', 'Pause possible site blockers',
-       'Hide the owner preview while it is paused. The server must enable it first.',
+    _s('chat_site_preview_paused', 'chat', 'List of possible site blockers switched off',
+       'On hides it from the owner. The server must allow it first.',
        kind='bool', edit=PANEL, default=False),
     _s('chat_agent', 'chat', 'Agent chat', 'The chat works as an agent: it looks things up and drafts changes for you to '
        'approve.', kind='bool', edit=PANEL, env='STUDIOOS_AGENT_CHAT', default=False,
@@ -539,6 +540,17 @@ def display(spec: Setting, v) -> str:
     return str(v)
 
 
+def _pick_choices(db, pick: str) -> list[dict]:
+    from sqlalchemy import select
+    from .db import AccountingEntity, User
+    if pick == 'company':
+        rows = [(c.id, c.name) for c in db.scalars(select(AccountingEntity).order_by(AccountingEntity.name))]
+    else:
+        q = select(User).where(User.active.is_(True)).order_by(User.display_name, User.username)
+        rows = [(u.id, u.display_name or u.username) for u in db.scalars(q.where(User.role == 'admin') if pick == 'admin' else q)]
+    return [{'value': '0', 'label': 'Nobody' if pick != 'company' else 'None'}, *({'value': str(i), 'label': n} for i, n in rows)]
+
+
 def describe(spec: Setting, db=None) -> dict:
     """One setting as the All settings screen shows it. Secrets show only whether they are set."""
     out = {'key': spec.key, 'group': spec.group, 'label': spec.label, 'help': spec.help, 'kind': spec.kind,
@@ -560,6 +572,9 @@ def describe(spec: Setting, db=None) -> dict:
         out.update({'low': _json(spec.low), 'high': _json(spec.high)})
     if spec.choices:
         out['choices'] = [{'value': c[0], 'label': c[1]} for c in spec.choices]
+    if spec.pick and db is not None:
+        out['choices'] = _pick_choices(db, spec.pick)
+        out['shown'] = next((c['label'] for c in out['choices'] if str(c['value']) == str(out['value'])), out['shown'])
     if spec.edit == REQUEST:
         out['request'] = dict(spec.request)
     return out

@@ -3,7 +3,7 @@ but they have no invoice or bill record. Reports built from those records read t
 the two "who owes" reports agree with the ledger, GSTR-3B and the Balance Sheet."""
 from __future__ import annotations
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from .db import (AccountingEntity, ApprovalTicket, FinanceReversal, FinanceTextEntry, GLAccount, GLJournal, GLLine, GLPostingRecipe,
@@ -112,6 +112,22 @@ def add_typed_owed(db: Session, entity_id: int, kind: str, by_party: dict, today
         if rec['total_paise'] <= 0:
             by_party.pop(party_id)
     return ahead
+
+
+def typed_project_totals(db: Session, project_id: int, entity_id: int | None) -> dict:
+    """What typed sales and purchases on credit add to one project: billed and settled, for clients and for suppliers."""
+    out = {'invoiced_paise': 0, 'collected_paise': 0, 'bills_paise': 0, 'bills_paid_paise': 0}
+    if entity_id is None:
+        return out
+    entries = _live_entries(entity_id).subquery()
+    named = {('debtor', 'debit'): 'invoiced_paise', ('debtor', 'credit'): 'collected_paise',
+             ('creditor', 'credit'): 'bills_paise', ('creditor', 'debit'): 'bills_paid_paise'}
+    for kind, side, amount in db.execute(
+            select(GLAccount.kind, GLLine.side, func.sum(GLLine.amount_paise)).join(entries, entries.c.journal_id == GLLine.journal_id)
+            .join(GLAccount, GLAccount.id == GLLine.account_id)
+            .where(GLLine.project_id == project_id, GLAccount.kind.in_(('debtor', 'creditor'))).group_by(GLAccount.kind, GLLine.side)):
+        out[named[kind, side]] += int(amount)
+    return out
 
 
 def _spent():

@@ -40,6 +40,7 @@ def _name(u):
 def _row(u, job, profile, names, viewer):
     out = {'id': u.id, 'name': _name(u), 'display_name': u.display_name or '', 'username': u.username, 'role': u.role, 'active': u.active,
            'email': u.email or '', 'phone': u.phone or '', 'joining_date': u.joining_date or '',
+           'last_working_day': profile.get('last_working_day') or '' if viewer.role in PEOPLE_INSIGHT_ROLES else '',
            'designation': job['designation'], 'department': job['department'], 'manager_id': job['manager_id'],
            'manager_name': names.get(job['manager_id'], ''), 'work_state': job['work_state'],
            'work_state_name': core.INDIA_STATES.get(job['work_state'] or '', ''), 'work_location': job['work_location'],
@@ -65,6 +66,8 @@ def _directory(db, viewer, include_work=False):
         row = _row(person, job, profile, names, viewer)
         if include_work and viewer.role in PEOPLE_INSIGHT_ROLES and row['status'] != 'exited':
             row['work'] = _month_figures(db, person, job, viewer)
+        if row['status'] == 'exited' and viewer.role in PEOPLE_INSIGHT_ROLES:
+            row['open_tasks_left'] = open_tasks_of(db, person)        # work nobody is doing any more
         rows.append(row)
     return rows
 
@@ -77,6 +80,11 @@ def directory(user: User = Depends(current_user), db: Session = Depends(get_db),
     rows = _directory(db, user, include_work)
     return {'people': rows, 'teams': rules.teams(db), 'can_edit': user.role in PEOPLE_EDIT_ROLES,
             'is_owner': user.role in ADMIN_ONLY}
+
+
+def open_tasks_of(db, person) -> int:
+    return int(db.scalar(select(func.count()).select_from(Task).where(
+        assigned_to(person), Task.deleted_at.is_(None), Task.status.notin_(CLOSED_TASK_STATUSES))) or 0)
 
 
 def _month_figures(db, person, job, viewer):
@@ -290,7 +298,10 @@ def person(person_id: int, user: User = Depends(current_user), db: Session = Dep
         if not directory_access:
             for entry in out['jobs']:
                 entry['manager_id'] = None
-        out['work'] = _month_figures(db, who, job, user)
+        if profile['status'] == 'exited':
+            out['open_tasks_left'] = open_tasks_of(db, who)
+        else:
+            out['work'] = _month_figures(db, who, job, user)
     if user.role in MANAGE_ROLES:
         # Who works on what: owner and managers only, the same people who can read a project's own list.
         out['projects'] = {'all': sees_all_projects(who), 'list': [] if sees_all_projects(who) else [

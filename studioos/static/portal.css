@@ -64,3 +64,4 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none}
 .field-error{margin:6px 0 0;color:var(--bad);font-weight:600;font-size:.9rem}
 input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:var(--bad);box-shadow:0 0 0 3px var(--bad-bg)}
 #code-form .btn.quiet{display:block}
+@media (max-width:559px){.tabs{flex-wrap:nowrap;gap:0;overflow-x:auto}.tab{flex:1 0 auto;padding:8px;font-size:.92rem;white-space:nowrap}}

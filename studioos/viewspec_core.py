@@ -581,6 +581,10 @@ def spec_to_report(spec, params=None):
             cols = [layout['date_field']] + [c for c in cols if c != layout['date_field']]
             report['sort'] = 'first_column'
         report['columns'] = cols[:12]
+        order = [{'column': report['columns'].index(_flat_path(s)), 'dir': s.get('dir', 'asc')} for s in item.get('sort') or []
+                 if prim != 'feed' and _flat_path(s) in report['columns']][:3]
+        if order:
+            report['order'] = order
         if prim == 'board':
             display['column'] = report['columns'].index(group['columns']['field'])
         if prim == 'calendar':

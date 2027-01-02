@@ -234,6 +234,14 @@ def can_undo(db: Session, data: dict) -> bool:
         return False
 
 
+def free_codes(db: Session, entity_id: int) -> dict:
+    """Account codes nobody uses yet, for the two accounts stock tracking makes, so nobody has to remember any."""
+    from .db import GLAccount
+    used = {str(c) for c in db.scalars(select(GLAccount.code).where(GLAccount.entity_id == entity_id))}
+    return {key: next(str(n) for n in range(start, start + 10000) if str(n) not in used)
+            for key, start in (('inventory_code', 1400), ('grni_code', 2200))}
+
+
 def journal_day(db: Session, journal_id) -> str | None:
     from .finance_assurance import _entry_day
     journal = db.get(GLJournal, journal_id) if journal_id else None

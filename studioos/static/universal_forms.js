@@ -219,3 +219,15 @@ document.addEventListener('change', async e => {
     if (again) again.value = relation;
   } catch (err) { notify(err.message, true); }
 });
+
+// A test on a field with fixed choices offers those choices, so nobody types one from memory.
+document.addEventListener('change', e => {
+  if (e.target.name !== 'filter_field' || !e.target.closest('#uBuilderForm')) return;
+  const field = ubFields().find(f => f.key === e.target.value), box = document.querySelector('#uBuilderForm [name="filter_value"]');
+  if (!box) return;
+  const choices = field?.primitive === 'enum' ? field.options : field?.primitive === 'boolean' ? ['Yes', 'No'] : null;
+  const next = document.createElement(choices ? 'select' : 'input');
+  next.className = 'form-input'; next.name = 'filter_value'; next.id = box.id;
+  if (choices) for (const c of ['', ...choices]) next.add(new Option(c || 'Choose…', c));
+  box.replaceWith(next);
+});

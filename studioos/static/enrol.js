@@ -20,6 +20,7 @@
   if(!window.PublicKeyCredential||!navigator.credentials){say('enrolIntro','This browser cannot create a passkey. Try Chrome, Edge, Safari or Firefox on your phone or computer.');return;}
   try{
    const info=await post('info',{token});
+   if(info.studio||info.project)say('enrolTitle',`Create your passkey for ${[info.studio,info.project].filter(Boolean).join(', ')}`);
    say('enrolIntro',`Hello ${info.display_name}. ${info.purpose==='recovery'?'Your old passkeys will stop working once you finish. ':''}Create a passkey on this device. You will sign in with your fingerprint, face or screen lock instead of a password.`);
    for(const id of ['enrolLabelText','enrolLabel','enrolGo'])byId(id).hidden=false;
   }catch(err){say('enrolIntro','');say('enrolError',err.message);}

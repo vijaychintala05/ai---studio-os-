@@ -119,7 +119,7 @@
   async function turnOn(note) {
     try {
       const status = await api('/api/notifications/push/status');
-      if (!status.configured) { note.textContent = `${Alerts} are not switched on for this StudioOS yet. Ask the owner to finish the alert setup.`; return; }
+      if (!status.configured) { note.textContent = `${Alerts} are not switched on for this StudioOS yet. ${state.user?.role === 'admin' ? 'Whoever installed it adds the alert keys on the server (Phone alerts, in the installation guide).' : 'Ask the owner to finish the alert setup.'}`; return; }
       const reg = await registration();
       if (!reg || !('PushManager' in window)) { note.textContent = 'This browser cannot receive alerts. On an iPhone, add StudioOS to the Home Screen and open it from there.'; return; }
       const permission = await Notification.requestPermission();
@@ -162,7 +162,7 @@
       test.addEventListener('click', () => api('/api/notifications/push/test', {method: 'POST'}).then(r => { note.textContent = r.sent ? 'Test sent.' : 'The test alert could not be sent. Ask the owner to check the alert setup.'; }).catch(e => { note.textContent = e.message; }));
       box.append(note, test, off);
     } else {
-      note.textContent = status.configured ? `Get an alert on this ${device} when something needs you.` : `${Alerts} are not switched on for this StudioOS yet. Ask the owner to finish the alert setup.`;
+      note.textContent = status.configured ? `Get an alert on this ${device} when something needs you.` : `${Alerts} are not switched on for this StudioOS yet. ${state.user?.role === 'admin' ? 'Whoever installed it adds the alert keys on the server (Phone alerts, in the installation guide).' : 'Ask the owner to finish the alert setup.'}`;
       box.appendChild(note);
       if (status.configured) { const on = el('button', 'btn btn-primary btn-sm', `Turn on ${alerts}`); on.type = 'button'; on.addEventListener('click', () => turnOn(note)); box.appendChild(on); }
     }
@@ -293,13 +293,29 @@
   }
 
   let renderVersion = 0;
+  // My account and Settings open the bell at its choices: email, calendar, Todoist and quiet hours.
+  window.openNoticeChoices = () => { if (panel.hidden) btn.click(); setTimeout(() => { const more = panel.querySelector('.notify-more'); if (more) { more.open = true; more.scrollIntoView({block: 'nearest'}); } }, 400); };
   /* A notice opens the very thing it is about: the request or the task, not only the app's first screen. */
   async function openNoticeLink(link) {
-    const found = /^\/?#\/(tickets|task|approvals|portal|sitework)(?:\/(\d+))?$/.exec(link || '');
+    const found = /^\/?#\/(tickets|task|approvals|portal|sitework|record|person)(?:\/(\d+))?$/.exec(link || '');
     if (!found) return false;
     if (found[1] === 'task') { openTaskDetailDrawer(Number(found[2])); return true; }
     if (found[1] === 'portal') { paFocus(Number(found[2])); return true; }      // the client portal of that project
     if (found[1] === 'sitework') { swOpenSnags(Number(found[2]) || null); return true; }   // the snags of that project
+    if (found[1] === 'person') { state.gk.ui.pePersonSection = 'projects'; peOpenPerson(Number(found[2])); return true; }   // someone who just joined: put them on a project
+    if (found[1] === 'record') {                                                         // one record of your own kinds, with its comments
+      const id = Number(found[2]);
+      if (!navCanOpen('work')) {                                                          // no such screen for this role: the record's comments alone
+        try {
+          const r = await api('/api/graph/record/' + id);
+          openSenseDrawer(r.label, r.type_title + (r.project ? ' · ' + r.project : ''), `<div id="uTalk-${id}" data-type="${esc(r.type_key)}"></div>`);
+          await uShowComments(id);
+        } catch (e) { notify(e.message, true); }
+        return true;
+      }
+      try { if (!state.g.catalog) await gLoad(); switchView('work'); await gOpen(Number(found[2])); } catch (e) { notify(e.message, true); }
+      return true;
+    }
     try {
       const ticket = found[2] ? await api('/api/tickets/' + Number(found[2])) : null;
       switchView(found[1]);
@@ -310,7 +326,7 @@
     return true;
   }
   // The same link opened from a phone alert or an email arrives in the address, once the person is signed in.
-  const noticeLink = /^#\/(tickets|task|portal|sitework)\/\d+$/;
+  const noticeLink = /^#\/(tickets|task|portal|sitework|record|person)\/\d+$/;
   const arrived = noticeLink.test(location.hash) ? location.hash : '';
   // ... or in a StudioOS that is already open.
   if (typeof window.addEventListener === 'function') window.addEventListener('hashchange', () => { if (state.user && !state.mustSetup2fa && !history.state && noticeLink.test(location.hash)) openNoticeLink(location.hash); });
@@ -325,6 +341,11 @@
     if (version !== renderVersion || panel.hidden) return;
     panel.replaceChildren();
     const head = el('div', 'notify-head'); head.appendChild(el('strong', '', 'Notices'));
+    if (data?.unread > 1) {
+      const all = el('button', 'btn btn-secondary btn-sm', 'Mark all as read'); all.type = 'button';
+      all.addEventListener('click', () => api('/api/notifications/read-all', {method: 'POST'}).then(render).catch(e => notify(e.message, true)));
+      head.appendChild(all);
+    }
     const pushSlot = el('div', 'notify-push-slot');
     const more = el('details', 'notify-more'); more.appendChild(el('summary', '', 'Email, calendar and quiet hours'));
     panel.append(head, pushSlot, more);

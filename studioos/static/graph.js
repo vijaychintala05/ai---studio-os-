@@ -60,7 +60,8 @@ function gRecordsTableHtml(t, l) {
   if (!l) return '<div class="loading">Loading…</div>';
   if (!l.records.length) return `<p class="muted g-pad">No ${esc(gLower(t.title))} records you can see${state.g.q ? ' match the search' : ''}.</p>`;
   return `<div class="w-table-wrap"><table class="w-table g-table"><thead><tr><th>${esc(t.title)}</th>${l.columns.slice(1).map(x => `<th>${esc(x)}</th>`).join('')}</tr></thead><tbody>${l.records.map(r =>
-    `<tr><td><button class="cx-link" data-g="open" data-id="${Number(r.id)}">${esc(r.label)}</button></td>${r.cells.slice(1).map(x => `<td>${esc(dayText(x))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    `<tr><td><button class="cx-link" data-g="open" data-id="${Number(r.id)}">${esc(r.label)}</button></td>${r.cells.slice(1).map(x => `<td>${esc(dayText(x))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` +
+    (l.total > l.records.length ? `<div class="row-actions g-pad"><span class="muted">${Number(l.records.length)} of ${Number(l.total)} shown</span> <button type="button" class="btn btn-secondary btn-sm" data-g="more">Show more</button></div>` : '');
 }
 
 function gRecordsView() {
@@ -73,11 +74,9 @@ function gRecordsView() {
   }
   const t = gType(state.g.type) || c.types[0];
   if (state.g.type !== t.key) state.g.type = t.key;
-  if (state.g.record) return gChips() + gRecordView();
+  if (state.g.record) return gRecordView();
   const l = state.g.list;
-  const filteredList = (l && state.g.projectFilter)
-    ? { ...l, records: l.records.filter(r => String(r.project_id || '') === String(state.g.projectFilter)), total: l.records.filter(r => String(r.project_id || '') === String(state.g.projectFilter)).length }
-    : l;
+  const filteredList = l;
   const countText = filteredList ? `${Number(filteredList.total)} record${filteredList.total === 1 ? '' : 's'}` : '';
   const canWrite = state.user?.role !== 'viewer';
   const projOpts = `<option value="">All projects</option>` + (state.projects || []).map(p =>
@@ -115,11 +114,14 @@ function gRecordView() {
   const inc = r.incoming.map(g => `<div class="g-links"><div class="g-links-head"><strong>${esc(g.label)}</strong> <small class="muted">${esc(g.source_title)}</small>
       ${canWrite ? `<button class="btn btn-secondary btn-sm" data-g="new-linked" data-type="${esc(g.source_type)}" data-rel="${esc(g.relation)}">+ Add</button>` : ''}</div>
       ${g.items.length ? `<ol class="g-link-list">${g.items.map(i => `<li><button class="cx-link" data-g="open" data-id="${Number(i.id)}">${esc(i.label)}</button></li>`).join('')}</ol>` : '<p class="muted">None yet.</p>'}</div>`).join('');
-  const hist = r.history.map(h => `<li>Version ${Number(h.version)} · ${esc(h.actor || '')} · ticket <button class="cx-link" data-action="open-ticket" data-id="${Number(h.ticket_id)}">#${Number(h.ticket_id)}</button>${h.changed.length ? ' · ' + esc(h.changed.join(', ').replace(/_/g, ' ')) : ''}</li>`).join('');
+  const hist = r.history.slice().reverse().map(h => `<li><strong>${Number(h.version) === 1 ? 'Made' : 'Changed'}</strong> by ${esc(h.actor || 'StudioOS')}${h.at ? ' · ' + esc(time(h.at)) : ''} · request <button class="cx-link" data-action="open-ticket" data-id="${Number(h.ticket_id)}">#${Number(h.ticket_id)}</button>${
+    Number(h.version) > 1 && h.changes?.length ? `<ul>${h.changes.map(c => `<li>${esc(c.label)}: ${esc(c.from || 'empty')} → ${esc(c.to || 'empty')}</li>`).join('')}</ul>` : ''}</li>`).join('');
+  const act = (u, words) => `<button type="button" class="btn btn-secondary btn-sm" data-u="${u}" data-id="${Number(r.id)}">${words}</button>`;
   return `<section class="panel"><div class="panel-head"><div><button class="cx-link" data-g="back">← ${esc(r.type_title)}</button><div class="panel-title">${esc(r.label)}</div>
       <div class="panel-sub">${esc(r.type_title)}${r.project ? ' · ' + esc(r.project) : ' · company-wide'} · version ${Number(r.current_version)}</div></div>
-      ${canWrite ? '<button class="btn btn-secondary btn-sm" data-g="edit">Edit</button>' : ''}</div>
-    <div class="panel-body g-values">${vals}${formulas}</div></section>
+      <div class="row-actions">${r.locked ? pill('Locked', 'warn') : ''}${r.can_change ? '<button class="btn btn-secondary btn-sm" data-g="edit">Edit</button>' : ''}${canWrite ? '<button class="btn btn-secondary btn-sm" data-g="copy">Copy</button>' : ''}${r.can_change ? act('merge-record', 'Merge with another') + act('delete-record', 'Remove') : ''}</div></div>
+    ${canWrite && r.why_not ? `<p class="muted g-pad">${esc(r.why_not)}</p>` : ''}<div class="panel-body g-values">${vals}${formulas}</div></section>
+    <section class="panel section-gap"><div class="panel-head"><div class="panel-title">Comments, follow and private note</div></div><div class="panel-body" id="uTalk-${Number(r.id)}" data-type="${esc(r.type_key)}"><p class="muted">Loading…</p></div></section>
     ${out || inc ? `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Links</div></div><div class="panel-body">${out}${inc}</div></section>` : ''}
     <section class="panel section-gap"><div class="panel-head"><div class="panel-title">History</div><div class="panel-sub">Every change was an approved change request.</div></div><div class="panel-body"><ul class="cx-notes">${hist}</ul></div></section>`;
 }
@@ -313,10 +315,11 @@ function workView() {
 
 // ------------------------------------------------------------------ data
 
+const gListPath = () => `/api/graph/records/${encodeURIComponent(state.g.type)}?q=${encodeURIComponent(state.g.q)}${state.g.projectFilter ? '&project_id=' + Number(state.g.projectFilter) : ''}`;
 async function gRefresh() {
   const g = state.g;
   if (g.tab === 'records' && g.type && !g.record && !g.form) {
-    g.list = await gApi(`/api/graph/records/${encodeURIComponent(g.type)}?q=${encodeURIComponent(g.q)}`);
+    g.list = await gApi(gListPath());
   }
   if (g.tab === 'notices') g.notices = (await gApi('/api/graph/notices')).notices;
   render();
@@ -353,6 +356,15 @@ async function gOpen(id) {
   render(); window.scrollTo(0, 0);
 }
 
+/* The record to keep, its empty boxes filled from the other one, in the ordinary edit form. */
+async function gMerge(key, from, into) {
+  const [other, keep] = await Promise.all([from, into].map(id => api(`/api/universal/records/${encodeURIComponent(key)}/${id}`)));
+  await gOpen(into);
+  state.g.form = {type: key, record: state.g.record, project_id: keep.project_id, values: uMergedValues(keep.values, other.values)};
+  gOpenFormDrawer();
+  notify(`“${keep.label}” with its empty boxes filled from “${other.label}”. Check it and send it. After approval, remove “${other.label}” yourself.`);
+}
+
 function gReadForm(form, t) {
   const fd = new FormData(form), values = {};
   for (const f of t.fields) {
@@ -387,6 +399,7 @@ render = function () {
     $('breadcrumb').textContent = 'Records and workflows';
     document.querySelectorAll('.nav-link').forEach(b => b.classList.toggle('active', b.dataset.view === state.view));
     if (state.g.form) gFillPickers();
+    if (state.g.record && state.g.tab === 'records' && typeof uShowComments === 'function') uShowComments(Number(state.g.record.id)).catch(err => notify(err.message, true));
     return;
   }
   _gRender();
@@ -426,7 +439,7 @@ document.addEventListener('input', e => {
     const g = state.g;
     if (g.tab !== 'records' || !g.type || g.record || g.form) return;
     try {
-      const res = await gApi(`/api/graph/records/${encodeURIComponent(g.type)}?q=${encodeURIComponent(g.q)}`);
+      const res = await gApi(gListPath());
       if (g.searchSeq !== seq || state.view !== 'work') return;
       g.list = res;
       const body = document.getElementById('gRecordsBody');
@@ -444,7 +457,7 @@ document.addEventListener('input', e => {
   }, 300);
 });
 document.addEventListener('change', e => {
-  if (e.target.id === 'gProjFilter') { state.g.projectFilter = e.target.value; render(); return; }
+  if (e.target.id === 'gProjFilter') { state.g.projectFilter = e.target.value; gRefresh().catch(err => notify(err.message, true)); return; }
   const gct = e.target.closest?.('[data-gct-f]');
   if (gct && state.g.customType) {
     const f = gct.dataset.gctF, i = Number(gct.dataset.i);
@@ -480,6 +493,15 @@ document.addEventListener('click', async e => {
       const r = g.record;
       g.form = {type: r.type_key, record: r, project_id: r.project_id, values: Object.fromEntries(r.values.filter(v => v.raw !== null && v.raw !== undefined).map(v => [v.name, v.raw]))};
       gOpenFormDrawer(); return;
+    }
+    if (a === 'copy') {
+      const r = g.record;
+      g.form = {type: r.type_key, project_id: r.project_id, values: Object.fromEntries(r.values.filter(v => v.raw !== null && v.raw !== undefined).map(v => [v.name, v.raw]))};
+      gOpenFormDrawer(); return;
+    }
+    if (a === 'more') {
+      const next = await gApi(`/api/graph/records/${encodeURIComponent(g.type)}?q=${encodeURIComponent(g.q)}&offset=${g.list.records.length}${g.projectFilter ? '&project_id=' + Number(g.projectFilter) : ''}`);
+      g.list = {...next, records: g.list.records.concat(next.records)}; render(); return;
     }
     if (a === 'new-linked') {
       const r = g.record;

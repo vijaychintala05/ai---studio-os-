@@ -99,6 +99,8 @@ input[type="checkbox"],input[type="radio"]{width:18px;height:18px;accent-color:v
 /* ---- a box above a long dropdown that narrows its choices */
 .ui-find{width:100%;min-height:44px;margin:0 0 var(--space-2)}
 .ui-find[hidden]{display:none}
+/* The boxes beside a list with its own search box stand on the same line as the list. */
+:has(> .ui-find-cell){align-items:end}
 
 /* ---- phone: the creation and editing dialogs open as bottom sheets (a rounded top, full width, up to 92% of the screen) */
 .modal form .modal-actions{margin-inline:-23px;padding-inline:23px}
@@ -231,3 +233,43 @@ input[type="checkbox"],input[type="radio"]{width:18px;height:18px;accent-color:v
 .at-missing.sense-filter-pill[aria-pressed="true"]{background:var(--action);color:var(--action-ink);border-color:var(--action)}
 .at-missing.sense-filter-pill[aria-pressed="true"]::before{content:"✓ "}
 .hm-more{margin:4px 0 0}
+
+/* ---- 0.40.0 hunt: layout, tablet and phone */
+td > .btn + .btn, p > .btn + .btn, .panel-body > .btn + .btn, .pl-act > * + * { margin-left: var(--space-2); }
+.pl-id .tag { margin-left: var(--space-2); }
+.wm-inline .form-input { max-width: 140px; }
+.bk-opening-toggle { display: flex; gap: var(--space-2); align-items: flex-start; margin: var(--space-4) 0; }
+.bk-opening-toggle input { flex: none; margin-top: 3px; }
+/* My account: the photo, its box and the cards each stand clear of the next. */
+#myProfileSlot .panel { margin-bottom: var(--space-4); }
+#myProfileSlot .panel-body > .field { margin: var(--space-3) 0 var(--space-4); }
+/* The themes say their names; half a circle tells nobody it is the one for sunlight. */
+:is(.user-menu-panel, .me-actions) .theme-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+:is(.user-menu-panel, .me-actions) .theme-switch .icon-btn { width: 100%; display: flex; align-items: center; justify-content: flex-start; gap: var(--space-2); padding: 0 var(--space-3); }
+.theme-word { font-size: var(--fs-small); text-align: left; }
+.fc-grid > .field:has(#ppCompany) { grid-column: 1 / -1; }
+.doc-table .code { overflow-wrap: anywhere; }
+.doc-table select { min-width: 150px; }
+@media (max-width: 1100px) {
+  /* A file is a card here: its name on one line, then what it is, then the button. The place in the folder is for the computer. */
+  .doc-table thead { display: none; }
+  .table-wrap .doc-table, .doc-table tbody { display: block; width: 100%; min-width: 0; }
+  .doc-table tr { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: var(--line-width) solid var(--line); }
+  .doc-table tr[hidden] { display: none; }
+  .doc-table td { display: block; padding: 0; border: 0; }
+  .doc-table td:first-child { flex: 1 1 100%; overflow-wrap: anywhere; }
+  .doc-table td:nth-child(6) { display: none; }
+  .doc-table td:last-child { margin-left: auto; }
+  .pp-programme li { padding-inline: 6px; }
+  .pp-programme li span { overflow: visible; font-size: var(--fs-caption); }
+  .coa-bar { grid-template-columns: minmax(0, 1fr) auto; }
+  .coa-bar-do { grid-column: 1 / -1; justify-self: start; flex-wrap: wrap; }
+}
+@media (max-width: 640px) {
+  .sbar:has(#plSearch) > .sb-search { flex: 1 1 100%; width: 100%; max-width: none; }
+  .tab-badge { left: calc(50% + 9px); right: auto; }
+}
+/* A one-line note in a small money form shows where to type. */
+.fc .sales-brief .fc-brief.form-input { border-bottom: var(--line-width) solid var(--edge); }
+/* Column and lane names that come from a stored word start with a capital. */
+th::first-letter, .v-lane-head::first-letter { text-transform: uppercase; }

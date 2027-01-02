@@ -88,7 +88,7 @@ function bkCostBars(months, count) {
   const zero = high * scale + 2;
   const total = rows.reduce((sum, r) => sum + r.paise, 0);
   const bars = rows.map(r => {
-    const label = new Date(r.month + '-01T00:00:00Z').toLocaleDateString('en-GB', {month:'short', year:'numeric', timeZone:'UTC'});
+    const label = new Date(r.month + '-01T00:00:00Z').toLocaleDateString('en-GB', {month:'short', year:'numeric', timeZone:'UTC'}).replace('Sept', 'Sep');
     const value = esc(label + ' · ' + bkRs(r.paise));
     const height = Math.abs(r.paise) * scale;
     return `<button type="button" aria-label="${value}" aria-pressed="false" title="${value}">
@@ -172,7 +172,7 @@ function bkHomeView() {
         ${bkMetric('books','Bank &amp; cash',totalBankPaise,accountCount + (accountCount === 1 ? ' account' : ' accounts'),'data-view="bankfeed"')}
         ${bkMetric('payment','Clients owe you',c.receivable_paise,invoices + (invoices === 1 ? ' unpaid invoice' : ' unpaid invoices'),`data-bk-invoices="${Number(c.entity_id)}"`)}
         ${bkMetric('bill','Open supplier bills',c.payable_paise,bills + (bills === 1 ? ' unpaid bill' : ' unpaid bills'),'data-sense-new="bills"')}
-        ${bkMetric('reconcile','Unmatched payments',unmatchedPaise,unmatchedCount + (unmatchedCount === 1 ? ' payment' : ' payments') + ' to match','data-view="bankfeed"')}
+        ${bkMetric('reconcile','Unmatched payments',unmatchedPaise,c.has_statement === false ? 'No bank statement imported yet' : unmatchedCount + (unmatchedCount === 1 ? ' payment' : ' payments') + ' to match','data-view="bankfeed"')}
       </div>
       <div class="bk-widgets">
         <section class="bk-history" data-company="${Number(c.entity_id)}">
@@ -192,7 +192,7 @@ function bkHomeView() {
       `</div>` +
       bkCompanyProjects(scoped(c.projects),projectId?'Selected project':'Projects') +
       `<div class="money-foot-row"><div class="muted">Closed months: ${closedPills}</div>` +
-      (unmatchedCount > 0 ? `<button type="button" class="btn btn-secondary btn-sm" data-view="bankfeed">Match ${unmatchedCount} in Bank feed →</button>` : `<span class="muted">All supplier payments matched to bank.</span>`) +
+      (unmatchedCount > 0 ? `<button type="button" class="btn btn-secondary btn-sm" data-view="bankfeed">Match ${unmatchedCount} in Bank feed →</button>` : `<span class="muted">${c.has_statement === false ? 'No bank statement imported yet.' : 'All supplier payments matched to bank.'}</span>`) +
       `</div></section>`;
   }).join('');
   const off = cards ? '' : ' disabled aria-disabled="true"';   // nothing to act on until a company is set up
@@ -612,7 +612,7 @@ function bkBillFormHtml() {
   const compOpts = opts.companies.map(c => `<option value="${Number(c.id)}">${esc(c.name)}</option>`).join('');
   const prefillVendor = state.bk.billPrefillVendor ? Number(state.bk.billPrefillVendor) : null;
   const vendOpts = '<option value="">Choose a supplier</option>' + opts.vendors.map(v => `<option value="${Number(v.id)}"${prefillVendor === Number(v.id) ? ' selected' : ''}>${esc(v.name)}</option>`).join('');
-  const poOpts = '<option value="">None (direct bill)</option>' + (opts.purchase_orders || []).map(p => `<option value="${Number(p.id)}">${esc(p.po_number)} (rem ${esc(bkRs(p.remaining_paise))})</option>`).join('');
+  const poOpts = '<option value="">None (direct bill)</option>' + (opts.purchase_orders || []).map(p => `<option value="${Number(p.id)}">${esc(p.po_number)} · ${esc(bkRs(p.remaining_paise))} left to bill</option>`).join('');
   const docOpts = '<option value="">No file attached</option>' + opts.documents.map(d => `<option value="${Number(d.id)}">${esc(d.name)}</option>`).join('');
   const today = opts.today || '';
   const due = bkAddDays(today, 30);
@@ -676,7 +676,7 @@ function bkSyncBillCompany(form, options) {
     const supplierId = Number(form.supplier_id?.value) || null;
     const prevPo = poSel.value;
     const pos = options.purchase_orders.filter(p => (!p.entity_id || Number(p.entity_id) === entityId) && (!supplierId || !p.supplier_id || Number(p.supplier_id) === supplierId));
-    poSel.innerHTML = '<option value="">None (direct bill)</option>' + pos.map(p => `<option value="${Number(p.id)}">${esc(p.po_number)} (rem ${esc(bkRs(p.remaining_paise))})</option>`).join('');
+    poSel.innerHTML = '<option value="">None (direct bill)</option>' + pos.map(p => `<option value="${Number(p.id)}">${esc(p.po_number)} · ${esc(bkRs(p.remaining_paise))} left to bill</option>`).join('');
     if (pos.some(p => String(p.id) === prevPo)) poSel.value = prevPo;
   }
 }
@@ -1033,7 +1033,7 @@ function bkExpenseEditHtml(x) {
   const paid = staffClaim ? opt('', 'Paid by a staff member (a claim)', '') :
     '<option value="">Select an account</option>' + (has(r.paid_through, x.paid_through_id) ? '' : opt(x.paid_through_id, x.paid_through || 'Its paying account', x.paid_through_id)) +
     (r.paid_through || []).map(a => opt(a.id, a.name, x.paid_through_id)).join('');
-  const customers = '<option value="">Select a customer</option>' + (has(r.customers, x.customer_id) || !x.customer_id ? '' : opt(x.customer_id, 'Its customer', x.customer_id)) +
+  const customers = '<option value="">Select a client</option>' + (has(r.customers, x.customer_id) || !x.customer_id ? '' : opt(x.customer_id, 'Its client', x.customer_id)) +
     (r.customers || []).map(c => opt(c.id, c.name, x.customer_id)).join('');
   const projects = (o.projects || []).filter(pr => Number(pr.company_id) === Number(x.entity_id));
   const knownProject = !x.project_id || projects.some(pr => Number(pr.id) === Number(x.project_id));
@@ -1049,9 +1049,9 @@ function bkExpenseEditHtml(x) {
     field('Who was paid? (only for No supplier)', `<input name="no_vendor_name" class="form-input" maxlength="120" value="${esc(x.no_vendor_name || '')}">`) +
     field('Invoice#', `<input name="reference_number" class="form-input" maxlength="80" value="${esc(x.reference_number || '')}">`) +
     `</div></fieldset><fieldset class="form-section"><legend>Billing and project</legend><div class="form-section-body">` +
-    field('Customer Name', `<select name="customer_id" class="form-input">${customers}</select>`) +
+    field('Client', `<select name="customer_id" class="form-input">${customers}</select>`) +
     // A tick box, as on Record expense; it is sent only with a customer chosen.
-    `<label class="zx-inline"><input type="checkbox" name="billable" value="true"${x.billable_flag ? ' checked' : ''}> <span>Billable</span></label>` +
+    `<label class="zx-inline"><input type="checkbox" name="billable" value="true"${x.billable_flag ? ' checked' : ''}> <span>Bill this to the client</span></label>` +
     field('Project', `<select name="project_id" class="form-input"><option value="">Office / common costs</option>${knownProject ? '' : opt(x.project_id, x.project || 'Its project', x.project_id)}${projects.map(pr => opt(pr.id, pr.name, x.project_id)).join('')}</select>`) +
     `</div></fieldset><fieldset class="form-section"><legend>Notes and reason</legend><div class="form-section-body">` +
     field('Notes', `<textarea name="note" class="form-input" rows="3" maxlength="400">${esc(x.note || '')}</textarea>`) +
@@ -1083,7 +1083,7 @@ function bkExpenseEditChanges(x, v) {
   if (id(v.expense_account_id) !== (x.expense_account_id ?? null)) data.expense_account_id = id(v.expense_account_id);
   if (id(v.customer_id) !== (x.customer_id ?? null)) data.customer_id = id(v.customer_id);
   const billable = v.billable === 'true' || v.billable === true || v.billable === '1';
-  if (billable && id(v.customer_id) === null) throw new Error('Choose a customer to make this expense billable.');
+  if (billable && id(v.customer_id) === null) throw new Error('Choose the client to bill this expense to.');
   if (billable !== Boolean(x.billable_flag)) data.billable = billable;
   if (id(v.project_id) !== (x.project_id ?? null)) data.project_id = id(v.project_id);
   if (Number(x.tax_lines) <= 1 && v.tax_bps !== undefined && v.tax_bps !== '') {

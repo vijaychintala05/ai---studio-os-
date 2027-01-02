@@ -202,6 +202,11 @@ def interpret(message, projects, parties=None, *, reference_date=None, costs=Non
         dm=re.search(r'\b(?:and\s+)?(?:set\s+(?:the\s+)?)?(?:due(?:\s+date)?|by)\s*(?::|\bto\b)?[ ]*(.+?)(?=[,;]|$)',work,re.I)
         due=find_date(dm.group(1),d)[0]if dm else None
         if dm:work=work[:dm.start()]+' '+work[dm.end():]
+        # "Create a task for Vikram Rao to check the tiles": the person is named before the work
+        meant=re.match(r'^((?i:(?:please\s+)?(?:create|add)\s+(?:a\s+)?(?:new\s+)?task))\s+for\s+([A-Z][\w.]*\s+(?:[A-Z\d][\w.]*\s+){0,2})to\s+',work)
+        if meant and not assignee:
+            assignee=meant.group(2).strip()
+            work=meant.group(1)+' to '+work[meant.end():]
         ask=re.match(r'^ask\s+(.+?)\s+to\s+',work,re.I)
         if ask:
             name=ask.group(1).strip()

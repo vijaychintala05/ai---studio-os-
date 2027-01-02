@@ -26,7 +26,6 @@ def test_day_off_and_future_date_say_why(admin):
             'kind': 'time_log', 'data': {'task_id': task, 'minutes': 120, 'work_date': '2026-12-06'}})
         future = write(architect, 'post', '/api/time/propose', {
             'kind': 'time_log', 'data': {'task_id': task, 'minutes': 120, 'work_date': ahead.isoformat()}})
-    assert day_off.status_code == 400
-    assert day_off.json()['detail'] == 'Time cannot be logged on the weekly day off'
+    assert day_off.status_code == 200, day_off.text          # people do work on a Sunday; the manager still approves the hours
     assert future.status_code == 400
     assert future.json()['detail'] == 'Time cannot be logged for a future date'

@@ -37,9 +37,13 @@ def month_checklist(db: Session, entity_id: int, year_month: str, today: str) ->
     gone = set(db.scalars(select(FinanceReversal.original_journal_id)))
     items: list[dict] = []
 
-    waiting = select(ApprovalTicketItem.id).where(ApprovalTicketItem.ticket_id == ApprovalTicket.id, ApprovalTicketItem.status == 'pending').exists()
+    # Only requests that would change the books hold a month open: a site task waiting for approval does not.
+    from .tickets import RETIRED_TRACKER_KINDS
+    from .security import MONEY_ITEM_TYPES
+    waiting = select(ApprovalTicketItem.id).where(ApprovalTicketItem.ticket_id == ApprovalTicket.id, ApprovalTicketItem.status == 'pending',
+                                                  ApprovalTicketItem.item_type.in_(set(MONEY_ITEM_TYPES) - RETIRED_TRACKER_KINDS)).exists()
     pending = db.scalar(select(func.count()).select_from(ApprovalTicket).where(ApprovalTicket.status.notin_(('committed', 'reversed')), waiting)) or 0
-    items.append({'key': 'open_requests', 'label': 'Change requests waiting for approval', 'status': 'attention' if pending else 'ok',
+    items.append({'key': 'open_requests', 'label': 'Money requests waiting for approval', 'status': 'attention' if pending else 'ok',
                   'detail': f'{pending} waiting.' if pending else 'None waiting.', 'view': 'tickets'})
 
     banks = list(db.scalars(select(RegisteredBank).where(RegisteredBank.entity_id == entity_id)))

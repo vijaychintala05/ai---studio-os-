@@ -169,7 +169,9 @@ function ppSection(key, d) {
   if (key === 'files') {
     const total = Number(d.total ?? d.items.length);
     const allBtn = `<div class="row-actions section-gap">${total > d.items.length ? `<span class="muted">Showing the newest ${d.items.length} of ${total} files.</span> ` : ''}${state.user?.role === 'viewer' || d.as_role ? '' : `<button type="button" class="btn btn-primary btn-sm" data-project-file="${Number(state.pp?.id || 0)}">Add a photo or file</button> `}<button type="button" class="btn btn-secondary btn-sm" data-pp="all-files">See all in Documents</button></div>`;
-    return d.items.length ? `<ul class="pp-files">${d.items.map(f => `<li><span class="pp-file-type">${esc(String(f.type || 'file').toUpperCase().slice(0, 4))}</span><a class="cx-link" href="/api/documents/${Number(f.id)}/file" target="_blank" rel="noopener">${esc(f.name)}</a></li>`).join('')}</ul>${allBtn}` : empty('▥', 'No files yet', 'Add a photo, drawing or PDF here. Files put in this project’s own folder also appear, after the owner scans the folder in Documents.') + allBtn;
+    const names = new Set(d.items.map(f => f.name)), sent = (state.pp.sentFiles || []).filter(f => f.project === Number(state.pp.id) && !names.has(f.name));
+    const waits = sent.length ? `<ul class="pp-files">${sent.map(f => `<li>${pill('Waits for approval', 'warn')} <span>${esc(f.name)}</span></li>`).join('')}</ul>` : '';
+    return waits + (d.items.length ? `<ul class="pp-files">${d.items.map(f => `<li><span class="pp-file-type">${esc(String(f.type || 'file').toUpperCase().slice(0, 4))}</span><a class="cx-link" href="/api/documents/${Number(f.id)}/file" target="_blank" rel="noopener">${esc(f.name)}</a></li>`).join('')}</ul>${allBtn}` : empty('▥', 'No files yet', 'Add a photo, drawing or PDF here. Files put in this project’s own folder also appear, after the owner scans the folder in Documents.') + allBtn);
   }
   if (key === 'people') {
     const roleText = r => typeof tpRoleLabel === 'function' ? tpRoleLabel(r) : String(r || '').replaceAll('_', ' ');
@@ -179,7 +181,9 @@ function ppSection(key, d) {
     const m = d.members.map(x => person(x.name, roleText(x.role) + (x.active === false ? ', no longer active' : ''), `<span class="muted">${load.get(x.name) ? tasksText(load.get(x.name)) : 'No open tasks'}</span>`)).join('');
     const known = new Set(d.members.map(x => x.name));
     const o = d.open_tasks_by_person.filter(x => !known.has(x.name)).map(x => person(x.name, 'Has tasks, not on the project team', `<span class="muted">${tasksText(Number(x.open))}</span>`)).join('');
-    const team = m || o ? `<h3>Team</h3><ul class="pp-people">${m}${o}</ul>` : '';
+    const lead = String(state.pp.data?.project?.manager || '').trim(), leadKnown = !lead || [...known, ...d.open_tasks_by_person.map(x => x.name)].some(n => n.toLowerCase() === lead.toLowerCase());
+    const l = leadKnown ? '' : person(lead, 'Project manager, not added to the team yet', '<span class="muted">No open tasks</span>');
+    const team = m || o || l ? `<h3>Team</h3><ul class="pp-people">${l}${m}${o}</ul>` : '';
     return (team || '<p class="muted">Nobody is on this project yet.</p>') + (isAdmin() ? `<div class="row-actions section-gap"><button type="button" class="btn btn-secondary" data-action="project-members" data-id="${Number(state.pp.id)}">Add or remove people</button></div>` : '<p class="muted">The owner adds people to a project.</p>') + ppContacts(d);
   }
   return '';
@@ -214,7 +218,7 @@ function ppContacts(data) {
   const client = data.client ? `<h3>Client</h3><ul class="pp-contacts"><li>${link(data.client)}</li></ul>` : '';
   const books = (data.books_suppliers || []).map(p => `<li>${link(p)} ${pill('In Books', 'gray')}</li>`).join('');
   return client + `<div class="pp-sub-head"><h3>Suppliers &amp; consultants</h3>${add}</div>` +
-    (rows || books ? `<ul class="pp-contacts">${rows}${books}</ul>` : '<p class="muted">No suppliers or consultants on this project yet.</p>') + form;
+    (rows || books ? `<ul class="pp-contacts">${rows}${books}</ul>` : `<p class="muted">${data.books_hidden ? 'None are listed here for your role. Managers, architects and accounts see the suppliers from Books.' : 'No suppliers or consultants on this project yet.'}</p>`) + form;
 }
 
 // What is waiting on this project, worst first: late tasks, then tasks due soon, open snags and unfinished set-up.

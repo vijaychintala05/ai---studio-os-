@@ -49,7 +49,7 @@ function peOrgChart(people) {
     list.forEach(p => drawn.add(p.id));
     return `<ul class="pe-org">${list.map(p => `<li>${card(p)}${branch(p.id)}</li>`).join('')}</ul>`;
   };
-  const card = p => `<div class="pe-org-card">${peMember(p)}<small class="muted">${esc([p.designation, p.department].filter(Boolean).join(', ') || 'No designation yet')}</small></div>`;
+  const card = p => `<div class="pe-org-card">${peMember(p)}<small class="muted">${esc([p.designation, p.department].filter(Boolean).join(', ') || 'No job title')}</small></div>`;
   // Someone with nobody above or below them is not part of the chart yet: listed after it, so the chart itself stays readable.
   const tops = byManager.get(0) || [], alone = tops.filter(p => !byManager.has(p.id));
   byManager.set(0, tops.filter(p => byManager.has(p.id)));
@@ -97,11 +97,12 @@ function peMember(p) {
 function peTeams(data, teams) {
   if (data.is_owner && state.gk.ui.peCreating) return peCreateForm(data);
   const create = data.is_owner ? gkButton('toggleTeam', '+ Create team', '', true) : '';
+  if (!teams.length) return `<div class="empty"><h3>No teams yet</h3><p class="muted">A team groups people who work together, with one lead. You can then list People and the hours logged by team. ${data.is_owner ? 'A department written on someone’s page shows here too.' : 'The owner makes them.'}</p>${create}</div>`;
   return `<div class="pe-tools"><strong>Teams and departments (${teams.length})</strong>${create}</div>` +
     '<div class="pe-grid">' + teams.map(team => {
       const active = team.members.filter(peCurrent);
       const lead = team.lead ? 'Team lead · ' + team.lead.name : 'Department';
-      const rows = team.members.map(p => `<div class="pe-row">${peMember(p)}<small>${esc(p.designation || 'Not set')}${peCurrent(p) ? '' : ' · Left'}</small></div>`).join('');
+      const rows = team.members.map(p => `<div class="pe-row">${peMember(p)}<small>${esc(p.designation || 'No job title')}${peCurrent(p) ? '' : ' · Left'}</small></div>`).join('');
       return gkPanel(team.name, `${lead} · ${active.length} current`, rows +
         gkButton('viewTeam', 'View team', `data-team="${esc(team.key)}"`));
     }).join('') + '</div>';
@@ -121,7 +122,7 @@ function peRoster(people) {
       .join(' ').toLowerCase().includes(text));
   if (ui.peSort) shown.sort((a, b) => a.name.localeCompare(b.name));
   const columns = [
-    [fieldLabel('person', 'designation'), p => p.designation], [fieldLabel('person', 'department'), p => p.department],
+    ['Role', p => roleDisplayLabel(p.role)], [fieldLabel('person', 'designation'), p => p.designation], [fieldLabel('person', 'department'), p => p.department],
     ['Reports to', p => p.manager_name], ['Place of work', p => [p.work_location, p.work_state_name].filter(Boolean).join(', ')]
   ].filter(([, cell]) => people.some(p => cell(p)));
   return gkStackTable(['Name', ...columns.map(c => c[0]), 'Status'], shown.map(p => [
@@ -140,7 +141,7 @@ function peWorkload(team, asSummary = false) {
     peKv('Hours logged / available', peHours(total('logged_minutes')) + ' / ' + peHours(total('capacity_minutes'))) +
     peKv('On notice', String(rows.filter(p => p.status === 'on_notice').length)) + '</div>';
   if (asSummary) return summary;
-  return gkPanel('Hours logged', `Time people entered${rows[0]?.work.month ? ' in ' + rows[0].work.month : ' this month'}. The work planned for them is in Weekly workload.`, summary +
+  return gkPanel('Hours logged', `Time people entered${rows[0]?.work.month ? ' in ' + dayText(rows[0].work.month + '-01').replace(/^\d+ /, '') : ' this month'}. The work planned for them is in Weekly workload.`, summary +
     '<div class="row-actions">' + gkButton('openWorkload', 'Open Weekly workload') + '</div>' +
     gkStackTable(['Name', 'Open tasks', 'Logged', 'Available', 'Remaining', 'Use'], rows.map(p => {
       const w = p.work;
@@ -160,8 +161,9 @@ function peSelection() {
 function peAttention(people) {
   const rows = [];
   for (const p of people) {
-    if (p.login_still_on) rows.push([peMember(p), 'Can still sign in', 'Settings → Team and roles']);
-    if (peCurrent(p) && !p.designation) rows.push([peMember(p), 'Missing job title', gkButton('editPerson', 'Review job', `data-id="${p.id}"`)]);
+    if (p.login_still_on) rows.push([peMember(p), 'Left, but can still sign in', 'Settings → Team and roles']);
+    if (p.open_tasks_left) rows.push([peMember(p), `Left with ${Number(p.open_tasks_left)} open task${p.open_tasks_left === 1 ? '' : 's'}`, gkButton('tasksOf', 'See the tasks', `data-name="${esc(p.name)}"`)]);
+    if (peCurrent(p) && !p.designation) rows.push([peMember(p), 'No job title', gkButton('editPerson', 'Add job title', `data-id="${p.id}"`)]);
     if (p.status === 'on_notice') rows.push([peMember(p), 'On notice', gkButton('editPerson', 'Review details', `data-id="${p.id}"`)]);
   }
   return gkPanel('Profile checks', '', gkStackTable(['Name', 'Needs attention', 'Next step'], rows, 'All caught up.')) +
@@ -197,7 +199,7 @@ function pePeopleView() {
   const filter = peFilter('All teams', 'peTeam', teams.map(t => [t.key, t.name]));
   const tools = '<div class="pe-tools">' + (isAdmin() ? '<button type="button" class="btn btn-primary" data-action="user">Add person</button>' : '') + gkButton('openPerson', 'My profile', `data-id="${state.user.id}"`) +
     (data.people.some(p => !peCurrent(p)) ? gkButton('leavers', ui.peLeavers ? 'Hide people who left' : 'Show people who left') : '') + '</div>';
-  return head('People', `${shown.filter(peCurrent).length} current people · ${teams.length} teams and departments`) + tools +
+  return head('People', `${shown.filter(peCurrent).length} current ${shown.filter(peCurrent).length === 1 ? 'person' : 'people'} · ${teams.length} ${teams.length === 1 ? 'team or department' : 'teams and departments'}`) + tools +
     (attention.length ? '<div class="pe-alert"><strong>Needs your attention</strong> ' + attention.map(peMember).join(' ') +
       ' left the firm but can still sign in. Switch their login off under Settings, Team and roles.</div>' : '') +
     gkSections('peSection', [
@@ -216,6 +218,18 @@ document.addEventListener('input', event => {
   state.gk.ui.peSearch = event.target.value;
   document.getElementById('peRows').innerHTML = peRoster(peSelection().people);
 });
+
+/* Open tasks in one person's name, on the Tasks screen. */
+function peTasksOf(name) {
+  switchView('tasks');
+  state.ovFilter = {...(state.ovFilter || {status: 'all', mine: false, due: 'all', sort: 'due'}), status: 'open', mine: false, q: name};
+  render();
+}
+
+// People opened from the menu starts with everyone: a filter from last time would hide the rest without a word.
+document.addEventListener('click', event => {
+  if (event.target.closest('[data-view="people"]')) peClearFilters();
+}, true);
 
 function peClearFilters() {
   for (const key of ['peSearch', 'peState', 'peStatus', 'peSort', 'peTeam']) delete state.gk.ui[key];
@@ -260,6 +274,7 @@ gkScreen('people', {
     editPerson: el => { state.gk.ui.pePersonSection = 'edit'; peOpenPerson(el.dataset.id); },
     toggleTeam: () => { delete state.gk.ui.peTeamDraft; state.gk.ui.peCreating = !state.gk.ui.peCreating; },
     clearPeople: peClearFilters,
+    tasksOf: el => peTasksOf(el.dataset.name),
     dropPeople: el => { delete state.gk.ui[el.dataset.key]; },
     sortPeople: () => { state.gk.ui.peSort = !state.gk.ui.peSort; },
     viewTeam: el => {
@@ -309,7 +324,7 @@ function peJobForm(p, d, choices) {
     gkSelect('State they work in', 'work_state', states, p.work_state || '') +
     (states.length > 1 ? '' : `<p class="muted">No states are listed yet. ${isAdmin() ? '<button type="button" class="link-btn" data-view="workcalendar">Choose your firm’s states in Work calendar</button>' : 'The owner chooses them in Work calendar.'}</p>`) +
     gkInput('Place of work', 'work_location', 'maxlength="120"', 'text', p.work_location) +
-    gkInput('Working time a day in minutes (empty for the firm setting)', 'daily_minutes', 'inputmode="numeric" min="60" max="1440" step="1"', 'number', d.daily_minutes ?? '') +
+    gkInput('Working hours a day, like 9 or 8.5 (empty for the firm setting)', 'daily_hours', 'inputmode="decimal" maxlength="5"', 'text', d.daily_minutes ? String(Math.round(d.daily_minutes / 0.6) / 100) : '') +
     peWeekFields(d.work_week) +
     gkInput('Why (optional)', 'reason', 'maxlength="300"') +
     '<p class="muted" data-pe-job-carry>A change dated before a later job change carries into it, for each field the later change left as it was.</p>',
@@ -353,17 +368,20 @@ function pePersonView() {
     peCanBrowse() ? peKv('People who report to them', (d.reports || []).map(r => peOpen(r.id, r.name)).join(', ')) : '',
     peKv('Place of work', esc([p.work_location, p.work_state_name].filter(Boolean).join(', '))),
     d.work_week ? peKv('Own working days', esc(d.work_week)) : '',
-    peKv('Status', esc(p.status_label) + (p.last_working_day ? ` <small class="muted">last day ${esc(p.last_working_day)}</small>` : '')),
+    peKv('Status', esc(p.status_label) + (p.last_working_day ? ` <small class="muted">last day ${esc(dayText(p.last_working_day))}</small>` : '')),
     peKv('Employee code', esc(p.employee_code)), peKv('Employment type', esc(p.employment_type_label)),
     peKv(fieldLabel('person', 'joining_date'), esc(p.joining_date ? dayText(p.joining_date) : '')), peKv(fieldLabel('person', 'email'), esc(p.email)), peKv(fieldLabel('person', 'phone'), esc(p.phone)),
     d.emergency_contact ? peKv('Emergency contact', esc([d.emergency_contact.name, d.emergency_contact.phone].filter(Boolean).join(', '))) : '',
   ].join('') + `</div>` + (p.login_still_on ? `<p>${pill('Left the firm but can still sign in', 'warn')}</p>` : '');
 
+  const left = p.status === 'exited' ? `<div class="notice warn"><span><strong>${esc(p.name)} has left the firm${p.last_working_day ? ' (last day ' + esc(dayText(p.last_working_day)) + ')' : ''}.</strong>${
+    d.open_tasks_left ? ` ${Number(d.open_tasks_left)} open task${d.open_tasks_left === 1 ? ' is' : 's are'} still in their name. Give ${d.open_tasks_left === 1 ? 'it' : 'them'} to someone else.` : ''}</span>${
+    d.open_tasks_left ? gkButton('tasksOf', 'See the tasks', `data-name="${esc(p.name)}"`) : ''}</div>` : '';
   const parts = [['details', 'Details', () => gkPanel('Details', '', details)]];
   if (d.work) {
     const w = d.work;
     const use = w.use_percent === null ? 'No working time this month' : `${Number(w.use_percent)}% of the time they can work`;
-    parts.push(['work', 'Work', () => gkPanel(`Work in ${w.month}`, 'Logged time against the time they can work this month, after holidays and leave.',
+    parts.push(['work', 'Work', () => gkPanel(`Work in ${dayText(w.month + '-01').replace(/^\d+ /, '')}`, 'Logged time against the time they can work this month, after holidays and leave.',
       `<div class="g-values">${peKv('Open tasks', String(Number(w.open_tasks)))}${peKv('Time logged', esc(peHours(w.logged_minutes)))}` +
       `${peKv('Time they can work', esc(peHours(w.capacity_minutes)))}${peKv('Use', esc(use))}${peKv('Leave days this year', esc(peDays(w.leave_days_this_year)))}</div>`)]);
   }
@@ -399,7 +417,7 @@ function pePersonView() {
     }
     parts.push(['edit', 'Change', () => gkPanel('Change', 'Your change goes for approval; nothing changes until it is approved.', forms)]);
   }
-  return head(p.name, [p.designation, p.department].filter(Boolean).join(', ')) + back + picker + gkSections('pePersonSection', parts);
+  return head(p.name, [p.designation, p.department].filter(Boolean).join(', ')) + back + left + picker + gkSections('pePersonSection', parts);
 }
 
 /* The projects a person is on, and (for the owner) a way to add them to one from here. */
@@ -432,11 +450,21 @@ function peNumberOrNull(raw, what) {
   return n;
 }
 
-/* Working time a day, checked here with the server's own limits, so the change is not drafted only to be refused. */
+/* Working hours a day as people say them ("9", "8.5", "8:30"), kept in minutes. Checked here with the server's own limits. */
 function peDailyMinutes(raw) {
-  const n = peNumberOrNull(raw, 'Working time a day');
-  if (n !== null && (n < 60 || n > 1440)) throw new Error('Working time a day is a whole number of minutes from 60 to 1440, or left empty for the firm setting.');
+  const said = String(raw ?? '').trim();
+  if (!said) return null;
+  const clock = /^(\d{1,2}):([0-5]\d)$/.exec(said);
+  const n = clock ? Number(clock[1]) * 60 + Number(clock[2]) : /^\d{1,2}(\.\d{1,2})?$/.test(said) ? Math.round(Number(said) * 60) : NaN;
+  if (!(n >= 60 && n <= 1440)) throw new Error('Working hours a day are from 1 to 24, like 9 or 8.5. Leave it empty for the firm setting.');
   return n;
+}
+
+/* Only the boxes that are different from what is saved go into the request, so the approver reads the change and nothing else. */
+function peOnlyChanged(said, was) {
+  const out = Object.fromEntries(Object.entries(said).filter(([k, v]) => String(v ?? '') !== String(was[k] ?? '')));
+  if (!Object.keys(out).length) throw new Error('Nothing is different from what is saved now.');
+  return out;
 }
 
 gkScreen('person', {
@@ -444,6 +472,7 @@ gkScreen('person', {
   crumb: () => state.gk.data[`pe:person:${state.gk.ui.personId}`]?.value?.person?.name,   // the top bar names who is open
   change: {peProfile: el => { state.gk.ui.pePersonSection = 'details'; peOpenPerson(el.value); }},
   click: {
+    tasksOf: el => peTasksOf(el.dataset.name),
     profileTeam: el => {
       GK_SCREENS.people.click.viewTeam(el);
       switchView('people');
@@ -469,18 +498,22 @@ gkScreen('person', {
       if (v.effective_from && jobs.some(j => j.effective_from === v.effective_from)) {
         throw new Error('A job change on that date already exists for this person. Choose another date for this change.');
       }
-      await pePropose('person_job_change', {
-        user_id: Number(form.dataset.id), effective_from: v.effective_from, designation: v.designation || '', department: v.department || '',
+      const job = { designation: v.designation || '', department: v.department || '',
         manager_id: v.manager_id ? Number(v.manager_id) : null, work_state: v.work_state || null, work_location: v.work_location || '',
-        daily_minutes: peDailyMinutes(v.daily_minutes), work_week: peWeekText(v), reason: v.reason || ''});
+        daily_minutes: peDailyMinutes(v.daily_hours), work_week: peWeekText(v)};
+      const now = state.gk.data[`pe:person:${Number(form.dataset.id)}`]?.value;
+      const was = {...now?.person, daily_minutes: now?.daily_minutes ?? null, work_week: now?.work_week || null};
+      await pePropose('person_job_change', {user_id: Number(form.dataset.id), effective_from: v.effective_from, ...peOnlyChanged(job, was), reason: v.reason || ''});
     },
     details: async form => {
       const v = gkValues(form);
-      await pePropose('person_profile_set', {
-        user_id: Number(form.dataset.id), display_name: v.display_name || '', email: v.email || '', phone: v.phone || '',
+      const said = {display_name: v.display_name || '', email: v.email || '', phone: v.phone || '',
         joining_date: v.joining_date || '', employee_code: v.employee_code || null, employment_type: v.employment_type || null,
         status: v.status, last_working_day: v.last_working_day || null,
-        emergency_contact_name: v.emergency_contact_name || '', emergency_contact_phone: v.emergency_contact_phone || ''});
+        emergency_contact_name: v.emergency_contact_name || '', emergency_contact_phone: v.emergency_contact_phone || ''};
+      const now = state.gk.data[`pe:person:${Number(form.dataset.id)}`]?.value, ec = now?.emergency_contact || {};
+      await pePropose('person_profile_set', {user_id: Number(form.dataset.id),
+        ...peOnlyChanged(said, {...now?.person, emergency_contact_name: ec.name, emergency_contact_phone: ec.phone})});
     },
     pay: async form => {
       const v = gkValues(form), paise = gkPaise(v.rupees);
@@ -635,7 +668,7 @@ function peBalances(b) {
   const rows = (b.types || []).filter(t => t.has_balance || t.taken || t.waiting).map(t => [
     esc(t.type), t.has_balance ? peNum(t.allowed) : 'No limit', peNum(t.taken), peNum(t.waiting), t.has_balance ? `<strong>${peNum(t.left)}</strong>` : '']);
   const notes = [];
-  if (!b.policy_set) notes.push(`The owner has not set the leave policy for ${b.year} yet, so only comp-off and loss of pay can be asked for.`);
+  if (!b.policy_set) notes.push(`${isAdmin() ? `You have not set the leave policy for ${b.year} yet (Work calendar, Leave policy)` : `The owner has not set the leave policy for ${b.year} yet`}, so only comp-off and loss of pay can be asked for.`);
   if (b.monthly_limit) notes.push(`Paid leave is up to ${peDays(b.monthly_limit)} a month; sick leave is outside this limit.`);
   if (b.other_leave_days) notes.push(`${peDays(b.other_leave_days)} of leave was saved without a leave type and is not counted above.`);
   const carried = (b.types || []).filter(t => t.carried_in);

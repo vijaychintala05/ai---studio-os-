@@ -1181,7 +1181,7 @@ function cxCard(card, asks, review = null) {
     const fields = (item.fields || []).filter(f => f.marker !== 'missing' && f.marker !== 'empty' && f.raw !== null && f.raw !== '').map(f => {
       const mark = f.marker || 'guessed';
       return `<div class="cx-field m-${esc(mark)}" title="${esc(f.source ? 'Source: ' + f.source : MARK_LABEL[mark] || '')}">
-        <span class="cx-f-label">${esc(f.label)}</span><span class="cx-f-value">${esc(f.display)}</span><span class="cx-f-mark" role="img" aria-label="${esc(MARK_LABEL[mark] || mark)}">${MARK_SYMBOL[mark] || '?'}</span></div>`;
+        <span class="cx-f-label">${esc(f.label)}</span><span class="cx-f-value">${esc(/^\d{4}-\d{2}-\d{2}$/.test(f.display) ? dayText(f.display) : f.display)}</span><span class="cx-f-mark" role="img" aria-label="${esc(MARK_LABEL[mark] || mark)}">${MARK_SYMBOL[mark] || '?'}</span></div>`;
     }).join('');
     const form = saved || reversed || decided || review ? [] : cxItemForm(item, asks);
     const need = cxStillNeeded(form), blanks = [...need.must, ...need.other];

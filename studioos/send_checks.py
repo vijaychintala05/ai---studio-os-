@@ -450,6 +450,25 @@ def _ask_transfer(db, data, skip):
     return [f'{source.name} holds {_signed(balance)}. This transfer of {inr(amount)} would take it to {_signed(balance - amount)}.']
 
 
+def low_account(db, data, amount) -> list[str]:
+    """Paying suppliers from a bank account that does not hold the money. Cash has its own warning."""
+    from .chart_of_accounts import _posted_balance
+    from .db import GLAccount, RegisteredBank
+    bank = db.get(RegisteredBank, data['bank_id']) if type(data.get('bank_id')) is int else None
+    ident = bank.gl_account_id if bank else data.get('paid_through_id')
+    account = db.get(GLAccount, ident) if type(ident) is int else None
+    if account is None or account.kind != 'bank' or type(amount) is not int:
+        return []
+    balance = _posted_balance(db, account.id)
+    if amount <= balance:
+        return []
+    return [f'{account.name} holds {_signed(balance)} in the books. Paying {inr(amount)} would take it to {_signed(balance - amount)}.']
+
+
+def _ask_pay(db, data, skip):
+    return low_account(db, data, data.get('amount_paise'))
+
+
 def _signed(paise: int) -> str:
     return ('−' if paise < 0 else '') + inr(abs(paise))
 
@@ -461,6 +480,21 @@ def _ask_asset(db, data, skip):
 
 def _both(*checks):
     return lambda db, data, skip: [said for check in checks for said in check(db, data, skip)]
+
+
+def _ask_gst_of_unregistered(db, data) -> list[str]:
+    """A supplier from before the GST treatment was asked for can hold a GSTIN and still read Unregistered."""
+    if not any(type(x) is dict and (x.get('tax_rate_bps') or x.get('tax_amount_paise')) for x in data.get('lines') or []):
+        return []
+    from .db import Party
+    supplier = db.get(Party, data.get('supplier_id')) if type(data.get('supplier_id')) is int else None
+    if supplier is None:
+        return []
+    from .gst_treatment import supplier_treatment
+    if supplier_treatment(db, supplier.id, data.get('bill_date'))['registration'] != 'unregistered':
+        return []
+    return [f'{supplier.name} is marked Unregistered, and an unregistered supplier cannot charge GST. If they are registered, '
+            'correct the GST treatment in Contacts first. If not, enter this bill at 0% GST. Send it with GST anyway?']
 
 
 def _ask_bill(db, data, skip):
@@ -541,12 +575,18 @@ def _ask_project(db, data, skip):
     out, today = [], _today()
     project = _project(db, data.get('id'))
     out += _ask_person(db, data.get('manager'), project.manager if project is not None else '', 'They will not see this project.')
+    budget, contract = data.get('amount_paise'), data.get('contract_value_paise', getattr(project, 'contract_value_paise', None))
+    if type(budget) is int and type(contract) is int and 0 < contract < budget:
+        from .project_budget import effective_budget_paise
+        if project is None or budget != effective_budget_paise(project) or contract != project.contract_value_paise:
+            out.append(f'The spending budget, {inr(budget)}, is more than the contract value, {inr(contract)}. The project would lose money if all of it is spent.')
     end = _day(data.get('end_date'))
     if end and end < today and (project is None or project.end_date != data['end_date']):
         out.append(f'The target end date, {_date_words(data["end_date"])}, has already passed.')
     stage = data.get('stage')
     from .project_budget import is_closed_stage
-    if project is not None and stage and is_closed_stage(stage) and not is_closed_stage(project.stage):
+    handing_over = bool(stage) and str(stage).casefold().startswith('handover') and project is not None and stage != project.stage
+    if project is not None and stage and (is_closed_stage(stage) or handing_over) and not is_closed_stage(project.stage):
         out += closing_questions(db, project, stage)
     return out
 
@@ -596,7 +636,20 @@ def _ask_time(db, data, skip):
     day = _day(data.get('work_date'))
     if day and (_today() - day).days > OLD_TIME_DAYS:
         return [f'This time is for {_date_words(data["work_date"])}, more than a month ago. Check the date.']
+    if day and type(data.get('user_id')) is not int:
+        from .time_rules import holiday_dates, week_off
+        from .time_rules_core import day_off_words
+        why = day_off_words(day, week_off(db), holiday_dates(db, _sender_id(db, skip)))
+        if why:
+            return [f'{_date_words(data["work_date"])} is {why}. Time you worked on it counts, and it earns comp-off leave once a manager approves it. Is the date right?']
     return []
+
+
+def _sender_id(db, item_id):
+    """Who is sending the request an item is on, or None: a holiday belongs to the state a person works in."""
+    item = db.get(ApprovalTicketItem, item_id) if item_id else None
+    ticket = db.get(ApprovalTicket, item.ticket_id) if item is not None else None
+    return ticket.submitter_id if ticket is not None else None
 
 
 def _ask_repeating(db, data, skip):
@@ -624,8 +677,9 @@ def _ask_rule(db, data, skip):
 _QUESTIONS = {
     'metadata_workflow': _ask_rule,
     'sales_receipt': _ask_receipt, 'sales_credit_note': _ask_credit, 'sales_invoice': _ask_invoice, 'sales_quote': _ask_rates,
-    'finance_direct_bill': _both(_ask_bill, _ask_rates, _ask_old_date('bill_date')),
+    'finance_direct_bill': _both(lambda db, data, skip: _ask_gst_of_unregistered(db, data), _ask_bill, _ask_rates, _ask_old_date('bill_date')),
     'finance_expense': _both(_ask_expense, _ask_bill_number, _ask_old_date('date')), 'finance_po': _ask_order,
+    'finance_payment': _ask_pay, 'finance_direct_bill_payment': _ask_pay, 'finance_advance': _ask_pay,
     'finance_transfer': _both(_ask_transfer, _ask_old_date('transfer_date')), 'finance_manual_journal': _ask_old_date('entry_date'),
     'finance_asset_register': _ask_asset,
     'create_project': _ask_project, 'update_project': _ask_project, 'create_task': _both(_ask_task, _ask_task_dates), 'update_task': _both(_ask_task, _ask_task_dates), 'time_log': _ask_time, 'time_edit': _ask_time,

@@ -20,9 +20,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from . import email_design, email_notices
-from .db import Invitation, Task, User, UserProfile, add_audit, now
+from . import email_design, email_notices, notifications
+from .access import ALL_PROJECT_ROLES
+from .db import AccountingEntity, Invitation, Task, User, UserProfile, add_audit, now
 from .deps import get_db
+from .mywork_core import ROLE_LABELS
 from .form_fields import PERSON_FIELDS, details
 from .validators import iso_day
 from .security import current_user, hash_password, check_new_password, make_session, passwordless, permit, user_dict, ROLES
@@ -32,6 +34,16 @@ router = APIRouter(tags=['Profile and invitations'])
 MAX_PHOTO = 1_000_000
 INVITE_DAYS = 7
 BAD_INVITE = 'This invitation link is not valid any more. Ask the owner to send a new one.'
+
+
+YOUNGEST = 14
+
+
+def add_years(day: dt.date, years: int) -> dt.date:
+    try:
+        return day.replace(year=day.year + years)
+    except ValueError:                       # 29 February
+        return day.replace(year=day.year + years, day=28)
 
 
 class ProfileIn(BaseModel):
@@ -95,11 +107,15 @@ def save_profile(v: ProfileIn, user: User = Depends(current_user), db: Session =
     if not name:
         raise HTTPException(400, 'Enter your name.')
     try:
-        phone = details({'phone': v.phone}, {'phone': PERSON_FIELDS['phone']}).get('phone')
+        phone = me.phone if 'phone' not in v.model_fields_set else details({'phone': v.phone}, {'phone': PERSON_FIELDS['phone']}).get('phone')
         born = iso_day(v.date_of_birth, 'Date of birth', required=False)
+        if born and born > add_years(dt.date.today(), -YOUNGEST):
+            raise ValueError(f'Check the date of birth. Staff are {YOUNGEST} or older.')
         born = born.isoformat() if born else ''
     except ValueError as e:
         raise HTTPException(400, str(e))
+    if me.phone and not phone:
+        raise HTTPException(400, 'StudioOS needs your phone number. Change it if it is different, but do not leave it empty.')
     old = (me.display_name or '').strip()
     if name != old:
         if name_taken(db, name, me.id):
@@ -114,7 +130,8 @@ def save_profile(v: ProfileIn, user: User = Depends(current_user), db: Session =
     row.address, row.date_of_birth, row.about = v.address.strip(), born, v.about.strip()
     add_audit(db, 'update', 'user', me.id, f'{me.username} updated their own profile', actor=me.username)
     db.commit()
-    return _profile(db, me)
+    shared = bool(phone) and db.scalar(select(User.id).where(User.id != me.id, User.active.is_(True), User.phone == phone).limit(1)) is not None
+    return {**_profile(db, me), 'phone_shared': shared}
 
 
 @router.put('/api/me/profile/photo')
@@ -177,13 +194,13 @@ def username_for(db: Session, email: str) -> str:
     return name
 
 
-def _send_invite(email: str, name: str, link: str) -> str:
+def _send_invite(email: str, name: str, link: str, by: str = '', studio: str = '') -> str:
     """Email the link. Returns 'sent', 'not_set_up' (no mail server or staff address) or 'failed' (the server refused)."""
     mail = email_notices.sender()
     if not email_notices.app_url() or not mail.configured():
         return 'not_set_up'
-    title = 'You are invited to StudioOS'
-    words = f'Open this link to make your account. It works once, for {INVITE_DAYS} days.'
+    title = f'{by or "The owner"} invited you to StudioOS' + (f' at {studio}' if studio else '')
+    words = f'StudioOS is where the studio keeps its projects and tasks. Open this link to make your account. It works once, for {INVITE_DAYS} days.'
     html = email_design.card(greeting=f'Hello {name},', urgency='needs_action', title=title,
                              items=[words, f'You will sign in with {email}.'], notes=[], button_url=link,
                              button_text='Join StudioOS', footer='If you were not expecting this, you can ignore it.')
@@ -216,6 +233,8 @@ def invite(v: InviteIn, request: Request, user: User = Depends(permit('admin')),
         raise HTTPException(409, 'Someone in StudioOS already has that email.')
     if not name or name_taken(db, name):
         raise HTTPException(409, 'Someone else already uses that name.')
+    replaced = db.execute(update(Invitation).where(Invitation.email == email, Invitation.used_at.is_(None), Invitation.expires_at > now())
+                          .values(used_at=now())).rowcount
     db.execute(update(Invitation).where(Invitation.email == email, Invitation.used_at.is_(None)).values(used_at=now()))
     token = secrets.token_urlsafe(32)
     db.add(Invitation(token_hash=_hash(token), email=email, name=name, role=v.role, created_by=user.username,
@@ -224,8 +243,9 @@ def invite(v: InviteIn, request: Request, user: User = Depends(permit('admin')),
     db.commit()
     base = email_notices.app_url() or str(request.base_url).rstrip('/')
     link = f'{base}/static/invite.html#{token}'
-    outcome = _send_invite(email, name, link)
-    return {'sent': outcome == 'sent', 'outcome': outcome, 'link': link}
+    companies = db.scalars(select(AccountingEntity.name).order_by(AccountingEntity.id).limit(2)).all()
+    outcome = _send_invite(email, name, link, user.display_name or user.username, companies[0] if len(companies) == 1 else '')
+    return {'sent': outcome == 'sent', 'outcome': outcome, 'link': link, 'replaced': bool(replaced)}
 
 
 @router.delete('/api/invitations/{invitation_id}')
@@ -268,6 +288,10 @@ def accept(v: AcceptIn, response: Response, db: Session = Depends(get_db)):
     db.add(person)
     db.flush()
     add_audit(db, 'create', 'user', person.id, f'{username} accepted an invitation from {row.created_by}', actor=username)
+    owners = db.scalars(select(User.id).where(User.role == 'admin', User.active.is_(True))).all()
+    notifications.send(db, owners, kind='person_joined', urgency='normal', title='Someone joined StudioOS', link=f'/#/person/{person.id}',
+                       body=f'{row.name} joined as {ROLE_LABELS.get(row.role, row.role)}.' + (
+                           '' if row.role in ALL_PROJECT_ROLES else ' They see no project yet. Add them to one.'), created_by_id=person.id)
     token, csrf = make_session(db, person)
     from .auth_routes import _session_cookies
     _session_cookies(response, token, csrf)

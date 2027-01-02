@@ -66,13 +66,13 @@ def health(status: dict | None = None, now: dt.datetime | None = None, env: str 
 
     raw_env = os.getenv('STUDIOOS_ENV', '').strip().lower()
     if raw_env and raw_env not in ENVIRONMENTS:
-        add('environment', 'fail', 'Unrecognized STUDIOOS_ENV setting',
-            f"STUDIOOS_ENV='{raw_env}' is not one of {', '.join(ENVIRONMENTS)}. Fix it so production safety rules are not bypassed.")
+        add('environment', 'fail', 'The server does not say if this is live data',
+            f"It says “{raw_env}”, which is none of {', '.join(ENVIRONMENTS)}. Whoever installed StudioOS corrects STUDIOOS_ENV, so the live-data safety rules apply.")
 
     beat = _parse(status.get('heartbeat'))
     if not status:
         add('service', 'fail', 'Backup service not found',
-            'No backup status is available. Start the backup service and set STUDIOOS_BACKUP_STATUS_DIR.')
+            'StudioOS cannot see any backup. Whoever installed it starts the backup service and tells StudioOS where its reports are (Backups, in the installation guide).')
     elif beat is None or now - beat > dt.timedelta(minutes=30):
         add('service', 'fail', 'Backup service is not running',
             f"Last sign of life {_ago(beat, now) if beat else 'never'}. Check the backup container.")
@@ -99,7 +99,7 @@ def health(status: dict | None = None, now: dt.datetime | None = None, env: str 
     off = last.get('offsite') or {}
     if not cfg.get('offsite_configured', off.get('configured')):
         add('offsite', 'fail' if env == 'production' else 'warn', 'No copy off the NAS',
-            'If the NAS fails, every backup on it goes too. Set STUDIOOS_OFFSITE_DIR to a USB drive, a second NAS or a cloud-synced folder.')
+            'If the NAS fails, every backup on it goes too. Whoever installed StudioOS adds a second place for them: a USB drive, a second NAS or a cloud-synced folder.')
     elif off.get('ok') is False:
         add('offsite', 'fail', 'Off-NAS copy failed', off.get('error') or 'The copy could not be verified.')
     elif off.get('ok'):

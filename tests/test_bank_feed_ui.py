@@ -59,7 +59,7 @@ def run(body):
 SETUP = r"""
 replies['/api/books/home'] = {companies: [{entity_id: 2, name: 'Fictional Studio', banks: [{id: 51, name: 'Fictional Bank', masked: 'xx01', balance_paise: 0}]}]};
 replies['/api/sales/options'] = {accounts: [{id: 70, entity_id: 2, code: '6100', name: 'Fictional Office Costs'}]};
-replies['/api/books/bank-feed/51'] = {bank: {id: 51, entity_id: 2}, rules: [], reconciliations: [{id: 9, statement_line_id: 4, journal_id: 30, unreconciled: true}],
+replies['/api/books/bank-feed/51'] = {bank: {id: 51, entity_id: 2}, accounts: [{id: 70, entity_id: 2, code: '6100', name: 'Fictional Office Costs', kind: 'expense'}], rules: [], reconciliations: [{id: 9, statement_line_id: 4, journal_id: 30, unreconciled: true}],
   uncategorised: [
     {id: 11, booking_date: '2026-11-03', statement_reference: 'FICTIONAL-UTR-001', signed_amount_paise: -250000,
      match_suggestions: [{journal_id: 31, posted_date: '2026-11-02', memo: 'SUPPLIER_PAYMENT_POSTED', signed_amount_paise: -250000, confidence: 'exact', diff_paise: 0, day_gap: 1},

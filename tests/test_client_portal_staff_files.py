@@ -43,7 +43,7 @@ def test_add_then_edit_a_file_by_draft_tickets(admin, portal_client, pack, real_
     assert e.status_code == 200, e.text
     _approve(admin, e.json())
     item = admin.get(f'/api/portal/{pid}/deliverables').json()['deliverables'][0]
-    assert (item['release'], item['client_sees'], item['version']) == ('Superseded', False, 2)
+    assert (item['release'], item['client_sees'], item['version']) == ('Superseded', False, 1)     # the client saw one version, so that is what staff read too
     assert portal_client.get('/portal-api/deliverables', headers=_host('villa-one')).json()['items'] == []
     assert write(admin, 'post', f'/api/portal/{pid}/deliverables/{item["id"]}/edit', {}).status_code == 422
 

@@ -128,9 +128,9 @@ function fdSwitch(all) {
     `${isAdmin() ? 'Switch it on below.' : 'Ask the owner to switch it on here.'} Without it, enter what you buy as a supplier bill.</span></div>`;
   if (!isAdmin()) return off;
   const v = fdKept(state.gk.ui, 'enable');
-  return off + '<div class="money-subcard" id="fdSwitch"><h3 class="money-subcard-title">Switch stock tracking on</h3><p class="muted">Do this once for the company. It needs an account for stock you hold, and one for goods that came before their bill.</p>' +
-    gkForm('enable', gkInput('Stock account code', 'inventory_code', 'required maxlength="20" placeholder="1400"', 'text', v.inventory_code || '') +
-    gkInput('Goods-received-not-billed account code', 'grni_code', 'required maxlength="20" placeholder="2200"', 'text', v.grni_code || ''), 'Draft: turn stock tracking on') + '</div>';
+  return off + '<div class="money-subcard" id="fdSwitch"><h3 class="money-subcard-title">Switch stock tracking on</h3><p class="muted">Do this once for the company. It makes two accounts: one for stock you hold, and one for goods that came before their bill. Their codes are filled in; change them only if your accountant asks.</p>' +
+    gkForm('enable', gkInput('Code for stock you hold', 'inventory_code', 'required maxlength="20"', 'text', v.inventory_code || all.new_codes?.inventory_code || '1400') +
+    gkInput('Code for goods not billed yet', 'grni_code', 'required maxlength="20"', 'text', v.grni_code || all.new_codes?.grni_code || '2200'), 'Draft: turn stock tracking on') + '</div>';
 }
 
 function fdStock() {
@@ -182,6 +182,7 @@ function fdReceive(s) {
     ? gkSelect('Which item came', 'po_line_id', open.map(i => [i.po_line_id, `${i.item} (${Number(i.ordered_quantity) - Number(i.received_quantity)} left)`]), chosen.po_line_id, 'data-gk-change="grn-item"') : '';
   return heading + gkForm('grn', pick + gkInput('Quantity received', 'quantity', 'required inputmode="numeric"', 'text', v.quantity || '') +
     gkInput('Cost of one, before GST (₹)', 'unit', 'required inputmode="decimal"', 'text', v.unit || rate) +
+    gkInput('Date received', 'day', `required max="${esc(localTodayIso())}"`, 'date', v.day || localTodayIso()) +
     gkInput('Delivery note number', 'reference', 'required maxlength="120"', 'text', v.reference || ''), 'Draft goods receipt') + '</div>';
 }
 
@@ -220,6 +221,7 @@ function fdIssue(s) {
     ? gkSelect('Which item goes to site', 'po_line_id', held.map(i => [i.po_line_id, `${i.item} (${Number(i.available_quantity)} in hand)`]), v.po_line_id)
     : held.length ? `<p>${esc(held[0].item)}, ${Number(held[0].available_quantity)} in hand</p>` : '';
   return heading + gkForm('issue', pick + gkInput('Quantity issued to site', 'quantity', 'required inputmode="numeric"', 'text', v.quantity || '') +
+    gkInput('Date sent', 'day', `required max="${esc(localTodayIso())}"`, 'date', v.day || localTodayIso()) +
     gkInput('Issue slip number', 'reference', 'required maxlength="120"', 'text', v.reference || ''), 'Draft material issue') + '</div>';
 }
 
@@ -282,7 +284,7 @@ gkScreen('findetail', {
     }},
   submit: {
     grn: fdSubmit('grn', v => fdPropose('finance_goods_receipt', {po_id: state.gk.ui.fdOrder, quantity: fdWhole(v.quantity, 'the quantity'),
-      unit_cost_paise: fdMoney(v.unit, 'the cost of one'), receipt_reference: v.reference, idempotency_key: gkKey(), ...(v.po_line_id ? {po_line_id: Number(v.po_line_id)} : {})})),
+      unit_cost_paise: fdMoney(v.unit, 'the cost of one'), receipt_date: v.day, receipt_reference: v.reference, idempotency_key: gkKey(), ...(v.po_line_id ? {po_line_id: Number(v.po_line_id)} : {})})),
     invbill: async form => {
       const v = gkValues(form);
       const ui = state.gk.ui;
@@ -314,7 +316,7 @@ gkScreen('findetail', {
       }
     },
     issue: fdSubmit('issue', v => fdPropose('finance_material_issue', {po_id: state.gk.ui.fdOrder, quantity: fdWhole(v.quantity, 'the quantity'),
-      issue_reference: v.reference, idempotency_key: gkKey(), ...(v.po_line_id ? {po_line_id: Number(v.po_line_id)} : {})})),
+      issue_date: v.day, issue_reference: v.reference, idempotency_key: gkKey(), ...(v.po_line_id ? {po_line_id: Number(v.po_line_id)} : {})})),
     enable: fdSubmit('enable', v => fdPropose('finance_enable_inventory', {entity_id: state.gk.ui.fdEntity, inventory_code: v.inventory_code, grni_code: v.grni_code})),
     path: async form => {
       const v = gkValues(form);

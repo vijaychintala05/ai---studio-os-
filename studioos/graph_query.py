@@ -425,7 +425,7 @@ def _display(f, value, res: Resolver):
 
 
 def record_values(rt, rec, res: Resolver):
-    return [{'name': f['name'], 'label': f.get('meaning') or f['name'].replace('_', ' ').capitalize(),
+    return [{'name': f['name'], 'label': u.field_label(f),
              'type': f['type'], 'target': f.get('target'), 'raw': (rec.data or {}).get(f['name']),
              'display': _display(f, (rec.data or {}).get(f['name']), res), 'required': bool(f.get('required')),
              'options': f.get('options'), 'units': f.get('units')}
@@ -499,11 +499,19 @@ def record_page(db: Session, user, record_id: int) -> dict:
                              if r.source_type in res.types else G.node_title(catalog_stub(res), r.source_type), 'items': items})
     project = res.system_node('system.project', rec.project_id) if rec.project_id else None
     users = {x.id: (x.display_name or x.username) for x in db.scalars(select(User))}
-    return {'id': rec.id, 'type_key': rt.key, 'type_title': rt.title, 'label': node['label'],
+    by_sign_in = {x.username: (x.display_name or x.username) for x in db.scalars(select(User))}
+    seen_fields = u.readable_fields(rt, user)
+
+    def changes(h):
+        before, after = h.before_data or {}, h.after_data or {}
+        return [{'label': u.field_label(f), 'from': _display(f, before.get(f['name']), res) or '', 'to': _display(f, after.get(f['name']), res) or ''}
+                for f in seen_fields if before.get(f['name']) != after.get(f['name'])]
+    return {'id': rec.id, 'type_key': rt.key, 'type_title': rt.title, 'label': node['label'], **u.change_state(db, user, rec.id),
             'project_id': rec.project_id, 'project': project['label'] if project else None,
             'values': record_values(rt, rec, res), 'formulas': formula_values(db, user, rt, rec, readable),
             'current_version': max([h.version for h in history], default=0),
-            'history': [{'version': h.version, 'ticket_id': h.ticket_id, 'actor': users.get(h.actor) if isinstance(h.actor, int) else h.actor,
+            'history': [{'version': h.version, 'ticket_id': h.ticket_id, 'actor': users.get(h.actor) if isinstance(h.actor, int) else by_sign_in.get(h.actor, h.actor),
+                         'changes': changes(h),
                          'at': h.created_at.isoformat() if getattr(h, 'created_at', None) else None,
                          'changed': sorted(k for k in set((h.before_data or {})) | set((h.after_data or {}))
                                            if k in readable and (h.before_data or {}).get(k) != (h.after_data or {}).get(k))}
@@ -651,10 +659,11 @@ def catalog_public(db: Session, user) -> dict:
 
 # ------------------------------------------------------------------ notices
 
-def maybe_run_daily_rules(db: Session) -> int:
+def maybe_run_daily_rules(db: Session, again: bool = False) -> int:
+    """Once a day by itself. ``again`` is a person pressing Run now: a rule made since this morning runs too (a record is told once per rule)."""
     today = u._today().isoformat()
     mark = db.get(Config, 'graph_daily_rules_ran')
-    if mark is not None and mark.value == today:
+    if mark is not None and mark.value == today and not again:
         return 0
     made = u.run_daily_rules(db)
     if mark is None:

@@ -75,12 +75,15 @@ function homeMetric({title, value, detail = '', glyph = '', tone = '', open = ''
     ${detail ? `<p class="kpi-sub">${esc(detail)}</p>` : ''}</div>${visual}</div>${open}</section>`;
 }
 
+// The owner, managers and accounts see every project; everyone else only the projects they are on.
+const seesAllProjects = () => roleIn('ALL_PROJECTS_ROLES');
+
 function homeStudioMetrics(includeMoney = false, projects = {}, tasks = {}) {
   const summary = state.summary;
   if (!summary) return [];
   const figures = [
     {title: 'Active projects', value: summary.projects, glyph: 'projects', view: 'projects', link: 'View projects', ...projects},
-    {title: 'Open tasks, everyone', value: summary.open_tasks, glyph: 'task', view: 'tasks', link: 'View tasks', ...tasks},
+    ...(navCanOpen('tasks') ? [{title: seesAllProjects() ? 'Open tasks, everyone' : 'Open tasks, your projects', value: summary.open_tasks, glyph: 'task', view: 'tasks', link: 'View tasks', ...tasks}] : []),
   ];
   if (includeMoney && hasFinance()) {
     figures.push(
@@ -358,7 +361,7 @@ function homeHealthPanel(health) {
     const budget = budgets.get(Number(r.project_id));
     const pct = budget && !budget.budget_undecided && Number(budget.budget) > 0
       ? Math.round(Number(budget.known_costs) / Number(budget.budget) * 100) : null;
-    const spend = pct === null ? '' : `<div class="hm-spend"><strong class="${pct >= 100 ? 'hm-over' : pct >= 85 ? 'hm-near' : ''}">${pct}%</strong>
+    const spend = pct === null ? '' : `<div class="hm-spend"><strong class="${pct >= 100 ? 'hm-over' : pct >= 85 ? 'hm-near' : ''}">${pct}% <span class="muted">of budget</span></strong>
       <progress class="hm-bar${pct >= 100 ? ' hm-over' : pct >= 85 ? ' hm-near' : ''}" max="100" value="${Math.min(pct, 100)}" aria-label="Budget used"></progress></div>`;
     return `<li class="hm-row hm-matrix hm-rail-${esc(r.tone || 'none')}"><div>${homeOpen(r.title || r.label, `data-home-project="${Number(r.project_id)}"`)}
       ${r.detail ? `<p class="hub-empty">${esc(r.detail)}</p>` : ''}</div><div class="hm-stage-cell">${homeStage(stages.get(Number(r.project_id)))}</div>${r.status ? pill(r.status, r.tone) : ''}${spend}</li>`;
@@ -418,6 +421,9 @@ function homeView() {
   const widgets = (d?.widgets || []).filter(w => w.key !== 'site_report_today' || (state.projects || []).length > 0);
   const homeBrief = ['architect', 'site_engineer', 'accounts'].includes(d?.role) && state.myworkBrief
     ? mwBriefCard(state.myworkBrief, {compact: true}) : '';
+  // Money requests are part of Approvals waiting, so they are said there and not counted a second time.
+  const both = widgets.some(w => w.key === 'approvals') && widgets.find(w => w.key === 'money_waiting');
+  if (both) widgets.splice(widgets.indexOf(both), 1);
   const figures = widgets.filter(w => w.kind === 'metric');
   const lists = widgets.filter(w => w.kind === 'list');
   const health = lists.find(w => ['project_health', 'projects_at_risk'].includes(w.key));
@@ -519,7 +525,7 @@ function homeView() {
         <div class="hub-heading-actions">${next}</div></div>
         ${severity}
         <div class="panel-body">
-          ${priority ? `<p class="studio-lead">${esc(priority.title)} · ${esc(count)}</p>` : !focus.length && !risks && !homeBrief ? `<p class="hub-empty">${esc(reminder)}</p>` : ''}
+          ${priority ? homePriority(priority, count, homeBrief) : !focus.length && !risks && !homeBrief ? `<p class="hub-empty">${esc(reminder)}</p>` : ''}
           ${attention ? `<ul>${attention}</ul>` : ''}
           ${risks ? `${riskHead}<ul>${risks}</ul>${riskMore}` : ''}
           ${homeBrief}
@@ -532,6 +538,13 @@ function homeView() {
     ${grid ? `<div class="home-grid">${grid}</div>` : ''}
     ${clear}
   </div>`;
+}
+
+/* What comes first, with what it is about: a heading alone tells nobody what to do. */
+function homePriority(w, count, brief) {
+  if (w.key === 'my_tasks' && brief) return '';                     // the brief under it gives the one count of today's work
+  const names = w.kind === 'list' ? w.rows.slice(0, 2).map(r => r.title || r.label).join('; ') : w.detail;
+  return `<p class="studio-lead">${esc(w.title)} · ${esc(count)}</p>${names ? `<p class="hub-empty">${esc(names)}${Number(count) > 2 ? ' and more' : ''}</p>` : ''}`;
 }
 
 // Projects counted by stage, from the same project list and stage order the server sends.

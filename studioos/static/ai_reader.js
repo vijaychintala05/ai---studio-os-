@@ -1,4 +1,6 @@
 'use strict';
+const usd = n => { const v = Number(n); return Number.isFinite(v) ? esc(v > 0 && v < 0.01 ? 'less than 0.01' : v.toFixed(2)) : esc(n); };   // dollars as people write them
+const AI_PROVIDER_WORDS = {openai: 'OpenAI', claude: 'Anthropic Claude', gemini: 'Google Gemini', recorded: 'Saved answers (tests only)'};
 /* StudioOS v0.11.0 "AI reader" settings (Admin only): the master switch (OFF by default), provider,
    model, monthly spending cap and prices, privacy masking (ON by default), recent model calls, and
    suggestions for other names learnt from corrections. Keys are never typed here.
@@ -61,7 +63,7 @@ function aiView() {
   return head('AI reader', 'How chat messages become draft records. AI only reads; every draft still needs approval.') + `
   <section class="panel"><div class="panel-head"><div><div class="panel-title">Status</div><div class="panel-sub" id="aiStatus">${aiStatusLine(st)}</div></div></div>
     <div class="ai-stats">
-      <div class="ai-stat"><span>This month (${esc(dayText(st.month + '-01').replace(/^\d+ /, ''))})</span><strong>$${esc(st.spent_usd)}</strong><small>of $${esc(st.cap_usd)} cap · estimated</small></div>
+      <div class="ai-stat"><span>This month (${esc(dayText(st.month + '-01').replace(/^\d+ /, ''))})</span><strong>$${usd(st.spent_usd)}</strong><small>of $${usd(st.cap_usd)} cap · estimated</small></div>
       <div class="ai-stat"><span>Key on the server</span><strong>${st.key_present ? 'Present' : 'Not set'}</strong><small>${esc(a.view.keys_note)}</small></div>
       <div class="ai-stat"><span>Prices entered</span><strong>${st.priced ? 'Yes' : 'No'}</strong><small>Needed to keep to the cap</small></div>
     </div></section>
@@ -71,7 +73,7 @@ function aiView() {
       <label class="ai-switch"><input type="checkbox" name="masking" ${s.masking ? 'checked' : ''}> <span>Hide client names, phone numbers, e-mails and amounts from the AI (recommended)</span></label>
       <label class="ai-switch"><input type="checkbox" name="few_shot" ${s.few_shot ? 'checked' : ''}> <span>Show the AI a few earlier corrections as examples</span></label>
       <fieldset class="form-section"><legend>Model</legend><div class="form-section-body"><div class="ai-grid">
-        <label>Provider<select class="form-input" name="provider">${opt('', 'Choose…', s.provider)}${a.view.providers.map(p => opt(p, {openai: 'OpenAI', claude: 'Anthropic Claude', gemini: 'Google Gemini'}[p] || p, s.provider)).join('')}</select></label>
+        <label>Provider<select class="form-input" name="provider">${opt('', 'Choose…', s.provider)}${a.view.providers.map(p => opt(p, AI_PROVIDER_WORDS[p] || p, s.provider)).join('')}</select></label>
         <label>Model name<input class="form-input" name="model" value="${esc(s.model)}" maxlength="100" autocomplete="off" spellcheck="false"></label>
         </div></fieldset><fieldset class="form-section"><legend>Spending limits</legend><div class="form-section-body"><div class="ai-grid">
         <label>Monthly cap (US$)<input class="form-input" name="monthly_cap_usd" value="${esc(s.monthly_cap_usd)}" inputmode="decimal"></label>

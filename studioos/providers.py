@@ -54,8 +54,25 @@ def vendor_match(text):
     return match.group(1).strip() if match else ""
 
 
+def suggested_question(low, project):
+    """What Sensy itself suggests asking, answered without the AI too (chat.js CX_BRIEF_QUESTION, chat_controls.next_questions)."""
+    if re.match(r"\s*what (?:needs|requires) my attention", low):
+        return {"intent":"query_tasks","data":{"project":"","assignee":"","mine":True,"with_approvals":True}}
+    if re.search(r"\bwho has the most (?:overdue|late|open) tasks\b", low):
+        return {"intent":"query_tasks","data":{"project":project,"assignee":"","count_by_person":"open" if "open tasks" in low else "overdue"}}
+    if re.search(r"\bdue (?:in|within) the next (\d{1,2}) days\b", low):
+        return {"intent":"query_tasks","data":{"project":project,"assignee":"","due_within":int(re.search(r"next (\d{1,2}) days", low).group(1))}}
+    if re.match(r"\s*(?:what is|what's|which tasks are|show)\s+(?:overdue|late)\b", low):
+        return {"intent":"query_tasks","data":{"project":project,"assignee":"","overdue":True}}
+    if re.match(r"\s*show my (?:open )?tasks\b", low):
+        return {"intent":"query_tasks","data":{"project":project,"assignee":"","mine":True}}
+    return None
+
+
 def offline_parse(message, projects, parties=None, costs=None, budget_lines=None, ontology=None):
     from .demo_extractor import interpret
+    asked=suggested_question(message.casefold(),project_match(message,projects))
+    if asked is not None:return asked
     understood=interpret(message, projects, parties, costs=costs,budget_lines=budget_lines,ontology=ontology)
     if understood is not None:return understood
     s = message.strip()
@@ -70,6 +87,8 @@ def offline_parse(message, projects, parties=None, costs=None, budget_lines=None
     # The chat's own "What's pending?" chip: open tasks and waiting approvals together.
     if re.fullmatch(r"\s*(?:what(?:'s|’s| is)\s+(?:still\s+)?pending|anything pending|show (?:everything )?pending|show pending tasks and approvals)\s*[?.!]*\s*", low):
         return {"intent":"query_tasks","data":{"project":"","assignee":"","with_approvals":True}}
+    if re.match(r"\s*show my projects\b", low):
+        return {"intent":"query_projects","data":{}}
     if re.search(r"(?:what approvals|pending approvals|approvals waiting|waiting for approval)", low):
         return {"intent":"query_approvals","data":{}}
     if re.search(r"(?:which tasks|show tasks|pending tasks|overdue tasks|list tasks|tasks assigned to)", low):

@@ -51,9 +51,9 @@ def test_gstr1_splits_sales_the_way_the_return_is_filed(admin):
     assert [r['invoice_number'] for r in g1['b2cl']] == ['FICT-R17-L']
     assert [r['invoice_number'] for r in g1['b2cs']] == ['FICT-R17-S']
     assert len(g1['b2c']) == 2
-    assert sorted(r['section'] for r in g1['credit_notes']) == ['CDNR', 'CDNUR']
+    assert sorted(r['section'] for r in g1['credit_notes']) == ['B2CS', 'CDNR']        # CDNUR is only for notes on a large sale to another state
     assert [r['note_number'] for r in g1['cdnr']] == ['FICT-R17-CN']
-    assert [r['note_number'] for r in g1['cdnur']] == ['FICT-R17-CNU']
+    assert g1['cdnur'] == [] and [r['note_number'] for r in g1['b2cs_notes']] == ['FICT-R17-CNU']
     row = next(r for r in g1['hsn_summary'] if r['sac_hsn'] == '998391')
     assert row['taxable_paise'] == 10_000 + 2_00_000_00 + 50_000_00 - 2_000
     assert row['cgst_paise'] == 900 - 90 and row['sgst_paise'] == 900 - 90
@@ -61,7 +61,7 @@ def test_gstr1_splits_sales_the_way_the_return_is_filed(admin):
     assert g1['credit_notes_without_hsn'] == 0
 
     csv = admin.get(f'/api/books/reports/export.csv?entity_id={entity_id}&kind=gstr1').text
-    assert 'B2CL,FICT-R17-L' in csv and 'B2CS,FICT-R17-S' in csv and 'Credit note (CDNR),FICT-R17-CN,' in csv and 'Credit note (CDNUR),FICT-R17-CNU' in csv
+    assert 'B2CL,FICT-R17-L' in csv and 'B2CS,FICT-R17-S' in csv and 'Credit note (CDNR),FICT-R17-CN,' in csv and 'Credit note (B2CS),FICT-R17-CNU' in csv
 
 
 def test_gstr3b_csv_shows_gst_paid_by_journal(admin):

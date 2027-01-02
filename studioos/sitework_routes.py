@@ -40,7 +40,7 @@ SHOWN_CLOSED = 50      # finished snags sent to the screen; open ones are never 
 
 
 class SaveIn(BaseModel):
-    kind: Literal['setting', 'snag', 'snag_step', 'checklist', 'check', 'report', 'drawing_use', 'pin', 'pin_review', 'lineup']
+    kind: Literal['setting', 'snag', 'snag_step', 'snag_edit', 'checklist', 'check', 'report', 'drawing_use', 'pin', 'pin_review', 'lineup']
     data: dict[str, Any]
     request_key: str = Field(min_length=8, max_length=100)
 
@@ -271,11 +271,13 @@ def site_snag(record_id: int, user: User = Depends(permit(*WORK_ROLES)), db: Ses
     steps = [{'step': 'reported', 'by': names.get((r.data or {}).get('raised_by'), ''), 'at': _iso(r.created_at), 'note': ''}]
     events = db.scalars(select(SiteSnagEvent).where(SiteSnagEvent.record_id == r.id).order_by(SiteSnagEvent.id)).all()
     steps += [{'step': e.step, 'by': names.get(e.user_id, ''), 'at': _iso(e.created_at), 'note': e.note} for e in events]
-    back = events[-1].note if events and events[-1].step in ('sent_back', 'reopened') else ''
+    moves = [e for e in events if e.step in R.STEPS]           # a comment or a correction moves nothing
+    back = moves[-1].note if moves and moves[-1].step in ('sent_back', 'reopened') else ''
     marks = markups(db, r.project_id)
     photos = [{'id': p.id, 'slot': p.slot, 'markup': marks.get(('snag', p.id)), 'url': f'/api/snag-photos/{p.id}/file', 'by': names.get(p.user_id, ''), 'at': _iso(p.created_at)}
               for p in db.scalars(select(SnagPhoto).where(SnagPhoto.record_id == r.id).order_by(SnagPhoto.id))]
     return {'snag': snag_out(r, side, names, {contractor.id: contractor.name} if contractor else {}, photos, back), 'steps': steps,
+            'can_change': R.may_correct(user, r) and str((r.data or {}).get('issue_status') or 'Open') != 'Closed',
             'project_id': r.project_id, 'has_after_photo': R.has_after_photo(db, r.id)}
 
 

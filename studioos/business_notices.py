@@ -124,12 +124,19 @@ def snag_steps(db: Session, today: dt.date) -> int:
                 count += _once(db, people[uid], f'{kind}:{uid}', urgency, title, str((snag.data or {}).get('title') or 'Snag') + (f': {note}' if note else ''), link)
         return count
 
-    latest = {s.record_id: s for s in steps}        # only what the snag is now: one fixed and sent back again is not waiting for a check
+    said = {}                                       # the newest comment on each snag
+    for s in steps:
+        if s.step == 'comment':
+            said[s.record_id] = s
+    latest = {s.record_id: s for s in steps if s.step not in ('comment', 'corrected')}        # only what the snag is now: one fixed and sent back again is not waiting for a check
     for snag in snags.values():
         data = snag.data or {}
         status, owner = str(data.get('issue_status') or 'Open'), data.get('owner')
         if status in ('Open', 'In progress') and owner != data.get('raised_by'):
             sent += tell([owner], f'snag_new:{snag.id}', 'needs_action', 'A snag was given to you', snag)
+        word = said.get(snag.id)
+        if word is not None and status != 'Closed':
+            sent += tell({owner, data.get('raised_by')} - {word.user_id}, f'snag_comment:{word.id}', 'fyi', 'A comment on your snag', snag, word.note[:200])
         step = latest.get(snag.id)
         if step is None:
             continue

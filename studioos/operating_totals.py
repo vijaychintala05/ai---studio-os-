@@ -74,8 +74,8 @@ def monthly_expense_totals(db, today):
 
 
 def company_expense_totals(db):
-    """Net posted expense debits by company, including reversing credits."""
-    query = _posted_expenses(GLJournal.entity_id, func.sum(_NET_DEBIT)).group_by(GLJournal.entity_id)
+    """Net posted expense debits by company, including reversing credits. Rounding is left out, as in the monthly totals beside it."""
+    query = _posted_expenses(GLJournal.entity_id, func.sum(_NET_DEBIT)).where(_not_rounding()).group_by(GLJournal.entity_id)
     return {entity_id: int(total) for entity_id, total in db.execute(query)}
 
 

@@ -22,6 +22,14 @@ def mine(user: User = Depends(current_user), db: Session = Depends(get_db)):
     return notifications.inbox(db, user)
 
 
+@router.post('/read-all')
+def read_all(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Everything waiting under this person's own bell is read."""
+    out = notifications.mark_all_read(db, user)
+    db.commit()
+    return out
+
+
 @router.post('/{event_id}/read')
 def read(event_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     out = notifications.mark_read(db, user, event_id)
@@ -64,7 +72,7 @@ def push_status(user: User = Depends(current_user), db: Session = Depends(get_db
 def push_subscribe(v: Subscription, user: User = Depends(current_user), db: Session = Depends(get_db)):
     from . import web_push
     if not web_push.configured():
-        raise HTTPException(409, 'Phone alerts are not set up on this server yet. Ask the owner to add the alert key (see RUNBOOK).')
+        raise HTTPException(409, 'Phone alerts are not set up on this server yet. Whoever installed it adds the alert key (Phone alerts, in the installation guide).')
     try:
         out = web_push.subscribe(db, user.id, v.endpoint)
     except ValueError as ex:

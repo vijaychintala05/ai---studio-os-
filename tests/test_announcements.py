@@ -45,8 +45,9 @@ def test_only_the_admin_sends_and_everyone_gets_it(admin, team):
         assert team[who].get('/api/announcements').status_code == 403
     r = send(admin)
     assert r.status_code == 200, r.text
-    assert (r.json()['state'], r.json()['people']) == ('sent', 3)
-    for client in (admin, team['manager'], team['site']):
+    assert (r.json()['state'], r.json()['people']) == ('sent', 2)            # the sender does not get their own message
+    assert bell(admin) == []
+    for client in (team['manager'], team['site']):
         assert bell(client) == ['Office closes early today']
 
 
@@ -94,7 +95,7 @@ def test_got_it_read_marks_and_one_reminder(admin, team):
     assert team['site'].get('/api/notifications/mine').json()['unread'] == 0
     people = {p['id']: p for p in admin.get('/api/announcements').json()['messages'][0]['people']}
     assert people[team['site_id']]['got_it'] and not people[team['manager_id']]['read']
-    assert write(admin, 'post', f'/api/announcements/{mid}/remind').json()['people'] == 2            # the manager and the Admin
+    assert write(admin, 'post', f'/api/announcements/{mid}/remind').json()['people'] == 1            # the manager; the site engineer tapped it and the Admin sent it
     assert write(admin, 'post', f'/api/announcements/{mid}/remind').status_code == 409
     assert len(bell(team['manager'])) == 2 and len(bell(team['site'])) == 1
 
@@ -132,7 +133,7 @@ def test_a_planned_message_waits_for_its_time_and_can_be_cancelled(admin, team):
     assert write(admin, 'post', f"/api/announcements/{second['id']}/recall").status_code == 200
     with SessionLocal() as db:
         assert A.send_due(db) == 0
-        assert A.send_due(db, now() + dt.timedelta(hours=31)) == 3
+        assert A.send_due(db, now() + dt.timedelta(hours=31)) == 2
         db.commit()
         assert A.send_due(db, now() + dt.timedelta(hours=32)) == 0
         assert [a.title for a in db.scalars(select(Announcement).where(Announcement.sent_at.is_not(None)))] == ['Office closes early today']

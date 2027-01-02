@@ -203,6 +203,7 @@
   "GET /api/period/tax-profiles",
   "POST /api/period/propose",
   "GET /api/notifications/mine",
+  "POST /api/notifications/read-all",
   "POST /api/notifications/{event_id}/read",
   "GET /api/notifications/quiet-hours",
   "PUT /api/notifications/quiet-hours",
@@ -750,7 +751,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 669,
+ "route_count": 670,
  "routes": [
   {
    "dependencies": [],
@@ -5009,6 +5010,18 @@
     "PUT"
    ],
    "path": "/api/notifications/quiet-hours",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "read_all",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/notifications/read-all",
    "status_code": null
   },
   {

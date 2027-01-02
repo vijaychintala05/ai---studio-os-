@@ -2,9 +2,11 @@
 import datetime as dt
 import re
 
+from .approval_facts import day_words
 from .chat_card_words import figure_label, label
 from .work_rules_core import CLOSED_TASK_STATUSES
 
+ISO_DAY = re.compile(r'\d{4}-\d{2}-\d{2}')
 MAX_DEPTH = 5
 MAX_NODES = 36
 MAX_TEXT = 400
@@ -157,6 +159,9 @@ def build(result):
             except ValueError:
                 pass
             fields = [(label, value) for label, value in fields if label not in ('status', 'progress')]
+        if base == 'system.approval':              # every one of these waits: its number and name say which
+            fields = [(label, value) for label, value in fields if label != 'status']
+        fields = [(name, day_words(value) if ISO_DAY.fullmatch(value) else value) for name, value in fields]
         record_id = row['record_id'] if base in ('system.task', 'system.project', 'system.document') else None
         cards.append(_card(title, fields, view=view, record_id=record_id, status=status,
                            progress=progress, overdue=overdue, language=language))

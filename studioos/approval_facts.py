@@ -298,12 +298,18 @@ def _undone_stock(db, key, ident):
 
 def _stock(db, item, d):
     """What a receipt, issue or stock bill is for: the material, whose order it is and what it is worth."""
-    from .stock_orders import issue_value, order_lines
+    from .stock_orders import _which, issue_value, order_lines
     po = db.get(M.FinancePurchaseOrder, d.get('po_id')) if type(d.get('po_id')) is int else None
     if po is None:
         return []
     lines = order_lines(db, po.id)
-    named = next((x.item for x in lines if x.id == d.get('po_line_id')), lines[0].item if len(lines) == 1 else None)
+    line = d.get('po_line_id')
+    if line is None and item.item_type == 'finance_material_issue':
+        try:
+            line = _which(db, po.id, lines, None, for_issue=True)      # only one material is in stock, so the form did not ask which
+        except ValueError:
+            line = None
+    named = next((x.item for x in lines if x.id == line), lines[0].item if len(lines) == 1 else None)
     out = [('Material', named)] if named else []
     out += [('Supplier', record_name(db, 'Party', po.supplier_id)), ('Project', record_name(db, 'Project', po.project_id))]
     if type(d.get('quantity')) is int:
@@ -360,6 +366,10 @@ def _bank_match(db, item, d):
         if row:
             total = sum(x.amount_paise for x in db.scalars(select(M.GLLine).where(M.GLLine.journal_id == ident, M.GLLine.side == 'debit')))
             out.append(('In the books', ' · '.join(x for x in (entry_kind_label(row.source_event), inr(total), day_words(row.entry_date or row.posted_at), details.get(ident)) if x)))
+    for adj in d.get('adjustments') or []:
+        account = db.get(M.GLAccount, adj.get('account_id')) if isinstance(adj, dict) else None
+        if account:
+            out.append(('Put in' if adj.get('side') == 'debit' else 'Comes from', f'{account.name}, {inr(adj.get("amount_paise") or 0)}'))
     return out
 
 
@@ -611,18 +621,240 @@ def _kept_file(db, item, d):
     return [('Revised drawing', f'{old.drawing_no} {d.get("revision")}, {old.title}'), ('Comes after', old.revision)] if old else []
 
 
+def _quote_changes(db, item, d):
+    """A new version of a quote: what is different from the version before it, so nobody compares two lists by eye."""
+    from .quantity import line_milli, qty_number
+    if item.status not in ('pending', 'returned'):
+        return []                        # once approved, the newest version is this one
+    old = db.scalars(select(M.SalesQuote).where(M.SalesQuote.entity_id == d.get('entity_id'), M.SalesQuote.quote_number == d.get('quote_number'))
+                     .order_by(M.SalesQuote.version.desc()).limit(1)).first()
+    if old is None:
+        return []
+    said = lambda ln: f'{qty_number(line_milli(ln))} at {inr(ln["rate_paise"] if isinstance(ln, dict) else ln.rate_paise)}'
+    before = {ln.description.strip().casefold(): ln for ln in db.scalars(select(M.SalesQuoteLine).where(M.SalesQuoteLine.quote_id == old.id).order_by(M.SalesQuoteLine.id))}
+    after = {str(ln.get('description') or '').strip().casefold(): {**ln, 'quantity_milli': ln.get('quantity_milli') or round(float(ln.get('quantity') or 0) * 1000)} for ln in d.get('lines') or []}
+    changed = [f'{ln["description"]}: {said(before[key])} → {said(ln)}' for key, ln in after.items() if key in before and said(before[key]) != said(ln)]
+    changed += [f'New: {ln["description"]}, {said(ln)}' for key, ln in after.items() if key not in before]
+    changed += [f'Taken out: {ln.description}, {said(ln)}' for key, ln in before.items() if key not in after]
+    total = line_total(item)
+    out = [('Replaces', f'Version {old.version}, {inr(old.total_paise)}')]
+    if total is not None and total != old.total_paise:
+        out.append(('Total changes by', ('+' if total > old.total_paise else '−') + inr(abs(total - old.total_paise))))
+    return out + [('What changed', '; '.join(changed) if changed else 'No item changed')]
+
+
+PERSON_WORDS = {'display_name': 'Name', 'email': 'Email', 'phone': 'Phone', 'joining_date': 'Joining date', 'employee_code': 'Employee code',
+                'employment_type': 'Employment type', 'status': 'Status', 'last_working_day': 'Last working day', 'emergency_contact_name': 'Emergency contact',
+                'emergency_contact_phone': 'Emergency contact phone', 'designation': 'Job title', 'department': 'Department', 'manager_id': 'Reports to',
+                'work_state': 'State they work in', 'work_location': 'Place of work', 'daily_minutes': 'Working hours a day', 'work_week': 'Own working days'}
+
+
+def _person_change(db, item, d):
+    """Only what will be different about a person, old and new, in the words of the form."""
+    from . import people_core as core, people_rules as rules
+    who = db.get(M.User, d.get('user_id')) if type(d.get('user_id')) is int else None
+    if who is None:
+        return []
+    now = {**{k: getattr(who, k, None) for k in ('display_name', 'email', 'phone', 'joining_date')}, **rules.profile_of(db, who.id)}
+    if item.item_type == 'person_job_change':
+        now = rules.current_job(db, who, str(d.get('effective_from') or '')[:10] or None)
+
+    def words(key, value):
+        if value in (None, ''):
+            return ''
+        if key in ('joining_date', 'last_working_day'):
+            return day_words(value)
+        if key == 'daily_minutes':
+            return f'{int(value) // 60} h' + (f' {int(value) % 60} min' if int(value) % 60 else '')
+        named = {'status': core.STATUSES, 'employment_type': core.EMPLOYMENT_TYPES, 'work_state': core.INDIA_STATES}.get(key)
+        return person_name(db, value) or '' if key == 'manager_id' else str((named or {}).get(value, value))
+    out = [('Person', user_name(who))]
+    for key, title in PERSON_WORDS.items():
+        if key not in d:
+            continue
+        old, new = words(key, now.get(key)), words(key, d[key])
+        if item.status not in ('pending', 'returned'):          # decided: what it was before is no longer known here
+            out.append((title, new))
+        elif old != new:
+            out.append((title, f'{old} → {new or "empty"}' if old else new))
+    return out
+
+
+def _record_fields(db, type_key) -> dict:
+    """{stored name: the field} of a kind of record."""
+    rt = db.get(M.RecordType, str(type_key or ''))
+    return {f.get('name'): f for f in (rt.design or {}).get('runtime_fields') or []} if rt else {}
+
+
+def field_words(field: dict | None, name: str) -> str:
+    return str((field or {}).get('meaning') or '').strip() or label(name)
+
+
+def record_value(db, field: dict | None, value) -> str | None:
+    """A record's own value as people read it: a person, a file or a linked record by name, a date, rupees."""
+    if value in (None, '', [], {}):
+        return None
+    kind, target = (field or {}).get('type'), (field or {}).get('target')
+    if kind == 'reference' and type(value) is int:
+        if target == 'system.user':
+            return person_name(db, value)
+        names = {'system.document': 'Document', 'system.task': 'Task', 'system.project': 'Project', 'system.client': 'Party', 'system.vendor': 'Party'}
+        if target in names:
+            return record_name(db, names[target], value) or f'#{value}'
+        row = db.get(M.FlexibleRecord, value)
+        return record_title(db, row) if row else f'#{value}'
+    if kind == 'date':
+        return day_words(value)
+    if kind == 'money' and isinstance(value, dict):
+        from .graph_core import as_number, inr_text
+        number = as_number(value)
+        return inr_text(number) if number is not None else None
+    if kind == 'quantity' and isinstance(value, dict):
+        return f'{value.get("value")} {value.get("unit") or ""}'.strip()
+    if isinstance(value, bool):
+        return 'Yes' if value else 'No'
+    return ', '.join(str(x) for x in value) if isinstance(value, list) else str(value)
+
+
+def record_title(db, row) -> str:
+    """A saved record by its own name: its title field, or else its kind and number."""
+    if row is None:
+        return ''
+    rt, data = db.get(M.RecordType, row.record_type), row.data or {}
+    names = [(rt.design or {}).get('label_field')] if rt else []
+    for key in [*names, 'title', 'name', 'subject']:
+        if key and data.get(key) not in (None, '') and not isinstance(data[key], (dict, list)):
+            return str(data[key])
+    return f'{rt.title if rt else "Record"} #{row.id}'
+
+
+def _record_change(db, item, d):
+    """A record being changed or removed: which one it is, and only what will be different."""
+    row = db.get(M.FlexibleRecord, d.get('record_id')) if type(d.get('record_id')) is int else None
+    if row is None:
+        return []
+    rt, fields = db.get(M.RecordType, row.record_type), _record_fields(db, row.record_type)
+    out = [('Kind', rt.title[:1].upper() + rt.title[1:] if rt else ''), ('Record', record_title(db, row)),
+           ('Project', record_name(db, 'Project', row.project_id) or '')]
+    saved = row.data or {}
+    if item.item_type == 'metadata_record_delete':
+        shown = [(field_words(f, n), record_value(db, f, saved.get(n))) for n, f in fields.items() if record_title(db, row) != str(saved.get(n))]
+        return out + [(a, b) for a, b in shown if b][:5] + [('What happens', 'It leaves every list. It can be brought back from the recycle bin.')]
+    revision = None
+    if item.status not in ('pending', 'returned'):        # decided: say what changed then, not what is different now
+        revision = db.scalar(select(M.UniversalRecordRevision).where(M.UniversalRecordRevision.record_id == row.id,
+                                                                     M.UniversalRecordRevision.ticket_id == item.ticket_id).limit(1))
+        if revision is not None and isinstance(revision.before_data, dict):
+            saved = revision.before_data
+    changes = []
+    for name, value in (d.get('values') or {}).items():
+        if saved.get(name) == value or (saved.get(name) in (None, '', [], {}) and value in (None, '', [], {})):
+            continue
+        f = fields.get(name)
+        changes.append((field_words(f, name), f'{record_value(db, f, saved.get(name)) or "empty"} → {record_value(db, f, value) or "empty"}'))
+    gone = [(field_words(fields.get(n), n), f'{record_value(db, fields.get(n), v)} → empty') for n, v in saved.items()
+            if n in fields and n not in (d.get('values') or {}) and v not in (None, '', [], {})]
+    return out + (changes + gone or [('What changes', 'Nothing is different from what is saved now')])
+
+
+def _step(db, item, d):
+    """A task or record moved along its workflow: which one, and from which stage to which."""
+    from .work_models import WorkWorkflow
+    target, flow = d.get('target_id'), None
+    row = db.get(M.Task if d.get('target') == 'task' else M.FlexibleRecord, target) if type(target) is int else None
+    flow = db.scalar(select(WorkWorkflow).where(WorkWorkflow.key == d.get('workflow_key')).order_by(WorkWorkflow.version.desc()).limit(1))
+    definition = (flow.definition if flow is not None else None) or {}
+    names = {s.get('key'): s.get('label') or s.get('key') for s in definition.get('statuses') or []}
+    move = next((t for t in definition.get('transitions') or [] if t.get('name') == d.get('transition')), None)
+    out = [('Task' if d.get('target') == 'task' else 'Record', (row.title if d.get('target') == 'task' else record_title(db, row)) if row is not None else ''),
+           ('Project', record_name(db, 'Project', getattr(row, 'project_id', None)) or '')]
+    if move:
+        out.append(('Moves', f'{names.get(move.get("from"), move.get("from"))} → {names.get(move.get("to"), move.get("to"))}'))
+    return out
+
+
+OP_WORDS = {'eq': 'is', 'neq': 'is not', 'ne': 'is not', 'gt': 'is more than', 'gte': 'is at least', 'lt': 'is less than', 'lte': 'is at most', 'before': 'is before',
+            'after': 'is after', 'contains': 'contains', 'in': 'is one of', 'is_empty': 'is empty', 'not_empty': 'is filled in', 'on_or_before': 'is on or before',
+            'on_or_after': 'is on or after'}
+RELATIVE_DAYS = {'today': 'today', 'tomorrow': 'tomorrow', 'yesterday': 'yesterday'}
+
+
+def condition_words(db, fields: dict, node) -> str:
+    if not isinstance(node, dict) or not node:
+        return 'Every record'
+    for key, joint in (('and', ' and '), ('all', ' and '), ('or', ' or '), ('any', ' or ')):
+        if isinstance(node.get(key), list):
+            return joint.join(condition_words(db, fields, n) for n in node[key]) or 'Every record'
+    f = fields.get(node.get('field'))
+    value = node.get('value')
+    if isinstance(value, dict):
+        value = RELATIVE_DAYS.get(value.get('relative'), str(value.get('relative') or '').replace('_', ' '))
+    elif isinstance(value, str) and value in RELATIVE_DAYS:
+        value = RELATIVE_DAYS[value]
+    else:
+        value = record_value(db, f, value)
+    return ' '.join(x for x in (field_words(f, str(node.get('field') or '')), OP_WORDS.get(node.get('op'), str(node.get('op') or '').replace('_', ' ')), value or '') if x)
+
+
+def _rule(db, item, d):
+    """A rule in a sentence: when it runs, which records it is about, and what it does."""
+    rt, fields = db.get(M.RecordType, str(d.get('type_key') or '')), _record_fields(db, d.get('type_key'))
+    when = {'daily': 'Every morning, for each record that fits', 'record_created': 'When a new one is saved', 'record_updated': 'When one is changed'}
+    out = [('Title', d.get('title') or d.get('message') or ''), ('About', rt.title[:1].upper() + rt.title[1:] if rt else ''),
+           ('When', when.get(d.get('event'), '')), ('Which ones', condition_words(db, fields, d.get('condition')))]
+    action = d.get('action')
+    if not isinstance(action, dict):
+        return out + [('What it does', 'Sends a notice'), ('The notice says', d.get('message') or '')]
+    kind = action.get('propose')
+    does = {'open_task': f'Asks to add a task “{action.get("title")}”, due in {action.get("due_in_days", 3)} days',
+            'propose_status': f'Asks to change {field_words(fields.get(action.get("field")), str(action.get("field") or ""))} to {action.get("value")}',
+            'draft_record': 'Asks to add a record'}.get(kind, '')
+    return out + [('What it does', does + '. Somebody approves each one.' if does else '')]
+
+
+def _view(db, item, d):
+    spec = d.get('spec') or {}
+    source = next(iter((spec.get('source') or {}).get('items') or []), {})
+    rt = db.get(M.RecordType, str(source.get('record_type') or ''))
+    kinds = {'table': 'A list', 'board': 'A board with columns', 'chart': 'A chart', 'calendar': 'A calendar', 'metric': 'One number', 'timeline': 'A timeline'}
+    return [('Title', spec.get('name') or ''), ('Shows', 'Tasks' if source.get('record_type') == 'system.task' else rt.title if rt else ''),
+            ('Looks like', kinds.get(spec.get('primitive'), '')), ('Who sees it', 'Only the person who asked' if d.get('scope') == 'user' else 'Everyone in the studio')]
+
+
+def _pack(db, item, d):
+    from .graph_query import PACK_DIR
+    import json
+    try:
+        pack = json.loads((PACK_DIR / f'{d.get("pack")}.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return []
+    return [('Name', pack.get('title') or ''), ('What it is for', pack.get('description') or ''),
+            ('Adds', ', '.join(str(t.get('title') or '').strip() for t in pack.get('types') or [] if isinstance(t, dict)))]
+
+
+def _snag_step(db, item, d):
+    row = db.get(M.FlexibleRecord, d.get('record_id')) if type(d.get('record_id')) is int else None
+    steps = {'started': 'Work has started', 'fixed': 'Marked fixed', 'sent_back': 'Sent back', 'verified': 'The fix is verified', 'reopened': 'Opened again'}
+    return [('Title', record_title(db, row)), ('Step', steps.get(d.get('step'), ''))]
+
+
 EXTRA = {
-    'intake_file_accept': _kept_file,
+    'metadata_record_update': _record_change, 'metadata_record_delete': _record_change, 'work_transition': _step, 'metadata_workflow': _rule,
+    'view_create': _view, 'metadata_pack_install': _pack, 'sitework_snag_step': _snag_step, 'sitework_snag_edit': _snag_step,
+    'sales_quote': _quote_changes, 'intake_file_accept': _kept_file,
     'finance_text_entry': _typed_entry, 'sales_invoice': _invoice_sums, 'sales_credit_note': _credit_sums, 'finance_direct_bill': _bill_sums, 'finance_recurring_entry': _repeating,
     'finance_opening_balances': _opening, 'work_variation': _scope_price, 'finance_asset_depreciate': _depreciation, 'finance_asset_dispose': _asset_out, 'work_workflow_publish': _workflow,
     'finance_asset_register': _asset, 'metadata_dashboard': _dashboard, 'finance_expense': _paid_to,
-    **dict.fromkeys(REVERSES, _reversal), **dict.fromkeys(('finance_goods_receipt', 'finance_material_issue', 'finance_inventory_bill'), _stock), 'people_leave_request': _leave, 'finance_bank_match': _bank_match, 'finance_reconcile_bank': _bank_match,
+    **dict.fromkeys(REVERSES, _reversal), **dict.fromkeys(('finance_goods_receipt', 'finance_material_issue', 'finance_inventory_bill'), _stock), 'people_leave_request': _leave, 'person_profile_set': _person_change, 'person_job_change': _person_change, 'finance_bank_match': _bank_match, 'finance_reconcile_bank': _bank_match,
     'people_leave_policy_set': _leave_policy, 'time_setting': _time_setting, 'work_task_delete': _task, 'work_task_restore': _task,
     'period_area_reopen': _reopen, 'holiday_remove': _holiday, 'project_budget_from_invoice': _budget,
     **dict.fromkeys(('time_submit', 'time_edit', 'time_approve', 'time_reject', 'time_send_back'), _time_entry),
 }
 # Raw fields the lines above already say better.
-SAID = {'finance_text_entry': {'recipe', 'slots', 'accounts'}, 'project_budget_from_invoice': {'basis', 'margin_bps'}, 'people_leave_policy_set': {'types'}, 'time_setting': {'key', 'value'}, 'finance_bank_match': {'statement_line_ids', 'journal_ids', 'adjustments'},
+SAID = {'metadata_record_update': {'values', 'record_id', 'type_key'}, 'metadata_record_delete': {'record_id', 'type_key'},
+        'work_transition': {'workflow_key', 'target', 'transition', 'target_id'}, 'metadata_workflow': {'key', 'event', 'condition', 'message', 'action', 'type_key'},
+        'view_create': {'spec', 'scope'}, 'metadata_pack_install': {'pack', 'version'}, 'sitework_snag_step': {'step'},
+        'finance_text_entry': {'recipe', 'slots', 'accounts'}, 'project_budget_from_invoice': {'basis', 'margin_bps'}, 'people_leave_policy_set': {'types'}, 'person_profile_set': {'user_id', *PERSON_WORDS}, 'person_job_change': {'user_id', *PERSON_WORDS}, 'time_setting': {'key', 'value'}, 'finance_bank_match': {'statement_line_ids', 'journal_ids', 'adjustments'},
         'finance_recurring_entry': {'payload_json'}, 'finance_opening_balances': {'balances'}, 'work_variation': {'delta_paise', 'cost_paise', 'base_paise', 'reference'},
         'work_workflow_publish': {'definition', 'applies_to', 'key'}, 'finance_asset_register': {'method', 'life_months', 'rate_bps'},
         'finance_asset_dispose': {'asset_id', 'how', 'date', 'amount_paise', 'received_account_id', 'result_account_id', 'reason'},
@@ -646,7 +878,11 @@ def facts(db: Session, item, shown: dict | None = None, review: dict | None = No
         extra = []                               # an old request may point at something since removed; its own fields still show
     skip = HIDDEN | SAID.get(item.item_type, set())
     if item.item_type == 'metadata_record' and isinstance(data.get('values'), dict):
+        kinds = _record_fields(db, data.get('type_key'))
+        # A file, a linked record, rupees and a quantity by name, not by number.
+        named = {k: record_value(db, kinds[k], v) for k, v in data['values'].items() if (kinds.get(k) or {}).get('type') in ('reference', 'money', 'quantity')}
         data = {**{k: v for k, v in data.items() if k != 'values'}, **data['values']}
+        shown = {**shown, **{k: v for k, v in named.items() if v}}
     if data.get('bill_date'):
         shown['_day'] = str(data['bill_date'])      # the law of that day names its TDS section
     changed = _changes(db, item, shown)
@@ -704,14 +940,14 @@ def _changes(db: Session, item, shown):
         old, new = value_words(db, key, was, {}), value_words(db, key, value, shown)
         if key in before or new is not None:
             if old != new:
-                out.append((label(key), f'{old or "empty"} → {new or "empty"}'))
+                out.append((label(key), f'{old} → {new or "empty"}' if old else new))
     return out
 
 
 # ------------------------------------------------------------------ one line for a whole request
 
 MAIN = ('Client', 'Supplier', 'Paid to', 'New supplier', 'Person', 'Team lead', 'Name', 'Company', 'Task', 'Title', 'Holiday', 'Setting', 'Month', 'Bank account',
-        'Record', 'On the bank statement')
+        'Record', 'Quote', 'On the bank statement')
 NAMED = {'finance_recurring_entry': 'Title', 'finance_asset_register': 'Name', 'finance_asset_depreciate': 'Month', 'finance_asset_dispose': 'Asset', 'finance_account_budget': 'Account'}   # what tells two of a kind apart
 NUMBER = ('Quote number', 'Invoice number', 'Order number', 'Credit note number', 'Reference')
 MONEY = ('Bill total', 'Total', 'Amount', 'Budget', 'Salary a month', 'Amount before GST')
@@ -764,6 +1000,9 @@ def headline(db: Session, item, lines: list[dict]) -> str:
     """'Client quote · Fictional Client · QT/26-27/001 · ₹7,40,000'"""
     said = {f['label']: f['value'] for f in lines}
     parts = [item_title(item.item_type, item.after_data)]
+    if item.item_type == 'metadata_record':                 # "Client file", not "Record"
+        kind = db.get(M.RecordType, str((item.after_data or {}).get('type_key') or ''))
+        parts = [kind.title] if kind and kind.title else parts
     named = said.get(NAMED.get(item.item_type, ''))
     if named:
         parts.append(named)
@@ -785,6 +1024,16 @@ def headline(db: Session, item, lines: list[dict]) -> str:
     return ' · '.join(p[:80] for p in parts)
 
 
+def more_words(live) -> str:
+    """' and 2 more', with what they come to when each is a sum of money of the same kind: two bills paid at once is one transfer."""
+    more = len(live) - 1
+    if not more:
+        return ''
+    sums = [(i.after_data or {}).get('amount_paise') for i in live]
+    same = len({i.item_type for i in live}) == 1 and all(type(x) is int for x in sums)
+    return f' and {more} more, {inr(sum(sums))} in all' if same else f' and {more} more'
+
+
 def request_words(db: Session, ticket, items) -> dict:
     """What a list shows for a request: what it is, who asked, and when. Reads saved facts only."""
     live = [i for i in items if i.status != 'rejected'] or list(items)
@@ -794,6 +1043,4 @@ def request_words(db: Session, ticket, items) -> dict:
     year = year_budget(db, live, said)
     if year:
         return {'headline': year, 'requested_by': person_name(db, ticket.submitter_id)}
-    first = headline(db, live[0], said)
-    more = len(live) - 1
-    return {'headline': first + (f' and {more} more' if more else ''), 'requested_by': person_name(db, ticket.submitter_id)}
+    return {'headline': headline(db, live[0], said) + more_words(live), 'requested_by': person_name(db, ticket.submitter_id)}

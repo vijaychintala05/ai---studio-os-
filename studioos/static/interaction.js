@@ -155,10 +155,17 @@ function plainRequestError(status, detail) {
   if (status === 502 || status === 503 || status === 504) return 'The connection timed out. The change may already be saved, so refresh before you try again.';
   if (status >= 500) return 'StudioOS could not finish the request. Try again in a moment.';
   if (Array.isArray(detail)) {
-    const fields = [...new Set(detail.map(issue => issue?.loc?.at(-1)).filter(name => typeof name === 'string')
-      .map(name => document.getElementById('f-' + name)?.labels?.[0]?.textContent?.trim())
-      .filter(Boolean))];
-    return fields.length ? 'Check ' + fields.join(', ') + ' and try again.' : 'Check the highlighted or required details and try again.';
+    const named = detail.map(issue => {
+      const name = issue?.loc?.at(-1);
+      if (typeof name !== 'string') return '';
+      const box = document.getElementById('f-' + name) || document.getElementById('mp-' + name) || document.querySelector(`form [name="${CSS.escape(name)}"]`);
+      const label = box && typeof fuLabelOf === 'function' ? fuLabelOf(box) : box?.labels?.[0]?.textContent?.trim();
+      if (!label) return '';
+      const most = issue.ctx?.max_length, least = issue.ctx?.min_length;
+      return label + (most ? ` (at most ${most} characters)` : least > 1 ? ` (at least ${least} characters)` : '');
+    }).filter(Boolean);
+    const fields = [...new Set(named)];
+    return fields.length ? 'Check ' + fields.join(', ') + ' and try again.' : 'One of the boxes is too long or not in the right form. Check them and try again.';
   }
   const reason = typeof detail === 'string' ? plainChangeCopy(detail).trim() : '';
   if (status === 401) return reason || 'Check your sign-in details and try again.';

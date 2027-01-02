@@ -107,7 +107,7 @@ def test_the_bill_form_tds_uses_the_tax_rules_and_bills_take_only_known_rates(ad
     assert admin.get('/api/books/tds-suggest', params={**q, 'supplier_id': vid}).json()['tds_paise'] == 100_000
     assert admin.get('/api/books/tds-suggest', params={**q, 'supplier_id': nopan_id}).json()['tds_paise'] == 1_000_000
     small = admin.get('/api/books/tds-suggest', params={**q, 'supplier_id': person_id, 'taxable_paise': 1_000_000}).json()
-    assert small['tds_paise'] == 0 and 'threshold' in small['reason']
+    assert small['tds_paise'] == 0 and 'starts above ₹30,000' in small['reason']
     assert admin.get('/api/books/tds-suggest', params={**q, 'supplier_id': person_id, 'section': '194X'}).status_code == 422
 
     cement = _acc_by_code(entity, 'CEMENT')

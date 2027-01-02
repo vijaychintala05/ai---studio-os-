@@ -200,7 +200,7 @@ def type_info(key:str,user:User=Depends(current_user),db:Session=Depends(_db)):
     if not obj or (obj.design or {}).get('runtime_fields') is None:raise HTTPException(404,'Universal type not found')
     return {'key':obj.key,'title':obj.title,'status':obj.status,'definition_version':obj.design.get('version',1),
             'fields':obj.design['runtime_fields'],
-            'ui_form':{'fields':[{'key':x['name'],'label':x.get('meaning',x['name']),
+            'ui_form':{'fields':[{'key':x['name'],'label':u.field_label(x),'target':x.get('target'),
                 'primitive':x['type'],'required':x.get('required',False),'options':x.get('options',[]),'units':x.get('units',[])}
                 for x in obj.design['runtime_fields']], 'render_from_metadata':True},
             'no_per_type_DDL':True}
@@ -210,6 +210,19 @@ def relationship_types(user:User=Depends(current_user),db:Session=Depends(_db)):
     return [{'key':r.key,'source_type':r.source_type,'target_type':r.target_type,'cardinality':r.cardinality,
              'inverse_label':r.inverse_label,'status':r.status}
             for r in db.scalars(select(UniversalRelationshipType).order_by(UniversalRelationshipType.key)).all()]
+
+def _with_words(db,rt,user,page):
+    """Each listed record as people read it: its name, its project, the words on the form, and what this person may do."""
+    from . import graph_query as gq
+    res=gq.Resolver(db,user)
+    for row in page['records']:
+        rec=db.get(FlexibleRecord,row['id'])
+        row['label']=res.record_node(rec)['label']
+        project=res.system_node('system.project',rec.project_id) if rec.project_id else None
+        row['project']=project['label'] if project else None
+        row['shown']=[{'label':v['label'],'type':v['type'],'text':v['display']} for v in gq.record_values(rt,rec,res) if v['raw'] not in (None,'')]
+        row.update(u.change_state(db,user,rec.id))
+    return page
 
 @router.get('/records/{type_key}')
 def records(type_key:str,filter_field:str|None=None,filter_op:str='eq',filter_value:str|None=None,
@@ -228,8 +241,9 @@ def records(type_key:str,filter_field:str|None=None,filter_op:str='eq',filter_va
             else:v=filter_value
         except ValueError:raise HTTPException(422,'Invalid filter value')
         filters=[{'field':filter_field,'op':filter_op,'value':v}]
-    try:return u.list_records(db,rt,user,filters,limit,offset)
+    try:page=u.list_records(db,rt,user,filters,limit,offset)
     except ValueError as ex:raise HTTPException(422,str(ex))
+    return {**_with_words(db,rt,user,page),'limit':limit,'offset':offset}
 
 @router.get('/records/{type_key}/{record_id}')
 def record_detail(type_key:str,record_id:int,user:User=Depends(current_user),db:Session=Depends(_db)):
@@ -239,7 +253,8 @@ def record_detail(type_key:str,record_id:int,user:User=Depends(current_user),db:
     u.require_record_access(db,user,rt,r)
     history=db.scalars(select(UniversalRecordRevision).where(UniversalRecordRevision.record_id==r.id)
                        .order_by(UniversalRecordRevision.version)).all()
-    return {'id':r.id,'type_key':r.record_type,'values':u.readable_values(rt,user,r.data),'project_id':r.project_id,
+    from .graph_query import Resolver
+    return {'id':r.id,'type_key':r.record_type,'label':Resolver(db,user).record_node(r)['label'],**u.change_state(db,user,r.id),'values':u.readable_values(rt,user,r.data),'project_id':r.project_id,
             'current_version':max([h.version for h in history],default=0),
             'audit':[{'version':h.version,'ticket_id':h.ticket_id,'actor':h.actor,
                       'before':u.readable_values(rt,user,h.before_data),'after':u.readable_values(rt,user,h.after_data)} for h in history]}
@@ -466,6 +481,7 @@ def _view_rows(db,user,key):
 @router.get('/saved-views/{key}/records')
 def saved_view_records(key:str,user:User=Depends(current_user),db:Session=Depends(_db)):
     view,results=_view_rows(db,user,key)
+    results=_with_words(db,db.get(RecordType,view.type_key),user,results)
     return {'view':view.key,'title':view.title,**results}
 
 
@@ -497,9 +513,14 @@ def workflow_notices(limit:int=50,user:User=Depends(current_user),db:Session=Dep
     q=select(UniversalWorkflowNotice,FlexibleRecord).join(FlexibleRecord,
          UniversalWorkflowNotice.record_id==FlexibleRecord.id).order_by(UniversalWorkflowNotice.id.desc()).limit(500)
     notices=[]
+    from . import graph_query as gq
+    res=gq.Resolver(db,user)
     for n,r in db.execute(q).all():
         if allowed is not None and r.project_id not in allowed:continue
-        notices.append({'id':n.id,'workflow_key':n.workflow_key,'record_id':n.record_id,
+        rt=db.get(RecordType,r.record_type)
+        if r.deleted_at or not rt or r.record_type not in res.types or not u.can_read_record(db,user,rt,r):continue
+        project=res.system_node('system.project',r.project_id) if r.project_id else None
+        notices.append({'id':n.id,'record':res.record_node(r)['label'],'type_title':rt.title,'project':project['label'] if project else None,'workflow_key':n.workflow_key,'record_id':n.record_id,
               'record_version':n.record_version,'ticket_id':n.ticket_id,'message':n.message,
               'created_at':n.created_at.isoformat()})
         if len(notices)>=limit:break
@@ -837,6 +858,7 @@ def inventory_overview(entity_id:int,user:User=Depends(current_user),db:Session=
         return account_label(row) if row else ''
     return {'entity_id':entity_id,'currency':'INR','stock_tracking':policy is not None,
             'accounts':[account(policy.inventory_account_id),account(policy.grni_account_id)] if policy else [],
+            'new_codes':None if policy else stock_orders.free_codes(db,entity_id),
             **stock_orders.overview(db,entity_id,visible_project_ids(db,user))}
 
 

@@ -344,6 +344,15 @@ def _person(db, d):
     return user
 
 
+def day_words(value) -> str:
+    from .approval_facts import day_words as words
+    return words(value)
+
+
+def span_words(a, b) -> str:
+    return day_words(a) if str(a) == str(b) else f'{day_words(a)} to {day_words(b)}'
+
+
 def _dates(d):
     a = time_core.parse_date(d.get('from_date'), 'The first day of leave')
     b = time_core.parse_date(d.get('to_date'), 'The last day of leave')
@@ -383,7 +392,7 @@ def check_request(db, item, d):
     weights = day_weights(db, a, b, _state(db, who.id), who.id)
     if half is not None:
         if weights.get(a.isoformat()) != 2:
-            raise ValueError(f'{a} is not a full working day, so there is no half day of leave to ask for')
+            raise ValueError(f'{day_words(a)} is not a full working day, so there is no half day of leave to ask for')
         weights = {a.isoformat(): 1}
     asked = sum(weights.values())
     if not asked:
@@ -393,16 +402,16 @@ def check_request(db, item, d):
     for r in _approved(db, who.id, year):
         if r.half_day is not None and r.from_date <= b.isoformat() and r.to_date >= a.isoformat():
             if half is None or r.half_day == half:
-                raise ValueError(f'{who.display_name or who.username} already has half-day leave on {r.from_date}')
+                raise ValueError(f'{who.display_name or who.username} already has half-day leave on {day_words(r.from_date)}')
     for iso, _w in weights.items():
         if iso in taken:
-            raise ValueError(f'{who.display_name or who.username} is already on leave on {iso}')
+            raise ValueError(f'{who.display_name or who.username} is already on leave on {day_words(iso)}')
     for other, _t in waiting(db, who.id, exclude):
         o = other.after_data
         if half is not None and o.get('half_day') not in (None, half):
             continue                                    # the other half of the same day
         if str(o.get('from_date', '')) <= b.isoformat() and str(o.get('to_date', '')) >= a.isoformat():
-            raise ValueError(f'A leave request for {o["from_date"]} to {o["to_date"]} is already waiting for a decision')
+            raise ValueError(f'A leave request for {span_words(o["from_date"], o["to_date"])} is already waiting for a decision')
     booked = half is None and db.scalar(select(func.count()).select_from(TimeEntry).where(
         TimeEntry.user_id == who.id, TimeEntry.work_date >= a.isoformat(), TimeEntry.work_date <= b.isoformat(),
         TimeEntry.status.in_(time_core.COUNTED_STATUSES)))

@@ -64,6 +64,17 @@ def current_version(db, rec) -> int:
     return db.scalar(select(func.max(UniversalRecordRevision.version)).where(UniversalRecordRevision.record_id == rec.id)) or 1
 
 
+def client_versions(db, record_id: int) -> dict[int, int]:
+    """{saved version: the version the client knows}. A hidden draft is no version to them, so the first file they see is version 1."""
+    out, seen = {}, 0
+    for version, after in db.execute(select(UniversalRecordRevision.version, UniversalRecordRevision.after_data).where(
+            UniversalRecordRevision.record_id == record_id).order_by(UniversalRecordRevision.version)):
+        d = after or {}
+        seen += d.get('shared_with_client') is True and d.get('release') == 'Final'
+        out[version] = max(seen, 1)
+    return out
+
+
 def decision_state(db, rec) -> dict | None:
     """None when staff did not ask for approval. Otherwise pending, approved or changes_requested for the CURRENT version;
     a decision on an earlier version no longer counts (the client is asked again) and is flagged `earlier_version`."""
@@ -176,7 +187,7 @@ def decide(record_id: int, v: DecisionIn, ctx: PortalContext = Depends(portal_co
         verb = 'approved' if v.decision == 'approved' else 'asked for changes to'
         digest = hashlib.sha256(comment.encode()).hexdigest()[:16]
         add_audit(db, 'client_decision', 'client_deliverable', rec.id,
-                  f'{ctx.contact_name} {verb} "{title}" (version {version}, answer #{row.id}, comment fingerprint {digest}): {comment[:200]}',
+                  f'{ctx.contact_name} {verb} "{title}" (version {client_versions(db, rec.id).get(version, 1)}, answer #{row.id}, comment fingerprint {digest}): {comment[:200]}',
                   actor=f'client:{ctx.contact_id}')
         note_activity(db, ctx.project_id, 'client_decision', row.id,
                       f'{ctx.contact_name} {verb} "{title}"' + (f': {comment[:160]}' if comment else ''), ctx.contact_name)
@@ -194,5 +205,6 @@ def staff_decisions(project_id: int, user=Depends(permit('admin', 'manager')), d
     rows = db.scalars(select(ClientDecision).where(ClientDecision.project_id == project_id).order_by(ClientDecision.id.desc()).limit(200)).all()
     titles = {r.id: (r.data or {}).get('title', '') for r in db.scalars(select(FlexibleRecord).where(
         FlexibleRecord.id.in_({x.record_id for x in rows}))).all()} if rows else {}
-    return {'decisions': [{'id': r.id, 'deliverable_id': r.record_id, 'deliverable': titles.get(r.record_id, ''), 'version': r.record_version,
+    known = {i: client_versions(db, i) for i in {x.record_id for x in rows}}
+    return {'decisions': [{'id': r.id, 'deliverable_id': r.record_id, 'deliverable': titles.get(r.record_id, ''), 'version': known[r.record_id].get(r.record_version, 1),
                            'by': r.contact_name, 'decision': r.decision, 'comment': r.comment, 'at': r.created_at.isoformat()} for r in rows]}

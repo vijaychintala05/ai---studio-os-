@@ -26,7 +26,7 @@ from .db import (AccountingEntity, ApprovalTicket, ChatMessage, ChatSession, Clo
                  FinanceDirectBill, FinanceDirectBillAllocation, FinanceDirectBillLine, FinanceVendorCredit, FinanceDirectBillPayment, GLAccount,
                  FinancePurchaseOrder, FinanceReversal, FinanceSupplierAdvance, FinanceSupplierBill,
                  FinanceSupplierCashAdvance, FinanceSupplierCashPayment, FinanceSupplierPayment,
-                 FinanceExpenseLine, GLJournal, GLLine, Party, Project, RegisteredBank, User)
+                 FinanceBankStatementLine, FinanceExpenseLine, GLJournal, GLLine, Party, Project, RegisteredBank, User)
 from .deps import get_db
 from .money_format import account_label, inr
 from .operating_totals import company_expense_totals, monthly_expense_totals, portfolio_totals
@@ -110,6 +110,12 @@ def unmatched_payment_totals(db, entity_id=None):
     combined = bills.union_all(direct).subquery()
     count, amount = db.execute(select(func.count(), func.coalesce(func.sum(combined.c.amount), 0))).one()
     return {'count': count, 'paise': int(amount)}
+
+
+def has_bank_statement(db, entity_id) -> bool:
+    """Whether a statement ever came in. Until then "0 to match" says nothing about the bank."""
+    return db.scalar(select(FinanceBankStatementLine.id).join(RegisteredBank, RegisteredBank.id == FinanceBankStatementLine.bank_id)
+                     .where(RegisteredBank.entity_id == entity_id).limit(1)) is not None
 
 
 def _dated_by(as_of, journal_col, date_col=None):
@@ -372,7 +378,7 @@ def books_home(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends
                           'monthly_costs': [{'month': month, 'paise': monthly.get((ent.id, month), 0)} for month in months],
                           'posted_expense_paise': expenses.get(ent.id, 0), 'projects': projects[ent.id],
                           'ageing': ageing(rows), 'banks': banks[ent.id], 'cash': cash[ent.id], 'closed_months': list(closed),
-                          'unmatched_payments': unmatched_payment_totals(db, ent.id),
+                          'unmatched_payments': unmatched_payment_totals(db, ent.id), 'has_statement': has_bank_statement(db, ent.id),
                           'owed_by_supplier': sorted(({'party_id': k, 'name': names.get(k, ''), 'owed_paise': v} for k, v in by_supplier.items()), key=lambda x: -x['owed_paise'])[:10]})
     return {'date': today.isoformat(), 'companies': companies, 'projects_without_company': projects[None], 'note': 'Unpaid balances are aged from their due date.'}
 
@@ -906,6 +912,10 @@ def pay_selected_bills(v: PaySelectedIn, user: User = Depends(permit(*FINANCE_WR
     db.add(source_msg)
     db.flush()
     ticket = None
+    from .send_checks import ask, asked, low_account
+    if len(v.items) > 1:      # one transfer, so ask about the whole sum once, not about each bill
+        ask('finance_payment', low_account(db, {'paid_through_id': v.paid_through_id}, sum(ln.amount_paise for ln in v.items)))
+        asked.set('')
     try:
         for idx, ln in enumerate(v.items, 1):
             item_type = 'finance_direct_bill_payment' if ln.kind == 'direct_bill' else 'finance_payment'
@@ -3085,7 +3095,7 @@ class ZohoPartyIn(BaseModel):
     name: str = Field(min_length=2, max_length=200)
     phone: str = Field(default='', max_length=20)
     email: str = Field(default='', max_length=120)
-    gst_treatment: str = Field(default='unregistered', max_length=30)
+    gst_treatment: str | None = Field(default=None, max_length=30)     # not chosen: a GSTIN says registered
     gstin: str = Field(default='', max_length=15)
     pan: str = Field(default='', max_length=10)
     state_code: str = Field(default='', max_length=2)

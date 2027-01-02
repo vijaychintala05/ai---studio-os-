@@ -123,12 +123,19 @@ def propose_template(key: str, v: TemplateUse, user: User = Depends(permit(*PROP
     if v.scope == 'user':
         spec['id'] = f"{spec['id']}.u{user.id}"[:60]
     from .main import _manual_draft
-    data = {'spec': spec, 'scope': v.scope}
+    # Someone who added it before gets the newer wording of the same view, not a refusal.
+    old = db.scalar(select(ViewSpecRow).where(ViewSpecRow.spec_key == spec['id'], ViewSpecRow.scope == v.scope))
+    if old is not None:
+        if _spec_of(db, old, old.current_version).spec == spec:
+            return {'already': True, 'ticket_id': None, 'auto_approved': False}
+        kind, data = 'view_change', {'view_id': old.id, 'base_version': old.current_version, 'spec': spec}
+    else:
+        kind, data = 'view_create', {'spec': spec, 'scope': v.scope}
     try:
-        draft = _manual_draft(db, user, 'view_create', data, evidence=f"Ready-made view: {t['title']}")
+        draft = _manual_draft(db, user, kind, data, evidence=f"Ready-made view: {t['title']}")
     except ValueError as e:
         raise HTTPException(400, str(e))
-    return {**draft, **maybe_auto_approve(db, user, draft, 'view_create', data)}
+    return {**draft, **maybe_auto_approve(db, user, draft, kind, data)}
 
 
 @router.get('/{key}')

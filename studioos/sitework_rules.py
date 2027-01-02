@@ -25,6 +25,8 @@ SITEWORK_FIELDS = {
     'sitework_snag': {'project_id', 'title', 'detail', 'severity', 'room_id', 'trade_id', 'trade', 'place', 'contractor_id', 'owner', 'due_date',
                       'source', 'source_id', 'source_item', 'pin'},
     'sitework_snag_step': {'project_id', 'record_id', 'step', 'note'},
+    'sitework_snag_edit': {'project_id', 'record_id', 'title', 'detail', 'severity', 'room_id', 'place', 'trade', 'contractor_id', 'owner',
+                           'due_date', 'comment'},
     'sitework_checklist': {'name', 'trade', 'items', 'retired'},
     'sitework_check': {'project_id', 'check_id', 'template_id', 'room_id', 'place', 'answers'},
     'sitework_report': {'project_id', 'date', 'work_done', 'people', 'materials', 'problems', 'tomorrow',
@@ -249,6 +251,58 @@ def _validate_snag_step(db, d, user, *, lock=False):
         if fixed is not None and fixed.user_id == user.id:
             raise ValueError('Somebody else must check a snag you fixed yourself')
     return record, end, note
+
+
+SEVERITIES = ('Low', 'Medium', 'High', 'Critical')
+
+
+def may_correct(user, record) -> bool:
+    """Who may correct a snag: whoever reported it, whoever has to get it fixed, and a manager. Anybody on the project may comment."""
+    data = record.data or {}
+    return user.role in APPROVER_ROLES or user.id in (data.get('raised_by'), data.get('owner'))
+
+
+def _validate_snag_edit(db, d, user, *, lock=False):
+    """Only what is sent is changed. Returns the record, its new values, the new facts beside it, the room, and the comment."""
+    project = _project(db, user, d)
+    record = snag_row(db, project.id, d.get('record_id'), lock=lock)
+    comment = _text(d, 'comment', 'The comment', 2000)
+    changes = set(d) - {'project_id', 'record_id', 'comment'}
+    if not changes and not comment:
+        raise ValueError('Nothing is changed yet')
+    values, beside, room = dict(record.data or {}), {}, None
+    if changes:
+        if not may_correct(user, record):
+            raise ValueError('Only the person who reported it, whoever has to fix it or a manager can change a snag. You can add a comment')
+        if str(values.get('issue_status') or 'Open') == 'Closed':
+            raise ValueError('This snag is verified. Reopen it before changing it')
+    if 'title' in d:
+        values['title'] = _text(d, 'title', 'What is wrong', 200, True)
+    if 'severity' in d:
+        if d['severity'] not in SEVERITIES:
+            raise ValueError('Choose how serious it is')
+        values['severity'] = d['severity']
+    if 'owner' in d:
+        _reachable_owner(db, project.id, d['owner'])
+        values['owner'] = d['owner']
+    if 'due_date' in d:
+        if d['due_date'] and day_or_none(d['due_date']) is None:
+            raise ValueError('Choose a valid date to fix it by')
+        values.pop('due_date', None)
+        if d['due_date']:
+            values['due_date'] = d['due_date']
+    if 'detail' in d:
+        beside['detail'] = _text(d, 'detail', 'Details', 2000)
+    if 'place' in d or d.get('room_id') is not None:
+        room, beside['place'] = _place(db, project.id, d) if d.get('room_id') is not None else (None, _text(d, 'place', 'Place', 170, True))
+    if 'trade' in d:
+        from .trade_list import check
+        beside['trade'] = _trade(db, project.id, d)[1]
+        side = db.get(SiteSnag, record.id)
+        check(db, beside['trade'], side.trade if side else '')
+    if 'contractor_id' in d:
+        beside['contractor_id'] = _contractor(db, project.id, d['contractor_id'])
+    return record, values, beside, room, comment
 
 
 def _clean_items(items):
@@ -742,6 +796,40 @@ def _apply_snag_step(db, d, user, item, actor):
     elif d['step'] in ('sent_back', 'reopened'):
         side.fixed_by = side.fixed_at = side.verified_by = side.verified_at = None
     db.add(SiteSnagEvent(record_id=record.id, project_id=record.project_id, step=d['step'], note=note, user_id=user.id, ticket_id=item.ticket_id))
+    return 'flexible_record', record.id, 'update'
+
+
+def _apply_snag_edit(db, d, user, item, actor):
+    record, values, beside, room, comment = _validate_snag_edit(db, d, user, lock=True)
+    before = dict(record.data or {})
+    side = db.get(SiteSnag, record.id)
+    if side is None:                     # a snag made before site work was switched on
+        side = SiteSnag(record_id=record.id, project_id=record.project_id)
+        db.add(side)
+    said = []
+    for key, words in (('title', 'what is wrong'), ('severity', 'how serious'), ('owner', 'who gets it fixed'), ('due_date', 'the date')):
+        if before.get(key) != values.get(key):
+            said.append(words)
+    for key, words in (('place', 'the place'), ('trade', 'the trade'), ('contractor_id', 'the contractor'), ('detail', 'the details')):
+        if key in beside and (getattr(side, key) or None) != (beside[key] or None):
+            setattr(side, key, beside[key])
+            said.append(words)
+    if values != before:
+        record.data = values
+        db.flush()
+        _revision(db, record, before, item, actor)
+    if room is not None:
+        from .work_models import ProjectClassification
+        link = db.scalar(select(ProjectClassification).where(ProjectClassification.source == 'snag', ProjectClassification.source_id == record.id))
+        if link is None:
+            db.add(ProjectClassification(project_id=record.project_id, source='snag', source_id=record.id, room_ids=[room.id], trade_id=None, whole_project=False))
+        else:
+            link.room_ids, link.whole_project = [room.id], False
+    event = dict(record_id=record.id, project_id=record.project_id, user_id=user.id, ticket_id=item.ticket_id)
+    if said:
+        db.add(SiteSnagEvent(**event, step='corrected', note='Changed ' + ', '.join(said)))
+    if comment:
+        db.add(SiteSnagEvent(**event, step='comment', note=comment))
     return 'flexible_record', record.id, 'update'
 
 

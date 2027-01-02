@@ -85,7 +85,7 @@ def send(v: MessageIn, background: BackgroundTasks, user: User = Depends(permit(
     db.commit()
     if row.sent_at is not None:
         background.add_task(_push)
-    return {'id': row.id, 'state': 'sent' if row.sent_at else 'planned', 'people': len(A.audience_ids(db, row.audience))}
+    return {'id': row.id, 'state': 'sent' if row.sent_at else 'planned', 'people': len(A.audience_ids(db, row.audience, row.created_by_id))}
 
 
 @router.post('/{announcement_id}/remind')

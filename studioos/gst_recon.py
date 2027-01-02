@@ -59,11 +59,14 @@ def parse_2b(text: str) -> list[dict]:
         need = {'gstin', 'invoice_number', 'taxable', 'cgst', 'sgst', 'igst'}
         if not reader.fieldnames or need - {h.strip().lower() for h in reader.fieldnames}:
             raise ValueError('The CSV needs the columns: gstin, invoice_number, invoice_date, taxable, cgst, sgst, igst (in rupees).')
-        for r in reader:
+        for n, r in enumerate(reader, start=2):
             r = {k.strip().lower(): v for k, v in r.items() if k}
+            try:
+                amounts = {f'{h}_paise': _paise(r.get(h)) for h in ('taxable', 'cgst', 'sgst', 'igst')}
+            except ValueError as error:
+                raise ValueError(f'Row {n}, invoice {(r.get("invoice_number") or "").strip() or "with no number"}: {error} Correct it in the file and choose the file again.')
             rows.append({'gstin': (r.get('gstin') or '').strip().upper(), 'invoice_number': r.get('invoice_number') or '',
-                         'invoice_date': r.get('invoice_date') or '', 'taxable_paise': _paise(r.get('taxable')),
-                         'cgst_paise': _paise(r.get('cgst')), 'sgst_paise': _paise(r.get('sgst')), 'igst_paise': _paise(r.get('igst'))})
+                         'invoice_date': r.get('invoice_date') or '', **amounts})
     if len(rows) > MAX_ROWS:
         raise ValueError(f'The file has more than {MAX_ROWS} invoices. Split it by month.')
     return rows
@@ -81,10 +84,11 @@ def reconcile_2b(db: Session, entity_id: int, rows: list[dict], *, date_from: st
         gstin = (getattr(parties.get(b.supplier_id), 'gstin', '') or '').strip().upper()
         if not (b.cgst_paise or b.sgst_paise or b.igst_paise):
             continue
-        books[(gstin, norm_invoice(b.invoice_number))] = {'bill_id': b.id, 'gstin': gstin, 'invoice_number': b.invoice_number, 'bill_date': b.bill_date,
+        books[(gstin, norm_invoice(b.invoice_number))] = {'bill_id': b.id, 'supplier_name': parties[b.supplier_id].name, 'gstin': gstin, 'invoice_number': b.invoice_number, 'bill_date': b.bill_date,
                                                          'taxable_paise': b.taxable_paise or 0, 'cgst_paise': b.cgst_paise, 'sgst_paise': b.sgst_paise,
                                                          'igst_paise': b.igst_paise}
     out = {'matched': [], 'mismatch': [], 'in_books_only': [], 'in_2b_only': []}
+    names = {(p.gstin or '').strip().upper(): p.name for p in parties.values() if p.gstin and not p.deleted_at}
     seen = set()
     for r in rows:
         key = (r['gstin'], norm_invoice(r['invoice_number']))
@@ -93,9 +97,9 @@ def reconcile_2b(db: Session, entity_id: int, rows: list[dict], *, date_from: st
         seen.add(key)
         mine = books.get(key)
         if mine is None:
-            out['in_2b_only'].append(r); continue
+            out['in_2b_only'].append({**r, 'supplier_name': names.get(r['gstin'], '')}); continue
         diff = {h: r[h] - mine[h] for h in HEADS}
-        item = {'gstin': r['gstin'], 'invoice_number': r['invoice_number'], 'bill_id': mine['bill_id'],
+        item = {'gstin': r['gstin'], 'invoice_number': r['invoice_number'], 'bill_id': mine['bill_id'], 'supplier_name': mine['supplier_name'],
                 'books': {h: mine[h] for h in HEADS}, 'gstr2b': {h: r[h] for h in HEADS}, 'difference': diff}
         (out['matched'] if all(abs(v) <= TOLERANCE_PAISE for v in diff.values()) else out['mismatch']).append(item)
     out['in_books_only'] = [v for k, v in books.items() if k not in seen]

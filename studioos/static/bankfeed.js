@@ -40,7 +40,7 @@ function bfBanks() {
 function bfBank() { return bfBanks().find(b => b.id === state.bf.bankId) || null; }
 
 function bfAccounts() {
-  return (state.bf.opts?.accounts || []).filter(a => a.entity_id === state.bf.entityId);
+  return state.bf.feed?.accounts || [];
 }
 
 /* Money in is a positive signed amount, money out a negative one. */
@@ -211,6 +211,8 @@ function bfRuleProjectText(rule) {
   return ` on project ${esc(rule.suggested_project_name)}` + (rule.suggested_project_stage ? ` (${esc(rule.suggested_project_stage)})` : '');
 }
 
+// One box of the forms under a bank line, with its name over it.
+const bfField = (label, control) => `<label class="g-field"><span>${esc(label)}</span>${control}</label>`;
 function bfRuleFormHtml(line) {
   const accounts = bfAccounts().map(a => `<option value="${Number(a.id)}">${esc(accountName(a))}</option>`).join('');
   const direction = line.signed_amount_paise > 0 ? 'inflow' : 'outflow';
@@ -220,13 +222,48 @@ function bfRuleFormHtml(line) {
     `<label class="g-field"><span>When the bank's words or reference contain</span><input name="match_text" class="form-input" minlength="2" maxlength="120" required value="${esc(line.statement_reference)}"></label>` +
     `<label class="g-field"><span>For</span><select name="direction" class="form-input">` +
     `<option value="any">Money in or out</option><option value="inflow"${direction === 'inflow' ? ' selected' : ''}>Money in</option><option value="outflow"${direction === 'outflow' ? ' selected' : ''}>Money out</option></select></label>` +
-    `<label class="g-field"><span>Suggest this account</span><select name="suggested_account_id" class="form-input" data-find required>${accounts}</select></label>` +
-    `<label class="g-field"><span>Suggest this project (optional)</span><select name="suggested_project_id" class="form-input">${projects}</select></label>` +
-    `<label class="g-field"><span>Note (optional)</span><input name="note" class="form-input" maxlength="300"></label>` +
+    `<label class="g-field"><span>Suggest this account</span><select name="suggested_account_id" class="form-input" data-find required><option value="">Choose an account</option>${accounts}</select></label>` +
+    bfField('Suggest this project (optional)', `<select name="suggested_project_id" class="form-input">${projects}</select>`) +
+    bfField('Note (optional)', '<input name="note" class="form-input" maxlength="300">') +
     `<p class="muted">A rule only suggests. It never adds or matches anything by itself.</p>` +
     `<div class="money-form-actions"><button type="submit" class="btn btn-primary btn-sm">Draft rule for approval</button>` +
     `<button type="button" class="btn btn-secondary btn-sm" data-bf="rule-cancel">Cancel</button></div></form>`;
 }
+
+/* A line that is neither an expense nor a client payment: cash taken out, a loan, the owner's own money. One request records it
+   in the books and matches it to this line. Only accounts that fit the choice are offered. */
+const BF_OTHER = {
+  out: [['transfer', 'Cash taken out, or moved to another account', a => ['cash', 'bank', 'credit_card'].includes(a.kind)], ['drawing', 'Money the owner took', a => ['equity', 'liability', 'asset'].includes(a.kind)],
+    ['loan', 'Loan given or paid back', a => ['liability', 'asset'].includes(a.kind)], ['charges', 'Bank charges', a => a.kind === 'expense'], ['interest', 'Interest paid', a => a.kind === 'expense']],
+  in: [['transfer', 'Cash put in, or moved from another account', a => ['cash', 'bank', 'credit_card'].includes(a.kind)], ['contribution', 'Money the owner put in', a => ['equity', 'liability'].includes(a.kind)],
+    ['loan', 'Loan received or given back', a => ['liability', 'asset'].includes(a.kind)], ['interest', 'Interest received', a => a.kind === 'income'], ['refund', 'Refund from a supplier', a => ['expense', 'asset'].includes(a.kind)]],
+};
+function bfOtherFormHtml(line) {
+  const choices = BF_OTHER[Number(line.signed_amount_paise) < 0 ? 'out' : 'in'], chosen = choices.find(c => c[0] === state.bf.otherAs) || choices[0];
+  const own = Number(bfBank()?.gl_account_id);
+  const accounts = bfAccounts().filter(a => Number(a.id) !== own && chosen[2](a)).map(a => `<option value="${Number(a.id)}">${esc(accountName(a))}</option>`).join('');
+  return `<form class="g-form section-gap" data-bf="other-form" data-line="${Number(line.id)}">` +
+    bfField('What it was', `<select name="record_as" class="form-input" data-bf-other>${choices.map(c => `<option value="${c[0]}"${c === chosen ? ' selected' : ''}>${esc(c[1])}</option>`).join('')}</select>`) +
+    `<label class="g-field"><span>${Number(line.signed_amount_paise) < 0 ? 'Goes to' : 'Comes from'}</span><select name="account_id" class="form-input" data-find required><option value="">Choose an account</option>${accounts}</select></label>` +
+    bfField('Note (optional)', '<input name="note" class="form-input" maxlength="300">') +
+    (accounts ? '' : '<p class="muted">No account of this kind yet. <button type="button" class="link-btn" data-view="chart">Add one in the chart of accounts</button></p>') +
+    '<div class="money-form-actions"><button type="submit" class="btn btn-primary btn-sm">Send for approval</button>' +
+    '<button type="button" class="btn btn-secondary btn-sm" data-bf="other-cancel">Cancel</button></div></form>';
+}
+document.addEventListener('submit', e => {
+  const form = e.target.closest?.('form[data-bf="other-form"]');
+  if (!form || state.view !== 'bankfeed') return;
+  e.preventDefault();
+  bfSwitch(async () => {
+    const f = form.elements;
+    const r = await api('/api/books/bank-lines/categorise', {method: 'POST', body: JSON.stringify({bank_id: Number(state.bf.bankId), statement_line_id: Number(form.dataset.line),
+      account_id: Number(f.account_id.value), record_as: f.record_as.value, note: f.note.value.trim(), request_key: bfKey()})});
+    state.bf.otherFor = null;
+    bfReview(r.ticket_id, 'Bank line recorded');
+    refresh();
+    await bfLoadTab();
+  });
+});
 
 /* The approved matching rules for this bank. Before, a rule could be drafted but never seen again unless a line
    happened to hit it, so people drafted the same rule twice or forgot what a rule suggested. */
@@ -296,11 +333,11 @@ function bfFeedLinesHtml() {
       (suggestions.length || together.length
         ? `<ul class="bf-list">${together.map(s => bfTogetherHtml(line, s)).join('')}${suggestions.map(s => bfSuggestionHtml(line, s)).join('')}</ul>`
         : '<p class="muted">No book entry has this amount yet. Record the payment or receipt first, then match it here.</p>') +
-      (state.bf.ruleFor === line.id ? bfRuleFormHtml(line)
+      (state.bf.ruleFor === line.id ? bfRuleFormHtml(line) : state.bf.otherFor === line.id ? bfOtherFormHtml(line)
         : `<div class="money-form-actions"><button type="button" class="btn btn-secondary btn-sm" data-bf="rule-open" data-line="${Number(line.id)}">Make a rule from this line</button>` +
           (Number(line.signed_amount_paise) < 0 ? `<button type="button" class="btn btn-secondary btn-sm" data-bf="record-expense" data-line="${Number(line.id)}">+ Record expense</button>`
             : `<button type="button" class="btn btn-secondary btn-sm" data-bf="record-receipt" data-line="${Number(line.id)}">+ Record client payment</button>`) +
-          `</div>`) +
+          `<button type="button" class="btn btn-secondary btn-sm" data-bf="other-open" data-line="${Number(line.id)}">Something else…</button></div>`) +
       `</div></details></li>`;
   }).join('');
   return `<div class="money-summary-bar"><div><strong>${shown.length === lines.length ? '' : `${shown.length} of `}${lines.length} line${lines.length === 1 ? '' : 's'} to match</strong> <span class="muted">· Open a line and tick what it paid: one book entry, or a set of entries that were paid together.</span></div><button type="button" class="btn btn-primary btn-sm" data-bf="match"${count ? '' : ' disabled'}>` +
@@ -526,7 +563,9 @@ document.addEventListener('click', e => {
   }
   if (action === 'import') { bfSwitch(bfDraftImport); return; }
   if (action === 'match') { bfSwitch(bfDraftMatches); return; }
-  if (action === 'rule-open') { state.bf.ruleFor = Number(t.dataset.line); render(); return; }
+  if (action === 'rule-open') { state.bf.ruleFor = Number(t.dataset.line); state.bf.otherFor = null; render(); return; }
+  if (action === 'other-open') { Object.assign(state.bf, {otherFor: Number(t.dataset.line), otherAs: null, ruleFor: null, openLine: Number(t.dataset.line)}); render(); return; }
+  if (action === 'other-cancel') { state.bf.otherFor = null; render(); return; }
   if (action === 'rule-cancel') { state.bf.ruleFor = null; render(); return; }
   if (action === 'unmatch') { bfSwitch(() => bfUnmatch(t.dataset.id, t.dataset.match)); return; }
   if (action === 'rule-stop') { bfSwitch(() => bfStopRule(t.dataset.id, t.dataset.text)); }
@@ -542,6 +581,7 @@ document.addEventListener('change', e => {
     bfSwitch(bfLoadTab);
     return;
   }
+  if (t.dataset?.bfOther !== undefined) { state.bf.otherAs = t.value; render(); return; }
   if (t.id === 'bfBrsAsOf') { state.bf.brsAsOf = String(t.value || ''); state.bf.brs = null; bfSwitch(bfLoadTab); return; }
   if (t.id === 'bfEvidence') { state.bf.evidenceId = t.value === BF_THIS_FILE ? BF_THIS_FILE : Number(t.value) || null; return; }
   if (t.id === 'bfBank') { state.bf.bankId = Number(t.value); bfReset(); bfSwitch(bfLoadTab); return; }

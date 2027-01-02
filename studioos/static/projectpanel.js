@@ -16,6 +16,7 @@ async function ppLoadFormOptions() {
 }
 
 function ppResetProjectDraft(opts = {}) {
+  const boxMoney = paise => inr(paise / 100).replace(/[^\d.,-]/g, '');     // saved money as it stands in a box: 15,00,000 without the sign
   const o = ppFormState.options || state.projectFormOptions || {};
   const pre = opts.prefill || {};
   const defaultStage = pre.stage || o.controls?.default_project_stage || 'Enquiry';
@@ -36,11 +37,11 @@ function ppResetProjectDraft(opts = {}) {
     start_date: pre.start_date || '',
     end_date: pre.end_date || '',
     contract_status: pre.contract_status || 'not_decided',
-    contract_value: pre.contract_value_paise != null ? String(pre.contract_value_paise / 100) : '',
+    contract_value: pre.contract_value_paise != null ? boxMoney(pre.contract_value_paise) : '',
     company_id: pre.company_id ? String(pre.company_id) : (companies.length === 1 ? String(companies[0].id) : (companies[0] ? String(companies[0].id) : '')),
     project_code: pre.project_code || '',
     cost_centre: pre.cost_centre || '',
-    budget: pre.approved_budget_paise != null ? String(pre.approved_budget_paise / 100) : '',
+    budget: pre.approved_budget_paise != null ? boxMoney(pre.approved_budget_paise) : '',
     // The owner's extra project fields: the project page sends [{name, value}], a chat draft sends {name: value}.
     custom: Array.isArray(pre.custom)
       ? Object.fromEntries(pre.custom.map(c => [c.name, String(c.value ?? '')]))
@@ -334,7 +335,7 @@ function ppBuildProjectPayload() {
   if (!d.name || d.name.trim().length < 2) throw new Error('Enter a project name (at least 2 characters).');
   if (d.client_id === '__new__' && !d.client_new.trim()) throw new Error('Enter the new client\'s name, or choose Assign later.');
   if (d.client_id === '__new__' && d.client_phone.trim() && !phoneDigits(d.client_phone)) throw new Error('Enter the client phone as a 10-digit mobile number, or leave it blank.');
-  if (d.start_date && d.end_date && d.end_date < d.start_date) throw new Error('Target completion cannot be before expected start date.');
+  if (d.start_date && d.end_date && d.end_date < d.start_date) throw new Error('The target end date cannot be before the start date.');
   ppCheckRequiredExtras(d);
   const payload = {
     name: d.name.trim(),
@@ -387,7 +388,7 @@ function ppBuildProjectUpdate() {
   const d = ppFormState.draft, was = ppFormState.original;
   if (!d || !was || !ppFormState.editId) return null;
   if (!d.name || d.name.trim().length < 2) throw new Error('Enter a project name (at least 2 characters).');
-  if (d.start_date && d.end_date && d.end_date < d.start_date) throw new Error('Target completion cannot be before expected start date.');
+  if (d.start_date && d.end_date && d.end_date < d.start_date) throw new Error('The target end date cannot be before the start date.');
   const data = {id: ppFormState.editId};
   const text = key => String(d[key] ?? '').trim();
   for (const key of ['name', 'stage', 'project_type', 'service_type', 'location', 'description', 'manager', 'start_date', 'end_date', 'cost_centre']) {

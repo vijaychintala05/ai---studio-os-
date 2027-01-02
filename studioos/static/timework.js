@@ -3,7 +3,7 @@
    (Inbox -> Timesheets); working days, holidays and cost rates (Settings -> Working time). Everything drafts a
    change request through POST /api/time/propose. Loaded after newwork.js and gapkit.js. */
 
-const TW_STATUS = {draft: ['Not submitted', 'warn'], submitted: ['Waiting for a manager', 'warn'], approved: ['Approved', 'good'], rejected: ['Rejected', 'critical']};
+const TW_STATUS = {draft: ['Not submitted', 'warn'], sent_back: ['Sent back', 'warn'], submitted: ['Waiting for a manager', 'warn'], approved: ['Approved', 'good'], rejected: ['Rejected', 'critical']};
 const TW_LEAVE = [['leave', 'Leave'], ['sick', 'Sick'], ['holiday', 'Holiday'], ['other', 'Other']];
 // Every limit is asked for in hours. The server keeps the first three in minutes (key ends in _minutes) and converts nothing itself.
 const TW_SETTINGS = [['work_daily_capacity_minutes', 'Working hours in a day'], ['time_daily_limit_minutes', 'Most hours anyone may log in a day'], ['time_weekly_limit_minutes', 'Most hours anyone may log in a week'], ['work_monthly_hours', 'Hours worked in a month (salary ÷ this = hourly cost)']];
@@ -14,6 +14,9 @@ const twMins = m => { m = Number(m) || 0; return `${Math.floor(m / 60)} h ${Stri
 const twPerson = (id, name) => name || ((state.users || []).find(u => u.id === id) || {}).display_name || (id === state.user?.id ? 'You' : `Person #${Number(id)}`);
 const twStatus = s => pill(...(TW_STATUS[s] || [s, '']));
 const twTasks = () => (state.tasks || []).filter(t => !(typeof taskIsClosed === 'function' ? taskIsClosed(t) : (t.is_closed ?? ['done', 'closed', 'cancelled'].includes(t.status))));   // a finished task takes no new time (the server's one list)
+const twIsMine = t => typeof tpIsMine !== 'function' || tpIsMine(t);
+const twTasksMineFirst = () => { const all = twTasks(); return [...all.filter(twIsMine), ...all.filter(t => !twIsMine(t))]; };
+const twTaskChoice = t => [t.id, t.title + (twIsMine(t) ? '' : ` (${t.assignee || 'nobody'})`)];      // whose it is, when it is not yours
 const twTaskName = id => ((state.tasks || []).find(t => t.id === Number(id)) || {}).title || `Task ${Number(id)}`;
 const twOn = e => e.task_id ? esc(twTaskName(e.task_id)) : esc(e.activity);
 const twLeaveWord = k => (Object.fromEntries(TW_LEAVE)[k] || String(k || '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase()));
@@ -63,7 +66,7 @@ function twMyPanels() {
   if (Array.isArray(mine)) {
     // A rejected entry is listed too: changing its time makes it a draft again, ready to submit.
     list = gkStackTable(['Date', 'On', 'Time', 'State', ''], mine.filter(e => e.status === 'draft' || e.status === 'rejected').map(e => [esc(dayText(e.work_date)),
-      twOn(e), esc(twMins(e.minutes)), twStatus(e.status) + (e.decision_reason ? `<br><small class="muted">${e.status === 'rejected' ? 'Rejected' : 'Sent back'}: ${esc(e.decision_reason)}</small>` : ''),
+      twOn(e), esc(twMins(e.minutes)), twStatus(typeof nwEntryState === 'function' ? nwEntryState(e) : e.status) + (e.decision_reason ? `<br><small class="muted">${e.status === 'rejected' ? 'Rejected' : 'Sent back'}: ${esc(e.decision_reason)}</small>` : ''),
       `${e.status === 'draft' ? gkButton('submit', 'Submit', `data-id="${Number(e.id)}"${twSubmitting.has(Number(e.id)) ? ' disabled' : ''}`) + ' ' : ''}${gkButton('edit', 'Change', `data-id="${Number(e.id)}"`)}`]),
     'Nothing is waiting to be submitted.');
     const editing = mine.find(e => e.id === Number(state.gk.ui.twEditId));
@@ -80,7 +83,7 @@ function twMyPanels() {
     const ahead = ownLeave.filter(l => String(l.end_date) >= today).sort((a, b) => String(a.start_date).localeCompare(String(b.start_date)));
     const past = ownLeave.filter(l => String(l.end_date) < today).sort((a, b) => String(b.start_date).localeCompare(String(a.start_date)));
     leave = gkStackTable(['From', 'To', 'Kind', ''], [...ahead, ...past].map(l => [esc(dayText(l.start_date)), esc(dayText(l.end_date)), esc(twLeaveWord(l.kind)+(PE_HALVES[l.half_day]?' · '+PE_HALVES[l.half_day]:'')),
-      gkButton('cancelLeave', 'Cancel leave', `data-id="${Number(l.id)}" data-source="${esc(l.source || '')}" data-start="${esc(l.start_date)}" data-end="${esc(l.end_date)}" data-half="${esc(l.half_day||'')}"`)]), 'No leave recorded.');
+      gkButton('cancelLeave', 'Cancel leave', `data-id="${Number(l.id)}" data-source="${esc(l.source || '')}" data-start="${esc(l.start_date)}" data-end="${esc(l.end_date)}" data-half="${esc(l.half_day||'')}"`)]), state.nw?.time?.asked?.length ? 'No approved leave yet.' : 'No leave recorded.') + (state.nw?.time?.asked?.length ? nwAskedLeave(state.nw.time.asked) : '');
   }
   const estimate = roleIn('TASK_CREATE_ROLES') && tasks.length
     ? gkPanel('Estimate a task', 'Used by the workload warning.', gkForm('estimate', gkSelect('Task', 'task_id', tasks.map(t => [t.id, t.title]), tasks[0].id) +
@@ -97,9 +100,9 @@ function twMyPanels() {
 /* The task and general activity boxes of Add time; a change fills them with the entry's own (its task is offered even
    when it has since finished, so the form opens as it was saved). */
 function twTargetFields(e = {}) {
-  const tasks = twTasks();
+  const tasks = twTasksMineFirst();
   const own = e.task_id && !tasks.some(t => t.id === Number(e.task_id)) ? [[Number(e.task_id), twTaskName(e.task_id)]] : [];
-  return gkSelect('Task', 'task_id', [['', 'A general activity instead'], ...own, ...tasks.map(t => [t.id, t.title])], e.task_id ? String(e.task_id) : '') +
+  return gkSelect('Task', 'task_id', [['', 'A general activity instead'], ...own, ...tasks.map(twTaskChoice)], e.task_id ? String(e.task_id) : '') +
     gkInput('General activity (if no task)', 'activity', 'maxlength="80"', 'text', e.activity || '');
 }
 

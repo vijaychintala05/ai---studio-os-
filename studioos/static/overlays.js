@@ -255,6 +255,8 @@ document.addEventListener('input', e => {
 });
 
 // ------------------------------------------------------------------ the task filter (applies to the Tasks screen)
+// Is this person on the task: the one it is given to, or one of those sharing it.
+const taskOfPerson = (t, name) => [t.assignee, t.assignee_name, ...(t.assignees || [])].some(x => String(x?.name || x || '') === name);
 function filterTaskRows(orig, f, me, todayIso) {
   const today = todayIso || localTodayIso();   // the user's own day, not the UTC day
   const plus7Date = new Date(today + 'T00:00:00Z');
@@ -265,6 +267,7 @@ function filterTaskRows(orig, f, me, todayIso) {
     const closed = t.is_closed ?? t.status === 'done';   // done, closed and cancelled tasks are all finished
     if (f.status !== 'all' && (f.status === 'done' ? !closed : closed)) return false;
     if (f.mine && !me.has(t.assignee)) return false;
+    if (f.q && !taskOfPerson(t, f.q)) return false;              // one person's tasks, opened from their page
     const d = t.due_date ? String(t.due_date).slice(0, 10) : '';
     if (dueMode === 'overdue') return Boolean(d && d < today && !closed);
     if (dueMode === 'next7') return Boolean(d && d >= today && d <= plus7);
@@ -283,7 +286,7 @@ render = function () {
   const scoped = state.view === 'tasks' && state.scope?.project_id && Array.isArray(full)
     ? full.filter(t => Number(t.project_id) === Number(state.scope.project_id)) : null;
   const orig = scoped || full;
-  const active = f.status !== 'all' || f.mine || (f.due && f.due !== 'all') || f.sort !== 'due';
+  const active = f.status !== 'all' || f.mine || f.q || (f.due && f.due !== 'all') || f.sort !== 'due';
   if (state.view === 'tasks' && Array.isArray(orig) && active) {
     const me = new Set([state.user?.display_name, state.user?.username].filter(Boolean));
     const rows = filterTaskRows(orig, f, me);
@@ -294,6 +297,7 @@ render = function () {
     const parts = [];
     if (f.status !== 'all') parts.push(f.status === 'open' ? 'Open only' : 'Done only');
     if (f.mine) parts.push('Only mine');
+    if (f.q) parts.push(f.q);
     if (f.due === 'overdue') parts.push('Overdue');
     else if (f.due === 'next7') parts.push('Due in next 7 days');
     else if (f.due === 'nodate') parts.push('No due date');
@@ -345,6 +349,8 @@ function ovChrome() {
   }
   if (strip) {
     strip.hidden = !state.scope || state.view === 'project';          // the project page has its own strip
+    const narrowed = OV_NARROWED.includes(state.view) || state.view === 'books' || (state.view === 'automations' && ['runs', 'rules'].includes(state.opsMode));
+    strip.hidden = strip.hidden || !narrowed;                        // a screen that shows every project says nothing about one
     strip.innerHTML = state.scope ? `<span>Narrowed to <strong>${esc(state.scope.name)}</strong>${(OV_NARROWED.includes(state.view) || (state.view === 'automations' && ['runs', 'rules'].includes(state.opsMode))) ? '' : state.view === 'books' ? ' (project table only)' : ' <span class="muted">(this screen shows every project)</span>'}</span><button type="button" class="btn btn-secondary btn-sm" data-ov="widen">All projects</button>` : '';
   }
   const tr = document.querySelector('.top-right');
@@ -420,6 +426,12 @@ document.addEventListener('click', async e => {
     ovClose(true);
     if (x.type === 'project') openProject(x.id);
     else if (x.type === 'party') openParty(x.id);
+    else if (x.type === 'person') peOpenPerson(x.id);
+    else if (['drawing', 'rfi', 'boq'].includes(x.type)) {
+      state.scope = {project_id: x.project_id, name: x.detail};
+      state.wm.tab = {drawing: 'drawings', rfi: 'rfiboq', boq: 'rfiboq'}[x.type]; state.wm.loaded = false;
+      switchView('workmgmt');
+    }
     else if (x.type === 'invoice' || x.type === 'bill') dpOpen({dataset: {dpKind: x.type, dpId: x.id, dpTitle: String(x.title).replace(/^(Invoice|Bill) /, '')}, focus() {}});
     else if (x.type === 'order') {
       openParty(x.supplier_id);      // the supplier's page has the order, its PDF and the bills against it

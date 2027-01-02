@@ -14,6 +14,7 @@
   "POST /api/payments": "Retired old money tracker: new payments are recorded in Books.",
   "POST /api/payments/{payment_id}/approve": "Retired old money tracker: payments are approved through Books change requests.",
   "POST /api/payments/{payment_id}/reject": "Retired old money tracker: payments are reviewed through Books change requests.",
-  "POST /api/payments/{payment_id}/reverse": "Retired old money tracker: payment reversals are recorded in Books."
+  "POST /api/payments/{payment_id}/reverse": "Retired old money tracker: payment reversals are recorded in Books.",
+  "GET /api/universal/dashboard/{type_key}": "Not a gap: the separate count panel showed the same numbers as the record list beside it, so the list is the one place now."
  }
 }

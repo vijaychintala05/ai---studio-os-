@@ -154,7 +154,7 @@ document.addEventListener('click', async e => {
       notify('StudioOS will not suggest this again.');
     } else if (b.dataset.im === 'run') {
       const r = await imApi(`/api/improve/jobs/${b.dataset.job}/run`, {});
-      notify(`${IM_JOBS[r.job] || r.job.replace(/_/g, ' ')}: ${r.outcome} (${r.detail})`, r.outcome !== 'ok');
+      notify(`${IM_JOBS[r.job] || r.job.replace(/_/g, ' ')}: ${r.outcome === 'ok' ? 'done' : 'did not finish'}, ${r.detail}.`, r.outcome !== 'ok');
     }
     await imLoad(); render();
   } catch (err) { b.disabled = false; notify(err.message, true); }

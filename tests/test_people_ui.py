@@ -89,12 +89,12 @@ def test_person_page_and_drafts():
   const page = await settle(pePersonView);
   const s = GK_SCREENS.person.submit;
   await s.job({dataset: {id: '2'}, values: {effective_from: '2026-07-01', designation: 'Senior lead', department: 'Design', manager_id: '1',
-               work_state: 'KA', work_location: 'Head office', daily_minutes: '', reason: 'Fictional'}});
+               work_state: 'KA', work_location: 'Head office', daily_hours: '', reason: 'Fictional'}});
   await s.details({dataset: {id: '2'}, values: {employee_code: 'FIC-2', employment_type: 'permanent', status: 'active', last_working_day: '',
                    emergency_contact_name: 'Fictional Kin', emergency_contact_phone: '+91 90000 00000'}});
   await s.pay({dataset: {id: '2'}, values: {rupees: '45,000', effective_from: '2026-07-01', reason: 'Fictional raise'}});
   let bad = '';
-  try { await s.job({dataset: {id: '2'}, values: {effective_from: '2026-07-01', daily_minutes: '7.5'}}); } catch (e) { bad = e.message; }
+  try { await s.job({dataset: {id: '2'}, values: {effective_from: '2026-07-01', daily_hours: '75'}}); } catch (e) { bad = e.message; }
   console.log(JSON.stringify({page, people: sent('/api/people/propose'), time: sent('/api/time/propose'), bad}));
 })();
 """)
@@ -103,9 +103,10 @@ def test_person_page_and_drafts():
                   '50% of the time they can work', 'no leave policy is set for 2026', 'Draft job change'):
         assert words in page, words
     assert [d['kind'] for d in got['people']] == ['person_job_change', 'person_profile_set']
-    assert got['people'][0]['data']['manager_id'] == 1 and got['people'][0]['data']['daily_minutes'] is None
+    job = got['people'][0]['data']                              # only what is different is sent: the manager stays as it was
+    assert job['designation'] == 'Senior lead' and 'manager_id' not in job and 'daily_minutes' not in job
     assert got['time'] == [{'kind': 'staff_salary_set', 'data': {'user_id': 2, 'monthly_salary_paise': 4500000, 'effective_from': '2026-07-01', 'reason': 'Fictional raise'}}]
-    assert 'whole number' in got['bad']
+    assert 'from 1 to 24' in got['bad']
     check_fields(got['people'], PEOPLE_FIELDS)
     check_fields(got['time'], TIME_FIELDS)
 

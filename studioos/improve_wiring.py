@@ -80,7 +80,8 @@ def rule_proposal(db: Session, workflow, rec, version: int, today: dt.date, into
     if not isinstance(action, dict):
         return None
     project = db.get(Project, rec.project_id) if rec.project_id else None
-    p = IM.rule_proposal(action, {'id': rec.id, 'type': rec.record_type, 'data': dict(rec.data or {}), 'version': version,
+    from .approval_facts import record_title
+    p = IM.rule_proposal(action, {'id': rec.id, 'title': record_title(db, rec), 'type': rec.record_type, 'data': dict(rec.data or {}), 'version': version,
                                   'project_id': rec.project_id, 'project_name': project.name if project else ''}, today)
     if p is None or (p['kind'] == 'create_task' and not p['data']['project']):
         return None
@@ -309,9 +310,10 @@ def review_draft(db: Session, user, employee_id: int, week_start: dt.date):
 
 # ------------------------------------------------------------------ jobs and the scheduler
 
-def _run_job(db: Session, job: str, today: dt.date) -> str:
+def _run_job(db: Session, job: str, today: dt.date, again: bool = False) -> str:
     if job == 'daily_rules':
-        return f'{gq.maybe_run_daily_rules(db)} notice(s)'
+        made = gq.maybe_run_daily_rules(db, again)
+        return f'{made} {"record fits" if made == 1 else "records fit"} a rule' if made else 'nothing new fits a rule'
     if job == 'email_poll':
         from .intake_core import ImapMailbox
         from .intake_wiring import email_poll
@@ -329,7 +331,8 @@ def _run_job(db: Session, job: str, today: dt.date) -> str:
     raise ValueError('Unknown job')
 
 
-def run_job(job: str, today: dt.date | None = None) -> dict:
+def run_job(job: str, today: dt.date | None = None, again: bool = False) -> dict:
+    """``again``: a person pressed Run now, so a check that has already run today looks once more."""
     today = today or u._today()
     with SessionLocal() as db:
         db.info['write_source'] = f'job:{job}'
@@ -337,7 +340,7 @@ def run_job(job: str, today: dt.date | None = None) -> dict:
         db.add(run)
         db.commit()
         try:
-            detail, outcome = _run_job(db, job, today), 'ok'
+            detail, outcome = _run_job(db, job, today, again), 'ok'
             db.commit()
         except Exception as ex:          # recorded; the next run tries again
             db.rollback()

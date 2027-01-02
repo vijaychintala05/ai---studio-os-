@@ -17,6 +17,13 @@ def listed(db, name) -> str | None:
     return next((n for n in firm_trades(db) if n.casefold() == key), None)
 
 
+def not_listed(db, name) -> str:
+    """The refusal names what can be chosen, so nobody has to guess the firm's list."""
+    names = firm_trades(db)
+    shown = ', '.join(names[:20]) + (f' and {len(names) - 20} more' if len(names) > 20 else '')
+    return f'{" ".join(str(name or "").split())[:40]} is not on the firm\'s trade list. Choose one of: {shown}. The owner adds trades in Settings > All settings.'
+
+
 def check(db, name, before='') -> str:
     """A trade being written: a new or changed value comes from the firm's list, in the list's spelling.
 
@@ -27,5 +34,5 @@ def check(db, name, before='') -> str:
         return value
     found = listed(db, value)
     if found is None:
-        raise ValueError('Choose a trade from the firm\'s trade list. The owner adds trades in Settings > All settings.')
+        raise ValueError(not_listed(db, value))
     return found

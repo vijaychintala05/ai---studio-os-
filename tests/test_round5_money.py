@@ -87,9 +87,10 @@ def test_several_expenses_read_amounts_with_commas():
     source = (STATIC / 'books_more.js').read_text(encoding='utf-8')
     code = ''.join(re.search(rf'^function {name}\(.*?^}}', source, re.S | re.M)[0] + '\n' for name in ('bmExpenseLine', 'bmPaise'))
     lines = ['2027-01-02, 1,250, Tea and water', '2027-01-02,1,25,000.50,Ply, two kinds', '2027-01-02, 500, 250 ml paint', '2027-01-02, ₹90', '2027-01-02, tea', '02/01/2027, 90, tea']
+    code += re.search(r'^function typedDayIso\(.*?^}', (STATIC / 'format.js').read_text(encoding='utf-8'), re.S | re.M)[0] + '\n'
     out = subprocess.run(['node', '-e', code + f'console.log(JSON.stringify({json.dumps(lines)}.map(bmExpenseLine)))'], capture_output=True, text=True, check=True)
     assert [x and (x['amount_paise'], x['note']) for x in json.loads(out.stdout)] == [
-        (1_250_00, 'Tea and water'), (1_25_000_50, 'Ply, two kinds'), (500_00, '250 ml paint'), (90_00, ''), None, None]
+        (1_250_00, 'Tea and water'), (1_25_000_50, 'Ply, two kinds'), (500_00, '250 ml paint'), (90_00, ''), None, (90_00, 'tea')]
 
 
 def test_two_bills_paid_together_match_one_bank_line(admin):

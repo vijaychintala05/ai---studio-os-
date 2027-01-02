@@ -28,7 +28,7 @@ function fuMessage(v, control) {
 function fuLabelOf(control) {
   const labelled = control.labels && control.labels[0];
   // The field's own name, not the message or the hint that stands under it in the same label.
-  const own = labelled?.childNodes ? [...labelled.childNodes].filter(n => !n.classList?.contains('field-error') && !n.classList?.contains('hint') && n.nodeName !== 'SMALL') : null;
+  const own = labelled?.childNodes ? [...labelled.childNodes].filter(n => !n.classList?.contains('field-error') && !n.classList?.contains('hint') && !['SMALL', 'SELECT', 'TEXTAREA', 'INPUT', 'BUTTON'].includes(n.nodeName)) : null;
   const text = labelled ? (own ? own.map(n => n.textContent).join(' ') : labelled.textContent) : (control.getAttribute('aria-label') || control.placeholder || control.name || 'This field');
   return String(text).replace(/\s+/g, ' ').replace(/\s*\*\s*$/, '').trim();
 }
@@ -297,6 +297,7 @@ function fuDateShortcuts(root) {
     if (control.dataset.today || control.readOnly || control.disabled || !control.form) continue;
     if (!control.closest('.field, label, .universal-form')) continue;
     if ((control.min && control.min > today) || (control.max && control.max < today)) continue;
+    if (control.dataset.noToday !== undefined) continue;      // a last day, such as Valid until, is never meant to be today
     control.dataset.today = '1';
     const button = document.createElement('button');
     button.type = 'button';
